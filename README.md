@@ -11,7 +11,7 @@ I can squeeze out the most productivity when my tools help me apply my attention
 - Maximize efficient use of - the developer's time - above all other considerations. Enable me to apply attention when and where it will be the most impactful
 - Secondarily, optimize efficient consumption of token budget and agent response time
 - Maintain high-quality, test-backed code
-- Maintain agent toolset neutrality - the cools should work equally well in OpenCode, Claude code, and Antigravity, and facilitate switching between them
+- Maintain agent toolset neutrality - the tools should work equally well in OpenCode, Claude Code, Codex, and Antigravity, and facilitate switching between them
 - Smooth out toolset differences, allowing the developer to use multiple tools in parallel and switch between them smoothly
 - Where possible, maintain neutrality with other tools, allowing the developer to pick between front-end, back-end, and plug-in tools as they choose
 
@@ -29,7 +29,7 @@ Fovea defines several types of interactive and non-interactive agent sessions, w
 
 - **Governor** (command /governor): For writing and selecting tickets and launching other workflows.
 - **Implement** (command /implement or /start): For implementing one or more tickets, from plan to PR.
-- **Iterate** (command /iterate): For interactive changes to code not backed by a previous ticket. Useful when the developer wants to see changes live and make decisions resulting from those changes, as when refining a front-end UI.
+- **Iterate** (command /iterate, post-M1): For interactive changes to code not backed by a previous ticket. Useful when the developer wants to see changes live and make decisions resulting from those changes, as when refining a front-end UI.
 - **Talk** (command /discuss or /talk): For discussion and research
 
 ### Non-interactive Session Types
@@ -45,6 +45,6 @@ Fovea defines several types of interactive and non-interactive agent sessions, w
 - /open-pr
 - /finalize
 - /land
-- /iterate
+- /iterate (post-M1)
 - /start, /implement
 - /discuss, /talk

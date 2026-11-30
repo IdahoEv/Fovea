@@ -16,7 +16,7 @@
 | Workstream | `<worktree>/.workstream.json`, listed in `.git/info/exclude` | `id` = `ws-` + 12 random hex digits; never changes |
 | Open-workstream index entry | `<state-root>/open/<ws-id>.json` | Workstream `id`, plus absolute `path` |
 
-`<state-root>` is `${XDG_STATE_HOME:-~/.local/state}/fovea/` (B8 unifies the root; the XDG form follows the telemetry design, [A1](README.md#requirements-these-drafts-add)).
+`<state-root>` is `${XDG_STATE_HOME:-~/.local/state}/fovea/` (B8, A1).
 
 ### Shape and authority
 
@@ -26,7 +26,7 @@
 | **One-way link & role** | Session stores `workstream_id` and `role` (`lead` or `helper`, at most one `lead` created by v0 commands). Workstream stores no session list. Governor and talk sessions are never linked; subagents get no record. |
 | **Stored states** | Session `state`: `open` or `ended` (`end_reason`); destroyed = file deleted; running state is never stored ([0005](0005-running-check-exit-resume-and-attention.md)). Workstream state: **active** only (`finished` and `dropped` are outcomes logged at destruction). |
 | **Provisional fields** | `activity` and `herdr` are not written in M1a; `process` is written only when the agent adapter supplies it (pending B9). |
-| **Write path & locks** | All reads/writes go through `record/`; writes go through `lifecycle/` into `record/write.py` (validates, bumps `updated_at`, writes atomically). Workstream writes hold the per-worktree lock (`with_record_lock`); session read-modify-write holds a per-session lock ([A2](README.md#requirements-these-drafts-add)). |
+| **Write path & locks** | All reads/writes go through `record/`; writes go through `lifecycle/` into `record/write.py` (validates, bumps `updated_at`, writes atomically). Workstream writes hold the per-worktree lock (`with_record_lock`); session read-modify-write holds a per-session lock (A2). |
 | **Authority & surprises** | git and GitHub own their facts; workstream record owns `slug`, `title`, `tickets[]`, and `settings`. Expected changes sync silently; surprises pause, flag, suggest a fix, and wait ([concept][concept-storage]). |
 
 ### Lifetime

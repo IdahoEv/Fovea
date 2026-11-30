@@ -13,6 +13,7 @@ Fovea is one Python 3.13 package with two entry points, `fovea` and `fovea-hook`
 `contracts` · `record` · `lifecycle` · `settings` · `adapters` · `telemetry` · `ui` · `install`
 
 - Runtime dependencies: standard library and PyYAML. Dev tooling: pytest, ruff, mypy strict, import-linter.
+- Local installation onto `PATH` (E9): `uv tool install --editable <clone>` places the `fovea` and `fovea-hook` console scripts (with a Python 3.13 interpreter) into `~/.local/bin`, and `fovea install` writes the `wm` alias/shim.
 - Imports point one way; `record` imports only the standard library. `record/write.py` is importable only from `lifecycle/`. Code adapters accept and return `contracts` dataclasses, never record types, and never emit telemetry.
 - import-linter declares one contract per module row plus the write guard; `tests/test_boundaries.py` fails for any `src/fovea/` directory without a contract.
 - No daemon or background record writer. Records are files; a hook or the next command notices changes.
@@ -49,7 +50,7 @@ B1 says "launchers create the session record". Within these boundaries that mean
 
 ## Deferred
 
-- Distribution: `uv tool install` from the clone, links, or a binary. #289 assigns how `fovea` and `wm` reach the shell PATH to the first delivery ticket.
+- Cloud release archive and standalone binary distribution (`uv tool install --editable <clone>` covers local M1 use, E9).
 - TUI library for the dashboard (M3).
 - Whether `no-cd-write.py` ever moves into Fovea. It stays standalone in M1.
 

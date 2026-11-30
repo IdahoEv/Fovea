@@ -57,6 +57,7 @@ Subagents on Claude Code and OpenCode cannot prompt the user directly. When a su
 
 ## Deferred
 
+- Pre-launch memory guard (`adapters/host/memory.py`, `B14`): kept in M1b (`E10`); M1a skips native pre-launch memory guard (or falls back to dotfiles `mem-guard.sh` when on `PATH`).
 - Codex and agy runtime verification in M1b (B9, B13) and full Codex command parity in M2 ([roadmap §M2][roadmap-m2]).
 
 [i289]: https://github.com/IdahoEv/dotfiles/issues/289

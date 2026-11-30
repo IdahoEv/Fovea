@@ -12,7 +12,7 @@ Milestone 1 ships in two slices.
 
 | Slice | Scope | Exit criteria |
 |---|---|---|
-| **M1a** | Claude Code and OpenCode on one host: records and lifecycle, settings, prompt delivery, the 15 basic commands at parity, telemetry recording subset | Below |
+| **M1a** | Claude Code and OpenCode on one host: records and lifecycle, single-host `fovea list` / `fovea show`, settings, prompt delivery, the 15 basic commands at parity, telemetry recording subset | Below |
 | **M1b** | Codex and agy, two hosts, Triage List and its views, collector and herdr panel, statuslines and templates, merge-readiness refresh, memory guard | Defined once B9–B15 are decided ([index](README.md#m1b-decisions-still-open)) |
 
 **M1a exit criteria** (decision map §6):
@@ -20,7 +20,7 @@ Milestone 1 ships in two slices.
 | # | Criterion | ADR |
 |---|---|---|
 | 1 | `import-linter` passes for all eight layers plus the write guard; `fovea config validate` and `fovea config explain [--checks]` pass over five-layer fixtures, including `telemetry.pool`, the base-branch rule and the weakened-check warning | [0002](0002-code-layout-and-boundaries.md), [0006](0006-settings-layers-and-required-checks.md) |
-| 2 | Session, workstream and open-workstream index records pass v0 validation, launcher and pending-launch creation, and atomic lock tests; converting a legacy `.workstream.json` leaves the five dotfiles readers passing | [0003](0003-records-and-state-ownership.md), [0004](0004-session-identity-launch-and-linking.md) |
+| 2 | Session, workstream and open-workstream index records pass v0 validation, launcher and pending-launch creation, and atomic lock tests; single-host `fovea list` and `fovea show <id>` render agent, ticket/workstream, stage/tags, latest activity, and attention from local records (E8); converting a legacy `.workstream.json` leaves the five dotfiles readers passing | [0003](0003-records-and-state-ownership.md), [0004](0004-session-identity-launch-and-linking.md), [0005](0005-running-check-exit-resume-and-attention.md) |
 | 3 | `claude plugin validate` and CI static checks pass; Claude loads Fovea through `CLAUDE_CODE_PLUGIN_DIRS`; `fovea install` writes OpenCode wrappers and delegation config without overwriting; `fovea prompt <command>` prints its full output | [0007](0007-prompt-ownership.md), [0008](0008-prompt-delivery-and-composition.md) |
 | 4 | The 15 basic commands pass parity fixtures and one manual end-to-end run on each agent | [0009](0009-agent-capability-contract.md) |
 | 5 | The telemetry log records the M1 event subset under lock; a simulated write failure blocks record destruction | [0010](0010-telemetry-recording-subset.md) |
@@ -40,8 +40,8 @@ Milestone 1 ships in two slices.
 
 ## Consequences
 
-- During M1a, work is visible only through each agent's own UI (names, Claude agent view, OpenCode titles) and `fovea` commands. No `fovea list` view is in M1a scope; the first slice ticket asks for one ([E8](README.md#needs-a-decision)).
-- The roadmap and UI doc start M1 with the D11/D5/D1 discovery spike; this split runs it at the start of M1b instead ([E12](README.md#needs-a-decision)).
+- During M1a, work on the local host is visible through on-demand single-host `fovea list` and `fovea show <id>` (reading local `<state-root>/{sessions,open}/` and `<worktree>/.workstream.json`, E8) plus each agent's own UI (names, Claude agent view, OpenCode titles). Cross-host collection/cache, GitHub refresh, unlinked worktree scans (`○`), and the `herdr-app` panel remain in M1b (`B9`–`B12`).
+- The roadmap and UI doc start M1 with the D11/D5/D1 discovery spike; this split runs M1a immediately and places the D11/D5/D1 spike at the start of M1b (E12).
 - Codex and agy keep running the dotfiles workflow through their existing dotfiles wrappers during M1a. Fovea wrappers for them are M1b work (B13).
 
 ## Deferred

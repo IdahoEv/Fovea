@@ -27,7 +27,7 @@ Single values take the strongest layer; maps merge by key; lists replace. Comman
 | **Inventory ([`workstream-config.md#inventory`][config-inv])** | **Added (B8):** `telemetry.pool` (string, default `"personal"`, layers `UP`). **Dropped (#289):** `aliases` (`/talk`, `/implement` are fixed skills; [0008](0008-prompt-delivery-and-composition.md)). **Deferred (#289, B7):** `prompts.<name>.enabled` and all [`#later`][config-later] keys (`/iterate` keys, `mem_*`, `bg_permission_mode`, `hooks.<command>.*`, models, telemetry classifier/retention). |
 | **`fovea config validate`** | Validates all active layers; reports file, line, and key for unknown/deferred keys, wrong types, disallowed layers, renamed/removed keys, or `required: true` with `enabled: false`. |
 | **`fovea config explain [<key> \| --checks]`** | `<key>` prints effective value, winning layer, file:line, and overridden values. `--checks` prints every required check, its requiring file:line, and any waiver. |
-| **Required checks & `fovea merge`** | None required by default (`reviews.local` and `reviews.github` ship `required: false`). `fovea merge` refuses while any `reviews.<name>.required: true` is not `accepted` or any `merge.conditions.{checks,approval,clean}.required: true` fails or is unknown. |
+| **Required checks & `fovea merge`** | None required by default (`reviews.local` and `reviews.github` ship `required: false`). M1 required steps are scoped strictly to `reviews.<name>.required` and `merge.conditions.<name>.required` (C3). `fovea merge` refuses while any `reviews.<name>.required: true` is not `accepted` or any `merge.conditions.{checks,approval,clean}.required: true` fails or is unknown. |
 | **Base-branch rule** | Any `reviews.<name>` or `merge.conditions.<name>` marked `required: true` in the base branch's `<repo>/.fovea/config.yaml` comes in full from the base branch even if the worktree's `R` removes or edits it. |
 | **Waivers & weakened-check warning** | `P` or `W` can set `required: false` only at the user's explicit instruction; agents need approval before changing any check. When `R` weakens a check set in `U`, Fovea warns and names the file; dismissals live in `P` (`warnings.dismissed_checks: [{setting, user, repo}]`). |
 | **Instruction precedence** | User's session words > Fovea settings (`W > P > R > U`) > agent instructions (`CLAUDE.md`, `AGENTS.md`) > Fovea defaults (`D`). Scripts obey only Fovea settings; prose cannot waive a required check in `fovea merge`. |
@@ -35,7 +35,7 @@ Single values take the strongest layer; maps merge by key; lists replace. Comman
 ## Consequences
 
 - **Known safety gap (#282):** `R` outranks `U`, and the weakened-check warning covers only required checks (`reviews.*`, `merge.conditions.*`), not `safety.*` or `workflow.user_merges`, which shape prompts via `fovea prompt`. Investigating repo-layer weakening of `safety.*` and reviewer prompts is deferred.
-- **Older naming DSL dependency ([E6](README.md#needs-a-decision)):** `naming.<surface>.{form,template}` and `{base}` token expansion rely on [`2026-11-09-ticket-naming-convention.md`][naming-doc] (marked "Partly outdated") without a complete restatement in `#282`.
+- **Surface naming DSL (E6):** `ui/names.py` carries forward the existing `workstream.py` surface forms (`kebab`, `words`, `Title`, `snake`) and token expansions (`{base}`, `{key}`, `{desc}` from `workstream.slug`, `{type}`, `{provider:brief}`, `{provider:full}`, `{chain}`) across `branch`, `worktree`, `session`, `pr`, and `commit`.
 
 ## Deferred
 

@@ -15,11 +15,11 @@ Nothing in Fovea depends on a `SessionEnd` hook firing. Running state is never s
 | Agent | Hooks wired in M1a | Running & removal check (`adapters/agent/<tool>.py`) |
 |---|---|---|
 | **Claude Code** | `SessionStart` (`startup`, `resume`, `compact`, `clear`, `fork`), `SessionEnd`, `PermissionRequest`, `Notification`, `UserPromptSubmit`, `Stop` | Per-process session files + PID/start-time check (`process: {pid, started_at}`) and `claude agents --json`. |
-| **OpenCode** | None in M1a (relies on launcher + `fovea prompt`) | `opencode session list --format json` in the worktree (plus herdr terminal state when running under `hc`) (B4). |
+| **OpenCode** | None in M1a (relies on launcher + `fovea prompt`) | `opencode session list --format json` in the worktree (plus herdr terminal state when running under `hc`) (B4, E3): absent from list = `removed` (`not running`); present in list = `running` if it is the current `--session` caller or `working`/`blocked` in herdr, else `"can't tell"` for lead check / `jump` (and destroyed on `/finalize` unless it is the caller or active in herdr). |
 
 ### Step-1 `fovea prompt <command>` reconciliation (B4)
 
-Because OpenCode has no `SessionEnd` or `Resume` hook and question dialogs on any agent can omit `UserPromptSubmit`, `fovea prompt <command>` (step 1 of every command) performs three session reconciliations whenever it resolves the calling session:
+Because OpenCode has no `SessionEnd` or `Resume` hook and question dialogs on any agent can omit `UserPromptSubmit`, `fovea prompt <command>` (step 1 of every command) resolves the calling session via the [0004](0004-session-identity-launch-and-linking.md) cascade, prints `session_id: <tool>-<native_id>` (E1), and performs three session reconciliations:
 
 1. **Reopen on resume:** if the session record is `state: ended`, sets `state: open` and clears `end_reason`.
 2. **Role sync:** prints the session's current `role` (`lead` or `helper`), explicitly warning a former `lead` if takeover demoted it to `helper` while inactive.
@@ -47,8 +47,7 @@ Clearing a stored entry sets `cleared_at` (keeping the entry in the record) and 
 ## Consequences
 
 - If OpenCode's shared server bleeds OSC 7501 `blocked` across terminals (`#276`), record-backed `session.attention[]` still identifies the exact asking session (map §5).
-- During `/finalize` on OpenCode, `opencode session list --format json` checks whether linked sessions are still running, unlinks the active caller session, destroys stopped linked session records (with `transcript_gap: "unsupported"`, B8), and prints the caller's session ID for manual close.
-- **Open gap for Evan ([E3](README.md#needs-a-decision)):** `opencode session list --format json` returns persisted sessions in a worktree even after `opencode run` finishes (`opencode-local.md` §5). Unless its JSON includes a live status field, `opencode session list` alone proves existence/non-deletion rather than whether a process is currently running outside `hc`.
+- During `/finalize` on OpenCode, `opencode session list --format json` checks linked sessions (E3), unlinks the calling session (and any session active in herdr), destroys all other linked session records (with `transcript_gap: "unsupported"`, B8), and prints the caller's session ID for manual close.
 
 ## Deferred
 

@@ -17,8 +17,19 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 | Launch path | What happens |
 |---|---|
 | Launcher knows or assigns `native_id` at launch | The launching command (`/start`, `/discuss`, `fovea takeover`) calls `lifecycle.session.start` immediately and writes `<state-root>/sessions/<tool>-<native_id>.json` with the declared `workstream_id` (none for `/discuss`), `role` (`lead` for `/start` and `takeover`), and `purpose` (`purpose_source: "launcher"`). |
-| Launcher lacks `native_id` at launch | The launching command writes a one-shot pending-launch file in `<worktree>/.git/` holding `tool`, `workstream_id`, `role`, `purpose`, and `purpose_source: "launcher"`. The first `SessionStart` hook (`fovea-hook`) or `fovea prompt <command>` in that worktree for that `tool` atomically consumes the file and creates the linked session record. |
+| Launcher lacks `native_id` at launch | The launching command writes `<git-dir>/fovea-pending-launch.json` (`{tool, workstream_id, role, purpose, purpose_source: "launcher", created_at}`, 60 s TTL, E2) under `with_record_lock`. The first `SessionStart` hook (`fovea-hook`) or `fovea prompt <command>` in that worktree for that `tool` within 60 s atomically consumes (reads and deletes) the file and creates the linked session record; expired files are deleted without linking. |
 | Hand-started session in any directory (including a worktree) | When no pending-launch file applies, its start hook or first `fovea prompt` creates an unlinked record (`workstream_id` and `role` unset). It stays standalone until told otherwise. |
+
+### Calling-session ID resolution and propagation in CLI commands (E1)
+
+When an agent invokes `fovea prompt <command>` or another session-scoped CLI verb (`fovea phase`, etc.) without a hook stdin payload, `fovea` resolves `<tool>-<native_id>` in order:
+
+1. Explicit `--session <id>` flag.
+2. Agent session environment variable (`CLAUDE_CODE_SESSION_ID`, etc.) when present.
+3. Pending-launch file `<git-dir>/fovea-pending-launch.json` (within 60 s TTL, E2; for OpenCode, matched against the newest session in `opencode session list --format json` for that worktree).
+4. The single `state: open` session record for `(tool, cwd)` (or the worktree's `role: lead` record); if multiple open sessions of the same tool share `cwd`, `fovea` lists them and requires `--session <id>`.
+
+Both Claude's `SessionStart` hook (`additionalContext`) and `fovea prompt <command>` print `session_id: <tool>-<native_id>` so the agent knows its ID and passes `--session <id>` on subsequent `fovea` calls.
 
 ### Transitions after start
 
@@ -45,10 +56,7 @@ Starting a session never runs `lifecycle.lead.check` (B2). The lead check runs o
 
 ## Consequences
 
-- Two simultaneous sessions in the same worktree (e.g., a launched `lead` and an ad-hoc terminal or `helper`) never collide on `role: lead`: the ad-hoc terminal does not auto-link by `cwd`, and the pending-launch file is consumed once by the launched session.
-- **Open gap for Evan ([E1](README.md#needs-a-decision), [E2](README.md#needs-a-decision)):**
-  - When a session runs `fovea prompt <command>` or another `fovea` CLI subcommand from its shell tool without a hook payload on stdin, `fovea` must resolve the calling session's `(tool, native_id)` (e.g., via agent env var, `opencode run` JSON output at launch, or `opencode session list --format json` in the worktree).
-  - The exact filename, schema, and stale/concurrency rules for the pending-launch file in `<worktree>/.git/` need a small specification before coding.
+- Two simultaneous sessions in the same worktree (e.g., a launched `lead` and an ad-hoc terminal or `helper`) never collide on `role: lead`: the ad-hoc terminal does not auto-link by `cwd`, and `<git-dir>/fovea-pending-launch.json` is consumed once by the launched session (or expires after 60 s if the launch fails).
 
 ## Deferred
 

@@ -8,7 +8,7 @@
 
 ## Decision
 
-M1a implements recording only — no queries, reports, dashboards, SSH pulls, or legacy log imports — for a 9-event `schema_version: 0` subset (B8). `#280`'s requirement to append legacy v1 `events.jsonl` events is dropped.
+M1a implements recording only — no general analytics queries, reports, dashboards, SSH pulls, or legacy log imports — for a 10-event `schema_version: 0` subset (B8, E7: 7 lifecycle + 2 attention + `review.state`). `#280`'s requirement to append legacy v1 `events.jsonl` events is dropped.
 
 ### Storage, host identity, and common fields (B8)
 
@@ -19,7 +19,7 @@ M1a implements recording only — no queries, reports, dashboards, SSH pulls, or
 | **Pool** | `telemetry.pool` setting (default `"personal"`, layers `UP`), written to every event's `pool` field. |
 | **Common fields** | `schema_version` (`0`), `event_id` (128-bit random), `type`, `time` (UTC ms), `logged_at`, `pool`, `host_id`, `seq`, `producer`, `producer_version`, `quality`, plus contextual `tool`, `session_id`, `workstream_id`, `repo`, `tickets`. |
 
-### M1a event catalog (7 lifecycle + 2 attention events)
+### M1a event catalog (7 lifecycle + 2 attention + 1 review event)
 
 | Event | Trigger in `lifecycle/` | Required event-specific fields |
 |---|---|---|
@@ -32,6 +32,7 @@ M1a implements recording only — no queries, reports, dashboards, SSH pulls, or
 | `session.destroyed` | Final log before deleting session record | `tool`, `native_id`, and `transcript_path` (full path, never truncated) **or** `transcript_gap: "unsupported"` (B8); plus `workstream_id` and `tickets` if linked |
 | `attention.opened` | `lifecycle.attention.raise_entry` | `wait_id`, `scope` (`session`, `workstream`), `cause` |
 | `attention.closed` | `lifecycle.attention.clear` | `wait_id`, `cleared_by`, `resolution` |
+| `review.state` | `lifecycle.reviews` (`start`, `accept`, `reset`, round/cycle summary, E7) | `source`, `change` (`planned`, `round_started`, `round_ended`, `accepted`, `reset`, `removed`, `summary`); except on `summary`, `status` (`planned`, `running`, `accepted`, `removed`) and `round`; optional `reviewer`, `head_sha`, `fixed`, `dismissed`, `deferred`, `findings_count` |
 
 ### Record-destruction gate and transcript fallback (B8)
 
@@ -46,11 +47,11 @@ The writer validates each event against its type allowlist, never stores prompts
 ## Consequences
 
 - Every destroyed session and closed workstream is permanently recorded with its tickets and transcript pointer (or explicit gap reason) from day one of Fovea use.
-- **Open gap for Evan ([E7](README.md#needs-a-decision)):** existing dotfiles procedures invoke `wf-event.sh` (e.g., `review.result` read by `pr-body.sh`). In Fovea M1a, `ui/documents.py` reads `workstream.reviews[]` and `<git-dir>/review-report.json` directly; confirm whether `wf-event.sh` shim calls for non-M1a events become no-ops.
+- Recording `review.state` in M1a (E7) allows PR body generation (`ui/documents.py`) to read review round and summary events (`fixed`, `dismissed`, `deferred`, `findings_count`) from the telemetry log alongside `<worktree>/.workstream.json` (`reviews[]`) and `<git-dir>/review-report.json`.
 
 ## Deferred
 
-- All other `#279` events (`session.started`, `session.updated`, `session.ended`, `turn.*`, `span.completed`, `usage.snapshot`, `quota.sample`, `review.*`, `pr.state`, `command.completed`, `prompt.labeled`, `host.profile`, `gap.recorded`, `away.declared`).
+- All other `#279` events (`session.started`, `session.updated`, `session.ended`, `turn.*`, `span.completed`, `usage.snapshot`, `quota.sample`, `review.launch`, `review.finding`, `pr.state`, `command.completed`, `prompt.labeled`, `host.profile`, `gap.recorded`, `away.declared`).
 - Usage-extractor trial (`agentsview` vs `ccusage` vs native parsers), SSH log pulling, SQLite index, batch prompt classifier, and telemetry reports/dashboards.
 - Old dotfiles telemetry import: not planned ([`workflow-telemetry-migration.md`][telemetry-mig]).
 
