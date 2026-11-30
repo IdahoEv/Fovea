@@ -104,6 +104,8 @@ source_modules = [
   "fovea.hook",
 ]
 forbidden_modules = ["fovea.record.write"]
+# Direct imports only: commands and hooks reach record.write through lifecycle by design.
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "settings layer imports only contracts and settings"
@@ -242,3 +244,4 @@ forbidden_modules = [
   "fovea.adapters.host",
   "fovea.adapters.ui",
 ]
+allow_indirect_imports = true

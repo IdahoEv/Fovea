@@ -8,6 +8,14 @@ from pathlib import Path
 
 import pytest
 
+AGENT_ENV_VARS = (
+    "HC_TERMINAL_ID",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "OPENCODE",
+    "OPENCODE_SESSION_ID",
+)
+
 
 def git(cwd: Path, *args: str) -> str:
     res = subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
@@ -17,6 +25,9 @@ def git(cwd: Path, *args: str) -> str:
 @pytest.fixture
 def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     xdg_state = tmp_path / "xdg-state"
+    for var in AGENT_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(xdg_state))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     yield xdg_state / "fovea"

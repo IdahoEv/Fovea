@@ -76,6 +76,8 @@ class LaunchSpec:
     permission_mode: str = "plan"
     launch_id: str = ""
     herdr_terminal: str = ""
+    native_id: str = ""
+    log_path: str = ""
 
 
 @dataclass(frozen=True)

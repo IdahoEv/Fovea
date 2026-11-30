@@ -14,7 +14,7 @@ from fovea.record.files import atomic_write_json, file_lock, read_json
 from fovea.record.locks import with_record_lock, with_session_lock
 from fovea.record.migrate import convert_legacy, is_legacy, load_chain
 from fovea.record.query import read_index, read_projects, read_session
-from fovea.record.schema import RecordError, check_schema_version, utc_now, validate
+from fovea.record.schema import RecordError, check_schema_version, parse_time, utc_now, validate
 
 Record = dict[str, Any]
 
@@ -242,3 +242,74 @@ def destroy_workstream(
         if current.get("id"):
             remove_index(current["id"], root=root)
         return current
+
+
+PENDING_LAUNCH_TTL_SECONDS = 60
+
+
+def write_pending_launch(worktree: str | Path, declaration: Record, *, root: Path | None = None) -> Path:
+    """Write `<git-dir>/fovea-pending-launch.json` under the worktree lock (before the launcher spawns)."""
+    gitdir = paths.git_dir(worktree)
+    if gitdir is None:
+        raise RecordError(f"{worktree} is not a git worktree; cannot declare a pending launch")
+    for key in ("tool", "created_at", "purpose_source"):
+        if not isinstance(declaration.get(key), str) or not declaration[key]:
+            raise RecordError(f"pending launch needs {key!r}")
+    target = paths.pending_launch_path(gitdir)
+    with with_record_lock(worktree, root):
+        atomic_write_json(target, declaration)
+    return target
+
+
+def _age_seconds(created_at: str, now: str) -> float:
+    try:
+        return (parse_time(now) - parse_time(created_at)).total_seconds()
+    except ValueError:
+        return float("inf")
+
+
+def peek_pending_launch(
+    worktree: str | Path, tool: str, *, now: str, root: Path | None = None
+) -> Record | None:
+    """Return a valid pending launch for `tool` without consuming it; deletes it if expired."""
+    return _pending_launch(worktree, tool, now=now, root=root, consume=False)
+
+
+def take_pending_launch(
+    worktree: str | Path, tool: str, *, now: str, root: Path | None = None
+) -> Record | None:
+    """Atomically read and delete a pending launch for `tool` within its TTL.
+
+    An expired file is deleted without being returned; a file for another tool is left in place.
+    """
+    return _pending_launch(worktree, tool, now=now, root=root, consume=True)
+
+
+def _pending_launch(
+    worktree: str | Path, tool: str, *, now: str, root: Path | None, consume: bool
+) -> Record | None:
+    gitdir = paths.git_dir(worktree)
+    if gitdir is None:
+        return None
+    target = paths.pending_launch_path(gitdir)
+    if not target.exists():
+        return None
+    with with_record_lock(worktree, root):
+        try:
+            data = read_json(target)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            target.unlink(missing_ok=True)
+            return None
+        if not isinstance(data, dict):
+            target.unlink(missing_ok=True)
+            return None
+        if _age_seconds(str(data.get("created_at", "")), now) > PENDING_LAUNCH_TTL_SECONDS:
+            target.unlink(missing_ok=True)
+            return None
+        if data.get("tool") != tool:
+            return None
+        if consume:
+            target.unlink(missing_ok=True)
+        return data

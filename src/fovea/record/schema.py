@@ -43,6 +43,12 @@ def utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def parse_time(value: str) -> datetime:
+    if not TIME_RE.match(value):
+        raise ValueError(f"not a UTC time: {value!r}")
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def check_schema_version(data: Any, kind: str) -> None:
     if not isinstance(data, dict):
         raise RecordValidationError(kind, ["record must be a JSON object"])

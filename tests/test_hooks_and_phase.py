@@ -1,0 +1,254 @@
+"""`fovea-hook` Claude events and the `fovea phase` / `fovea session` CLI (ADR-0004, ADR-0005, ADR-0010)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fovea import cli, hook
+from fovea.contracts import AgentSessionFacts
+from fovea.lifecycle import attention
+from fovea.lifecycle import session as session_lc
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths, query
+
+
+def run_hook(event: str, payload: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> str:
+    rc = hook.main([event], stdin=io.StringIO(json.dumps(payload)), os_env=dict(os.environ))
+    assert rc == 0
+    return capsys.readouterr().out
+
+
+def events(kind: str | None = None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for f in sorted(paths.telemetry_log_dir().glob("*.jsonl")):
+        out.extend(json.loads(line) for line in f.read_text(encoding="utf-8").splitlines())
+    return [e for e in out if kind is None or e["type"] == kind]
+
+
+@pytest.fixture
+def ws(state_root: Path, worktree: Path) -> dict[str, Any]:
+    return workstream_lc.create(
+        worktree, slug="add widget", tickets=[{"provider": "github", "id": "7"}], branch="Is7-add-widget",
+        origin="ticket", env=LifecycleEnv(),
+    )
+
+
+def claude_process_file(native_id: str, pid: int) -> None:
+    sessions = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    (sessions / f"{pid}.json").write_text(
+        json.dumps({"pid": pid, "sessionId": native_id, "procStart": "Mon Nov 30 10:00:00 2026"}), encoding="utf-8"
+    )
+
+
+def test_session_start_consumes_pending_launch_and_reports_session_id(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.prepare_launch(
+        worktree, tool="claude", workstream_id=ws["id"], role="lead", purpose="implement", env=LifecycleEnv()
+    )
+    out = run_hook("SessionStart", {"session_id": "c1", "cwd": str(worktree), "source": "startup",
+                                    "transcript_path": "/t/c1.jsonl"}, capsys)
+    context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert context.splitlines()[0] == "session_id: claude-c1"
+    assert f"role: lead (workstream {ws['id']})" in context
+    rec = query.read_session("claude-c1")
+    assert rec is not None and rec["transcript_path"] == "/t/c1.jsonl" and rec["purpose"] == "implement"
+    [linked] = events("session.linked")
+    assert linked["reason"] == "declared" and linked["role"] == "lead"
+
+
+def test_permission_prompt_reply_and_stop_cycle(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = {"session_id": "c2", "cwd": str(worktree)}
+    run_hook("SessionStart", {**base, "source": "startup"}, capsys)
+    run_hook("PermissionRequest", {**base, "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}, capsys)
+    run_hook("Notification", {**base, "notification_type": "permission_prompt", "message": "needs permission"}, capsys)
+    rec = query.read_session("claude-c2")
+    assert rec is not None
+    [entry] = attention.open_entries(rec)
+    assert entry["cause"] == "permission" and entry["request"] == "Allow Bash?"
+    assert "rm -rf" not in json.dumps(rec)
+    assert rec["activity"]["value"] == "waiting"
+
+    run_hook("UserPromptSubmit", {**base, "prompt": "yes"}, capsys)
+    rec = query.read_session("claude-c2")
+    assert rec is not None and attention.open_entries(rec) == [] and rec["activity"]["value"] == "working"
+    [opened] = events("attention.opened")
+    [closed] = events("attention.closed")
+    assert opened["wait_id"] == closed["wait_id"] == entry["wait_id"]
+    assert closed["cleared_by"] == "reply"
+
+    run_hook("Stop", base, capsys)
+    rec = query.read_session("claude-c2")
+    assert rec is not None and rec["activity"]["value"] == "idle"
+
+    run_hook("Notification", {**base, "notification_type": "idle_prompt", "message": "waiting for input"}, capsys)
+    rec = query.read_session("claude-c2")
+    assert rec is not None and attention.open_entries(rec) == [] and rec["activity"]["value"] == "waiting"
+
+
+def test_end_then_resume_reopens_and_keeps_link(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.prepare_launch(worktree, tool="claude", workstream_id=ws["id"], role="lead", env=LifecycleEnv())
+    base = {"session_id": "c3", "cwd": str(worktree)}
+    run_hook("SessionStart", {**base, "source": "startup"}, capsys)
+    run_hook("SessionEnd", {**base, "reason": "prompt_input_exit"}, capsys)
+    rec = query.read_session("claude-c3")
+    assert rec is not None and (rec["state"], rec["end_reason"]) == ("ended", "exit")
+
+    out = run_hook("SessionStart", {**base, "source": "resume"}, capsys)
+    assert "session_id: claude-c3" in out
+    rec = query.read_session("claude-c3")
+    assert rec is not None and rec["state"] == "open" and rec["role"] == "lead" and rec["workstream_id"] == ws["id"]
+
+
+def test_clear_matched_by_process_carries_lead(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.prepare_launch(worktree, tool="claude", workstream_id=ws["id"], role="lead", env=LifecycleEnv())
+    claude_process_file("old", 31337)
+    run_hook("SessionStart", {"session_id": "old", "cwd": str(worktree), "source": "startup"}, capsys)
+    run_hook("SessionEnd", {"session_id": "old", "cwd": str(worktree), "reason": "clear"}, capsys)
+    claude_process_file("new", 31337)
+    out = run_hook("SessionStart", {"session_id": "new", "cwd": str(worktree), "source": "clear"}, capsys)
+    assert "session_id: claude-new" in out
+    new = query.read_session("claude-new")
+    old = query.read_session("claude-old")
+    assert new is not None and old is not None
+    assert new["previous_id"] == "claude-old" and new["role"] == "lead"
+    assert old["role"] == "helper" and old["end_reason"] == "clear"
+
+
+def test_hook_without_session_record_creates_unlinked_and_never_fails(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_hook("UserPromptSubmit", {"session_id": "late", "cwd": str(worktree)}, capsys)
+    rec = query.read_session("claude-late")
+    assert rec is not None and "workstream_id" not in rec
+    assert hook.main(["Stop"], stdin=io.StringIO("not json"), os_env=dict(os.environ)) == 0
+    assert hook.main(["Bogus"], stdin=io.StringIO("{}"), os_env=dict(os.environ)) == 0
+
+
+def _phase(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
+    rc = cli.main(["phase", *args])
+    out = capsys.readouterr()
+    return rc, out.out + out.err
+
+
+def test_phase_stage_and_review_transitions(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start_from_pending(
+        AgentSessionFacts(tool="opencode", native_id="ses_1", cwd=str(worktree)), env=LifecycleEnv()
+    )
+    common = ("--session", "opencode-ses_1", "--dir", str(worktree))
+    rc, out = _phase(capsys, "WIP", *common)
+    assert rc == 0 and out.splitlines()[0] == "session_id: opencode-ses_1"
+    read = query.read_workstream(worktree)
+    assert read is not None and read.record["stage"] == "wip"
+
+    assert _phase(capsys, "--plan-reviews", *common)[0] == 0
+    read = query.read_workstream(worktree)
+    assert read is not None
+    assert [(r["source"], r["status"]) for r in read.record["reviews"]] == [("github", "planned"), ("local", "planned")]
+    assert read.record["stage"] == "wip"
+
+    assert _phase(capsys, "--review", "L", "1", *common)[0] == 0
+    assert _phase(capsys, "--review", "L", "next", *common)[0] == 0
+    assert _phase(capsys, "--review", "L", "ok", *common)[0] == 0
+    read = query.read_workstream(worktree)
+    assert read is not None and read.record["stage"] == "review"
+    local = next(r for r in read.record["reviews"] if r["source"] == "local")
+    assert (local["status"], local["round"]) == ("accepted", 2)
+    changes = [(e["change"], e.get("round")) for e in events("review.state")]
+    assert ("round_started", 1) in changes and ("round_started", 2) in changes and ("accepted", 2) in changes
+
+    rc, out = _phase(capsys, "DONE", *common)
+    assert rc == 1 and "unknown stage" in out
+
+
+def test_phase_attn_and_ok_affect_only_the_asking_session(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = LifecycleEnv()
+    for native in ("a", "b"):
+        session_lc.start(AgentSessionFacts(tool="claude", native_id=native, cwd=str(worktree)), env=env)
+    before_b = query.read_session("claude-b")
+
+    rc, out = _phase(capsys, "--attn", "--session", "claude-a", "--dir", str(worktree))
+    assert rc == 0 and "attention:" in out
+    a = query.read_session("claude-a")
+    assert a is not None
+    [entry] = attention.open_entries(a)
+    assert entry["cause"] == "question" and entry["request"] == ""
+    assert query.read_session("claude-b") == before_b
+
+    rc, out = _phase(capsys, "--ok", "--session", "claude-a", "--dir", str(worktree))
+    assert rc == 0
+    a = query.read_session("claude-a")
+    assert a is not None and attention.open_entries(a) == []
+    [opened] = events("attention.opened")
+    [closed] = events("attention.closed")
+    assert opened["wait_id"] == closed["wait_id"]
+    assert query.read_session("claude-b") == before_b
+
+
+def test_phase_ok_workstream_clears_workstream_alerts(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    attention.raise_workstream(worktree, cause="auth", request="gh auth login", env=LifecycleEnv())
+    rc, out = _phase(capsys, "--ok", "--workstream", ws["id"], "--dir", str(worktree))
+    assert rc == 0 and "cleared 1 workstream alert" in out
+    read = query.read_workstream(worktree)
+    assert read is not None and attention.open_entries(read.record) == []
+
+
+def test_stage_change_clears_workstream_alerts_and_resets_reviews(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = LifecycleEnv()
+    from fovea.lifecycle import reviews
+
+    reviews.transition(worktree, "local", "start", env=env)
+    attention.raise_workstream(worktree, cause="review-stalled", request="local review stalled", env=env,
+                               subject={"source": "github"})
+    reviews.set_stage(worktree, "wip", env=env)
+    read = query.read_workstream(worktree)
+    assert read is not None
+    assert attention.open_entries(read.record) == []
+    assert [(r["status"], r["round"]) for r in read.record["reviews"]] == [("planned", 1)]
+
+
+def test_phase_without_identifiable_session_fails_with_guidance(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = _phase(capsys, "WIP", "--tool", "claude", "--dir", str(worktree))
+    assert rc == 1 and "pass --session" in out
+
+
+def test_session_show_lead_check_and_dismiss(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="me", cwd=str(worktree)), env=env)
+    assert cli.main(["session", "show", "--session", "claude-me", "--dir", str(worktree)]) == 0
+    assert "session_id: claude-me" in capsys.readouterr().out
+
+    monkeypatch.setattr("fovea.adapters.agent.claude.background_session_ids", lambda run=None: set())
+    rc = cli.main(["session", "lead-check", "--session", "claude-me", "--dir", str(worktree), "--unattended"])
+    out = capsys.readouterr().out
+    assert rc == 3 and "lead-check: stopped" in out
+
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="gone", cwd=str(worktree)), env=env)
+    assert cli.main(["dismiss", "claude-gone"]) == 0
+    assert query.read_session("claude-gone") is None
