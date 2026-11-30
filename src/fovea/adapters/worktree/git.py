@@ -106,3 +106,45 @@ def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
             path = ""
             branch = ""
     return tuple(facts)
+
+
+class GitError(Exception):
+    pass
+
+
+def main_worktree(cwd: str | Path) -> str:
+    """Path of the repository's main checkout (first entry of `git worktree list`)."""
+    for line in _git_out(cwd, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            return line.removeprefix("worktree ")
+    return ""
+
+
+def fetch(cwd: str | Path, remote: str = "origin") -> bool:
+    return _git(cwd, "fetch", "--quiet", remote).returncode == 0
+
+
+def branch_exists(cwd: str | Path, branch: str) -> bool:
+    return _git(cwd, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+
+
+def add_worktree(cwd: str | Path, path: str | Path, branch: str, start_point: str) -> None:
+    if branch_exists(cwd, branch):
+        res = _git(cwd, "worktree", "add", str(path), branch)
+    else:
+        res = _git(cwd, "worktree", "add", "-b", branch, str(path), start_point)
+    if res.returncode != 0:
+        raise GitError(f"git worktree add failed: {res.stderr.strip()}")
+
+
+def remove_worktree(cwd: str | Path, path: str | Path, *, force: bool = False) -> None:
+    args = ["worktree", "remove", str(path)] + (["--force"] if force else [])
+    res = _git(cwd, *args)
+    if res.returncode != 0:
+        raise GitError(f"git worktree remove failed: {res.stderr.strip()}")
+
+
+def push(cwd: str | Path, branch: str, remote: str = "origin") -> None:
+    res = _git(cwd, "push", "--set-upstream", remote, f"HEAD:refs/heads/{branch}")
+    if res.returncode != 0:
+        raise GitError(f"git push failed: {res.stderr.strip() or res.stdout.strip()}")

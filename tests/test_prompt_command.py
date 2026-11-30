@@ -1,0 +1,121 @@
+"""`fovea prompt <command|kickoff>`: reconciliation, capability gate, and composition (ADR-0008, ADR-0009)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fovea import cli
+from fovea.contracts import AgentSessionFacts
+from fovea.lifecycle import attention
+from fovea.lifecycle import session as session_lc
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import query
+
+ENV = LifecycleEnv()
+
+
+@pytest.fixture
+def ws(state_root: Path, worktree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "opencode"))
+    monkeypatch.setattr("fovea.adapters.agent.opencode.listed_native_ids", lambda cwd, run=None: None)
+    return workstream_lc.create(
+        worktree, slug="add widget", tickets=[{"provider": "github", "id": "7"}], branch="Is7-add-widget",
+        origin="ticket", env=ENV,
+    )
+
+
+def prompt(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
+    rc = cli.main(["prompt", *args])
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
+def session(tool: str, native: str, cwd: Path, ws_id: str = "", role: str = "") -> str:
+    decl = {"workstream_id": ws_id, "role": role, "purpose_source": "launcher"} if ws_id else None
+    return str(session_lc.start(AgentSessionFacts(tool=tool, native_id=native, cwd=str(cwd)), env=ENV,
+                                declaration=decl).record["id"])
+
+
+def test_prints_identity_rules_providers_defaults_and_settings(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session("claude", "c1", worktree, ws["id"], "lead")
+    attention.raise_session(sid, cause="question", request="stale?", env=ENV)
+    rc, out, err = prompt(capsys, "open-pr", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    lines = out.splitlines()
+    assert lines[0] == f"session_id: {sid}"
+    assert lines[1] == f"role: lead (workstream {ws['id']})"
+    assert lines[2].startswith("fovea: ") and ("(clean)" in lines[2] or "(dirty)" in lines[2])
+    assert "# Fovea session rules" in out
+    assert "# Tracker: GitHub issues" in out and "# Review bot: GitHub Copilot" in out
+    assert "## AI disclosure" in out
+    assert "- `reviews.github.max_rounds`: 5" in out and "- `pr.risk.high`:" in out
+    assert "reviews.local.max_rounds" not in out
+    assert "Backend adapter" not in out
+    rec = query.read_session(sid)
+    assert rec is not None and attention.open_entries(rec) == [] and rec["activity"]["value"] == "working"
+
+
+def test_kickoff_consumes_pending_launch_on_opencode(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session_lc.prepare_launch(worktree, tool="opencode", workstream_id=ws["id"], role="lead", purpose="implement", env=ENV)
+    monkeypatch.setattr("fovea.adapters.agent.opencode.listed_native_ids", lambda cwd, run=None: ["ses_new"])
+    rc, out, err = prompt(capsys, "kickoff", "--tool", "opencode", "--dir", str(worktree))
+    assert rc == 0, err
+    assert out.splitlines()[0] == "session_id: opencode-ses_new"
+    assert f"workstream: {ws['id']} — add widget" in out
+    assert "Backend adapter: `" in out and "backends/opencode.md" in out
+    rec = query.read_session("opencode-ses_new")
+    assert rec is not None and rec["role"] == "lead" and rec["purpose"] == "implement"
+
+
+def test_missing_required_feature_stops_and_optional_prints_fallback(
+    ws: dict[str, Any], worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session("opencode", "ses_r", worktree, ws["id"], "lead")
+    rc, out, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
+    assert rc == 2
+    assert "requires `nested-subagent`" in err and "subagent_depth >= 2" in err and "fovea install" in err
+
+    oc_dir = tmp_path / "opencode"
+    oc_dir.mkdir()
+    (oc_dir / "opencode.json").write_text(json.dumps(
+        {"experimental": {"subagent_depth": 2}, "agents": {"workflow-manager": {"mode": "all"}}}), encoding="utf-8")
+    rc, out, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    rc, out, err = prompt(capsys, "open-pr", "--session", sid, "--dir", str(worktree))
+    assert rc == 0
+    assert "notice: `background-wait` is unavailable on opencode; fallback:" in out
+
+
+def test_claude_only_command_refused_on_opencode(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session("opencode", "ses_p", worktree)
+    rc, out, err = prompt(capsys, "prompt-audit", "--session", sid, "--dir", str(worktree))
+    assert rc == 2 and "/prompt-audit is not available on opencode" in err
+
+
+def test_unlinked_session_running_delivery_command_gets_lead_check(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session("claude", "adhoc", worktree)
+    rc, out, err = prompt(capsys, "open-pr", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert "lead-check: ask — I can't find a lead session for this worktree. Shall I take that role?" in out
+
+
+def test_unknown_command_and_unidentifiable_caller(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, _, err = prompt(capsys, "bogus", "--session", "claude-x", "--dir", str(worktree))
+    assert rc == 1 and "unknown command" in err
+    rc, _, err = prompt(capsys, "start", "--tool", "claude", "--dir", str(worktree))
+    assert rc == 1 and "pass --session" in err

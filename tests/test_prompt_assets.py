@@ -1,0 +1,210 @@
+"""Static checks over the plugin layout and prompt assets (ADR-0007, ADR-0008, ADR-0009)."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import warnings
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+SKILLS = ROOT / "skills"
+PROC_SKILLS = ROOT / "assets" / "skills"
+AGENTS = ROOT / "agents"
+PROMPTS = ROOT / "assets" / "prompts"
+REGISTRY: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" / "commands.yaml").read_text())
+FEATURES: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" / "features.yaml").read_text())
+
+M1A_BASIC = {
+    "governor", "pick", "groom", "start", "implement", "discuss", "talk", "local-review-cycle", "open-pr",
+    "github-review-comments", "sync", "merge", "finalize", "land", "remind",
+}
+CLAUDE_ONLY = {"project-review", "project-review-apply", "prompt-audit"}
+PROCEDURE = {
+    "github-review-procedure", "local-review-cycle-procedure", "project-review-procedure",
+    "project-review-apply-procedure", "reviewer-contract", "review-lens-contract", "security-review-rubric",
+    "prompt-review", "terse-docs",
+}
+# Claude-only constructs a shared prompt may use; every backend adapter needs a row for each one used.
+CLAUDE_CONSTRUCTS = (
+    "fovea prompt <command>", "fovea phase", "fovea:<agent>", "${CLAUDE_PLUGIN_ROOT}", "AskUserQuestion",
+    "ListAgents", "ExitWorktree", "/add-dir", "claude agents", "claude rm", "session-label.sh",
+    "github-review-poll.sh", "Co-Authored-By", "mcp__shortcut__",
+)
+ALWAYS_PRESENT = {"fovea prompt <command>", "fovea phase", "fovea:<agent>", "${CLAUDE_PLUGIN_ROOT}"}
+PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|/Users/|wf-event\.sh")
+LINE_LIMITS = {"command": 150, "skill": 200, "agent": 40, "session-rules": 100, "default": 40, "provider": 80}
+
+
+def frontmatter(path: Path) -> dict[str, Any]:
+    text = path.read_text(encoding="utf-8")
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    assert m, f"{path} has no YAML frontmatter"
+    data = yaml.safe_load(m.group(1))
+    assert isinstance(data, dict)
+    return data
+
+
+def command_skills() -> set[str]:
+    return {p.name for p in SKILLS.iterdir() if p.is_dir() and not p.is_symlink()}
+
+
+def shipped_prompt_files() -> list[Path]:
+    files = [p / "SKILL.md" for p in SKILLS.iterdir() if p.is_dir() and not p.is_symlink()]
+    files += sorted(PROC_SKILLS.glob("*/SKILL.md"))
+    files += sorted(AGENTS.glob("*.md"))
+    files += sorted(PROMPTS.rglob("*.md"))
+    return files
+
+
+def test_registry_matches_command_skills_and_matrix() -> None:
+    commands = set(REGISTRY) - {"kickoff"}
+    assert commands == command_skills()
+    assert commands == M1A_BASIC | CLAUDE_ONLY
+    for name, spec in REGISTRY.items():
+        assert (ROOT / spec["source"]).is_file(), f"{name}: missing source {spec['source']}"
+        expected_agents = ["claude"] if name in CLAUDE_ONLY else ["claude", "opencode"]
+        assert spec["agents"] == expected_agents, name
+        for feature in [*spec["required"], *spec["optional"]]:
+            assert feature in FEATURES, f"{name}: unknown feature {feature}"
+        for fragment in spec["defaults"]:
+            assert (PROMPTS / "defaults" / f"{fragment}.md").is_file(), f"{name}: missing default {fragment}"
+    assert REGISTRY["local-review-cycle"]["required"] == ["subagent", "nested-subagent"]
+    assert REGISTRY["github-review-comments"]["required"] == ["subagent"]
+
+
+def test_procedure_skills_are_hidden_and_symlinked_for_claude() -> None:
+    assert {p.name for p in PROC_SKILLS.iterdir() if p.is_dir()} == PROCEDURE
+    for name in PROCEDURE:
+        meta = frontmatter(PROC_SKILLS / name / "SKILL.md")
+        assert meta.get("user-invocable") is False, name
+        link = SKILLS / name
+        assert link.is_symlink() and Path(link.readlink()) == Path("../assets/skills") / name
+
+
+def test_frontmatter_schema() -> None:
+    for name in command_skills():
+        meta = frontmatter(SKILLS / name / "SKILL.md")
+        assert meta.get("name") == name and meta.get("description"), name
+        assert set(meta) <= {"name", "description", "argument-hint"}, f"{name}: unknown keys {set(meta)}"
+    for name in PROCEDURE:
+        meta = frontmatter(PROC_SKILLS / name / "SKILL.md")
+        assert meta.get("name") == name and meta.get("description"), name
+        assert set(meta) <= {"name", "description", "user-invocable"}, f"{name}: unknown keys {set(meta)}"
+    agent_names = {p.stem for p in AGENTS.glob("*.md")}
+    assert len(agent_names) == 14
+    for path in AGENTS.glob("*.md"):
+        meta = frontmatter(path)
+        assert meta.get("name") == path.stem, path
+        for key in ("description", "tools", "model"):
+            assert meta.get(key), f"{path.stem}: missing {key}"
+        assert set(meta) <= {"name", "description", "tools", "model", "skills", "use_when", "color"}, path.stem
+        if path.stem.startswith(("pr-reviewer-", "project-lens-")):
+            assert meta.get("use_when"), f"{path.stem}: reviewers and lenses need use_when"
+
+
+def test_every_referenced_agent_skill_and_plugin_path_exists() -> None:
+    agent_names = {p.stem for p in AGENTS.glob("*.md")}
+    skill_names = {p.name for p in SKILLS.iterdir() if p.is_dir()}
+    for path in shipped_prompt_files():
+        text = path.read_text(encoding="utf-8")
+        for ref in re.findall(r"`fovea:([a-z][a-z0-9-]+)`", text):
+            assert ref in agent_names | skill_names, f"{path}: fovea:{ref} does not exist"
+        for rel in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([A-Za-z0-9_./-]+)", text):
+            rel = rel.rstrip(".")
+            assert (ROOT / rel).exists(), f"{path}: ${{CLAUDE_PLUGIN_ROOT}}/{rel} does not exist"
+    for path in AGENTS.glob("*.md"):
+        for skill in frontmatter(path).get("skills", []) or []:
+            assert (PROC_SKILLS / skill / "SKILL.md").is_file(), f"{path.stem}: skill {skill} missing"
+
+
+def test_command_skills_start_with_fovea_prompt() -> None:
+    for name in command_skills() - {"implement", "talk"}:
+        assert f"`fovea prompt {name}`" in (SKILLS / name / "SKILL.md").read_text(encoding="utf-8"), name
+    for name, target in (("implement", "fovea:start"), ("talk", "fovea:discuss")):
+        assert f"`{target}`" in (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def _headings(path: Path) -> list[str]:
+    return re.findall(r"^## (.+)$", path.read_text(encoding="utf-8"), re.M)
+
+
+@pytest.mark.parametrize("kind", ["tracker", "bot"])
+def test_provider_modules_share_headings(kind: str) -> None:
+    modules = sorted((PROMPTS / "providers" / kind).glob("*.md"))
+    expected = {"tracker": {"github", "shortcut", "github-mcp"}, "bot": {"copilot", "coderabbit"}}[kind]
+    assert {m.stem for m in modules} == expected
+    first = _headings(modules[0])
+    assert first
+    for module in modules[1:]:
+        assert _headings(module) == first, f"{module.name} headings differ from {modules[0].name}"
+
+
+def _backend_rows(name: str) -> set[str]:
+    text = (PROMPTS / "backends" / f"{name}.md").read_text(encoding="utf-8")
+    return set(re.findall(r"^\| `([^`]+)` \|", text, re.M))
+
+
+@pytest.mark.parametrize("backend", ["opencode", "codex", "agy"])
+def test_construct_map_is_bidirectional(backend: str) -> None:
+    rows = _backend_rows(backend)
+    sources = "\n".join(p.read_text(encoding="utf-8") for p in shipped_prompt_files() if "backends" not in p.parts)
+    used = {c for c in CLAUDE_CONSTRUCTS if c in sources} | ALWAYS_PRESENT
+    if backend == "opencode":
+        missing = used - rows
+        assert not missing, f"opencode adapter lacks rows for {sorted(missing)}"
+    else:
+        assert ALWAYS_PRESENT <= rows, f"{backend} adapter lacks {sorted(ALWAYS_PRESENT - rows)}"
+    unknown = rows - set(CLAUDE_CONSTRUCTS)
+    assert not unknown, f"{backend} rows not in the construct list: {sorted(unknown)}"
+    unused = rows - used
+    assert not unused, f"{backend} rows for constructs no prompt uses: {sorted(unused)}"
+
+
+@pytest.mark.parametrize("backend", ["codex", "agy"])
+def test_sandboxed_backends_retry_on_eperm(backend: str) -> None:
+    text = (PROMPTS / "backends" / f"{backend}.md").read_text(encoding="utf-8")
+    assert "EPERM" in text and "EROFS" in text
+
+
+def test_shared_prompts_hold_no_personal_or_legacy_references() -> None:
+    offenders = [
+        f"{p.relative_to(ROOT)}:{n}: {line.strip()[:80]}"
+        for p in shipped_prompt_files()
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+        if PERSONAL.search(line)
+    ]
+    assert not offenders, "\n".join(offenders)
+
+
+def test_line_limits_warn_only() -> None:
+    def limit_for(path: Path) -> int:
+        if path.parent.parent == SKILLS and not path.parent.is_symlink():
+            return LINE_LIMITS["command"]
+        if PROC_SKILLS in path.parents:
+            return LINE_LIMITS["skill"]
+        if path.parent == AGENTS:
+            return LINE_LIMITS["agent"]
+        if path.name == "session-rules.md":
+            return LINE_LIMITS["session-rules"]
+        if "defaults" in path.parts:
+            return LINE_LIMITS["default"]
+        if "providers" in path.parts:
+            return LINE_LIMITS["provider"]
+        return 10_000
+
+    for path in shipped_prompt_files():
+        lines = len(path.read_text(encoding="utf-8").splitlines())
+        if lines > limit_for(path):
+            warnings.warn(f"{path.relative_to(ROOT)}: {lines} lines (limit {limit_for(path)})", stacklevel=1)
+
+
+@pytest.mark.skipif(shutil.which("claude") is None, reason="claude CLI not installed")
+def test_claude_plugin_validate() -> None:
+    res = subprocess.run(["claude", "plugin", "validate", str(ROOT)], capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr

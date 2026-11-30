@@ -1,0 +1,90 @@
+"""`fovea install` / `fovea uninstall`: OpenCode wrappers, skills, delegation config, wm shim (ADR-0008, E4)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from fovea import cli
+from fovea.install import assets
+
+ROOT = assets.clone_root()
+
+
+@pytest.fixture
+def dirs(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    oc = tmp_path / "opencode"
+    monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(oc))
+    return {"oc": oc, "bin": tmp_path / "bin", "state": state_root}
+
+
+def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
+    rc = cli.main(list(args))
+    out = capsys.readouterr()
+    return rc, out.out + out.err
+
+
+def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+    wrappers = sorted(p.stem for p in (dirs["oc"] / "commands").glob("*.md"))
+    assert wrappers == sorted(assets.M1A_OPENCODE_COMMANDS)
+    assert len(wrappers) == 15
+    start = (dirs["oc"] / "commands" / "start.md").read_text(encoding="utf-8")
+    assert f"{ROOT}/skills/start/SKILL.md" in start and f"{ROOT}/assets/prompts/backends/opencode.md" in start
+    assert "Arguments: $ARGUMENTS" in start
+    assert "# Start a Ticket" not in start
+
+    skills = sorted(p.name for p in (dirs["oc"] / "skills").iterdir())
+    assert len(skills) == 9 and "start" not in skills
+    assert all(Path(os.readlink(dirs["oc"] / "skills" / s)) == ROOT / "assets" / "skills" / s for s in skills)
+
+    shim = dirs["bin"] / "wm"
+    assert shim.read_text(encoding="utf-8") == '#!/bin/sh\nexec fovea worktree "$@"\n'
+    assert os.access(shim, os.X_OK)
+
+    config = json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8"))
+    assert config["experimental"]["subagent_depth"] == 2
+    assert "workflow-manager" in config["agents"]
+    assert "CLAUDE_CODE_PLUGIN_DIRS" in out and str(dirs["state"]) in out
+
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+
+
+def test_install_never_overwrites_unowned_files(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    (dirs["oc"] / "commands").mkdir(parents=True)
+    (dirs["oc"] / "commands" / "merge.md").write_text("dotfiles wrapper\n", encoding="utf-8")
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 1 and "merge.md exists and was not written by Fovea" in out
+    assert (dirs["oc"] / "commands" / "merge.md").read_text(encoding="utf-8") == "dotfiles wrapper\n"
+    assert not (dirs["oc"] / "commands" / "start.md").exists()
+    assert not (dirs["bin"] / "wm").exists()
+
+
+def test_config_changes_wait_for_approval(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    dirs["oc"].mkdir(parents=True)
+    (dirs["oc"] / "opencode.json").write_text('{"theme": "dark"}\n', encoding="utf-8")
+    rc, out = run(capsys, "install", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0 and "not applied (needs approval)" in out
+    assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == {"theme": "dark"}
+
+
+def test_uninstall_reverses_exactly_what_install_wrote(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    dirs["oc"].mkdir(parents=True)
+    original = {"theme": "dark", "experimental": {"subagent_depth": 1}}
+    (dirs["oc"] / "opencode.json").write_text(json.dumps(original), encoding="utf-8")
+    (dirs["oc"] / "commands").mkdir()
+    (dirs["oc"] / "commands" / "mine.md").write_text("user's own command\n", encoding="utf-8")
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+
+    (dirs["oc"] / "commands" / "land.md").write_text("edited by the user\n", encoding="utf-8")
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and "land.md changed since install" in out
+    assert sorted(p.name for p in (dirs["oc"] / "commands").iterdir()) == ["land.md", "mine.md"]
+    assert not (dirs["oc"] / "skills").exists() or not any((dirs["oc"] / "skills").iterdir())
+    assert not (dirs["bin"] / "wm").exists()
+    assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == original

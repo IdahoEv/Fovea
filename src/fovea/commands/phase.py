@@ -26,7 +26,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
         metavar=("SOURCE", "ROUND"),
         help="SOURCE is L|G|H or local|github|human; ROUND is N, next, ok, - (planned), or drop",
     )
-    p.add_argument("--reviewer", default="", help="Named reviewer for --review")
+    p.add_argument("--reviewer", default="", help="Named reviewer for --review or --review-summary")
+    p.add_argument("--review-summary", metavar="SOURCE", default="", help="Log a review cycle's totals")
+    for count in ("fixed", "dismissed", "deferred", "findings"):
+        p.add_argument(f"--{count}", type=int, default=None, help=f"With --review-summary: {count} count")
     p.add_argument("--attn", action="store_true", help="Raise [!] on the calling session")
     p.add_argument("--cause", default="question", help="Attention cause (default: question)")
     p.add_argument("--request", default="", help="What is being asked")
@@ -86,7 +89,7 @@ def handle(args: argparse.Namespace) -> int:
 
     worktree = runtime.worktree_of(cwd)
     try:
-        if stage or args.plan_reviews or args.review:
+        if stage or args.plan_reviews or args.review or args.review_summary:
             if worktree is None:
                 return runtime.fail(f"{cwd} is not inside a git worktree")
             if stage:
@@ -95,6 +98,18 @@ def handle(args: argparse.Namespace) -> int:
                 reviews.plan(worktree, _planned_reviewers(cwd), env=env)
             if args.review:
                 _review_action(env, worktree, args.review[0], args.review[1], args.reviewer)
+            if args.review_summary:
+                counts = {
+                    key: value
+                    for key, value in (
+                        ("fixed", args.fixed),
+                        ("dismissed", args.dismissed),
+                        ("deferred", args.deferred),
+                        ("findings_count", args.findings),
+                    )
+                    if value is not None
+                }
+                reviews.summary(worktree, args.review_summary, env=env, reviewer=args.reviewer, counts=counts)
         if args.attn:
             if session_record is None:
                 return runtime.fail("--attn needs the calling session")

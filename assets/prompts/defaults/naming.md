@@ -1,0 +1,7 @@
+## Workstream naming
+
+A workstream's slug names its branch, worktree, session and PR, so it must be recognizable at a glance.
+
+- 2–5 lowercase words that say what changes, distilled from the ticket title or the session's goal: `add widget export`, not `implement the feature requested in ticket 7`.
+- No ticket numbers, dates, or filler (`the`, `a`, `update`, `misc`); the key (`Is7`, `sc-88`) is added by the naming templates.
+- The title can be a full sentence; the slug stays short. Never rename a branch or worktree to follow a later slug change.

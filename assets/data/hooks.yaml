@@ -1,0 +1,10 @@
+# Hook registration (ADR-0002, ADR-0005). Claude Code receives hooks/hooks.json from the plugin;
+# OpenCode has no Fovea hooks in M1a (it relies on `fovea prompt` / `fovea phase`).
+claude:
+  SessionStart: fovea-hook SessionStart
+  SessionEnd: fovea-hook SessionEnd
+  PermissionRequest: fovea-hook PermissionRequest
+  Notification: fovea-hook Notification
+  UserPromptSubmit: fovea-hook UserPromptSubmit
+  Stop: fovea-hook Stop
+opencode: {}

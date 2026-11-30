@@ -1,0 +1,100 @@
+"""Fake `gh`, `claude` and `opencode` executables for end-to-end tests of the real `fovea` CLI."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+PY = sys.executable
+
+GH = r'''#!{py}
+import json, os, sys
+state_path = os.environ["FAKE_GH_STATE"]
+state = json.load(open(state_path)) if os.path.exists(state_path) else {"prs": [], "comments": [], "reviewers": {}}
+args = sys.argv[1:]
+def opt(name, default=""):
+    return args[args.index(name) + 1] if name in args else default
+def save():
+    json.dump(state, open(state_path, "w"))
+if args[:2] == ["issue", "view"]:
+    n = args[2]
+    print(json.dumps({"number": int(n), "title": f"F{n}: Build widget part {n}", "body": f"Acceptance for {n}.",
+                      "state": "OPEN", "labels": [], "url": f"https://github.example/acme/widget/issues/{n}"}))
+elif args[:2] == ["issue", "edit"]:
+    sys.exit(1)
+elif args[:2] == ["issue", "comment"]:
+    state["comments"].append({"issue": args[2], "body": opt("--body")}); save()
+elif args[:2] == ["pr", "list"]:
+    head = opt("--head")
+    print(json.dumps([p for p in state["prs"] if p["head"] == head]))
+elif args[:2] == ["pr", "create"]:
+    number = len(state["prs"]) + 1
+    pr = {"number": number, "state": "OPEN", "url": f"https://github.example/acme/widget/pull/{number}",
+          "title": opt("--title"), "headRefOid": "", "mergedAt": None, "head": opt("--head"),
+          "base": opt("--base"), "body": open(opt("--body-file")).read(), "draft": "--draft" in args}
+    state["prs"].append(pr); save(); print(pr["url"])
+elif args[:2] == ["pr", "edit"]:
+    number = args[2]
+    if "--add-reviewer" in args:
+        state["reviewers"].setdefault(number, []).append(opt("--add-reviewer"))
+    if "--body-file" in args:
+        for p in state["prs"]:
+            if str(p["number"]) == number:
+                p["body"] = open(opt("--body-file")).read()
+    save()
+else:
+    sys.exit(f"fake gh: unsupported {args}")
+'''
+
+CLAUDE = r'''#!{py}
+import json, os, subprocess, sys
+state_path = os.environ["FAKE_CLAUDE_STATE"]
+state = json.load(open(state_path)) if os.path.exists(state_path) else {"sessions": []}
+args = sys.argv[1:]
+if args[:2] == ["agents", "--json"]:
+    print(json.dumps([{"sessionId": s, "pid": 1, "cwd": "", "kind": "bg", "startedAt": 0, "name": "", "status": "idle"}
+                      for s in state["sessions"]]))
+    sys.exit(0)
+if "--bg" in args:
+    sid = args[args.index("--session-id") + 1]
+    state["sessions"].append(sid); json.dump(state, open(state_path, "w"))
+    payload = json.dumps({"session_id": sid, "cwd": os.getcwd(), "source": "startup",
+                          "transcript_path": f"/transcripts/{sid}.jsonl"})
+    subprocess.run([sys.executable, "-m", "fovea.hook", "SessionStart"], input=payload, text=True, check=True,
+                   capture_output=True)
+    subprocess.run([sys.executable, "-m", "fovea.cli", "prompt", "kickoff", "--session", f"claude-{sid}"],
+                   check=True, capture_output=True)
+    print(f"dispatched {sid}")
+    sys.exit(0)
+sys.exit(f"fake claude: unsupported {args}")
+'''
+
+OPENCODE = r'''#!{py}
+import json, os, subprocess, sys, time, uuid
+state_path = os.environ["FAKE_OC_STATE"]
+def load():
+    return json.load(open(state_path)) if os.path.exists(state_path) else {"sessions": []}
+args = sys.argv[1:]
+if args[:2] == ["session", "list"]:
+    cwd = os.path.realpath(os.getcwd())
+    print(json.dumps([s for s in load()["sessions"] if s["directory"] == cwd]))
+    sys.exit(0)
+if args[:1] == ["run"]:
+    state = load()
+    sid = "ses_" + uuid.uuid4().hex[:10]
+    state["sessions"].append({"id": sid, "directory": os.path.realpath(os.getcwd()), "time": {"updated": time.time()}})
+    json.dump(state, open(state_path, "w"))
+    res = subprocess.run([sys.executable, "-m", "fovea.cli", "prompt", "kickoff", "--tool", "opencode"],
+                         capture_output=True, text=True)
+    open(os.environ["FAKE_OC_LOG"], "a").write(res.stdout + res.stderr)
+    sys.exit(res.returncode)
+sys.exit(f"fake opencode: unsupported {args}")
+'''
+
+
+def install_fakes(bin_dir: Path) -> None:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for name, body in (("gh", GH), ("claude", CLAUDE), ("opencode", OPENCODE)):
+        path = bin_dir / name
+        path.write_text(body.replace("{py}", PY), encoding="utf-8")
+        path.chmod(0o755)

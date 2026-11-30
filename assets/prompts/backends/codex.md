@@ -1,0 +1,20 @@
+# Codex backend adapter (M1b)
+
+Fovea's commands are written for Claude Code. On Codex, read the command's `SKILL.md` from the path in your wrapper skill and apply this table. Codex wrappers are installed in M1b.
+
+## Construct map
+
+| Construct | Codex behavior |
+| --- | --- |
+| `fovea prompt <command>` | Run as written in step 1 with `--tool codex` the first time (later calls pass `--session <id>`). Stop if it exits non-zero. |
+| `fovea phase` | Run as written. |
+| `fovea:<agent>` | Spawn a subagent that reads `<fovea_root>/agents/<agent>.md`, its skills and this adapter. |
+| `${CLAUDE_PLUGIN_ROOT}` | Replace with `<fovea_root>`. |
+| `AskUserQuestion` | Ask in plain text with the full proposal, end the turn, and wait. Never assume approval. |
+| `ListAgents` | Use `fovea list`, worktrees and open PRs; say sessions on other agents weren't checked. |
+| `claude agents` | Use `fovea list`. |
+| `Co-Authored-By` | Use the project's configured Codex attribution; otherwise follow the AI disclosure default. |
+
+## Sandbox writes
+
+Fovea writes records under `${XDG_STATE_HOME:-~/.local/state}/fovea/` and in the worktree's git dir. If a `fovea` command fails with `EPERM`, `EROFS`, "Operation not permitted" or "Read-only file system", rerun that exact command with the sandbox bypass your harness offers (escalated permissions), once, and report it. Never skip the record write.

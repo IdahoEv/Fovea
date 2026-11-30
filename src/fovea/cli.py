@@ -7,10 +7,15 @@ import sys
 from collections.abc import Callable, Sequence
 
 from fovea.commands import config as cmd_config
+from fovea.commands import install as cmd_install
+from fovea.commands import open_pr as cmd_open_pr
 from fovea.commands import phase as cmd_phase
+from fovea.commands import prompt as cmd_prompt
 from fovea.commands import session as cmd_session
 from fovea.commands import snapshot as cmd_snapshot
+from fovea.commands import start as cmd_start
 from fovea.commands import takeover as cmd_takeover
+from fovea.commands import worktree as cmd_worktree
 
 Handler = Callable[[argparse.Namespace], int]
 
@@ -23,6 +28,13 @@ HANDLERS: dict[str, Handler] = {
     "list": cmd_snapshot.handle,
     "show": cmd_snapshot.handle,
     "snapshot": cmd_snapshot.handle,
+    "prompt": cmd_prompt.handle,
+    "install": cmd_install.handle_install,
+    "uninstall": cmd_install.handle_uninstall,
+    "start": cmd_start.handle_start,
+    "discuss": cmd_start.handle_discuss,
+    "open-pr": cmd_open_pr.handle,
+    "worktree": cmd_worktree.handle,
 }
 
 
@@ -37,6 +49,11 @@ def build_parser() -> argparse.ArgumentParser:
     cmd_session.register_parser(subparsers)
     cmd_takeover.register_parser(subparsers)
     cmd_snapshot.register_parser(subparsers)
+    cmd_prompt.register_parser(subparsers)
+    cmd_install.register_parser(subparsers)
+    cmd_start.register_parser(subparsers)
+    cmd_open_pr.register_parser(subparsers)
+    cmd_worktree.register_parser(subparsers)
     return parser
 
 

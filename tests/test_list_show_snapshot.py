@@ -283,7 +283,11 @@ def test_ended_sessions_are_not_probed(
     probed: list[str] = []
 
     def check_factory(caller: str = "") -> Any:
-        return lambda rec: probed.append(str(rec.get("id"))) or "running"
+        def check(rec: dict[str, Any]) -> str:
+            probed.append(str(rec.get("id")))
+            return "running"
+
+        return check
 
     monkeypatch.setattr("fovea.commands.runtime.running_check", check_factory)
     list_json(capsys)

@@ -1,0 +1,176 @@
+"""`fovea open-pr` (`/open-pr`): push, open or reuse the PR, render its body, record `prs[]`/`reviews[]`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from fovea.adapters.forge import github as forge
+from fovea.adapters.worktree import git
+from fovea.commands import runtime
+from fovea.commands.prompt import source_line
+from fovea.contracts import NamingContext, TicketFact
+from fovea.lifecycle import pr as pr_lc
+from fovea.lifecycle import reviews as reviews_lc
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv, settings_for
+from fovea.record import paths, query
+from fovea.record.schema import RecordError
+from fovea.settings.resolve import resolve_all
+from fovea.telemetry import query as telemetry_query
+from fovea.ui import documents
+from fovea.ui.names import surface_name
+
+AGENT_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
+
+
+def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = subparsers.add_parser("open-pr", help="Push this branch and open (or update) its PR")
+    p.add_argument("--draft", action="store_true", help="Open as a draft")
+    p.add_argument("--review", default="", help="Bot to request on a new PR: copilot or none (default: settings)")
+    p.add_argument("--issue", default="", help="Comma list of ticket ids this PR closes (default: all)")
+    p.add_argument("--base", default="", help="Base branch (default: the repo's default branch)")
+    p.add_argument("--no-push", action="store_true", help="Skip the push (the branch is already up to date)")
+    runtime.add_session_args(p)
+
+
+def _json_file(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _record(worktree: Path, env: LifecycleEnv) -> dict[str, Any]:
+    read = query.read_workstream(worktree)
+    if read is None:
+        raise RecordError(f"no workstream record in {worktree}; run `fovea start` first")
+    if read.legacy:
+        converted = workstream_lc.update(worktree, lambda rec: rec, env=env)
+        assert converted is not None
+        return converted
+    return read.record
+
+
+def _telemetry_log_dir(values: dict[str, Any]) -> Path:
+    custom = values.get("telemetry.log_path")
+    return Path(os.path.expanduser(str(custom))) if custom else paths.telemetry_log_dir()
+
+
+def _github_bots(values: dict[str, Any]) -> list[tuple[str, str]]:
+    names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
+    out: list[tuple[str, str]] = []
+    for name in names:
+        if values.get(f"reviews.{name}.source", name) != "github" or values.get(f"reviews.{name}.enabled", True) is False:
+            continue
+        out.append((name, str(values.get(f"reviews.{name}.reviewer", "") or "")))
+    return out
+
+
+def build_body(
+    record: dict[str, Any],
+    *,
+    worktree: Path,
+    values: dict[str, Any],
+    tool: str,
+    issues: list[str],
+    draft: bool,
+) -> str:
+    gitdir = paths.git_dir(worktree) or worktree
+    pr_draft = _json_file(gitdir / "pr-draft.json") or {}
+    report = _json_file(gitdir / "review-report.json")
+    summaries = telemetry_query.review_summaries(_telemetry_log_dir(values), str(record.get("id", "")))
+    tickets = [t for t in record.get("tickets", []) if not issues or str(t.get("id")) in issues]
+    disclosure = ""
+    if values.get("attribution.ai_disclosure", True) is not False:
+        disclosure = f"🤖 Generated with {AGENT_NAMES.get(tool, 'an AI coding agent')}"
+    note = ""
+    if draft and issues:
+        unfinished = [str(t.get("id")) for t in record.get("tickets", []) if str(t.get("id")) not in issues]
+        if unfinished:
+            note = f"Draft: tickets {', '.join(unfinished)} are not finished in this PR."
+    return documents.render_pr_body(
+        documents.PrBodyInputs(
+            tickets=tickets,
+            summary=[str(s) for s in pr_draft.get("summary", [])],
+            judgment=[str(j) for j in pr_draft.get("judgment", [])],
+            reviews=documents.review_lines_from(record.get("reviews", []), report, summaries),
+            source_line=f"Workflow source: {source_line().removeprefix('fovea: ').split(' (')[0]}",
+            disclosure=disclosure,
+            draft_note=note,
+        )
+    )
+
+
+def handle(args: argparse.Namespace) -> int:
+    cwd = Path(args.dir).resolve()
+    worktree = runtime.worktree_of(cwd)
+    if worktree is None:
+        return runtime.fail(f"{cwd} is not inside a git worktree")
+    env = runtime.lifecycle_env(worktree)
+    tool = runtime.calling_tool(args)
+    try:
+        record = _record(worktree, env)
+    except RecordError as exc:
+        return runtime.fail(str(exc))
+    gitdir = paths.git_dir(worktree)
+    branch = paths.current_branch(gitdir) if gitdir is not None else ""
+    if not branch:
+        return runtime.fail("no branch is checked out")
+    base = args.base or git.default_branch(worktree)
+    if branch == base:
+        return runtime.fail(f"refusing to open a PR from the base branch {base}")
+    repo = git.repo_slug(worktree)
+    values = resolve_all(settings_for(worktree, calling_tool=tool))
+    issues = [i.strip().removeprefix("#") for i in args.issue.split(",") if i.strip()]
+
+    try:
+        if not args.no_push:
+            git.push(worktree, branch)
+        head = git.head_sha(worktree)
+        body_file = (gitdir or worktree) / "fovea-pr-body.md"
+        body_file.write_text(
+            build_body(record, worktree=worktree, values=values, tool=tool, issues=issues, draft=args.draft),
+            encoding="utf-8",
+        )
+        existing = forge.find_pr(repo, branch, cwd=str(worktree))
+        created = existing is None or existing.state != "open"
+        if created:
+            tickets = tuple(TicketFact(provider=str(t.get("provider")), id=str(t.get("id"))) for t in record.get("tickets", []))
+            naming = NamingContext(tickets=tickets, slug=str(record.get("slug", "")))
+            title = str(record.get("title") or "") or surface_name("pr", naming, settings_for(worktree))
+            if tickets and record.get("title"):
+                title = f"{surface_name('key', naming, settings_for(worktree))}: {record['title']}"
+            pr = forge.create_pr(repo, branch=branch, base=base, title=title, body_file=body_file,
+                                 draft=args.draft, cwd=str(worktree))
+        else:
+            assert existing is not None
+            forge.edit_body(repo, existing.number, body_file, cwd=str(worktree))
+            pr = existing
+    except (git.GitError, forge.ForgeError) as exc:
+        return runtime.fail(str(exc))
+
+    pr_lc.record_pr(worktree, number=pr.number, state=pr.state or "open", url=pr.url, title=pr.title,
+                    head=head, head_source="push", env=env)
+    bots = _github_bots(values)
+    if bots:
+        reviews_lc.plan(worktree, [("github", reviewer) for _, reviewer in bots], env=env)
+    requested: list[str] = []
+    wants = args.review or ("copilot" if values.get("reviews.github.request", True) is not False else "none")
+    if created and wants != "none":
+        for _, reviewer in bots or [("github", "")]:
+            bot = reviewer or wants
+            if forge.request_review(repo, pr.number, bot, cwd=str(worktree)):
+                requested.append(bot)
+            else:
+                print(f"warning: could not request a {bot} review")
+    print(f"pr={pr.url}")
+    print(f"number={pr.number}")
+    print(f"action={'created' if created else 'updated'}")
+    if requested:
+        print(f"review_requested={','.join(requested)}")
+    return 0
