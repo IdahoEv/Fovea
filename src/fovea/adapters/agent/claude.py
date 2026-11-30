@@ -105,14 +105,16 @@ def running_state(
             actual = process_start(live_pid, run)
             if not live_start or not actual or _same_start(live_start, actual):
                 return RUNNING
+    pid_unreadable = False
     if pid is not None and pid_alive(pid):
         actual = process_start(pid, run)
         if process_started_at and actual and _same_start(process_started_at, actual):
             return RUNNING
+        pid_unreadable = not actual
     bg = background_session_ids(run)
     if bg is not None and native_id in bg:
         return RUNNING
-    if bg is None and live is None and pid is None:
+    if pid_unreadable or (bg is None and live is None and pid is None):
         return UNKNOWN
     return NOT_RUNNING
 

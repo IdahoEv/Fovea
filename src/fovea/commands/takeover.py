@@ -82,7 +82,8 @@ def handle(args: argparse.Namespace) -> int:
             label = "running" if state == session_lc.RUNNING else "possibly running (can't tell)"
             return runtime.fail(f"lead {current['id']} is {label}; rerun with --yes to replace it", code=3)
 
-    replaced = [r for r in lead.begin_takeover(workstream_id, env=env) if r["id"] != caller]
+    replaced = lead.begin_takeover(workstream_id, env=env, keep=caller if args.here else "")
+    replaced = [r for r in replaced if r["id"] != caller]
     for old in replaced:
         print(f"replaced: {old['id']} (ended, still lead until the new session links)")
 

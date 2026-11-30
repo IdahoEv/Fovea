@@ -79,12 +79,15 @@ def _mark_replaced(now: str, cleared: list[dict[str, Any]]) -> Callable[[Record 
     return mutate
 
 
-def begin_takeover(workstream_id: str, *, env: LifecycleEnv) -> list[Record]:
+def begin_takeover(workstream_id: str, *, env: LifecycleEnv, keep: str = "") -> list[Record]:
     """Mark the current lead(s) `ended`/`replaced` and clear their earlier alerts, keeping `role: lead`
-    so a failed launch leaves them findable. The new lead's record demotes them when it is created."""
+    so a failed launch leaves them findable. The new lead's record demotes them when it is created.
+    `keep` is a lead that is itself taking over and stays open."""
     replaced: list[Record] = []
     now = env.now()
     for lead in leads_of(workstream_id, env):
+        if lead["id"] == keep:
+            continue
         cleared: list[dict[str, Any]] = []
         written = record_write.update_session(
             lead["id"], _mark_replaced(now, cleared), root=env.state_root, now=now

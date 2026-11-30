@@ -178,3 +178,26 @@ def test_takeover_with_no_launcher_prints_kickoff(
     rc = cli.main(["takeover", "--launcher", "none", "--dir", str(worktree)])
     out = capsys.readouterr().out
     assert rc == 0 and "fovea-kickoff-takeover.md" in out
+
+
+def test_takeover_here_by_current_lead_keeps_caller_open(
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="me", cwd=str(worktree)), env=env,
+        declaration={"workstream_id": ws["id"], "role": "lead", "purpose_source": "launcher"},
+    )
+    rc = cli.main(["takeover", "--here", "--yes", "--session", "claude-me", "--dir", str(worktree)])
+    me = query.read_session("claude-me")
+    assert rc == 0 and me is not None
+    assert (me["state"], me["role"]) == ("open", "lead")
+
+
+def test_claude_running_state_unknown_when_pid_alive_but_start_unreadable(state_root: Path) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    run = runner({"ps": CommandResult(1, "", "boom"), "claude agents": ok("[]")})
+    result = claude.running_state(
+        "x", pid=os.getpid(), process_started_at="Mon Nov 30 10:00:00 2026", env=env, run=run
+    )
+    assert result == "unknown"
