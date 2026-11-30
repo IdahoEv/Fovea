@@ -1,0 +1,50 @@
+# ADR-0006: Layered settings, validation, and required checks
+
+- **Status:** Proposed (draft, 2026-11-29)
+- **Milestone:** M1a
+- **Map items:** §1 config row, §2 naming convention row, §3 overrides/aliases rows, §6 M1a criterion 1, B7, B8
+- **Sources:** [#282][i282] / PR #292 ([config][config]), amended by [#289][i289] ([effects][agents-effects]), B7, B8
+- **Related:** [0002](0002-code-layout-and-boundaries.md), [0003](0003-records-and-state-ownership.md), [0007](0007-prompt-ownership.md), [0008](0008-prompt-delivery-and-composition.md), [0010](0010-telemetry-recording-subset.md)
+
+## Decision
+
+Fovea reads one `config.yaml` per layer in ascending order (`D < U < R < P < W`), with no `FOVEA_*` environment overrides and no runtime fallback to legacy dotfiles settings (`.start-ticket.conf`, `~/.config/local-review-only`).
+
+| Code | Layer | Location | Allowed content |
+|---|---|---|---|
+| **D** | Defaults | `assets/defaults/config.yaml` | All M1 keys with default values |
+| **U** | User | `${XDG_CONFIG_HOME:-~/.config}/fovea/config.yaml` | User-allowed keys; additive `agents/` |
+| **R** | Repo | `<worktree>/.fovea/config.yaml` (+ base-branch copy for required checks) | Repo-allowed keys (excludes machine/private keys such as `launch.launcher`, `telemetry.pool`, `telemetry.log_path`, `ui.width.*`); additive `agents/` |
+| **P** | Personal project | `${XDG_CONFIG_HOME:-~/.config}/fovea/projects/<owner>/<repo>/config.yaml` | Project-allowed keys + `warnings.dismissed_checks`; additive `agents/` |
+| **W** | Workstream | `settings` object in `<worktree>/.workstream.json` | Workstream-allowed overrides (`URPW` / `UPW` keys) |
+
+Single values take the strongest layer; maps merge by key; lists replace. Command flags outrank `W` for one run, except no flag can turn off a required check. Fovea never writes `U`, `R`, or `P` automatically while running.
+
+### M1 key inventory adjustments, inspection, and required checks (#289, B7, B8)
+
+| Area | Contract |
+|---|---|
+| **Inventory ([`workstream-config.md#inventory`][config-inv])** | **Added (B8):** `telemetry.pool` (string, default `"personal"`, layers `UP`). **Dropped (#289):** `aliases` (`/talk`, `/implement` are fixed skills; [0008](0008-prompt-delivery-and-composition.md)). **Deferred (#289, B7):** `prompts.<name>.enabled` and all [`#later`][config-later] keys (`/iterate` keys, `mem_*`, `bg_permission_mode`, `hooks.<command>.*`, models, telemetry classifier/retention). |
+| **`fovea config validate`** | Validates all active layers; reports file, line, and key for unknown/deferred keys, wrong types, disallowed layers, renamed/removed keys, or `required: true` with `enabled: false`. |
+| **`fovea config explain [<key> \| --checks]`** | `<key>` prints effective value, winning layer, file:line, and overridden values. `--checks` prints every required check, its requiring file:line, and any waiver. |
+| **Required checks & `fovea merge`** | None required by default (`reviews.local` and `reviews.github` ship `required: false`). `fovea merge` refuses while any `reviews.<name>.required: true` is not `accepted` or any `merge.conditions.{checks,approval,clean}.required: true` fails or is unknown. |
+| **Base-branch rule** | Any `reviews.<name>` or `merge.conditions.<name>` marked `required: true` in the base branch's `<repo>/.fovea/config.yaml` comes in full from the base branch even if the worktree's `R` removes or edits it. |
+| **Waivers & weakened-check warning** | `P` or `W` can set `required: false` only at the user's explicit instruction; agents need approval before changing any check. When `R` weakens a check set in `U`, Fovea warns and names the file; dismissals live in `P` (`warnings.dismissed_checks: [{setting, user, repo}]`). |
+| **Instruction precedence** | User's session words > Fovea settings (`W > P > R > U`) > agent instructions (`CLAUDE.md`, `AGENTS.md`) > Fovea defaults (`D`). Scripts obey only Fovea settings; prose cannot waive a required check in `fovea merge`. |
+
+## Consequences
+
+- **Known safety gap (#282):** `R` outranks `U`, and the weakened-check warning covers only required checks (`reviews.*`, `merge.conditions.*`), not `safety.*` or `workflow.user_merges`, which shape prompts via `fovea prompt`. Investigating repo-layer weakening of `safety.*` and reviewer prompts is deferred.
+- **Older naming DSL dependency ([E6](README.md#needs-a-decision)):** `naming.<surface>.{form,template}` and `{base}` token expansion rely on [`2026-11-09-ticket-naming-convention.md`][naming-doc] (marked "Partly outdated") without a complete restatement in `#282`.
+
+## Deferred
+
+- `prompts.<name>.enabled`, `.append.md`, `fovea config set`, environment overrides, editor JSON Schema, command hooks, `/iterate` keys, `mem_*` keys, and repo-layer safety-weakening protection ([`workstream-config.md#later`][config-later]).
+
+[i282]: https://github.com/IdahoEv/dotfiles/issues/282
+[i289]: https://github.com/IdahoEv/dotfiles/issues/289
+[config]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md
+[config-inv]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#inventory
+[config-later]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later
+[agents-effects]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#effects-on-other-issues
+[naming-doc]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/2026-11-09-ticket-naming-convention.md
