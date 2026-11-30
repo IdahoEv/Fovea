@@ -1,0 +1,244 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fovea"
+version = "0.1.0"
+description = "Attention-first agentic software development workflow"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { file = "LICENSE" }
+dependencies = [
+  "PyYAML>=6.0.2",
+]
+
+[project.scripts]
+fovea = "fovea.cli:main"
+fovea-hook = "fovea.hook:main"
+
+[dependency-groups]
+dev = [
+  "import-linter>=2.1",
+  "mypy>=1.13.0",
+  "pytest>=8.3.0",
+  "ruff>=0.8.0",
+  "types-PyYAML>=6.0.12",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fovea"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"assets" = "fovea/_assets"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+mypy_path = "src"
+packages = ["fovea"]
+
+[tool.importlinter]
+root_package = "fovea"
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+name = "contracts layer is a leaf (stdlib only)"
+type = "forbidden"
+source_modules = ["fovea.contracts"]
+forbidden_modules = [
+  "fovea.record",
+  "fovea.lifecycle",
+  "fovea.settings",
+  "fovea.adapters",
+  "fovea.telemetry",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
+name = "record layer imports only stdlib and record"
+type = "forbidden"
+source_modules = ["fovea.record"]
+forbidden_modules = [
+  "fovea.contracts",
+  "fovea.lifecycle",
+  "fovea.settings",
+  "fovea.adapters",
+  "fovea.telemetry",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
+name = "write guard: record.write importable only from lifecycle and record"
+type = "forbidden"
+source_modules = [
+  "fovea.contracts",
+  "fovea.settings",
+  "fovea.adapters",
+  "fovea.telemetry",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+forbidden_modules = ["fovea.record.write"]
+
+[[tool.importlinter.contracts]]
+name = "settings layer imports only contracts and settings"
+type = "forbidden"
+source_modules = ["fovea.settings"]
+forbidden_modules = [
+  "fovea.record",
+  "fovea.lifecycle",
+  "fovea.adapters",
+  "fovea.telemetry",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
+name = "telemetry layer is a leaf (imports only contracts and telemetry)"
+type = "forbidden"
+source_modules = ["fovea.telemetry"]
+forbidden_modules = [
+  "fovea.record",
+  "fovea.lifecycle",
+  "fovea.settings",
+  "fovea.adapters",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
+name = "lifecycle layer never imports adapters, ui, install, commands, cli, or hook"
+type = "forbidden"
+source_modules = ["fovea.lifecycle"]
+forbidden_modules = [
+  "fovea.adapters",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
+name = "ui layer imports only contracts, settings, and record.query"
+type = "forbidden"
+source_modules = ["fovea.ui"]
+forbidden_modules = [
+  "fovea.record.write",
+  "fovea.lifecycle",
+  "fovea.adapters",
+  "fovea.telemetry",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
+name = "install layer imports only contracts and settings"
+type = "forbidden"
+source_modules = ["fovea.install"]
+forbidden_modules = [
+  "fovea.record",
+  "fovea.lifecycle",
+  "fovea.adapters",
+  "fovea.telemetry",
+  "fovea.ui",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
+name = "adapters layer never imports record, lifecycle, install, commands, cli, or hook"
+type = "forbidden"
+source_modules = ["fovea.adapters"]
+forbidden_modules = [
+  "fovea.record",
+  "fovea.lifecycle",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
+name = "adapter domains are independent (except adapters.exec)"
+type = "independence"
+modules = [
+  "fovea.adapters.agent",
+  "fovea.adapters.tracker",
+  "fovea.adapters.forge",
+  "fovea.adapters.worktree",
+  "fovea.adapters.launcher",
+  "fovea.adapters.host",
+  "fovea.adapters.ui",
+  "fovea.adapters.telemetry",
+]
+
+[[tool.importlinter.contracts]]
+name = "cli entry point imports only commands"
+type = "forbidden"
+source_modules = ["fovea.cli"]
+forbidden_modules = [
+  "fovea.record",
+  "fovea.lifecycle",
+  "fovea.settings",
+  "fovea.adapters",
+  "fovea.telemetry",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.hook",
+]
+ignore_imports = [
+  "fovea.commands.** -> fovea.**",
+]
+
+[[tool.importlinter.contracts]]
+name = "hook entry point imports only allowed hook dependencies"
+type = "forbidden"
+source_modules = ["fovea.hook"]
+forbidden_modules = [
+  "fovea.record",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.adapters.tracker",
+  "fovea.adapters.forge",
+  "fovea.adapters.worktree",
+  "fovea.adapters.launcher",
+  "fovea.adapters.host",
+  "fovea.adapters.ui",
+]

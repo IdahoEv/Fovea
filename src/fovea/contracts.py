@@ -1,0 +1,174 @@
+"""Frozen fact and use-case dataclasses shared across layers."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass(frozen=True)
+class TicketFact:
+    provider: str
+    id: str
+    url: str = ""
+    title: str = ""
+    body: str = ""
+    state: str = ""
+    type: str = ""
+    labels: tuple[str, ...] = ()
+    estimate: str = ""
+    parent: str = ""
+
+
+@dataclass(frozen=True)
+class RepoFacts:
+    root: str
+    common_dir: str
+    git_dir: str
+    repo: str
+    branch: str
+    default_branch: str = "main"
+    dirty: bool = False
+    ahead: int = 0
+    behind: int = 0
+
+
+@dataclass(frozen=True)
+class PrFacts:
+    number: int
+    state: str
+    url: str = ""
+    title: str = ""
+    head: str = ""
+    head_source: str = ""
+    merged_at: str = ""
+    checks_passed: bool | None = None
+    approved: bool | None = None
+    mergeable_clean: bool | None = None
+
+
+@dataclass(frozen=True)
+class AgentSessionFacts:
+    tool: str
+    native_id: str
+    cwd: str = ""
+    repo: str = ""
+    transcript_path: str = ""
+    pid: int | None = None
+    process_started_at: str = ""
+    running_state: str = "unknown"  # "running" | "not_running" | "removed" | "unknown"
+    herdr_terminal: str = ""
+    herdr_core_id: str = ""
+    entry: str = "startup"
+    end_reason: str = ""
+    previous_native_id: str = ""
+
+
+@dataclass(frozen=True)
+class LaunchSpec:
+    tool: str
+    worktree: str
+    kickoff_path: str
+    label: str = ""
+    workstream_id: str = ""
+    role: str = ""
+    purpose: str = ""
+    permission_mode: str = "plan"
+    launch_id: str = ""
+    herdr_terminal: str = ""
+
+
+@dataclass(frozen=True)
+class LaunchResult:
+    tool: str
+    launched: bool
+    launcher_name: str
+    native_id: str = ""
+    pid: int | None = None
+    process_started_at: str = ""
+    message: str = ""
+
+
+@dataclass(frozen=True)
+class WorktreeFacts:
+    path: str
+    branch: str
+    git_dir: str
+    common_dir: str
+    is_main: bool = False
+    dirty: bool = False
+
+
+@dataclass(frozen=True)
+class MemorySample:
+    pressure_state: str
+    available_mb: int
+    total_agent_rss_mb: int
+    per_session_rss_mb: dict[str, int | None] = field(default_factory=dict)
+    blocked: bool = False
+
+
+@dataclass(frozen=True)
+class ReviewFacts:
+    source: str
+    status: str
+    round: int = 0
+    reviewer: str = ""
+    updated_at: str = ""
+    head_sha: str = ""
+    fixed: int = 0
+    dismissed: int = 0
+    deferred: int = 0
+    findings_count: int = 0
+
+
+@dataclass(frozen=True)
+class FinishVerdict:
+    can_finish: bool
+    merged: bool
+    reason: str = ""
+    blockers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SettingProvenance:
+    key: str
+    value: Any
+    layer: str  # "flag" | "W" | "P" | "R" | "R (base branch)" | "U" | "D"
+    file: str
+    line: int
+
+
+@dataclass(frozen=True)
+class ConfigIssue:
+    severity: str  # "error" | "warning"
+    layer: str
+    file: str
+    line: int
+    key: str
+    message: str
+
+
+@dataclass(frozen=True)
+class CheckRequirement:
+    check_key: str
+    kind: str  # "review" | "condition"
+    name: str
+    required: bool
+    enabled: bool
+    source_layer: str
+    source_file: str
+    source_line: int
+    base_branch_enforced: bool = False
+    waived_by_layer: str = ""
+    waived_by_file: str = ""
+    waived_by_line: int = 0
+
+
+@dataclass(frozen=True)
+class NamingContext:
+    tickets: tuple[TicketFact, ...] = ()
+    slug: str = ""
+    type: str = ""
+    tags: str = ""
+    provider: str = ""

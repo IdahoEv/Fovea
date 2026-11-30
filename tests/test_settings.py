@@ -1,0 +1,374 @@
+"""Tests for five-layer settings resolution, validation, provenance, and required checks (ADR-0006)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from fovea import cli
+from fovea.settings.layers import load_context
+from fovea.settings.resolve import (
+    explain_checks,
+    explain_key,
+    resolve,
+    resolve_launcher,
+    validate_context,
+)
+
+
+def test_five_layer_precedence_and_telemetry_pool(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    u_dir = xdg / "fovea"
+    u_dir.mkdir(parents=True)
+    (u_dir / "config.yaml").write_text(
+        "telemetry:\n"
+        "  pool: work\n"
+        "reviews:\n"
+        "  local:\n"
+        "    max_rounds: 3\n"
+        "pr:\n"
+        "  risk:\n"
+        "    high:\n"
+        "      - 'user/*'\n",
+        encoding="utf-8",
+    )
+
+    wt = tmp_path / "wt"
+    (wt / ".fovea").mkdir(parents=True)
+    (wt / ".fovea" / "config.yaml").write_text(
+        "reviews:\n"
+        "  local:\n"
+        "    max_rounds: 4\n"
+        "    required: true\n"
+        "pr:\n"
+        "  risk:\n"
+        "    high:\n"
+        "      - 'repo/*'\n",
+        encoding="utf-8",
+    )
+
+    p_dir = u_dir / "projects" / "acme" / "widget"
+    p_dir.mkdir(parents=True)
+    (p_dir / "config.yaml").write_text(
+        "telemetry:\n"
+        "  pool: client-acme\n"
+        "reviews:\n"
+        "  local:\n"
+        "    max_rounds: 2\n",
+        encoding="utf-8",
+    )
+
+    ws_settings = {"reviews": {"local": {"max_rounds": 1}}}
+
+    ctx = load_context(
+        worktree=wt,
+        repo_slug="acme/widget",
+        workstream_settings=ws_settings,
+        workstream_file=str(wt / ".workstream.json"),
+        xdg_config_home=xdg,
+    )
+
+    assert validate_context(ctx) == ()
+    assert resolve("telemetry.pool", ctx) == "client-acme"
+    assert resolve("reviews.local.max_rounds", ctx) == 1
+    assert resolve("reviews.local.required", ctx) is True
+    # Lists replace rather than concatenating
+    assert resolve("pr.risk.high", ctx) == ["repo/*"]
+
+    winner, overridden = explain_key("reviews.local.max_rounds", ctx)
+    assert winner is not None
+    assert winner.value == 1
+    assert winner.layer == "W"
+    assert [o.layer for o in overridden] == ["P", "R", "U", "D"]
+    assert [o.value for o in overridden] == [2, 4, 3, 5]
+
+
+def test_no_env_overrides_or_legacy_dotfiles_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FOVEA_TELEMETRY_POOL", "injected")
+    monkeypatch.setenv("START_TICKET_LAUNCHER", "iterm")
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / ".start-ticket.conf").write_text("provider=shortcut\n", encoding="utf-8")
+
+    ctx = load_context(worktree=wt, xdg_config_home=tmp_path / "empty_xdg")
+    assert resolve("telemetry.pool", ctx) == "personal"
+    assert resolve("tracker.provider", ctx) is None
+
+
+def test_launcher_defaults_to_calling_session_tool(tmp_path: Path) -> None:
+    ctx_claude_mac = load_context(
+        worktree=tmp_path,
+        xdg_config_home=tmp_path / "xdg",
+        calling_tool="claude",
+        platform="darwin",
+    )
+    assert resolve("launch.launcher", ctx_claude_mac) == "bg"
+
+    ctx_claude_linux = load_context(
+        worktree=tmp_path,
+        xdg_config_home=tmp_path / "xdg",
+        calling_tool="claude",
+        platform="linux",
+    )
+    assert resolve("launch.launcher", ctx_claude_linux) == "none"
+
+    ctx_opencode = load_context(
+        worktree=tmp_path,
+        xdg_config_home=tmp_path / "xdg",
+        calling_tool="opencode",
+        platform="linux",
+    )
+    assert resolve("launch.launcher", ctx_opencode) == "opencode"
+    assert resolve_launcher(ctx_opencode).value == "opencode"
+
+
+def test_base_branch_rule_protects_required_reviews_and_conditions(tmp_path: Path) -> None:
+    wt = tmp_path / "wt"
+    (wt / ".fovea").mkdir(parents=True)
+    # Worktree R tries to weaken reviews.audit.required, remove merge.conditions.checks.required,
+    # and add a colliding review with the same (source, reviewer)
+    (wt / ".fovea" / "config.yaml").write_text(
+        "reviews:\n"
+        "  audit:\n"
+        "    source: local\n"
+        "    reviewer: security-audit\n"
+        "    required: false\n"
+        "    max_rounds: 1\n"
+        "  fake_audit:\n"
+        "    source: local\n"
+        "    reviewer: security-audit\n"
+        "    required: false\n"
+        "merge:\n"
+        "  conditions:\n"
+        "    checks:\n"
+        "      required: false\n",
+        encoding="utf-8",
+    )
+
+    base_yaml = (
+        "reviews:\n"
+        "  audit:\n"
+        "    source: local\n"
+        "    reviewer: security-audit\n"
+        "    required: true\n"
+        "    max_rounds: 3\n"
+        "merge:\n"
+        "  conditions:\n"
+        "    checks:\n"
+        "      required: true\n"
+    )
+
+    ctx = load_context(
+        worktree=wt,
+        base_repo_yaml=base_yaml,
+        base_repo_file=".fovea/config.yaml",
+        xdg_config_home=tmp_path / "xdg",
+        flags={"reviews": {"audit": {"required": False}}},
+    )
+
+    # Whole entry comes from base branch, and command flag cannot turn off a required check
+    assert resolve("reviews.audit.required", ctx) is True
+    assert resolve("reviews.audit.max_rounds", ctx) == 3
+    assert resolve("merge.conditions.checks.required", ctx) is True
+    assert resolve("reviews.fake_audit.required", ctx) is None
+
+    winner, _ = explain_key("reviews.audit.required", ctx)
+    assert winner is not None
+    assert winner.layer == "R (base branch)"
+    assert winner.line == 5
+
+    # P or W can waive a base-branch required check
+    ctx_waived = load_context(
+        worktree=wt,
+        base_repo_yaml=base_yaml,
+        base_repo_file=".fovea/config.yaml",
+        workstream_settings={"reviews": {"audit": {"required": False}}},
+        workstream_file=".workstream.json",
+        xdg_config_home=tmp_path / "xdg",
+    )
+    assert resolve("reviews.audit.required", ctx_waived) is False
+    checks = explain_checks(ctx_waived)
+    audit_chk = next(c for c in checks if c.check_key == "reviews.audit.required")
+    assert audit_chk.required is False
+    assert audit_chk.base_branch_enforced is True
+    assert audit_chk.waived_by_layer == "W"
+
+
+def test_weakened_check_warning_and_project_dismissal(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    u_dir = xdg / "fovea"
+    u_dir.mkdir(parents=True)
+    (u_dir / "config.yaml").write_text(
+        "reviews:\n"
+        "  local:\n"
+        "    required: true\n",
+        encoding="utf-8",
+    )
+
+    wt = tmp_path / "wt"
+    (wt / ".fovea").mkdir(parents=True)
+    (wt / ".fovea" / "config.yaml").write_text(
+        "reviews:\n"
+        "  local:\n"
+        "    required: false\n",
+        encoding="utf-8",
+    )
+
+    ctx = load_context(worktree=wt, repo_slug="acme/widget", xdg_config_home=xdg)
+    issues = validate_context(ctx)
+    warnings = [i for i in issues if i.severity == "warning"]
+    assert len(warnings) == 1
+    assert warnings[0].key == "reviews.local.required"
+    assert warnings[0].line == 3
+    assert "weakens user check" in warnings[0].message
+
+    # Dismiss in personal project layer P
+    p_dir = u_dir / "projects" / "acme" / "widget"
+    p_dir.mkdir(parents=True)
+    (p_dir / "config.yaml").write_text(
+        "warnings:\n"
+        "  dismissed_checks:\n"
+        "    - setting: reviews.local.required\n"
+        "      user: true\n"
+        "      repo: false\n",
+        encoding="utf-8",
+    )
+    ctx_dismissed = load_context(worktree=wt, repo_slug="acme/widget", xdg_config_home=xdg)
+    assert validate_context(ctx_dismissed) == ()
+
+
+def test_validation_errors_with_file_and_line_numbers(tmp_path: Path) -> None:
+    wt = tmp_path / "wt"
+    (wt / ".fovea").mkdir(parents=True)
+    (wt / ".fovea" / "config.yaml").write_text(
+        "launch:\n"
+        "  launcher: bg\n"
+        "telemetry:\n"
+        "  pool: work\n"
+        "prompts:\n"
+        "  start:\n"
+        "    enabled: false\n"
+        "aliases:\n"
+        "  go: start\n"
+        "provider: shortcut\n"
+        "pick:\n"
+        "  max_chains: 0\n"
+        "reviews:\n"
+        "  local:\n"
+        "    required: true\n"
+        "    enabled: false\n"
+        "  dup_local:\n"
+        "    source: local\n"
+        "unknown_top_key: 42\n",
+        encoding="utf-8",
+    )
+
+    ctx = load_context(worktree=wt, xdg_config_home=tmp_path / "xdg")
+    issues = validate_context(ctx)
+    by_key = {i.key: i for i in issues}
+
+    # Disallowed layer R
+    assert by_key["launch.launcher"].severity == "error"
+    assert by_key["launch.launcher"].line == 2
+    assert "not allowed in layer R" in by_key["launch.launcher"].message
+
+    assert by_key["telemetry.pool"].severity == "error"
+    assert by_key["telemetry.pool"].line == 4
+
+    # Deferred #later key
+    assert by_key["prompts.start.enabled"].severity == "error"
+    assert by_key["prompts.start.enabled"].line == 7
+    assert "deferred" in by_key["prompts.start.enabled"].message
+
+    # Removed key -> warning
+    assert by_key["aliases.go"].severity == "warning"
+    assert "removed in v0" in by_key["aliases.go"].message
+
+    # Renamed key -> error naming replacement
+    assert by_key["provider"].severity == "error"
+    assert by_key["provider"].line == 10
+    assert "use tracker.provider" in by_key["provider"].message
+
+    # Wrong value type/range
+    assert by_key["pick.max_chains"].severity == "error"
+    assert by_key["pick.max_chains"].line == 12
+
+    # required: true with enabled: false
+    assert by_key["reviews.local"].severity == "error"
+    assert "required: true with enabled: false" in by_key["reviews.local"].message
+
+    # duplicate unnamed local review
+    assert by_key["reviews.dup_local"].severity == "error"
+    assert "duplicate review" in by_key["reviews.dup_local"].message
+
+    # unknown key
+    assert by_key["unknown_top_key"].severity == "error"
+    assert by_key["unknown_top_key"].line == 19
+
+
+def test_cli_config_validate_and_explain(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    wt = tmp_path / "wt"
+    (wt / ".fovea").mkdir(parents=True)
+    base_cfg = tmp_path / "base-config.yaml"
+    base_cfg.write_text(
+        "reviews:\n"
+        "  audit:\n"
+        "    source: local\n"
+        "    reviewer: security-audit\n"
+        "    required: true\n",
+        encoding="utf-8",
+    )
+    (wt / ".fovea" / "config.yaml").write_text(
+        "workflow:\n"
+        "  attempt_limit: 5\n",
+        encoding="utf-8",
+    )
+
+    rc = cli.main(["config", "validate", "--dir", str(wt), "--base-config", str(base_cfg)])
+    assert rc == 0
+    assert "OK" in capsys.readouterr().out
+
+    rc = cli.main(
+        [
+            "config",
+            "explain",
+            "reviews.audit.required",
+            "--dir",
+            str(wt),
+            "--base-config",
+            str(base_cfg),
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "true" in out
+    assert "(base branch)" in out
+
+    rc = cli.main(
+        [
+            "config",
+            "explain",
+            "--checks",
+            "--dir",
+            str(wt),
+            "--base-config",
+            str(base_cfg),
+            "--json",
+        ]
+    )
+    assert rc == 0
+    checks_json = json.loads(capsys.readouterr().out)
+    assert len(checks_json) == 1
+    assert checks_json[0]["check_key"] == "reviews.audit.required"
+    assert checks_json[0]["base_branch_enforced"] is True
