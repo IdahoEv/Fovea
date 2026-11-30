@@ -183,3 +183,15 @@ def test_chain_file_loads_read_only_and_converts_on_first_write(state_root: Path
     written = workstream.update(worktree, lambda r: r, env=LifecycleEnv())
     assert written is not None and (worktree / ".workstream.json").is_file()
     assert (gitdir / "chain").read_text(encoding="utf-8") == "7\n8\n"
+
+
+def test_detached_head_without_desc_still_converts_to_a_valid_record() -> None:
+    legacy = {"version": 1, "tickets": [{"id": "9"}], "ticket_provider": "github"}
+    record = convert_legacy(legacy, branch="", now=NOW, new_id="ws-0123456789ab")
+    assert record["slug"] == "9"
+    validate("workstream", record)
+
+
+def test_described_tickets_keep_titles_with_their_own_ticket() -> None:
+    record = {"tickets": [{"id": "1"}, {"provider": "github", "id": "2", "title": "B"}]}
+    assert workstream.described_tickets(record) == [{"provider": "github", "id": "2", "title": "B"}]

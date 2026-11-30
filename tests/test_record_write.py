@@ -115,6 +115,10 @@ def test_newer_schema_version_is_reported_and_never_written(state_root: Path, wo
         record_write.update_session("claude-abc", lambda r: r)
     assert json.loads(paths.session_path("claude-abc").read_text(encoding="utf-8"))["schema_version"] == 3
 
+    with pytest.raises(SchemaVersionError):
+        record_write.destroy_session("claude-abc", before_delete=None)
+    assert paths.session_path("claude-abc").exists()
+
     ws_file = worktree / ".workstream.json"
     ws_file.write_text(json.dumps(_workstream(schema_version=2)), encoding="utf-8")
     before = ws_file.read_text(encoding="utf-8")
@@ -203,3 +207,16 @@ def test_concurrent_workstream_writers_lose_no_updates(state_root: Path, worktre
     _run_workers(_WORKSTREAM_WORKER, str(worktree), workers=6, iterations=15)
     read = query.read_workstream(worktree)
     assert read is not None and read.record["group"] == str(6 * 15)
+
+
+@pytest.mark.parametrize("content", ['{"schema_version": 1, "projects": {"/a/.git": {}}}', "{not json"])
+def test_registration_never_overwrites_unreadable_or_newer_projects_file(
+    state_root: Path, repo: Path, content: str
+) -> None:
+    projects_file = paths.projects_path(state_root)
+    projects_file.parent.mkdir(parents=True, exist_ok=True)
+    projects_file.write_text(content, encoding="utf-8")
+
+    record_write.write_session(_session(cwd=str(repo)), root=state_root)
+
+    assert projects_file.read_text(encoding="utf-8") == content

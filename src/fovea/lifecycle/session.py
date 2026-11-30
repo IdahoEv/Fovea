@@ -22,7 +22,7 @@ def destroy(session_id: str, *, env: LifecycleEnv, tickets: list[dict[str, str]]
     """Delete a session record after `session.destroyed` is logged (kept on disk if logging fails)."""
 
     def log_destroyed(record: Record) -> object:
-        fields: dict[str, Any] = {"tool": record["tool"], "native_id": record["native_id"]}
+        fields: dict[str, Any] = {"tool": record.get("tool", ""), "native_id": record.get("native_id", "")}
         if record.get("transcript_path"):
             fields["transcript_path"] = record["transcript_path"]
         else:

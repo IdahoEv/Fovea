@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.record import paths
-from fovea.record.files import atomic_write_json, file_lock
+from fovea.record.files import atomic_write_json, file_lock, read_json
 from fovea.record.locks import with_record_lock, with_session_lock
 from fovea.record.migrate import convert_legacy, is_legacy, load_chain
 from fovea.record.query import read_index, read_projects, read_session
@@ -21,6 +21,19 @@ Record = dict[str, Any]
 
 def new_workstream_id() -> str:
     return f"ws-{secrets.token_hex(6)}"
+
+
+def _read_projects_strict(projects_file: Path) -> Record:
+    try:
+        data = read_json(projects_file)
+    except FileNotFoundError:
+        return {"schema_version": 0, "projects": {}}
+    except (OSError, ValueError) as exc:
+        raise RecordError(f"{projects_file}: unreadable projects file: {exc}") from exc
+    if not isinstance(data, dict):
+        raise RecordError(f"{projects_file}: projects file is not a JSON object")
+    check_schema_version(data, "projects")
+    return data
 
 
 def register_project(location: str | Path, root: Path | None = None, now: str | None = None) -> str:
@@ -36,7 +49,7 @@ def register_project(location: str | Path, root: Path | None = None, now: str | 
     if common in read_projects(root).get("projects", {}):
         return common
     with file_lock(projects_file.with_name(projects_file.name + ".lock")):
-        data = read_projects(root)
+        data = _read_projects_strict(projects_file)
         projects = data.setdefault("projects", {})
         if common not in projects:
             projects[common] = {"registered_at": now or utc_now()}
@@ -48,7 +61,7 @@ def register_project(location: str | Path, root: Path | None = None, now: str | 
 def _register_quietly(location: str | Path, root: Path | None, now: str) -> None:
     try:
         register_project(location, root, now)
-    except OSError:
+    except (OSError, RecordError):
         pass
 
 
@@ -207,6 +220,7 @@ def destroy_session(
         current = read_session(session_id, root)
         if current is None:
             return None
+        check_schema_version(current, "session")
         gate = (lambda: before_delete(current)) if before_delete is not None else None
         destroy(paths.session_path(session_id, root), before_delete=gate)
         return current

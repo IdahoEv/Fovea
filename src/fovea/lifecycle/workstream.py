@@ -29,9 +29,11 @@ def ticket_refs(record: Record) -> list[dict[str, str]]:
 
 def described_tickets(record: Record) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for ref, ticket in zip(ticket_refs(record), record.get("tickets", []), strict=False):
-        entry: dict[str, Any] = dict(ref)
-        if isinstance(ticket, dict) and ticket.get("title"):
+    for ticket in record.get("tickets", []):
+        if not (isinstance(ticket, dict) and ticket.get("provider") and ticket.get("id")):
+            continue
+        entry: dict[str, Any] = {"provider": str(ticket["provider"]), "id": str(ticket["id"])}
+        if ticket.get("title"):
             entry["title"] = ticket["title"]
         out.append(entry)
     return out

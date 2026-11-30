@@ -139,7 +139,13 @@ def convert_legacy(data: dict[str, Any], *, branch: str, now: str, new_id: str) 
     else:
         stage = "wip"
 
-    slug = str(data.get("desc") or "").strip().lower() or slug_from_branch(branch) or branch.lower()
+    slug = (
+        str(data.get("desc") or "").strip().lower()
+        or slug_from_branch(branch)
+        or branch.lower()
+        or "-".join(t["id"] for t in tickets)
+        or "workstream"
+    )
     record: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "id": new_id,
