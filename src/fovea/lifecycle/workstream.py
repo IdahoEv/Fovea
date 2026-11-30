@@ -1,0 +1,176 @@
+"""Workstream record use cases: create, convert-on-write update, and close (finish or drop)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths
+from fovea.record import write as record_write
+from fovea.record.write import Record
+
+ORIGINS = ("ticket", "iterate", "talk", "request")
+
+
+def repo_of(worktree: str | Path) -> str:
+    gitdir = paths.git_dir(worktree)
+    return paths.repo_slug(gitdir) if gitdir is not None else Path(worktree).name
+
+
+def ticket_refs(record: Record) -> list[dict[str, str]]:
+    return [
+        {"provider": str(t["provider"]), "id": str(t["id"])}
+        for t in record.get("tickets", [])
+        if isinstance(t, dict) and t.get("provider") and t.get("id")
+    ]
+
+
+def described_tickets(record: Record) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for ref, ticket in zip(ticket_refs(record), record.get("tickets", []), strict=False):
+        entry: dict[str, Any] = dict(ref)
+        if isinstance(ticket, dict) and ticket.get("title"):
+            entry["title"] = ticket["title"]
+        out.append(entry)
+    return out
+
+
+def telemetry_context(record: Record, repo: str, **extra: str) -> dict[str, Any]:
+    ctx: dict[str, Any] = {"workstream_id": record.get("id", ""), "repo": repo, "tickets": ticket_refs(record)}
+    ctx.update({k: v for k, v in extra.items() if v})
+    return ctx
+
+
+def _description_fields(record: Record, repo: str) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "slug": record["slug"],
+        "repo": repo,
+        "branch": record.get("branch", ""),
+        "tickets": described_tickets(record),
+    }
+    if record.get("title"):
+        fields["title"] = record["title"]
+    if record.get("type"):
+        fields["workstream_type"] = record["type"]
+    if record.get("group"):
+        fields["group"] = record["group"]
+    return fields
+
+
+def create(
+    worktree: str | Path,
+    *,
+    slug: str,
+    tickets: list[dict[str, Any]],
+    branch: str,
+    origin: str,
+    env: LifecycleEnv,
+    title: str = "",
+    summary: str = "",
+    summary_source: str = "",
+    workstream_type: str = "",
+    reviews: list[dict[str, Any]] | None = None,
+    settings: dict[str, Any] | None = None,
+    from_session_id: str = "",
+    workstream_id: str = "",
+) -> Record:
+    if origin not in ORIGINS:
+        raise ValueError(f"origin must be one of {ORIGINS}")
+    now = env.now()
+    record: Record = {
+        "schema_version": 0,
+        "id": workstream_id or record_write.new_workstream_id(),
+        "created_at": now,
+        "slug": slug,
+        "tickets": tickets,
+        "branch": branch,
+        "prs": [],
+        "stage": "plan",
+        "stage_updated_at": now,
+        "reviews": reviews or [],
+        "attention": [],
+    }
+    if title:
+        record["title"] = title
+    if summary:
+        record["summary"] = summary
+        record["summary_source"] = summary_source or "agent"
+    if workstream_type:
+        record["type"] = workstream_type
+    if settings:
+        record["settings"] = settings
+    written = record_write.create_workstream(worktree, record, root=env.state_root, now=now)
+    repo = repo_of(worktree)
+    fields = {"origin": origin, **_description_fields(written, repo)}
+    if from_session_id:
+        fields["from_session_id"] = from_session_id
+    env.emitter.emit_best_effort(
+        "workstream.created", fields, context=telemetry_context(written, repo, session_id=from_session_id)
+    )
+    return written
+
+
+def update(
+    worktree: str | Path,
+    fn: Callable[[Record], Record | None],
+    *,
+    env: LifecycleEnv,
+) -> Record | None:
+    """Apply `fn` to the record; a legacy record is converted to v0 by this write."""
+    return record_write.update_workstream(worktree, fn, root=env.state_root, now=env.now())
+
+
+def update_description(worktree: str | Path, changes: dict[str, Any], *, env: LifecycleEnv) -> Record | None:
+    allowed = {"slug", "title", "summary", "summary_source", "tickets", "type", "group"}
+    unknown = set(changes) - allowed
+    if unknown:
+        raise ValueError(f"not description fields: {sorted(unknown)}")
+    written = update(worktree, lambda rec: {**rec, **changes}, env=env)
+    if written is not None:
+        repo = repo_of(worktree)
+        env.emitter.emit_best_effort(
+            "workstream.updated", _description_fields(written, repo), context=telemetry_context(written, repo)
+        )
+    return written
+
+
+def close(
+    worktree: str | Path,
+    *,
+    outcome: str,
+    env: LifecycleEnv,
+    drop_reason: str = "",
+) -> Record | None:
+    """Destroy the workstream record and index entry after `workstream.closed` is logged.
+
+    With telemetry enabled, a failed `workstream.closed` write raises and leaves the record on disk.
+    """
+    if outcome not in ("finished", "dropped"):
+        raise ValueError("outcome must be 'finished' or 'dropped'")
+    repo = repo_of(worktree)
+
+    def log_closed(record: Record) -> object:
+        fields: dict[str, Any] = {
+            "outcome": outcome,
+            "stage": record.get("stage", "wip"),
+            "repo": repo,
+            "slug": record.get("slug", ""),
+            "tickets": described_tickets(record),
+            "prs": [
+                {k: p[k] for k in ("number", "state", "merged_at") if k in p}
+                for p in record.get("prs", [])
+                if isinstance(p, dict)
+            ],
+        }
+        if record.get("title"):
+            fields["title"] = record["title"]
+        if record.get("type"):
+            fields["workstream_type"] = record["type"]
+        if outcome == "dropped" and drop_reason:
+            fields["drop_reason"] = drop_reason
+        return env.emitter.emit("workstream.closed", fields, context=telemetry_context(record, repo))
+
+    gate = log_closed if env.emitter.enabled else None
+    return record_write.destroy_workstream(worktree, before_delete=gate, root=env.state_root)
