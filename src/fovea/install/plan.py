@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -130,6 +129,8 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
         if action.kind == "symlink":
             if path.is_symlink() and os.readlink(path) == action.target:
                 continue
+            if entry is not None and entry.get("kind") == "symlink" and path.is_symlink():
+                continue
             if path.exists() or path.is_symlink():
                 found.append(f"{action.path} exists and was not written by Fovea")
             continue
@@ -149,6 +150,22 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
     owned = _owned(manifest)
     entries: list[dict[str, Any]] = list(manifest["entries"])
     config_actions = [a for a in actions if a.kind == "config"]
+    config_data: dict[str, Any] | None = None
+    if config_actions and approve_config:
+        config_path = Path(config_actions[0].path)
+        text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
+        if oc.has_comments(text):
+            config_actions_pending = "file has comments; edit by hand"
+        else:
+            try:
+                config_data = json.loads(text) if text.strip() else {"$schema": "https://opencode.ai/config.json"}
+            except ValueError:
+                config_data = None
+                config_actions_pending = "file is not valid JSON; edit by hand"
+            else:
+                config_actions_pending = ""
+    else:
+        config_actions_pending = ""
     for action in actions:
         path = Path(action.path)
         if action.kind == "file":
@@ -159,20 +176,26 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
                 owned[action.path]["sha256"] = sha256(action.content)
             outcome.written.append(action.path)
         elif action.kind == "symlink":
-            if not path.is_symlink():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                os.symlink(action.target, path)
+            if path.is_symlink() and os.readlink(path) == action.target:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                path.unlink()
+            os.symlink(action.target, path)
+            if action.path in owned:
+                owned[action.path]["target"] = action.target
+            else:
                 entries.append({"kind": "symlink", "path": action.path, "target": action.target})
-                outcome.written.append(action.path)
+            outcome.written.append(action.path)
     if config_actions:
         config_path = Path(config_actions[0].path)
-        text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
         if not approve_config:
             outcome.config_pending = [f"{a.key} = {json.dumps(a.value)}" for a in config_actions]
-        elif oc.has_comments(text):
-            outcome.config_pending = [f"{a.key} = {json.dumps(a.value)} (file has comments; edit by hand)" for a in config_actions]
+        elif config_actions_pending or not isinstance(config_data, dict):
+            note = config_actions_pending or "file is not a JSON object; edit by hand"
+            outcome.config_pending = [f"{a.key} = {json.dumps(a.value)} ({note})" for a in config_actions]
         else:
-            data = json.loads(text) if text.strip() else {"$schema": "https://opencode.ai/config.json"}
+            data = config_data
             for action in config_actions:
                 previous = _get(data, action.key)
                 parts = action.key.split(".")
@@ -210,7 +233,14 @@ def uninstall(manifest_path: Path) -> Outcome:
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8")
-            data = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.M) or "{}") if text.strip() else {}
+            try:
+                data = json.loads(text) if text.strip() else {}
+            except ValueError:
+                data = None
+            if oc.has_comments(text) or not isinstance(data, dict):
+                outcome.skipped.append(f"{path} [{entry['key']}] not plain JSON; edit by hand")
+                keep.append(entry)
+                continue
             if _get(data, entry["key"]) != entry.get("value"):
                 outcome.skipped.append(f"{path} [{entry['key']}] changed since install; left in place")
                 keep.append(entry)

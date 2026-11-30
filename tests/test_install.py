@@ -88,3 +88,34 @@ def test_uninstall_reverses_exactly_what_install_wrote(dirs: dict[str, Path], ca
     assert not (dirs["oc"] / "skills").exists() or not any((dirs["oc"] / "skills").iterdir())
     assert not (dirs["bin"] / "wm").exists()
     assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == original
+
+
+def test_reinstall_repoints_fovea_owned_symlink(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+    link = dirs["oc"] / "skills" / "terse-docs"
+    link.unlink()
+    link.symlink_to(dirs["state"])
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+    assert Path(os.readlink(link)) == ROOT / "assets" / "skills" / "terse-docs"
+
+
+def test_invalid_json_config_leaves_install_repeatable(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    dirs["oc"].mkdir(parents=True)
+    (dirs["oc"] / "opencode.json").write_text('{"theme": "dark",}\n', encoding="utf-8")
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+    assert "edit by hand" in out
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+
+
+def test_uninstall_leaves_commented_config_alone(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+    path = dirs["oc"] / "opencode.json"
+    path.write_text("// my note\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and "edit by hand" in out
+    assert path.read_text(encoding="utf-8").startswith("// my note")

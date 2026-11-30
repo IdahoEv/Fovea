@@ -119,3 +119,12 @@ def test_unknown_command_and_unidentifiable_caller(
     assert rc == 1 and "unknown command" in err
     rc, _, err = prompt(capsys, "start", "--tool", "claude", "--dir", str(worktree))
     assert rc == 1 and "pass --session" in err
+
+
+def test_provider_names_cannot_escape_providers_directory() -> None:
+    from fovea.commands import prompt as prompt_cmd
+
+    spec = {"providers": ["tracker", "bot"]}
+    values = {"tracker.provider": "../../../README", "reviews.x.source": "github", "reviews.x.reviewer": "../../LICENSE"}
+    sections = prompt_cmd.provider_sections(spec, values)
+    assert len(sections) == 1 and sections[0].startswith("# Tracker: GitHub")

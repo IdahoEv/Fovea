@@ -71,10 +71,6 @@ launched as a `general-purpose` agent with the file body as its brief (honor any
 `model` frontmatter); a command or skill is read and followed inline. A repo-defined
 same-named asset wins. Empty output means none — say nothing.
 
-**Ignore `standing_ticket` in `.claude/workflow-config.json`.** That marker pins
-`/workflow`'s config edits to one branch; it is not the ticket this session governs.
-A governor session has no standing ticket — it decides which ones exist.
-
 ## Writing tickets
 
 - **Always include concrete acceptance criteria** — observable conditions someone else

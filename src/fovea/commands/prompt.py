@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,9 @@ def _format(value: Any) -> str:
     return str(value)
 
 
+_SAFE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+
+
 def _bots(values: dict[str, Any]) -> list[str]:
     bots: list[str] = []
     names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
@@ -99,11 +103,15 @@ def provider_sections(spec: dict[str, Any], values: dict[str, Any]) -> list[str]
     providers = spec.get("providers", [])
     if "tracker" in providers:
         tracker = str(values.get("tracker.provider") or "github")
+        if not _SAFE_NAME.fullmatch(tracker):
+            tracker = "github"
         path = assets.asset("assets", "prompts", "providers", "tracker", f"{tracker}.md")
         if path.is_file():
             sections.append(path.read_text(encoding="utf-8").strip())
     if "bot" in providers:
         for bot in _bots(values):
+            if not _SAFE_NAME.fullmatch(bot):
+                continue
             path = assets.asset("assets", "prompts", "providers", "bot", f"{bot}.md")
             if path.is_file():
                 sections.append(path.read_text(encoding="utf-8").strip())
@@ -158,7 +166,11 @@ def handle(args: argparse.Namespace) -> int:
 
     worktree = runtime.worktree_of(directory)
     if name in DELIVERY_COMMANDS and not record.get("workstream_id") and worktree is not None:
-        read = query.read_workstream(worktree)
+        try:
+            read = query.read_workstream(worktree)
+        except query.UnreadableRecord as exc:
+            out.append(f"lead-check: unreadable ({exc.reason})")
+            read = None
         if read is not None and read.record.get("id"):
             check = lead.check(
                 read.record["id"],

@@ -43,7 +43,10 @@ def read_config(directory: Path) -> dict[str, Any]:
         return {}
     text = path.read_text(encoding="utf-8")
     text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
-    data = json.loads(text) if text.strip() else {}
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except ValueError:
+        return {}
     return data if isinstance(data, dict) else {}
 
 
