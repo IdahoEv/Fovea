@@ -437,3 +437,32 @@ def test_cli_reads_base_branch_config_and_project_layer_from_git(
     rc = cli.main(["config", "explain", "workflow.attempt_limit", "--dir", str(repo), "--json"])
     assert rc == 0
     assert json.loads(capsys.readouterr().out)["layer"] == "P"
+
+
+def test_cli_reports_malformed_workstream_unreadable_layer_and_missing_base_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / ".workstream.json").write_text('{"settings": ', encoding="utf-8")
+    missing = str(tmp_path / "none.yaml")
+    rc = cli.main(["config", "validate", "--dir", str(wt), "--base-config", missing])
+    assert rc == 2
+    assert "--base-config file not found" in capsys.readouterr().err
+
+    assert cli.main(["config", "validate", "--dir", str(wt)]) == 1
+    assert ".workstream.json" in capsys.readouterr().err
+
+    (wt / ".workstream.json").write_text('{"settings": []}', encoding="utf-8")
+    assert cli.main(["config", "validate", "--dir", str(wt)]) == 1
+    capsys.readouterr()
+
+    (wt / ".workstream.json").write_text("{}", encoding="utf-8")
+    cfg = tmp_path / "xdg" / "fovea"
+    cfg.mkdir(parents=True)
+    (cfg / "config.yaml").write_bytes(b"\xff\xfe\x00bad")
+    assert cli.main(["config", "validate", "--dir", str(wt)]) == 1
+    assert "cannot read file" in capsys.readouterr().err

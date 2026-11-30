@@ -25,17 +25,22 @@ _LAYER_NAMES: dict[str, str] = {
 }
 
 
-def _load_workstream_settings(worktree: Path) -> tuple[dict[str, Any] | None, str]:
+def _load_workstream_settings(worktree: Path) -> tuple[dict[str, Any] | None, str, str]:
     ws_path = worktree / ".workstream.json"
     if not ws_path.is_file():
-        return None, str(ws_path)
+        return None, "", str(ws_path)
     try:
         data = json.loads(ws_path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("settings"), dict):
-            return data["settings"], str(ws_path)
-    except (OSError, ValueError):
-        pass
-    return None, str(ws_path)
+    except (OSError, ValueError) as exc:
+        return None, f"cannot read workstream file: {exc}", str(ws_path)
+    if not isinstance(data, dict):
+        return None, "workstream file must be a JSON object", str(ws_path)
+    settings = data.get("settings")
+    if settings is None:
+        return None, "", str(ws_path)
+    if not isinstance(settings, dict):
+        return None, "workstream 'settings' must be a JSON object", str(ws_path)
+    return settings, "", str(ws_path)
 
 
 def build_settings_context(
@@ -50,16 +55,17 @@ def build_settings_context(
     top = git.toplevel(wt_path)
     if top:
         wt_path = Path(top)
-    ws_settings, ws_file = _load_workstream_settings(wt_path)
+    ws_settings, ws_error, ws_file = _load_workstream_settings(wt_path)
     if not repo_slug and top:
         repo_slug = git.repo_slug(wt_path)
     base_yaml: str | None = None
     base_file = ".fovea/config.yaml (base branch)"
     if base_config_path:
         bp = Path(base_config_path)
-        if bp.is_file():
-            base_yaml = bp.read_text(encoding="utf-8")
-            base_file = f"{bp} (base branch)"
+        if not bp.is_file():
+            raise FileNotFoundError(f"--base-config file not found: {bp}")
+        base_yaml = bp.read_text(encoding="utf-8")
+        base_file = f"{bp} (base branch)"
     elif top:
         ref = git.base_ref(wt_path)
         base_yaml = git.show_file(wt_path, ref, ".fovea/config.yaml")
@@ -69,6 +75,7 @@ def build_settings_context(
         repo_slug=repo_slug,
         workstream_settings=ws_settings,
         workstream_file=ws_file,
+        workstream_error=ws_error,
         base_repo_yaml=base_yaml,
         base_repo_file=base_file,
         xdg_config_home=xdg_config_home,
@@ -245,12 +252,16 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def handle(args: argparse.Namespace) -> int:
-    ctx = build_settings_context(
-        worktree=args.dir,
-        repo_slug=args.repo,
-        base_config_path=args.base_config,
-        calling_tool=args.tool or detect.calling_tool(os.environ),
-    )
+    try:
+        ctx = build_settings_context(
+            worktree=args.dir,
+            repo_slug=args.repo,
+            base_config_path=args.base_config,
+            calling_tool=args.tool or detect.calling_tool(os.environ),
+        )
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.config_cmd == "validate":
         return run_validate(ctx, as_json=bool(args.json))
     return run_explain(

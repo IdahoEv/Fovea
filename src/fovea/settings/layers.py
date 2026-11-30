@@ -161,7 +161,10 @@ def config_root(xdg_config_home: str | Path | None = None) -> Path:
 def load_file_layer(path: Path, code: str) -> LayerData | None:
     if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return LayerData(code=code, file=str(path), parse_error=f"cannot read file: {exc}")
     return load_yaml_with_lines(text, str(path), code)
 
 
@@ -171,6 +174,7 @@ def load_context(
     repo_slug: str = "",
     workstream_settings: dict[str, Any] | None = None,
     workstream_file: str = ".workstream.json",
+    workstream_error: str = "",
     base_repo_yaml: str | None = None,
     base_repo_file: str = ".fovea/config.yaml (base branch)",
     flags: dict[str, Any] | None = None,
@@ -203,7 +207,9 @@ def load_context(
         if p_layer is not None:
             layers.append(p_layer)
 
-    if workstream_settings:
+    if workstream_error:
+        layers.append(LayerData(code="W", file=workstream_file, parse_error=workstream_error))
+    elif workstream_settings:
         layers.append(flatten_dict_layer(workstream_settings, workstream_file, "W"))
 
     if flags:
