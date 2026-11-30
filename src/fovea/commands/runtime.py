@@ -73,16 +73,12 @@ class OpenCodeProbe:
         return opencode.listed_native_ids(cwd)
 
     def running_state(self, record: Record, caller_native_id: str = "") -> str:
-        native = str(record.get("native_id", ""))
-        cwd = str(record.get("cwd", ""))
-        if not cwd:
-            return session_lc.UNKNOWN
-        ids = self._listed(cwd)
-        if ids is None:
-            return session_lc.UNKNOWN
-        if native not in ids:
-            return session_lc.REMOVED
-        return session_lc.RUNNING if caller_native_id and native == caller_native_id else session_lc.UNKNOWN
+        return opencode.running_state(
+            str(record.get("native_id", "")),
+            str(record.get("cwd", "")),
+            caller_native_id=caller_native_id,
+            listed=self._listed,
+        )
 
 
 PROBES: dict[str, type[ClaudeProbe] | type[OpenCodeProbe]] = {"claude": ClaudeProbe, "opencode": OpenCodeProbe}

@@ -44,7 +44,7 @@ def resume_command(tool: str, native_id: str) -> str:
 def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
-    running = {str(s.get("id")): check(s) for s in host.sessions}
+    running = {str(s.get("id")): "unknown" if s.get("state") == "ended" else check(s) for s in host.sessions}
     settings = {w.id: settings_for(w.path) for w in host.workstreams if w.status == "ok"}
     return Gathered(host, running, settings, utc_now())
 
@@ -82,8 +82,8 @@ def _ticket_matches(entry: WorkstreamEntry, ident: str) -> bool:
 def _key_matches(entry: WorkstreamEntry, ident: str, settings: SettingsContext | None) -> bool:
     if entry.record is None:
         return False
-    name = view.workstream_name(entry.record, settings)
-    return name.split(" ", 1)[0] == ident
+    key = view.workstream_key(entry.record, settings)
+    return bool(key) and key == ident
 
 
 def _resolve_target(ident: str, data: Gathered, args: argparse.Namespace) -> tuple[str, Any] | None:
@@ -110,7 +110,10 @@ def _resolve_target(ident: str, data: Gathered, args: argparse.Namespace) -> tup
         entry = next((w for w in host.workstreams if str(Path(w.path).resolve()) == here), None)
         if entry is not None:
             return "workstream", entry
-        read = query.read_workstream(worktree)
+        try:
+            read = query.read_workstream(worktree)
+        except query.UnreadableRecord as exc:
+            raise ValueError(f"unreadable workstream record in {here}: {exc.reason}") from exc
         if read is not None:
             unindexed = WorkstreamEntry(read.record.get("id", "") or "(unconverted)", here, "ok", read.record)
             return "workstream", unindexed

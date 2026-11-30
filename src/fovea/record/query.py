@@ -170,7 +170,14 @@ def load_workstream_entry(entry: dict[str, Any]) -> WorkstreamEntry:
 
 def load_host(root: Path | None = None) -> HostState:
     """Every session record and open-workstream index entry on this host, with each worktree's record."""
-    return HostState(
-        sessions=tuple(list_sessions(root)),
-        workstreams=tuple(load_workstream_entry(e) for e in list_index(root)),
-    )
+    workstreams: list[WorkstreamEntry] = []
+    directory = paths.open_dir(root)
+    for file in sorted(directory.glob("ws-*.json")) if directory.is_dir() else []:
+        try:
+            data = _read_object(file)
+        except UnreadableRecord as exc:
+            workstreams.append(WorkstreamEntry(file.stem, "", "unreadable", None, f"index entry: {exc.reason}"))
+            continue
+        if data is not None:
+            workstreams.append(load_workstream_entry(data))
+    return HostState(sessions=tuple(list_sessions(root)), workstreams=tuple(workstreams))

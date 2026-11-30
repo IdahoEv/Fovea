@@ -67,12 +67,19 @@ def listed_native_ids(cwd: str, run: Runner = ex.run) -> list[str] | None:
     return None if items is None else [str(item["id"]) for item in items]
 
 
-def running_state(native_id: str, cwd: str, *, caller_native_id: str = "", run: Runner = ex.run) -> str:
+def running_state(
+    native_id: str,
+    cwd: str,
+    *,
+    caller_native_id: str = "",
+    run: Runner = ex.run,
+    listed: Callable[[str], list[str] | None] | None = None,
+) -> str:
     """Absent from the list is `removed`; the calling session is `running`; anything else listed is
     `unknown` ("can't tell") until M1b joins herdr's live terminal state."""
     if not cwd:
         return UNKNOWN
-    ids = listed_native_ids(cwd, run)
+    ids = listed(cwd) if listed is not None else listed_native_ids(cwd, run)
     if ids is None:
         return UNKNOWN
     if native_id not in ids:

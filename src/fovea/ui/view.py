@@ -147,15 +147,19 @@ def merge_ready(record: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
     return True
 
 
-def workstream_name(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
+def workstream_key(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
     tickets = tuple(
         TicketFact(provider=str(t.get("provider", "")), id=str(t.get("id", "")))
         for t in record.get("tickets", [])
         if isinstance(t, dict)
     )
-    key = ""
-    if tickets and settings_ctx is not None:
-        key = derive_key(NamingContext(tickets=tickets, slug=str(record.get("slug", ""))), settings_ctx)
+    if not tickets or settings_ctx is None:
+        return ""
+    return derive_key(NamingContext(tickets=tickets, slug=str(record.get("slug", ""))), settings_ctx)
+
+
+def workstream_name(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
+    key = workstream_key(record, settings_ctx)
     label = str(record.get("title") or record.get("slug") or record.get("id", ""))
     return f"{key} {label}".strip()
 

@@ -247,3 +247,54 @@ def test_snapshot_host_json_shape(two_agents: dict[str, Any], state_root: Path, 
     assert {w["id"] for w in snap["workstreams"]} == {two_agents["ws_a"]["id"], two_agents["ws_b"]["id"]}
     host = json.loads((state_root / "telemetry" / "host.json").read_text(encoding="utf-8"))
     assert snap["host_id"] == host["host_id"]
+
+
+def test_corrupt_index_entry_is_listed_as_unreadable(
+    two_agents: dict[str, Any], state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (state_root / "open" / "ws-deadbeef0000.json").write_text("{", encoding="utf-8")
+    entries = {e["workstream_id"]: e for e in list_json(capsys)}
+    assert entries["ws-deadbeef0000"]["status"] == "unreadable"
+    assert two_agents["ws_a"]["id"] in entries
+
+
+def test_show_unindexed_worktree_with_corrupt_record_fails_cleanly(
+    state_root: Path, repo: Path, tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt = add_worktree(repo, tmp_path, "Is9-broken")
+    (wt / ".workstream.json").write_text("{", encoding="utf-8")
+    rc, out = run_cli(capsys, "show", "--dir", str(wt))
+    assert rc == 1 and "unreadable workstream record" in out
+
+
+def test_show_does_not_match_title_words_without_a_ticket_key(
+    state_root: Path, repo: Path, tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt = add_worktree(repo, tmp_path, "no-ticket")
+    workstream_lc.create(wt, slug="fix login", tickets=[], branch=wt.name, origin="ticket", env=ENV)
+    rc, out = run_cli(capsys, "show", "fix")
+    assert rc == 1 and "no workstream or session" in out
+
+
+def test_ended_sessions_are_not_probed(
+    two_agents: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.end(two_agents["sid_b"], reason="exit", env=ENV, destroy_unlinked=False)
+    probed: list[str] = []
+
+    def check_factory(caller: str = "") -> Any:
+        return lambda rec: probed.append(str(rec.get("id"))) or "running"
+
+    monkeypatch.setattr("fovea.commands.runtime.running_check", check_factory)
+    list_json(capsys)
+    assert probed == [two_agents["sid_a"]]
+
+
+def test_show_session_json_includes_transcript_path(
+    state_root: Path, repo: Path, tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="c-t", cwd=str(repo), transcript_path="/t/c-t.jsonl"), env=ENV
+    ).record["id"]
+    rc, out = run_cli(capsys, "show", sid, "--json")
+    assert rc == 0 and json.loads(out)["transcript_path"] == "/t/c-t.jsonl"
