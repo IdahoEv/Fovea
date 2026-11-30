@@ -9,6 +9,7 @@ from collections.abc import Callable, Sequence
 from fovea.commands import config as cmd_config
 from fovea.commands import phase as cmd_phase
 from fovea.commands import session as cmd_session
+from fovea.commands import snapshot as cmd_snapshot
 from fovea.commands import takeover as cmd_takeover
 
 Handler = Callable[[argparse.Namespace], int]
@@ -19,6 +20,9 @@ HANDLERS: dict[str, Handler] = {
     "session": cmd_session.handle,
     "dismiss": cmd_session.handle_dismiss,
     "takeover": cmd_takeover.handle,
+    "list": cmd_snapshot.handle,
+    "show": cmd_snapshot.handle,
+    "snapshot": cmd_snapshot.handle,
 }
 
 
@@ -32,6 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd_phase.register_parser(subparsers)
     cmd_session.register_parser(subparsers)
     cmd_takeover.register_parser(subparsers)
+    cmd_snapshot.register_parser(subparsers)
     return parser
 
 

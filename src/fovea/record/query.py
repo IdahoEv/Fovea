@@ -135,3 +135,42 @@ def read_cache_host(host_id: str, root: Path | None = None) -> dict[str, Any] | 
 
 def read_cache_pr(owner: str, repo: str, number: int, root: Path | None = None) -> dict[str, Any] | None:
     return _read_optional(paths.cache_pr_path(owner, repo, number, root))
+
+
+@dataclass(frozen=True)
+class WorkstreamEntry:
+    id: str
+    path: str
+    status: str  # "ok" | "gone" (worktree missing) | "unreadable"
+    record: dict[str, Any] | None
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class HostState:
+    sessions: tuple[dict[str, Any], ...]
+    workstreams: tuple[WorkstreamEntry, ...]
+
+
+def load_workstream_entry(entry: dict[str, Any]) -> WorkstreamEntry:
+    ws_id = str(entry.get("id", ""))
+    path = str(entry.get("path", ""))
+    if not path or not Path(path).is_dir():
+        return WorkstreamEntry(ws_id, path, "gone", None, "worktree is missing")
+    try:
+        read = read_workstream(path)
+    except UnreadableRecord as exc:
+        return WorkstreamEntry(ws_id, path, "unreadable", None, exc.reason)
+    if read is None:
+        return WorkstreamEntry(ws_id, path, "unreadable", None, "no .workstream.json in the worktree")
+    if read.record.get("id") != ws_id:
+        return WorkstreamEntry(ws_id, path, "unreadable", read.record, "record id does not match the index entry")
+    return WorkstreamEntry(ws_id, path, "ok", read.record)
+
+
+def load_host(root: Path | None = None) -> HostState:
+    """Every session record and open-workstream index entry on this host, with each worktree's record."""
+    return HostState(
+        sessions=tuple(list_sessions(root)),
+        workstreams=tuple(load_workstream_entry(e) for e in list_index(root)),
+    )

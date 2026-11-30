@@ -95,6 +95,7 @@ def running_state(
     process_started_at: str = "",
     env: Mapping[str, str] | None = None,
     run: Runner = ex.run,
+    background: Callable[[Runner], set[str] | None] | None = None,
 ) -> str:
     """`running` when a live Claude process holds the session (PID + start time guard against PID reuse),
     `not_running` when no process does, `unknown` when the evidence conflicts or can't be read."""
@@ -111,7 +112,7 @@ def running_state(
         if process_started_at and actual and _same_start(process_started_at, actual):
             return RUNNING
         pid_unreadable = not actual
-    bg = background_session_ids(run)
+    bg = (background or background_session_ids)(run)
     if bg is not None and native_id in bg:
         return RUNNING
     if pid_unreadable or (bg is None and live is None and pid is None):

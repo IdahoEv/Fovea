@@ -25,6 +25,17 @@ def lifecycle_env(cwd: str | Path) -> LifecycleEnv:
 class ClaudeProbe:
     tool = "claude"
 
+    def __init__(self) -> None:
+        self._background: set[str] | None = None
+        self._fetched = False
+
+    def _background_ids(self, run: Any) -> set[str] | None:
+        # One `claude agents --json` per command, however many sessions are checked.
+        if not self._fetched:
+            self._background = claude.background_session_ids(run)
+            self._fetched = True
+        return self._background
+
     def env_native_id(self) -> str:
         return claude.env_native_id()
 
@@ -40,11 +51,20 @@ class ClaudeProbe:
             str(record.get("native_id", "")),
             pid=proc.get("pid"),
             process_started_at=str(proc.get("started_at", "")),
+            background=self._background_ids,
         )
 
 
 class OpenCodeProbe:
     tool = "opencode"
+
+    def __init__(self) -> None:
+        self._lists: dict[str, list[str] | None] = {}
+
+    def _listed(self, cwd: str) -> list[str] | None:
+        if cwd not in self._lists:
+            self._lists[cwd] = opencode.listed_native_ids(cwd)
+        return self._lists[cwd]
 
     def env_native_id(self) -> str:
         return opencode.env_native_id()
@@ -53,9 +73,16 @@ class OpenCodeProbe:
         return opencode.listed_native_ids(cwd)
 
     def running_state(self, record: Record, caller_native_id: str = "") -> str:
-        return opencode.running_state(
-            str(record.get("native_id", "")), str(record.get("cwd", "")), caller_native_id=caller_native_id
-        )
+        native = str(record.get("native_id", ""))
+        cwd = str(record.get("cwd", ""))
+        if not cwd:
+            return session_lc.UNKNOWN
+        ids = self._listed(cwd)
+        if ids is None:
+            return session_lc.UNKNOWN
+        if native not in ids:
+            return session_lc.REMOVED
+        return session_lc.RUNNING if caller_native_id and native == caller_native_id else session_lc.UNKNOWN
 
 
 PROBES: dict[str, type[ClaudeProbe] | type[OpenCodeProbe]] = {"claude": ClaudeProbe, "opencode": OpenCodeProbe}
@@ -68,9 +95,13 @@ def probe_for(tool: str) -> ClaudeProbe | OpenCodeProbe | None:
 
 def running_check(caller_session_id: str = "") -> session_lc.RunningCheck:
     caller_native = caller_session_id.partition("-")[2]
+    probes: dict[str, ClaudeProbe | OpenCodeProbe | None] = {}
 
     def check(record: Record) -> str:
-        probe = probe_for(str(record.get("tool", "")))
+        tool = str(record.get("tool", ""))
+        if tool not in probes:
+            probes[tool] = probe_for(tool)
+        probe = probes[tool]
         if probe is None:
             return session_lc.UNKNOWN
         is_caller = caller_session_id and record.get("id") == caller_session_id
