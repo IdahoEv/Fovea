@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -154,16 +155,16 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
     if config_actions and approve_config:
         config_path = Path(config_actions[0].path)
         text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
-        if oc.has_comments(text):
-            config_actions_pending = "file has comments; edit by hand"
-        else:
-            try:
-                config_data = json.loads(text) if text.strip() else {"$schema": "https://opencode.ai/config.json"}
-            except ValueError:
-                config_data = None
-                config_actions_pending = "file is not valid JSON; edit by hand"
-            else:
-                config_actions_pending = ""
+        try:
+            config_data = json.loads(text) if text.strip() else {"$schema": "https://opencode.ai/config.json"}
+            config_actions_pending = ""
+            probe = copy.deepcopy(config_data)
+            for action in config_actions:
+                _set(probe, action.key, action.value)
+        except ValueError:
+            config_actions_pending = "file is not plain JSON (comments or syntax); edit by hand"
+        except (AttributeError, TypeError):
+            config_actions_pending = "file has an unexpected structure; edit by hand"
     else:
         config_actions_pending = ""
     for action in actions:
@@ -237,8 +238,8 @@ def uninstall(manifest_path: Path) -> Outcome:
                 data = json.loads(text) if text.strip() else {}
             except ValueError:
                 data = None
-            if oc.has_comments(text) or not isinstance(data, dict):
-                outcome.skipped.append(f"{path} [{entry['key']}] not plain JSON; edit by hand")
+            if not isinstance(data, dict):
+                outcome.skipped.append(f"{path} [{entry['key']}] not plain JSON (comments or syntax); edit by hand")
                 keep.append(entry)
                 continue
             if _get(data, entry["key"]) != entry.get("value"):

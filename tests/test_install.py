@@ -119,3 +119,25 @@ def test_uninstall_leaves_commented_config_alone(dirs: dict[str, Path], capsys: 
     rc, out = run(capsys, "uninstall")
     assert rc == 1 and "edit by hand" in out
     assert path.read_text(encoding="utf-8").startswith("// my note")
+
+
+def test_glob_in_string_value_is_not_mistaken_for_a_comment(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    dirs["oc"].mkdir(parents=True)
+    (dirs["oc"] / "opencode.json").write_text('{"watch": ["src/**/*.ts"]}\n', encoding="utf-8")
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0 and "edit by hand" not in out, out
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0, out
+    assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == {"watch": ["src/**/*.ts"]}
+
+
+def test_unexpected_config_structure_is_left_pending_without_orphaning_files(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    dirs["oc"].mkdir(parents=True)
+    (dirs["oc"] / "opencode.json").write_text('{"experimental": null}\n', encoding="utf-8")
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+    assert "edit by hand" in out
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
