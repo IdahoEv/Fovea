@@ -194,16 +194,14 @@ def resolve_launcher(ctx: SettingsContext, history: dict[str, list[SettingProven
     if chain:
         return chain[-1]
     tool = ctx.calling_tool.strip().lower()
-    if tool == "opencode":
+    if tool == "claude" and ctx.platform == "darwin":
+        val = "bg"
+    elif tool == "opencode":
         val = "opencode"
-    elif tool == "agy":
-        val = "agy-tmux"
-    elif tool == "codex":
-        val = "codex"
     else:
-        val = "bg" if ctx.platform == "darwin" else "none"
-    d_file = next((layer.file for layer in ctx.layers if layer.code == "D"), "<defaults>")
-    return SettingProvenance(key="launch.launcher", value=val, layer="D", file=d_file, line=1)
+        val = "none"
+    source = f"<calling session tool: {tool or 'none'}>"
+    return SettingProvenance(key="launch.launcher", value=val, layer="D", file=source, line=0)
 
 
 def resolve(key: str, ctx: SettingsContext, default: Any = None) -> Any:

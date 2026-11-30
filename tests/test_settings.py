@@ -126,6 +126,28 @@ def test_launcher_defaults_to_calling_session_tool(tmp_path: Path) -> None:
     assert resolve("launch.launcher", ctx_opencode) == "opencode"
     assert resolve_launcher(ctx_opencode).value == "opencode"
 
+    ctx_unknown_mac = load_context(
+        worktree=tmp_path,
+        xdg_config_home=tmp_path / "xdg",
+        calling_tool="",
+        platform="darwin",
+    )
+    assert resolve("launch.launcher", ctx_unknown_mac) == "none"
+    winner, _ = explain_key("launch.launcher", ctx_unknown_mac)
+    assert winner is not None
+    assert "calling session tool" in winner.file
+
+    u_dir = tmp_path / "xdg_set" / "fovea"
+    u_dir.mkdir(parents=True)
+    (u_dir / "config.yaml").write_text("launch:\n  launcher: none\n", encoding="utf-8")
+    ctx_explicit = load_context(
+        worktree=tmp_path,
+        xdg_config_home=tmp_path / "xdg_set",
+        calling_tool="claude",
+        platform="darwin",
+    )
+    assert resolve("launch.launcher", ctx_explicit) == "none"
+
 
 def test_base_branch_rule_protects_required_reviews_and_conditions(tmp_path: Path) -> None:
     wt = tmp_path / "wt"
@@ -372,3 +394,46 @@ def test_cli_config_validate_and_explain(
     assert len(checks_json) == 1
     assert checks_json[0]["check_key"] == "reviews.audit.required"
     assert checks_json[0]["base_branch_enforced"] is True
+
+
+def _git(cwd: Path, *args: str) -> None:
+    import subprocess
+
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def test_cli_reads_base_branch_config_and_project_layer_from_git(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    p_dir = xdg / "fovea" / "projects" / "acme" / "widget"
+    p_dir.mkdir(parents=True)
+    (p_dir / "config.yaml").write_text("workflow:\n  attempt_limit: 7\n", encoding="utf-8")
+
+    repo = tmp_path / "repo"
+    (repo / ".fovea").mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "T")
+    _git(repo, "remote", "add", "origin", "git@github.com:acme/widget.git")
+    (repo / ".fovea" / "config.yaml").write_text(
+        "merge:\n  conditions:\n    checks:\n      required: true\n", encoding="utf-8"
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    (repo / ".fovea" / "config.yaml").write_text("{}\n", encoding="utf-8")
+
+    rc = cli.main(["config", "explain", "--checks", "--dir", str(repo), "--json"])
+    assert rc == 0
+    checks = json.loads(capsys.readouterr().out)
+    assert [c["check_key"] for c in checks] == ["merge.conditions.checks.required"]
+    assert checks[0]["base_branch_enforced"] is True
+    assert "main:.fovea/config.yaml" in checks[0]["source_file"]
+
+    rc = cli.main(["config", "explain", "workflow.attempt_limit", "--dir", str(repo), "--json"])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["layer"] == "P"

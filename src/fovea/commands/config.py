@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
+from fovea.adapters.agent import detect
+from fovea.adapters.worktree import git
 from fovea.settings.layers import SettingsContext, load_context
 from fovea.settings.resolve import explain_checks, explain_key, resolve_all, validate_context
 
@@ -44,7 +47,12 @@ def build_settings_context(
     calling_tool: str = "",
 ) -> SettingsContext:
     wt_path = Path(worktree).resolve()
+    top = git.toplevel(wt_path)
+    if top:
+        wt_path = Path(top)
     ws_settings, ws_file = _load_workstream_settings(wt_path)
+    if not repo_slug and top:
+        repo_slug = git.repo_slug(wt_path)
     base_yaml: str | None = None
     base_file = ".fovea/config.yaml (base branch)"
     if base_config_path:
@@ -52,6 +60,10 @@ def build_settings_context(
         if bp.is_file():
             base_yaml = bp.read_text(encoding="utf-8")
             base_file = f"{bp} (base branch)"
+    elif top:
+        ref = git.base_ref(wt_path)
+        base_yaml = git.show_file(wt_path, ref, ".fovea/config.yaml")
+        base_file = f"{ref}:.fovea/config.yaml (base branch)"
     return load_context(
         worktree=wt_path,
         repo_slug=repo_slug,
@@ -62,6 +74,10 @@ def build_settings_context(
         xdg_config_home=xdg_config_home,
         calling_tool=calling_tool,
     )
+
+
+def _location(file: str, line: int) -> str:
+    return f"{file}:{line}" if line > 0 else file
 
 
 def _format_value(val: Any) -> str:
@@ -149,11 +165,11 @@ def run_explain(
             status = "required" if r.required else "waived"
             print(f"{r.check_key}: {status}")
             print(
-                f"  from  {_LAYER_NAMES.get(r.source_layer, r.source_layer)}  {r.source_file}:{r.source_line}{base_note}"
+                f"  from  {_LAYER_NAMES.get(r.source_layer, r.source_layer)}  {_location(r.source_file, r.source_line)}{base_note}"
             )
             if r.waived_by_layer:
                 print(
-                    f"  waived by  {_LAYER_NAMES.get(r.waived_by_layer, r.waived_by_layer)}  {r.waived_by_file}:{r.waived_by_line}"
+                    f"  waived by  {_LAYER_NAMES.get(r.waived_by_layer, r.waived_by_layer)}  {_location(r.waived_by_file, r.waived_by_line)}"
                 )
         return 0
 
@@ -197,13 +213,13 @@ def run_explain(
 
     base_note = " (base branch)" if winner.layer == "R (base branch)" and "(base branch)" not in winner.file else ""
     print(_format_value(winner.value))
-    print(f"  from  {_LAYER_NAMES.get(winner.layer, winner.layer)}  {winner.file}:{winner.line}{base_note}")
+    print(f"  from  {_LAYER_NAMES.get(winner.layer, winner.layer)}  {_location(winner.file, winner.line)}{base_note}")
     for ov in overridden:
         ov_name = _LAYER_NAMES.get(ov.layer, ov.layer)
         if ov.layer == "D":
             print(f"  over  {ov_name}: {_format_value(ov.value)}")
         else:
-            print(f"  over  {ov_name} ({ov.file}:{ov.line}): {_format_value(ov.value)}")
+            print(f"  over  {ov_name} ({_location(ov.file, ov.line)}): {_format_value(ov.value)}")
     return 0
 
 
@@ -215,6 +231,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     p_val.add_argument("--dir", default=".", help="Worktree directory")
     p_val.add_argument("--repo", default="", help="Owner/repo slug for project layer P")
     p_val.add_argument("--base-config", default=None, help="Base-branch .fovea/config.yaml path")
+    p_val.add_argument("--tool", default="", help="Calling agent tool name")
     p_val.add_argument("--json", action="store_true", help="Output JSON")
 
     p_exp = sub.add_parser("explain", help="Explain effective setting value or required checks")
@@ -232,7 +249,7 @@ def handle(args: argparse.Namespace) -> int:
         worktree=args.dir,
         repo_slug=args.repo,
         base_config_path=args.base_config,
-        calling_tool=getattr(args, "tool", ""),
+        calling_tool=args.tool or detect.calling_tool(os.environ),
     )
     if args.config_cmd == "validate":
         return run_validate(ctx, as_json=bool(args.json))
