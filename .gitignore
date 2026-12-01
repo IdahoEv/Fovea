@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Fovea local caches and scratch
+.import_linter_cache/
+.scratch/
+docs/local/
+

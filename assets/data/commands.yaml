@@ -1,0 +1,194 @@
+# Command registry (ADR-0009). Each command's step 1 runs `fovea prompt <command>`, which enforces
+# `required` features for the calling agent, prints notices for missing `optional` ones, and prints
+# the listed provider modules, default fragments and settings (prefixes match every key below them).
+# `agents` is the M1a target set; `agents_m1b` lists agents added in M1b (no wrappers yet).
+
+kickoff:
+  source: assets/prompts/kickoff/session.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [phase-display]
+  providers: [tracker]
+  defaults: [style, ai-disclosure]
+  settings: [workflow, safety, commits, tests, attribution, reviews, review]
+
+governor:
+  source: skills/governor/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-list, phase-display]
+  providers: [tracker]
+  defaults: [style]
+  settings: [pick.max_chains, groom.sibling_threshold, workflow]
+
+pick:
+  source: skills/pick/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-list]
+  providers: [tracker]
+  defaults: [style]
+  settings: [pick.max_chains]
+
+groom:
+  source: skills/groom/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex]
+  required: []
+  optional: [ask-user, session-launch]
+  providers: [tracker]
+  defaults: [style]
+  settings: [groom.sibling_threshold]
+
+remind:
+  source: skills/remind/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [agy]
+  required: []
+  optional: [session-list]
+  providers: [tracker]
+  defaults: [style]
+  settings: []
+
+start:
+  source: skills/start/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-launch, plan-gate, phase-display]
+  providers: [tracker]
+  defaults: [naming, style]
+  settings: [launch.launcher, naming, workflow, tracker, worktree.sync, reviews]
+
+implement:
+  source: skills/implement/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: []
+  required: []
+  optional: [session-launch, plan-gate, phase-display]
+  providers: [tracker]
+  defaults: [naming, style]
+  settings: [launch.launcher, naming, workflow, tracker, worktree.sync, reviews]
+
+discuss:
+  source: skills/discuss/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-launch, plan-gate, phase-display]
+  providers: []
+  defaults: [naming, style]
+  settings: [launch.launcher, naming]
+
+talk:
+  source: skills/talk/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: []
+  required: []
+  optional: [session-launch, plan-gate, phase-display]
+  providers: []
+  defaults: [naming, style]
+  settings: [launch.launcher, naming]
+
+local-review-cycle:
+  source: skills/local-review-cycle/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: [subagent, nested-subagent]
+  optional: [parallel-subagents, ask-user, phase-display]
+  providers: []
+  defaults: [style, ai-disclosure]
+  settings: [reviews.local, review.independent, tests, workflow.attempt_limit, safety.keep_tests]
+
+open-pr:
+  source: skills/open-pr/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [background-wait, session-launch, phase-display]
+  providers: [tracker, bot]
+  defaults: [ai-disclosure]
+  settings: [reviews.github, pr.risk, forge.provider, attribution]
+
+github-review-comments:
+  source: skills/github-review-comments/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: [subagent]
+  optional: [ask-user, background-wait, phase-display]
+  providers: [bot]
+  defaults: [style, ai-disclosure]
+  settings: [reviews.github, safety.keep_tests]
+
+merge:
+  source: skills/merge/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: []
+  providers: []
+  defaults: []
+  settings: [merge.conditions, reviews, git.merge_method, workflow.user_merges]
+
+sync:
+  source: skills/sync/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex]
+  required: []
+  optional: []
+  providers: []
+  defaults: []
+  settings: [git.sync_method, safety.keep_tests]
+
+finalize:
+  source: skills/finalize/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-close, phase-display, ask-user]
+  providers: [tracker]
+  defaults: []
+  settings: [git.prune_force_delete]
+
+land:
+  source: skills/land/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-close, phase-display, ask-user]
+  providers: [tracker]
+  defaults: []
+  settings: [merge.conditions, reviews, git.merge_method, git.prune_force_delete]
+
+project-review:
+  source: skills/project-review/SKILL.md
+  agents: [claude]
+  agents_m1b: []
+  required: [subagent, nested-subagent]
+  optional: [parallel-subagents]
+  providers: [tracker]
+  defaults: [style]
+  settings: []
+
+project-review-apply:
+  source: skills/project-review-apply/SKILL.md
+  agents: [claude]
+  agents_m1b: []
+  required: [subagent, nested-subagent]
+  optional: [parallel-subagents]
+  providers: [tracker]
+  defaults: [style]
+  settings: []
+
+prompt-audit:
+  source: skills/prompt-audit/SKILL.md
+  agents: [claude]
+  agents_m1b: []
+  required: [subagent]
+  optional: []
+  providers: []
+  defaults: [style]
+  settings: []

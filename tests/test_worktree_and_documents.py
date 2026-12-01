@@ -1,0 +1,109 @@
+"""`fovea worktree` (wm) seeding and generated documents (kickoff, PR body, slugs)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from conftest import git
+from fovea import cli
+from fovea.contracts import TicketFact
+from fovea.ui import documents
+
+
+def test_worktree_add_seeds_synced_paths_and_round_trips(
+    state_root: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (repo / "docs" / "local").mkdir(parents=True)
+    (repo / "docs" / "local" / "notes.md").write_text("n\n", encoding="utf-8")
+    assert cli.main(["worktree", "add", "Is9-thing", "--base", "main", "--dir", str(repo)]) == 0
+    out = capsys.readouterr().out
+    wt = Path(out.strip().splitlines()[-1])
+    assert wt == repo.parent / "Is9-thing"
+    assert (wt / ".env").is_symlink() and (wt / "docs" / "local").is_symlink()
+    assert git(wt, "branch", "--show-current") == "Is9-thing"
+
+    assert cli.main(["worktree", "path", "Is9-thing", "--dir", str(repo)]) == 0
+    assert capsys.readouterr().out.strip() == str(wt)
+    assert cli.main(["worktree", "remove", "main", "--dir", str(repo)]) == 1
+    assert "main checkout" in capsys.readouterr().err
+    assert cli.main(["worktree", "remove", "Is9-thing", "--force", "--dir", str(repo)]) == 0
+    assert not wt.exists()
+
+
+@pytest.mark.parametrize(
+    ("title", "slug"),
+    [
+        ("F3: Implement session launch linking, calling-session resolution", "implement session launch linking calling"),
+        ("Add the retry guard to the uploader", "add retry guard uploader"),
+        ("", ""),
+    ],
+)
+def test_slug_from_title(title: str, slug: str) -> None:
+    assert documents.slug_from_title(title) == slug
+
+
+def test_pr_body_sections_and_closing_lines() -> None:
+    body = documents.render_pr_body(
+        documents.PrBodyInputs(
+            tickets=[{"provider": "github", "id": "7", "title": "Widget"}, {"provider": "shortcut", "id": "88"}],
+            summary=["Adds the widget"],
+            reviews=documents.review_lines_from(
+                [{"source": "local", "status": "accepted", "round": 2}], {"rounds": 2, "fixed": 3, "dismissed": 1, "deferred": 0}
+            ),
+            source_line="Workflow source: IdahoEv/Fovea@abc",
+            disclosure="Generated with Claude Code",
+        )
+    )
+    assert "## Summary\n\n- Adds the widget" in body
+    assert "## Needs your judgment\n\nnone" in body
+    assert "- local: 2 rounds; 3 fixed, 1 dismissed, 0 deferred; accepted" in body
+    assert "Closes #7" in body and "[sc-88]" in body
+    assert body.rstrip().endswith("Generated with Claude Code")
+
+
+def test_kickoff_includes_chain_and_sequence_blocks() -> None:
+    templates = documents.KickoffTemplates(
+        session="Working on {ref}. Branch `{branch}`.\n{chain_line}\n{tickets}",
+        sequence="\n## Sequence\n",
+        chain="\n## Chain workflow\nTickets {chain}\n",
+        design_gate="\nGate: {criteria}\n",
+    )
+    text = documents.render_kickoff(
+        templates, ref="issues #1, #2", branch="Is1+2-x",
+        tickets=[TicketFact(provider="github", id="1", title="One"), TicketFact(provider="github", id="2", title="Two")],
+        design_gate="visual changes",
+    )
+    assert "chain of 2 tickets, in order: 1, 2" in text
+    assert text.index("## 1 — One") < text.index("## Chain workflow") < text.index("## Sequence") < text.index("Gate: visual")
+
+
+def test_seed_confines_sync_patterns_inside_main_and_excludes_git_dir(tmp_path: Path) -> None:
+    from fovea.commands import worktree as worktree_cmd
+
+    main = tmp_path / "main"
+    wt = tmp_path / "wt"
+    (main / ".git" / "hooks").mkdir(parents=True)
+    (main / ".git" / "hooks" / "pre-commit").write_text("#!/bin/sh\n", encoding="utf-8")
+    (main / ".env").write_text("OK=1\n", encoding="utf-8")
+    (tmp_path / "sibling.txt").write_text("outside\n", encoding="utf-8")
+    wt.mkdir()
+    (wt / ".git").write_text("gitdir: ../main/.git/worktrees/wt\n", encoding="utf-8")
+
+    done = worktree_cmd.seed(
+        main,
+        wt,
+        {
+            "../sibling.txt": "copy",
+            str(tmp_path / "sibling.txt"): "copy",
+            ".git/hooks": "copy",
+            ".env": "copy",
+        },
+    )
+    assert done == ["copy: .env"]
+    assert (wt / ".env").is_file()
+    assert not (tmp_path / "wt" / "sibling.txt").exists()
+    assert (wt / ".git").is_file()
+

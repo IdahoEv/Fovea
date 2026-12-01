@@ -1,0 +1,42 @@
+---
+name: start
+description: Start a tracker ticket (or a comma chain) in its own worktree, workstream record and agent session. No id lists the open tickets and asks which one.
+argument-hint: <ticket id | id,id chain> [more groups...]
+---
+
+# Start a Ticket
+
+Prepares a worktree, workstream record and kickoff for a ticket, then launches a session for it. Takes a ticket id (`/start 22`). No id → list the open tickets (tracker module: "List open tickets") and ask which one.
+
+**Step 1 — load Fovea context.** Run `fovea prompt start` (add `--session <id>` when a `session_id:` line is already in this conversation). If it exits non-zero, stop and report its message. Follow the session rules, provider modules, and settings it prints.
+
+**Groups and chains.** Arguments are space-separated groups; a group is one id or a comma list (`/start 12,13 14`, the line `/pick` ends with). Each group gets its own worktree and session: run steps 2–4 once per group, in order, finishing one group's launch before the next. A comma group is a chain (GitHub only): one worktree, branch, kickoff and session for all its tickets, named from the first.
+
+## Steps
+
+### 2. Run the start command
+
+Run `fovea start <group> --session <id>` from the repository (any checkout of it). It:
+
+- fetches the tickets (tracker module: "Fetch a ticket"), names the workstream from the head ticket (see the naming default printed in step 1), and creates the worktree and branch beside the main checkout;
+- writes `<worktree>/.workstream.json` (`stage: plan`) and the open-workstream index entry;
+- marks each ticket in progress;
+- renders the kickoff (step 1 of which runs `fovea prompt kickoff`) into the worktree's git dir;
+- writes the pending-launch file, then launches the session as the workstream's lead with the launcher for your agent (`launch.launcher`; `bg` on Claude Code, `opencode` on OpenCode, `none` elsewhere).
+
+Useful flags: `--slug "<2-5 words>"` when the head title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard (`mem-guard.sh`) can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
+
+It prints `worktree=`, `branch=`, `workstream=`, `kickoff=`, `launcher=`, `launched=` and, when known, `session=`.
+
+### 3. Check the ticket state
+
+Read each ticket back (tracker module: "Fetch a ticket"). If it is not in progress, repair it with the tracker module's "Mark in progress" action; if that fails, say so in the report.
+
+### 4. Report
+
+One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). Do not move into the new worktree yourself; the launched session does the work.
+
+## Failures
+
+- A failed fetch, worktree creation or launch stops that group; report it and continue with the next group only if the failure was specific to that ticket.
+- On OpenCode, a launch runs `opencode run` in the background on the shared server; the new session links itself when its kickoff runs `fovea prompt kickoff`. Check with `fovea list`.
