@@ -15,7 +15,7 @@ from fovea.install import assets
 from fovea.install import opencode as oc
 from fovea.lifecycle import lead
 from fovea.lifecycle import session as session_lc
-from fovea.lifecycle.context import settings_for
+from fovea.lifecycle import workstream as workstream_lc
 from fovea.record import query
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
@@ -167,17 +167,23 @@ def handle(args: argparse.Namespace) -> int:
     worktree = runtime.worktree_of(directory)
     if name in DELIVERY_COMMANDS and not record.get("workstream_id") and worktree is not None:
         try:
-            read = query.read_workstream(worktree)
-        except query.UnreadableRecord as exc:
-            out.append(f"lead-check: unreadable ({exc.reason})")
-            read = None
-        if read is not None and read.record.get("id"):
+            ws_record = workstream_lc.ensure_v0(worktree, env=env)
+        except (query.UnreadableRecord, RecordError) as exc:
+            reason = exc.reason if isinstance(exc, query.UnreadableRecord) else str(exc)
+            out.append(f"lead-check: unreadable ({reason})")
+            ws_record = None
+        if ws_record is not None and ws_record.get("id"):
             check = lead.check(
-                read.record["id"],
+                ws_record["id"],
                 caller_session_id=record["id"],
                 running_check=runtime.running_check(record["id"]),
                 env=env,
             )
+            if check.outcome == "took":
+                refreshed = query.read_session(record["id"], env.state_root)
+                if refreshed is not None:
+                    record = refreshed
+                    out[1] = session_lc.role_line(record)
             out.append(f"lead-check: {check.outcome}" + (f" — {check.message}" if check.message else ""))
 
     errors, notices = capability_report(name, spec, tool)
@@ -187,7 +193,7 @@ def handle(args: argparse.Namespace) -> int:
             runtime.fail(error, EXIT_MISSING_FEATURE)
         return EXIT_MISSING_FEATURE
 
-    ctx = settings_for(directory, calling_tool=tool)
+    ctx = runtime.settings_for(directory, calling_tool=tool)
     values = resolve_all(ctx)
     out.append(source_line())
     if name == "kickoff":

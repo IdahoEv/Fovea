@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from fovea.adapters.agent import detect
-from fovea.adapters.worktree import git
-from fovea.settings.layers import SettingsContext, load_context
+from fovea.commands import runtime
+from fovea.record import paths
+from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import explain_checks, explain_key, resolve_all, validate_context
 
 _LAYER_NAMES: dict[str, str] = {
@@ -25,24 +26,6 @@ _LAYER_NAMES: dict[str, str] = {
 }
 
 
-def _load_workstream_settings(worktree: Path) -> tuple[dict[str, Any] | None, str, str]:
-    ws_path = worktree / ".workstream.json"
-    if not ws_path.is_file():
-        return None, "", str(ws_path)
-    try:
-        data = json.loads(ws_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return None, f"cannot read workstream file: {exc}", str(ws_path)
-    if not isinstance(data, dict):
-        return None, "workstream file must be a JSON object", str(ws_path)
-    settings = data.get("settings")
-    if settings is None:
-        return None, "", str(ws_path)
-    if not isinstance(settings, dict):
-        return None, "workstream 'settings' must be a JSON object", str(ws_path)
-    return settings, "", str(ws_path)
-
-
 def build_settings_context(
     *,
     worktree: str | Path = ".",
@@ -52,34 +35,14 @@ def build_settings_context(
     calling_tool: str = "",
 ) -> SettingsContext:
     wt_path = Path(worktree).resolve()
-    top = git.toplevel(wt_path)
-    if top:
-        wt_path = Path(top)
-    ws_settings, ws_error, ws_file = _load_workstream_settings(wt_path)
-    if not repo_slug and top:
-        repo_slug = git.repo_slug(wt_path)
-    base_yaml: str | None = None
-    base_file = ".fovea/config.yaml (base branch)"
-    if base_config_path:
-        bp = Path(base_config_path)
-        if not bp.is_file():
-            raise FileNotFoundError(f"--base-config file not found: {bp}")
-        base_yaml = bp.read_text(encoding="utf-8")
-        base_file = f"{bp} (base branch)"
-    elif top:
-        ref = git.base_ref(wt_path)
-        base_yaml = git.show_file(wt_path, ref, ".fovea/config.yaml")
-        base_file = f"{ref}:.fovea/config.yaml (base branch)"
-    return load_context(
-        worktree=wt_path,
-        repo_slug=repo_slug,
-        workstream_settings=ws_settings,
-        workstream_file=ws_file,
-        workstream_error=ws_error,
-        base_repo_yaml=base_yaml,
-        base_repo_file=base_file,
-        xdg_config_home=xdg_config_home,
+    wt = paths.find_worktree_root(wt_path)
+    return runtime.settings_for(
+        wt_path,
         calling_tool=calling_tool,
+        repo_slug=repo_slug,
+        base_config_path=base_config_path,
+        xdg_config_home=xdg_config_home,
+        worktree=wt if wt is not None else wt_path,
     )
 
 

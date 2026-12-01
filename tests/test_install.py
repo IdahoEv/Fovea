@@ -141,3 +141,22 @@ def test_unexpected_config_structure_is_left_pending_without_orphaning_files(
     assert "edit by hand" in out
     rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
     assert rc == 0, out
+
+
+def test_reinstall_after_config_edit_updates_manifest_in_place_for_clean_uninstall(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    dirs["oc"].mkdir(parents=True)
+    original = {"theme": "dark"}
+    (dirs["oc"] / "opencode.json").write_text(json.dumps(original), encoding="utf-8")
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+
+    edited = json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8"))
+    edited["experimental"]["subagent_depth"] = 1
+    (dirs["oc"] / "opencode.json").write_text(json.dumps(edited), encoding="utf-8")
+
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0, out
+    assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == original
+

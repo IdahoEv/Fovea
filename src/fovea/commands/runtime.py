@@ -10,9 +10,12 @@ from typing import Any
 
 from fovea.adapters.agent import claude, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
+from fovea.adapters.worktree import git
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
+from fovea.lifecycle.context import settings_for as _hook_settings_for
 from fovea.record import paths, query
+from fovea.settings.layers import SettingsContext
 
 Record = dict[str, Any]
 KNOWN_TOOLS = ("claude", "opencode")
@@ -20,6 +23,40 @@ KNOWN_TOOLS = ("claude", "opencode")
 
 def lifecycle_env(cwd: str | Path) -> LifecycleEnv:
     return build_env(cwd, sink_factory=lambda tdir, log_dir: JsonlSink(Path(tdir), log_dir))
+
+
+def settings_for(
+    cwd: str | Path,
+    *,
+    calling_tool: str = "",
+    repo_slug: str = "",
+    base_config_path: str | None = None,
+    xdg_config_home: str | Path | None = None,
+    worktree: Path | None = None,
+) -> SettingsContext:
+    wt = worktree if worktree is not None else paths.find_worktree_root(cwd)
+    gitdir = paths.git_dir(wt) if wt is not None else None
+    base_yaml: str | None = None
+    base_file = ".fovea/config.yaml (base branch)"
+    if base_config_path:
+        bp = Path(base_config_path)
+        if not bp.is_file():
+            raise FileNotFoundError(f"--base-config file not found: {bp}")
+        base_yaml = bp.read_text(encoding="utf-8")
+        base_file = f"{bp} (base branch)"
+    elif wt is not None and gitdir is not None and (paths.common_dir(gitdir) / "objects").is_dir():
+        ref = git.base_ref(wt)
+        base_yaml = git.show_file(wt, ref, ".fovea/config.yaml")
+        base_file = f"{ref}:.fovea/config.yaml (base branch)"
+    return _hook_settings_for(
+        cwd,
+        calling_tool=calling_tool,
+        repo_slug=repo_slug,
+        base_repo_yaml=base_yaml,
+        base_repo_file=base_file,
+        xdg_config_home=xdg_config_home,
+        worktree=wt,
+    )
 
 
 class ClaudeProbe:

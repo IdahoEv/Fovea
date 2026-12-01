@@ -448,7 +448,7 @@ def validate_context(ctx: SettingsContext) -> tuple[ConfigIssue, ...]:
             )
 
         if not src_chain:
-            anchor = (req_chain or en_chain or rev_chain)[0]
+            anchor = next(history[k][0] for k in history if k.startswith(f"reviews.{rname}."))
             issues.append(
                 ConfigIssue(
                     severity="error",

@@ -17,7 +17,7 @@ from fovea.commands import worktree as worktree_cmd
 from fovea.contracts import NamingContext, TicketFact
 from fovea.install import assets
 from fovea.lifecycle import workstream as workstream_lc
-from fovea.lifecycle.context import LifecycleEnv, settings_for
+from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.record.schema import RecordError
 from fovea.settings.layers import SettingsContext
@@ -102,7 +102,7 @@ def handle_start(args: argparse.Namespace) -> int:
     if not main_str:
         return runtime.fail(f"{directory} is not inside a git repository")
     main = Path(main_str)
-    ctx = settings_for(main)
+    ctx = runtime.settings_for(main)
     provider = str(resolve("tracker.provider", ctx) or "github")
     if provider != "github":
         return runtime.fail(f"`fovea start` fetches GitHub issues only in M1a; tracker.provider is {provider!r}")
@@ -143,7 +143,7 @@ def handle_start(args: argparse.Namespace) -> int:
             ref=ref,
             branch=branch,
             tickets=tickets,
-            design_gate=str(resolve("workflow.design_gate", settings_for(worktree)) or ""),
+            design_gate=str(resolve("workflow.design_gate", runtime.settings_for(worktree)) or ""),
             unattended=UNATTENDED_OPT_IN.exists(),
         ),
         encoding="utf-8",
@@ -174,13 +174,9 @@ def handle_start(args: argparse.Namespace) -> int:
 def _ensure_workstream(
     worktree: Path, branch: str, slug: str, tickets: list[TicketFact], env: LifecycleEnv
 ) -> dict[str, Any]:
-    read = query.read_workstream(worktree)
-    if read is not None:
-        if read.legacy:
-            converted = workstream_lc.update(worktree, lambda rec: rec, env=env)
-            assert converted is not None
-            return converted
-        return read.record
+    existing = workstream_lc.ensure_v0(worktree, env=env)
+    if existing is not None:
+        return existing
     entries: list[dict[str, Any]] = []
     for ticket in tickets:
         entry: dict[str, Any] = {"provider": ticket.provider, "id": ticket.id}
@@ -209,7 +205,7 @@ def handle_discuss(args: argparse.Namespace) -> int:
     if not main_str:
         return runtime.fail(f"{directory} is not inside a git repository")
     main = Path(main_str)
-    ctx = settings_for(main)
+    ctx = runtime.settings_for(main)
     naming = NamingContext(slug=args.topic.lower(), tags="[TALK]")
     label = surface_name("session", naming, ctx)
     blocked = memory_guard("fovea discuss", force=args.force)

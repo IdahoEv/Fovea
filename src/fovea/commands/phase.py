@@ -9,7 +9,7 @@ from typing import Any
 from fovea.commands import runtime
 from fovea.lifecycle import attention, reviews
 from fovea.lifecycle import session as session_lc
-from fovea.lifecycle.context import LifecycleEnv, settings_for
+from fovea.lifecycle.context import LifecycleEnv
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
 
@@ -41,7 +41,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def _planned_reviewers(cwd: str) -> list[tuple[str, str]]:
-    values = resolve_all(settings_for(cwd))
+    values = resolve_all(runtime.settings_for(cwd))
     names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
     out: list[tuple[str, str]] = []
     for name in names:

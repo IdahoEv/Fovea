@@ -10,8 +10,8 @@ from fovea.commands import launch, runtime
 from fovea.lifecycle import lead
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
-from fovea.lifecycle.context import LifecycleEnv, settings_for
-from fovea.record import paths, query
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve
 
@@ -25,14 +25,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def _workstream(worktree: Path, env: LifecycleEnv) -> dict[str, Any]:
-    read = query.read_workstream(worktree)
-    if read is None:
+    record = workstream_lc.ensure_v0(worktree, env=env)
+    if record is None:
         raise RecordError(f"no workstream record in {worktree}")
-    if read.legacy:
-        converted = workstream_lc.update(worktree, lambda rec: rec, env=env)
-        assert converted is not None
-        return converted
-    return read.record
+    return record
 
 
 def kickoff_text(record: dict[str, Any], worktree: Path, replaced: list[dict[str, Any]]) -> str:
@@ -94,7 +90,7 @@ def handle(args: argparse.Namespace) -> int:
         return 0
 
     calling_tool = runtime.calling_tool(args)
-    launcher = args.launcher or str(resolve("launch.launcher", settings_for(cwd, calling_tool=calling_tool)))
+    launcher = args.launcher or str(resolve("launch.launcher", runtime.settings_for(cwd, calling_tool=calling_tool)))
     gitdir = paths.git_dir(worktree) or worktree
     kickoff = gitdir / "fovea-kickoff-takeover.md"
     kickoff.write_text(kickoff_text(record, worktree, replaced), encoding="utf-8")

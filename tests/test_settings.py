@@ -466,3 +466,96 @@ def test_cli_reports_malformed_workstream_unreadable_layer_and_missing_base_conf
     (cfg / "config.yaml").write_bytes(b"\xff\xfe\x00bad")
     assert cli.main(["config", "validate", "--dir", str(wt)]) == 1
     assert "cannot read file" in capsys.readouterr().err
+
+
+def test_validate_custom_review_with_only_max_rounds_reports_missing_source(tmp_path: Path) -> None:
+    wt = tmp_path / "wt"
+    (wt / ".fovea").mkdir(parents=True)
+    (wt / ".fovea" / "config.yaml").write_text(
+        "reviews:\n  custom:\n    max_rounds: 2\n",
+        encoding="utf-8",
+    )
+    ctx = load_context(worktree=wt)
+    issues = validate_context(ctx)
+    assert any(i.key == "reviews.custom.source" and "missing" in i.message for i in issues)
+
+
+def test_commands_enforce_base_branch_required_checks_against_weakened_worktree_config(
+    state_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fovea.contracts import AgentSessionFacts
+    from fovea.lifecycle import session as session_lc
+    from fovea.lifecycle import workstream as workstream_lc
+    from fovea.lifecycle.context import LifecycleEnv
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    repo = tmp_path / "repo"
+    (repo / ".fovea").mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "T")
+    _git(repo, "remote", "add", "origin", "git@github.com:acme/widget.git")
+    (repo / ".fovea" / "config.yaml").write_text(
+        "reviews:\n"
+        "  local:\n"
+        "    enabled: true\n"
+        "    required: true\n"
+        "merge:\n"
+        "  conditions:\n"
+        "    checks:\n"
+        "      required: true\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    (repo / ".fovea" / "config.yaml").write_text(
+        "reviews:\n"
+        "  local:\n"
+        "    enabled: false\n"
+        "    required: false\n"
+        "merge:\n"
+        "  conditions:\n"
+        "    checks:\n"
+        "      required: false\n",
+        encoding="utf-8",
+    )
+
+    env = LifecycleEnv()
+    ws = workstream_lc.create(
+        repo,
+        slug="test feature",
+        tickets=[{"provider": "github", "id": "1"}],
+        branch="feature",
+        origin="ticket",
+        env=env,
+    )
+    sid = str(
+        session_lc.start(
+            AgentSessionFacts(tool="claude", native_id="c1", cwd=str(repo)),
+            env=env,
+            declaration={"workstream_id": ws["id"], "role": "lead", "purpose_source": "launcher"},
+        ).record["id"]
+    )
+
+    assert cli.main(["prompt", "merge", "--session", sid, "--dir", str(repo)]) == 0
+    prompt_out = capsys.readouterr().out
+    assert "- `merge.conditions.checks.required`: true" in prompt_out
+    assert "- `reviews.local.required`: true" in prompt_out
+
+    assert cli.main(["phase", "REVIEW", "--plan-reviews", "--session", sid, "--dir", str(repo)]) == 0
+    capsys.readouterr()
+
+    assert cli.main(["show", ws["id"], "--json"]) == 0
+    detail = json.loads(capsys.readouterr().out)
+    assert any(r["source"] == "local" for r in detail["reviews"])
+
+    assert cli.main(["list", "--json"]) == 0
+    entries = json.loads(capsys.readouterr().out)["entries"]
+    ws_entry = next(e for e in entries if e["workstream_id"] == ws["id"])
+    assert "L- G-" in ws_entry["tags"]
+    assert ws_entry["ready_to_merge"] is False
+

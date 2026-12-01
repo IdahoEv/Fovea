@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -29,25 +30,64 @@ class LifecycleEnv:
 SinkFactory = Callable[[Path, Path | None], TelemetrySink]
 
 
-def settings_for(cwd: str | Path, *, calling_tool: str = "") -> SettingsContext:
-    """Settings layers for `cwd` resolved without spawning git (safe on the hook hot path)."""
-    worktree = paths.find_worktree_root(cwd)
-    if worktree is None:
-        return load_context(worktree=None, calling_tool=calling_tool)
-    gitdir = paths.git_dir(worktree)
-    repo = paths.repo_slug(gitdir) if gitdir is not None else ""
-    ws_settings: dict[str, Any] | None = None
+def load_workstream_settings(worktree: Path) -> tuple[dict[str, Any] | None, str, str]:
+    ws_path = paths.workstream_path(worktree)
+    if not ws_path.is_file():
+        return None, "", str(ws_path)
     try:
         read = query.read_workstream(worktree)
-    except query.UnreadableRecord:
-        read = None
-    if read is not None and not read.legacy and isinstance(read.record.get("settings"), dict):
-        ws_settings = read.record["settings"]
+    except query.UnreadableRecord as exc:
+        return None, f"cannot read workstream file: {exc.reason}", str(ws_path)
+    if read is None:
+        return None, "", str(ws_path)
+    if read.legacy:
+        try:
+            raw = json.loads(ws_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return None, f"cannot read workstream file: {exc}", str(ws_path)
+        settings = raw.get("settings") if isinstance(raw, dict) else None
+    else:
+        settings = read.record.get("settings")
+    if settings is None:
+        return None, "", str(ws_path)
+    if not isinstance(settings, dict):
+        return None, "workstream 'settings' must be a JSON object", str(ws_path)
+    return settings, "", str(ws_path)
+
+
+def settings_for(
+    cwd: str | Path,
+    *,
+    calling_tool: str = "",
+    repo_slug: str = "",
+    base_repo_yaml: str | None = None,
+    base_repo_file: str = ".fovea/config.yaml (base branch)",
+    xdg_config_home: str | Path | None = None,
+    worktree: Path | None = None,
+) -> SettingsContext:
+    """Settings layers for `cwd` resolved without spawning git (safe on the hook hot path)."""
+    wt = worktree if worktree is not None else paths.find_worktree_root(cwd)
+    if wt is None:
+        return load_context(
+            worktree=None,
+            repo_slug=repo_slug,
+            base_repo_yaml=base_repo_yaml,
+            base_repo_file=base_repo_file,
+            xdg_config_home=xdg_config_home,
+            calling_tool=calling_tool,
+        )
+    gitdir = paths.git_dir(wt)
+    repo = repo_slug or (paths.repo_slug(gitdir) if gitdir is not None else "")
+    ws_settings, ws_error, ws_file = load_workstream_settings(wt)
     return load_context(
-        worktree=worktree,
+        worktree=wt,
         repo_slug=repo if "/" in repo else "",
         workstream_settings=ws_settings,
-        workstream_file=str(paths.workstream_path(worktree)),
+        workstream_file=ws_file,
+        workstream_error=ws_error,
+        base_repo_yaml=base_repo_yaml,
+        base_repo_file=base_repo_file,
+        xdg_config_home=xdg_config_home,
         calling_tool=calling_tool,
     )
 

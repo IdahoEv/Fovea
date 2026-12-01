@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import paths
+from fovea.record import paths, query
 from fovea.record import write as record_write
 from fovea.record.write import Record
 
@@ -122,6 +122,16 @@ def update(
 ) -> Record | None:
     """Apply `fn` to the record; a legacy record is converted to v0 by this write."""
     return record_write.update_workstream(worktree, fn, root=env.state_root, now=env.now())
+
+
+def ensure_v0(worktree: str | Path, *, env: LifecycleEnv) -> Record | None:
+    """Return the worktree's v0 workstream record, converting a legacy record or chain file on disk."""
+    read = query.read_workstream(worktree, now=env.now())
+    if read is None:
+        return None
+    if read.legacy:
+        return update(worktree, lambda rec: rec, env=env)
+    return read.record
 
 
 def update_description(worktree: str | Path, changes: dict[str, Any], *, env: LifecycleEnv) -> Record | None:

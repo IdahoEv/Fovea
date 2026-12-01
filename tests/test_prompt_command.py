@@ -112,6 +112,35 @@ def test_unlinked_session_running_delivery_command_gets_lead_check(
     assert "lead-check: ask — I can't find a lead session for this worktree. Shall I take that role?" in out
 
 
+def test_delivery_command_converts_legacy_workstream_and_refreshes_role_on_takeover(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "opencode"))
+    legacy_wt = tmp_path / "legacy-wt"
+    (legacy_wt / ".git").mkdir(parents=True)
+    (legacy_wt / ".git" / "HEAD").write_text("ref: refs/heads/Is9-legacy\n", encoding="utf-8")
+    (legacy_wt / ".workstream.json").write_text(
+        json.dumps({"ticket": "#9", "label": "Legacy", "phase": "WIP"}),
+        encoding="utf-8",
+    )
+    sid = session("claude", "legacy-caller", legacy_wt)
+    rc, out, err = prompt(capsys, "open-pr", "--session", sid, "--dir", str(legacy_wt))
+    assert rc == 0, err
+    assert "lead-check: ask —" in out
+    read = query.read_workstream(legacy_wt)
+    assert read is not None and not read.legacy and read.record["id"].startswith("ws-")
+
+    old_lead = session("claude", "old-lead", legacy_wt, read.record["id"], "lead")
+    session_lc.end(old_lead, reason="exit", env=ENV)
+    new_caller = session("claude", "new-caller", legacy_wt)
+    rc, out, err = prompt(capsys, "open-pr", "--session", new_caller, "--dir", str(legacy_wt))
+    assert rc == 0, err
+    lines = out.splitlines()
+    assert lines[1] == f"role: lead (workstream {read.record['id']})"
+    assert f"lead-check: took — Took over as lead from {old_lead}" in out
+
+
+
 def test_unknown_command_and_unidentifiable_caller(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

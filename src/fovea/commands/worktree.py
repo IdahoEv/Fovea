@@ -10,7 +10,6 @@ from typing import Any
 
 from fovea.adapters.worktree import git
 from fovea.commands import runtime
-from fovea.lifecycle.context import settings_for
 from fovea.settings.resolve import resolve_all
 
 
@@ -34,24 +33,33 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def sync_rules(main: Path) -> dict[str, Any]:
-    values = resolve_all(settings_for(main))
+    values = resolve_all(runtime.settings_for(main))
     return {k.removeprefix("worktree.sync."): v for k, v in values.items() if k.startswith("worktree.sync.")}
 
 
 def seed(main: Path, worktree: Path, rules: dict[str, Any]) -> list[str]:
     """Link or copy each `worktree.sync` path that exists in the main checkout and not in the new tree."""
     done: list[str] = []
+    main_resolved = main.resolve()
     for pattern, rule in rules.items():
         mode = rule if isinstance(rule, str) else ("copy" if isinstance(rule, dict) and rule.get("copy") else "link")
         if mode == "off":
             continue
         excludes = list(rule.get("exclude", [])) if isinstance(rule, dict) else []
         bare = pattern.rstrip("/")
+        if not bare or Path(bare).is_absolute() or ".." in Path(bare).parts or ".git" in Path(bare).parts:
+            continue
         matches = sorted(main.glob(bare)) if any(c in bare for c in "*?[") else [main / bare]
         for source in matches:
-            if not source.exists() or source.name == ".git":
+            if not source.exists():
                 continue
-            target = worktree / source.relative_to(main)
+            try:
+                rel = source.relative_to(main)
+            except ValueError:
+                continue
+            if ".." in rel.parts or ".git" in rel.parts or not source.parent.resolve().is_relative_to(main_resolved):
+                continue
+            target = worktree / rel
             if target.exists() or target.is_symlink():
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)

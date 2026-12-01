@@ -13,7 +13,6 @@ from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.commands import runtime
 from fovea.lifecycle import session as session_lc
-from fovea.lifecycle.context import settings_for
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
@@ -45,7 +44,7 @@ def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
     running = {str(s.get("id")): "unknown" if s.get("state") == "ended" else check(s) for s in host.sessions}
-    settings = {w.id: settings_for(w.path) for w in host.workstreams if w.status == "ok"}
+    settings = {w.id: runtime.settings_for(w.path) for w in host.workstreams if w.status == "ok"}
     return Gathered(host, running, settings, utc_now())
 
 

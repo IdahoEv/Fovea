@@ -16,8 +16,8 @@ from fovea.contracts import NamingContext, TicketFact
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import workstream as workstream_lc
-from fovea.lifecycle.context import LifecycleEnv, settings_for
-from fovea.record import paths, query
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
 from fovea.telemetry import query as telemetry_query
@@ -46,14 +46,10 @@ def _json_file(path: Path) -> dict[str, Any] | None:
 
 
 def _record(worktree: Path, env: LifecycleEnv) -> dict[str, Any]:
-    read = query.read_workstream(worktree)
-    if read is None:
+    record = workstream_lc.ensure_v0(worktree, env=env)
+    if record is None:
         raise RecordError(f"no workstream record in {worktree}; run `fovea start` first")
-    if read.legacy:
-        converted = workstream_lc.update(worktree, lambda rec: rec, env=env)
-        assert converted is not None
-        return converted
-    return read.record
+    return record
 
 
 def _telemetry_log_dir(values: dict[str, Any]) -> Path:
@@ -125,7 +121,8 @@ def handle(args: argparse.Namespace) -> int:
     if branch == base:
         return runtime.fail(f"refusing to open a PR from the base branch {base}")
     repo = git.repo_slug(worktree)
-    values = resolve_all(settings_for(worktree, calling_tool=tool))
+    ctx = runtime.settings_for(worktree, calling_tool=tool)
+    values = resolve_all(ctx)
     issues = [i.strip().removeprefix("#") for i in args.issue.split(",") if i.strip()]
 
     try:
@@ -142,9 +139,9 @@ def handle(args: argparse.Namespace) -> int:
         if created:
             tickets = tuple(TicketFact(provider=str(t.get("provider")), id=str(t.get("id"))) for t in record.get("tickets", []))
             naming = NamingContext(tickets=tickets, slug=str(record.get("slug", "")))
-            title = str(record.get("title") or "") or surface_name("pr", naming, settings_for(worktree))
+            title = str(record.get("title") or "") or surface_name("pr", naming, ctx)
             if tickets and record.get("title"):
-                title = f"{surface_name('key', naming, settings_for(worktree))}: {record['title']}"
+                title = f"{surface_name('key', naming, ctx)}: {record['title']}"
             pr = forge.create_pr(repo, branch=branch, base=base, title=title, body_file=body_file,
                                  draft=args.draft, cwd=str(worktree))
         else:

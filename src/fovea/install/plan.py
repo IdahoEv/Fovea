@@ -202,8 +202,12 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
                 parts = action.key.split(".")
                 created = [".".join(parts[:i]) for i in range(1, len(parts)) if _get(data, ".".join(parts[:i])) == ABSENT]
                 _set(data, action.key, action.value)
-                entries.append({"kind": "config", "path": action.path, "key": action.key,
-                                "previous": previous, "value": action.value, "created_parents": created})
+                owned_key = f"{action.path}#{action.key}"
+                if owned_key in owned:
+                    owned[owned_key]["value"] = action.value
+                else:
+                    entries.append({"kind": "config", "path": action.path, "key": action.key,
+                                    "previous": previous, "value": action.value, "created_parents": created})
                 outcome.written.append(f"{action.path} [{action.key}]")
             _write_atomic(config_path, json.dumps(data, indent=2) + "\n", 0o644)
     manifest = {"schema_version": MANIFEST_VERSION, "clone": str(assets.clone_root()), "entries": entries}

@@ -78,3 +78,32 @@ def test_kickoff_includes_chain_and_sequence_blocks() -> None:
     )
     assert "chain of 2 tickets, in order: 1, 2" in text
     assert text.index("## 1 — One") < text.index("## Chain workflow") < text.index("## Sequence") < text.index("Gate: visual")
+
+
+def test_seed_confines_sync_patterns_inside_main_and_excludes_git_dir(tmp_path: Path) -> None:
+    from fovea.commands import worktree as worktree_cmd
+
+    main = tmp_path / "main"
+    wt = tmp_path / "wt"
+    (main / ".git" / "hooks").mkdir(parents=True)
+    (main / ".git" / "hooks" / "pre-commit").write_text("#!/bin/sh\n", encoding="utf-8")
+    (main / ".env").write_text("OK=1\n", encoding="utf-8")
+    (tmp_path / "sibling.txt").write_text("outside\n", encoding="utf-8")
+    wt.mkdir()
+    (wt / ".git").write_text("gitdir: ../main/.git/worktrees/wt\n", encoding="utf-8")
+
+    done = worktree_cmd.seed(
+        main,
+        wt,
+        {
+            "../sibling.txt": "copy",
+            str(tmp_path / "sibling.txt"): "copy",
+            ".git/hooks": "copy",
+            ".env": "copy",
+        },
+    )
+    assert done == ["copy: .env"]
+    assert (wt / ".env").is_file()
+    assert not (tmp_path / "wt" / "sibling.txt").exists()
+    assert (wt / ".git").is_file()
+

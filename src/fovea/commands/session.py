@@ -54,13 +54,10 @@ def _lead_check(args: argparse.Namespace) -> int:
     env = runtime.lifecycle_env(args.dir)
     resolution = runtime.resolve_session(args, env)
     worktree = runtime.worktree_of(args.dir)
-    read = query.read_workstream(worktree) if worktree is not None else None
-    if read is None or worktree is None:
+    record = workstream_lc.ensure_v0(worktree, env=env) if worktree is not None else None
+    if record is None or worktree is None:
         return runtime.fail("no workstream record in this worktree")
-    workstream_id = read.record.get("id") or ""
-    if not workstream_id:
-        converted = workstream_lc.update(worktree, lambda rec: rec, env=env)
-        workstream_id = converted["id"] if converted else ""
+    workstream_id = record["id"]
     result = lead.check(
         workstream_id,
         caller_session_id=resolution.record["id"],
