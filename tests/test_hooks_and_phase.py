@@ -130,11 +130,27 @@ def test_clear_matched_by_process_carries_lead(
 
 
 def test_hook_without_session_record_creates_unlinked_and_never_fails(
-    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+    ws: dict[str, Any], state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run_hook("UserPromptSubmit", {"session_id": "late", "cwd": str(worktree)}, capsys)
     rec = query.read_session("claude-late")
     assert rec is not None and "workstream_id" not in rec
+
+    pending = session_lc.prepare_launch(worktree, tool="claude", workstream_id=ws["id"], role="lead", env=LifecycleEnv())
+    run_hook("SessionEnd", {"session_id": "end-first", "cwd": str(worktree), "reason": "other"}, capsys)
+    ended = query.read_session("claude-end-first")
+    assert ended is not None and ended["state"] == "ended" and ended["end_reason"] == "unknown"
+    assert "workstream_id" not in ended and "purpose" not in ended
+    assert pending.is_file()
+
+    run_hook(
+        "SessionEnd",
+        {"session_id": "exit-first", "cwd": str(worktree), "reason": "prompt_input_exit", "transcript_path": "/t/x.jsonl"},
+        capsys,
+    )
+    assert query.read_session("claude-exit-first") is None
+    assert any(e["session_id"] == "claude-exit-first" and e.get("transcript_path") == "/t/x.jsonl" for e in events("session.destroyed"))
+
     assert hook.main(["Stop"], stdin=io.StringIO("not json"), os_env=dict(os.environ)) == 0
     assert hook.main(["Bogus"], stdin=io.StringIO("{}"), os_env=dict(os.environ)) == 0
 

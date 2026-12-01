@@ -93,6 +93,7 @@ def dispatch(event: str, payload: Mapping[str, Any], env: LifecycleEnv, os_env: 
     if event == "session-start":
         return on_session_start(facts, env)
     if event == "session-end":
+        session_lc.start(facts, env=env)
         session_lc.end(sid, reason=claude.end_reason(facts.end_reason), env=env)
         return ""
     record = _ensure(facts, env)
