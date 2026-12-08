@@ -86,7 +86,8 @@ def list_entries() -> list[dict[str, Any]]:
 def test_start_and_open_pr_from_claude_and_opencode(world: dict[str, Path]) -> None:
     repo = world["repo"]
 
-    rc, out = fovea("start", "7", "--tool", "claude", cwd=repo)
+    # Claude's default launcher is macOS-only (bg); test_settings covers that default.
+    rc, out = fovea("start", "7", "--tool", "claude", "--launcher", "bg", cwd=repo)
     assert rc == 0, out
     claude_run = kv(out)
     rc, out = fovea("start", "8", "--tool", "opencode", cwd=repo)
