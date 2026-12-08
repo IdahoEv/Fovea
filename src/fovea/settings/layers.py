@@ -143,11 +143,7 @@ def flatten_dict_layer(
 
 def default_config_path() -> Path:
     pkg_dir = Path(__file__).resolve().parent.parent
-    repo_candidate = pkg_dir.parent.parent / "assets" / "defaults" / "config.yaml"
-    if repo_candidate.is_file():
-        return repo_candidate
-    bundled = pkg_dir / "_assets" / "defaults" / "config.yaml"
-    return bundled
+    return pkg_dir.parent.parent / "assets" / "defaults" / "config.yaml"
 
 
 def config_root(xdg_config_home: str | Path | None = None) -> Path:

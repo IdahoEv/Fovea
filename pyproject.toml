@@ -29,9 +29,6 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/fovea"]
 
-[tool.hatch.build.targets.wheel.force-include]
-"assets" = "fovea/_assets"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
