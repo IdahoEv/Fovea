@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -95,8 +96,29 @@ def test_launcher_argv(tmp_path: Path) -> None:
     assert claude_launcher.argv(spec, "go") == [
         "claude", "--bg", "--name", "[PLAN] Is7 add widget", "--session-id", "1111", "--permission-mode", "plan", "go",
     ]
-    oc = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", label="Is7")
-    assert opencode_launcher.argv(oc, "go") == ["opencode", "run", "--title", "Is7", "go"]
+    oc = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", label="Is7", native_id="ses_x")
+    assert opencode_launcher.argv(oc, "go") == ["opencode", "run", "--session", "ses_x", "--title", "Is7", "go"]
+
+
+def test_opencode_launch_sets_pwd_and_tells_the_session_its_id(tmp_path: Path) -> None:
+    kickoff = tmp_path / "kickoff.md"
+    kickoff.write_text("Run `fovea prompt kickoff`.", encoding="utf-8")
+    seen: dict[str, Any] = {}
+
+    def spawn(argv: list[str], **kwargs: Any) -> Any:
+        seen.update(argv=argv, **kwargs)
+        return SimpleNamespace(pid=42)
+
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path=str(kickoff), label="Is7",
+                      native_id="ses_foveaabc", log_path=str(tmp_path / "launch.log"))
+    result = opencode_launcher.launch(spec, spawn=spawn)
+    assert result.launched and result.native_id == "ses_foveaabc"
+    assert seen["cwd"] == str(tmp_path) and seen["env"]["PWD"] == str(tmp_path)
+    assert seen["argv"][:4] == ["opencode", "run", "--session", "ses_foveaabc"]
+    assert seen["argv"][-1].startswith("Your Fovea session ID is `opencode-ses_foveaabc`")
+    assert "fovea prompt kickoff --session opencode-ses_foveaabc" in seen["argv"][-1]
+    assert seen["argv"][-1].endswith("Run `fovea prompt kickoff`.")
+    assert opencode_launcher.assign_native_id().startswith("ses_fovea")
 
 
 @pytest.fixture
@@ -130,6 +152,24 @@ def test_launch_flow_writes_pending_before_spawn_and_links_known_native_id(
     assert rec is not None and rec["role"] == "lead" and rec["purpose"] == "implement" and outcome.linked
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
+
+
+def test_opencode_launch_links_its_assigned_session_at_once(
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kickoff = worktree / "kickoff.md"
+    kickoff.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(
+        opencode_launcher, "launch",
+        lambda spec: LaunchResult(tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id),
+    )
+    outcome = launch.launch_session(
+        launcher="opencode", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
+        workstream_id=ws["id"], role="lead", purpose="implement",
+    )
+    assert outcome.linked and outcome.session_id.startswith("opencode-ses_fovea")
+    rec = query.read_session(outcome.session_id)
+    assert rec is not None and rec["role"] == "lead" and rec["workstream_id"] == ws["id"]
 
 
 def test_failed_launch_discards_pending_file(ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch) -> None:

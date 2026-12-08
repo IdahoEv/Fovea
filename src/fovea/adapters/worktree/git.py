@@ -81,30 +81,50 @@ def head_sha(cwd: str | Path, ref: str = "HEAD") -> str:
     return _git_out(cwd, "rev-parse", ref)
 
 
-def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
-    out = _git_out(cwd, "worktree", "list", "--porcelain")
-    common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    facts: list[WorktreeFacts] = []
-    path = ""
-    branch = ""
-    for line in [*out.splitlines(), ""]:
+def _worktree_entries(cwd: str | Path) -> list[tuple[str, str, bool]]:
+    """`(path, branch, bare)` for each `git worktree list` entry, in git's order."""
+    entries: list[tuple[str, str, bool]] = []
+    path, branch, bare = "", "", False
+    for line in [*_git_out(cwd, "worktree", "list", "--porcelain").splitlines(), ""]:
         if line.startswith("worktree "):
             path = line.removeprefix("worktree ")
         elif line.startswith("branch "):
             branch = line.removeprefix("branch refs/heads/")
+        elif line == "bare":
+            bare = True
         elif not line and path:
-            git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if Path(path).is_dir() else ""
-            facts.append(
-                WorktreeFacts(
-                    path=path,
-                    branch=branch,
-                    git_dir=git_dir,
-                    common_dir=common,
-                    is_main=bool(git_dir) and git_dir == common,
-                )
-            )
-            path = ""
-            branch = ""
+            entries.append((path, branch, bare))
+            path, branch, bare = "", "", False
+    return entries
+
+
+def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path) -> int | None:
+    """Index of the main checkout. A bare repository has none of its own and git lists its worktrees in name
+    order, so there the main checkout is the one on the default branch (`<project>/main`)."""
+    checkouts = [i for i, (_, _, bare) in enumerate(entries) if not bare]
+    if not checkouts:
+        return None
+    if entries[0][2]:
+        branch = default_branch(cwd)
+        on_default = [i for i in checkouts if entries[i][1] == branch]
+        if on_default:
+            return on_default[0]
+    return checkouts[0]
+
+
+def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
+    """Checkouts only: a bare repository's own entry is not a worktree anyone works in."""
+    common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    entries = _worktree_entries(cwd)
+    primary = _primary(entries, cwd)
+    facts: list[WorktreeFacts] = []
+    for index, (path, branch, bare) in enumerate(entries):
+        if bare:
+            continue
+        git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if Path(path).is_dir() else ""
+        facts.append(
+            WorktreeFacts(path=path, branch=branch, git_dir=git_dir, common_dir=common, is_main=index == primary)
+        )
     return tuple(facts)
 
 
@@ -113,11 +133,13 @@ class GitError(Exception):
 
 
 def main_worktree(cwd: str | Path) -> str:
-    """Path of the repository's main checkout (first entry of `git worktree list`)."""
-    for line in _git_out(cwd, "worktree", "list", "--porcelain").splitlines():
-        if line.startswith("worktree "):
-            return line.removeprefix("worktree ")
-    return ""
+    """Path of the repository's main checkout; new worktrees go beside it, so a bare-repo layout
+    (`<project>/.git` plus `<project>/main`) keeps them inside `<project>`."""
+    entries = _worktree_entries(cwd)
+    primary = _primary(entries, cwd)
+    if primary is not None:
+        return entries[primary][0]
+    return entries[0][0] if entries else ""
 
 
 def fetch(cwd: str | Path, remote: str = "origin") -> bool:

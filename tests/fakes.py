@@ -81,11 +81,15 @@ if args[:2] == ["session", "list"]:
     sys.exit(0)
 if args[:1] == ["run"]:
     state = load()
-    sid = "ses_" + uuid.uuid4().hex[:10]
-    state["sessions"].append({"id": sid, "directory": os.path.realpath(os.getcwd()), "time": {"updated": time.time()}})
+    named = "--session" in args
+    sid = args[args.index("--session") + 1] if named else "ses_" + uuid.uuid4().hex[:10]
+    # Like OpenCode, take the session directory from PWD rather than the process cwd.
+    directory = os.path.realpath(os.environ.get("PWD") or os.getcwd())
+    state["sessions"].append({"id": sid, "directory": directory, "time": {"updated": time.time()}})
     json.dump(state, open(state_path, "w"))
-    res = subprocess.run([sys.executable, "-m", "fovea.cli", "prompt", "kickoff", "--tool", "opencode"],
-                         capture_output=True, text=True)
+    caller = ["--session", "opencode-" + sid] if named else ["--tool", "opencode"]
+    res = subprocess.run([sys.executable, "-m", "fovea.cli", "prompt", "kickoff", *caller],
+                         cwd=directory, capture_output=True, text=True)
     open(os.environ["FAKE_OC_LOG"], "a").write(res.stdout + res.stderr)
     sys.exit(res.returncode)
 sys.exit(f"fake opencode: unsupported {args}")

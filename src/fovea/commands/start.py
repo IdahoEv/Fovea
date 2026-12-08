@@ -4,12 +4,14 @@ record, kickoff, pending launch, and the agent session."""
 from __future__ import annotations
 
 import argparse
+import shlex
 import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from fovea.adapters import exec as ex
+from fovea.adapters.agent import opencode
 from fovea.adapters.tracker import github as gh_tracker
 from fovea.adapters.worktree import git
 from fovea.commands import launch, runtime
@@ -82,11 +84,13 @@ def _has_open_lead(workstream_id: str) -> str:
     return ""
 
 
-def _print_launch(outcome: launch.LaunchOutcome, kickoff: Path) -> None:
+def _print_launch(outcome: launch.LaunchOutcome, kickoff: Path, worktree: Path) -> None:
     print(f"launcher={outcome.result.launcher_name}")
     print(f"launched={'yes' if outcome.result.launched else 'no'}")
     if outcome.session_id:
         print(f"session={outcome.session_id}")
+    if outcome.result.launched and outcome.result.tool == opencode.TOOL and outcome.result.native_id:
+        print(f"open=cd {shlex.quote(str(worktree))} && {opencode.resume_command(outcome.result.native_id)}")
     if outcome.result.message:
         print(outcome.result.message)
     if not outcome.result.launched:
@@ -167,7 +171,7 @@ def handle_start(args: argparse.Namespace) -> int:
         purpose="implement",
         permission_mode=args.permission_mode,
     )
-    _print_launch(outcome, kickoff)
+    _print_launch(outcome, kickoff, worktree)
     return 0 if outcome.result.launched or outcome.result.launcher_name == "none" else 1
 
 
@@ -222,5 +226,5 @@ def handle_discuss(args: argparse.Namespace) -> int:
     )
     print(f"dir={main}")
     print(f"kickoff={kickoff}")
-    _print_launch(outcome, kickoff)
+    _print_launch(outcome, kickoff, main)
     return 0 if outcome.result.launched or outcome.result.launcher_name == "none" else 1

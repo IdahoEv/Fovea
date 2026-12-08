@@ -33,7 +33,7 @@ def argv(spec: LaunchSpec, kickoff: str) -> list[str]:
 def launch(spec: LaunchSpec, run: Runner = ex.run) -> LaunchResult:
     kickoff = Path(spec.kickoff_path).read_text(encoding="utf-8")
     try:
-        res = run(argv(spec, kickoff), cwd=spec.worktree, timeout=120)
+        res = run(argv(spec, kickoff), cwd=spec.worktree, env=ex.env_at(spec.worktree), timeout=120)
     except (OSError, TimeoutError) as exc:
         return LaunchResult(tool=TOOL, launched=False, launcher_name=NAME, native_id=spec.native_id, message=str(exc))
     if res.returncode != 0:

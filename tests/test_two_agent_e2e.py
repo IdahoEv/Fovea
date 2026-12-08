@@ -64,6 +64,14 @@ def wait_for(predicate: Any, timeout: float = 30.0) -> Any:
     raise AssertionError("timed out waiting")
 
 
+def fake_oc_session(native_id: str) -> dict[str, Any] | None:
+    try:
+        state = json.loads(Path(os.environ["FAKE_OC_STATE"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return next((s for s in state["sessions"] if s["id"] == native_id), None)
+
+
 def linked_session(workstream_id: str) -> dict[str, Any] | None:
     return next((s for s in query.list_sessions() if s.get("workstream_id") == workstream_id), None)
 
@@ -106,8 +114,12 @@ def test_start_and_open_pr_from_claude_and_opencode(world: dict[str, Path]) -> N
     claude_session = linked_session(ws_c)
     assert claude_session is not None
     assert claude_session["id"] == claude_run["session"] and claude_session["id"].startswith("claude-")
-    oc_session = wait_for(lambda: linked_session(ws_o))
-    assert oc_session["id"].startswith("opencode-ses_")
+    oc_session = linked_session(ws_o)
+    assert oc_session is not None and oc_session["id"] == oc_run["session"]
+    assert oc_session["id"].startswith("opencode-ses_fovea")
+    assert oc_run["open"] == f"cd {wt_o} && opencode --session {oc_session['native_id']}"
+    launched = wait_for(lambda: fake_oc_session(oc_session["native_id"]))
+    assert launched["directory"] == os.path.realpath(wt_o)
     for session in (claude_session, oc_session):
         assert session["role"] == "lead" and session["purpose"] == "implement"
         assert session["purpose_source"] == "launcher"

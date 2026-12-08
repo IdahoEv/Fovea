@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from typing import Any
+
+
+def env_at(directory: str) -> dict[str, str]:
+    """This environment with `PWD` set to `directory`. A child started with only `cwd=` keeps the parent's
+    `PWD`, and OpenCode takes its session directory from `PWD`."""
+    return {**os.environ, "PWD": directory}
 
 
 @dataclass(frozen=True)

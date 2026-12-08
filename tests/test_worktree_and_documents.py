@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import git
+from conftest import git, make_repo
 from fovea import cli
 from fovea.contracts import TicketFact
 from fovea.ui import documents
@@ -31,6 +31,24 @@ def test_worktree_add_seeds_synced_paths_and_round_trips(
     assert "main checkout" in capsys.readouterr().err
     assert cli.main(["worktree", "remove", "Is9-thing", "--force", "--dir", str(repo)]) == 0
     assert not wt.exists()
+
+
+def test_bare_layout_keeps_worktrees_inside_the_project(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = make_repo(tmp_path / "source")
+    project = tmp_path / "project"
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(project / ".git"))
+    git(project / ".git", "worktree", "add", "-q", str(project / "main"), "main")
+    main = project / "main"
+    assert cli.main(["worktree", "add", "Is9-thing", "--base", "main", "--dir", str(main)]) == 0
+    assert Path(capsys.readouterr().out.strip().splitlines()[-1]) == project / "Is9-thing"
+
+    assert cli.main(["worktree", "list", "--dir", str(main)]) == 0
+    listed = capsys.readouterr().out.splitlines()
+    assert sorted(listed) == [f"{project / 'Is9-thing'}\tIs9-thing", f"{main}\tmain\t(main)"]
+    assert cli.main(["worktree", "remove", "main", "--dir", str(main)]) == 1
+    assert "main checkout" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
