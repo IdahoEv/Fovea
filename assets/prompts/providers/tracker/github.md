@@ -2,7 +2,7 @@
 
 ## Ticket references
 
-Issue numbers (`22`); the key prefix is `Is` (`Is22`). Chains join numbers with `+` (`Is12+13`).
+Issue numbers (`22`). The key prefix is the `naming.provider.github.brief` setting (default `Is`: `Is22`); chains join numbers with `naming.key.ticket_separator` (default `+`: `Is12+13`). `fovea config explain <key>` shows a value the prompt didn't print.
 
 ## Fetch a ticket
 

@@ -22,7 +22,7 @@ Use the project's documented test commands. `FAST` is the quick suite; `FULL` is
 
 ## 2. Discover and select reviewers
 
-Selection is driven by the reviewers' own `use_when:` frontmatter keys, not by rules here (the `reviewer-contract` skill holds the convention). The agent catalog shows only `description`, so read the keys from the files, every tier at once. The output gives each file's `name`, its `use_when:`, and any legacy `description:` carrying a `Use when:` clause; take the tier from the path prefix:
+Selection is driven by the reviewers' own `use_when:` frontmatter keys, not by rules here (the `pr-reviewer-contract` skill holds the convention). The agent catalog shows only `description`, so read the keys from the files, every tier at once. The output gives each file's `name`, its `use_when:`, and any legacy `description:` carrying a `Use when:` clause; take the tier from the path prefix:
 
 ```bash
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}/fovea"
@@ -32,16 +32,16 @@ rg -H --no-messages '^(name|use_when):|^description:.*Use when:' "${CLAUDE_PLUGI
 - Read the project's `CLAUDE.md` or `AGENTS.md` and any referenced review/workflow documentation first.
 - Discovery is additive, in this order: Fovea's defaults (`${CLAUDE_PLUGIN_ROOT}/agents/`, launched as `fovea:<name>`), the repo's `.fovea/agents/`, the personal project folder `~/.config/fovea/projects/<owner>/<repo>/agents/`, the user folder `~/.config/fovea/agents/`, then the repo's `.claude/agents/` and `docs/local/reviewers/`. `rg` scans subdirectories, so agents may live in subfolders such as `pr-reviewers/`.
 - **Names must be distinct.** A custom reviewer never replaces one of Fovea's or an earlier-discovered one: on a `name` collision, keep the earlier file, skip the later one, and warn in the report naming the skipped path and asking the user to rename it.
-- Candidates outside `${CLAUDE_PLUGIN_ROOT}/agents/` and `.claude/agents/` are not registered agent types. To launch a selected one, read its file, honor its `model` frontmatter when launching, and run it as a `general-purpose` agent whose prompt is the file's body as its brief, prefixed with the same context given to registered reviewers: `BASE`, exact diff scope, ticket criteria, already-triaged findings, and an instruction to follow the `reviewer-contract` skill. `tools` frontmatter is not enforced on these launches — the contract's read-only rule is the guard. Its `use_when:` participates in selection exactly like a registered agent's.
+- Candidates outside `${CLAUDE_PLUGIN_ROOT}/agents/` and `.claude/agents/` are not registered agent types. To launch a selected one, read its file, honor its `model` frontmatter when launching, and run it as a `general-purpose` agent whose prompt is the file's body as its brief, prefixed with the same context given to registered reviewers: `BASE`, exact diff scope, ticket criteria, already-triaged findings, and an instruction to follow the `pr-reviewer-contract` skill. `tools` frontmatter is not enforced on these launches — the contract's read-only rule is the guard. Its `use_when:` participates in selection exactly like a registered agent's.
 - Match each candidate's `use_when:` against the changed-file set (`git diff --name-only BASE...HEAD`) and the diff's risk signals — concurrency, persistence, external services, API or data-flow changes, prompt files, multiple modules touched. A reviewer is selected when its `use_when:` matches; a reviewer without the key is not auto-selected — its project docs must state the trigger. Legacy exception: a file with no `use_when:` whose single-line `description` ends in a `Use when:` clause is selected from that clause, and its path is recorded for the report (see Report).
 - Choose the smallest set whose `use_when:` conditions cover the actual risks. Risk, coupling, and behavior matter more than raw line count. Do not run every available reviewer by default.
 - Do not send code reviewers a prompt-only diff: their failing-input bar finds nothing in prose. Code files in the same diff still go to the code reviewers.
 - Do not add a syntax reviewer. Use the project's formatter, compiler/type checker, linter, and tests for deterministic issues.
-- If adding a new project-specific reviewer is part of the task, follow the `reviewer-contract` authoring convention, and reference the reviewer from the project's `CLAUDE.md` or review instructions. Do not invent or register new reviewers during an ordinary review cycle.
+- If adding a new project-specific reviewer is part of the task, follow the `pr-reviewer-contract` authoring convention, and reference the reviewer from the project's `CLAUDE.md` or review instructions. Do not invent or register new reviewers during an ordinary review cycle.
 - Run selected reviewers in parallel only when they can independently inspect the same committed diff. Give each the same diff scope and relevant ticket/acceptance criteria.
 - Never pass the kickoff's design context to reviewers. It is your triage context only — use it to judge intent when triaging, not to frame or filter what reviewers see.
 
-## 3. Review and triage (at most 5 rounds, or `Rounds: N` if the kickoff set fewer)
+## 3. Review and triage (at most the kickoff's `Rounds: N`)
 
 Each round:
 

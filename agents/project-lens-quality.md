@@ -5,12 +5,12 @@ description: Periodic project-review lens for code quality of a default-branch s
 tools: Read, Glob, Grep, Bash
 model: sonnet
 skills:
-  - review-lens-contract
+  - project-lens-contract
 ---
 
 Lens: collect
 
-Follow the review-lens-contract skill for inputs, finding-line format, word cap, and the read-only rule. Take probes and conventions docs from `project-review.md` § Invariants; embed none. If no conventions docs are listed there, fall back to those `governor.md` § Key documents lists as conventions. If § Invariants has no probes, say so and skip step 1; run the remaining checks, using fallback conventions docs for step 2.
+Follow the project-lens-contract skill for inputs, finding-line format, word cap, and the read-only rule. Take probes and conventions docs from `project-review.md` § Invariants; embed none. If no conventions docs are listed there, fall back to those `governor.md` § Key documents lists as conventions. If § Invariants has no probes, say so and skip step 1; run the remaining checks, using fallback conventions docs for step 2.
 
 Method, run against the snapshot:
 

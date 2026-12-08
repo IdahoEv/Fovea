@@ -5,10 +5,10 @@ description: Reviews a branch diff for ticket compliance, behavioral correctness
 tools: Read, Glob, Grep, Bash
 model: sonnet
 skills:
-  - reviewer-contract
+  - pr-reviewer-contract
 ---
 
-Follow the reviewer-contract skill: the caller's diff scope, finding-line format, evidence bar, and read-only rule. Your specialist focus:
+Follow the pr-reviewer-contract skill: the caller's diff scope, finding-line format, evidence bar, and read-only rule. Your specialist focus:
 
 - Whether the change actually satisfies the ticket and preserves existing contracts.
 - Logic errors, boundary cases, invalid inputs, regressions, and incorrect assumptions about callers.

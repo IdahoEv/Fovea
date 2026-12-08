@@ -2,7 +2,7 @@
 
 ## Request a review
 
-`gh pr edit <pr> --add-reviewer @copilot` (GitHub requests Copilot automatically only when the PR opens; each later round needs a new request).
+`gh pr edit <pr> --add-reviewer @copilot`. Whether Copilot reviews by itself (when the PR opens, or on every push) depends on the repository's settings; if no new Copilot review follows a push, request one.
 
 ## Count rounds
 

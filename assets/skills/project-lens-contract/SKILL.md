@@ -1,19 +1,19 @@
 ---
-name: review-lens-contract
-description: Shared contract for periodic project-review lens agents — snapshot scope, finding-line format, word cap, read-only rule, and lens discovery. Preloaded by registered lenses via skills:, named in the launch prompt for tier-2 lenses; the diff-scoped counterpart is reviewer-contract.
+name: project-lens-contract
+description: Shared contract for periodic project-review lens agents — snapshot scope, finding-line format, word cap, read-only rule, and lens discovery. Preloaded by registered lenses via skills:, named in the launch prompt for tier-2 lenses; the diff-scoped counterpart is pr-reviewer-contract.
 user-invocable: false
 ---
 
 # Review Lens Contract
 
-A **lens** (`project-lens-*`) reviews a read-only snapshot of the default branch, not a diff — each lens examines one dimension of the same whole-project snapshot (`Lens: collect` or `Lens: triage`). Its diff-scoped counterpart for PR/workstream reviews is `pr-reviewer-*` under `reviewer-contract`; `reviewer-contract` does not apply here.
+A **lens** (`project-lens-*`) reviews a read-only snapshot of the default branch, not a diff — each lens examines one dimension of the same whole-project snapshot (`Lens: collect` or `Lens: triage`). Its diff-scoped counterpart for PR/workstream reviews is `pr-reviewer-*` under `pr-reviewer-contract`; `pr-reviewer-contract` does not apply here.
 
 ## Inputs
 
 The caller supplies:
 
 - Snapshot path (read-only checkout of the default branch).
-- Path to `project-review.md`. Scope, probes, doc roles and conventions come from it (a role it omits falls back to `governor.md` § Key documents); a lens holds no project text. A value still in `<...>` placeholder form counts as unset.
+- Path to `project-review.md`. Scope, probes, plans and conventions docs come from it (docs it omits fall back to `governor.md` § Key documents); a lens holds no project text. A value still in `<...>` placeholder form counts as unset.
 - Word cap for the report.
 - Findings already ticketed or triaged in earlier runs, to tag as `KNOWN` or `ALREADY TICKETED`.
 
@@ -41,7 +41,7 @@ A triage lens never edits, closes, labels or comments on a ticket. After `Verifi
 
 ## Authoring
 
-Agent file with `name`, `use_when: periodic project review.` directly above `description:`, optional `model`, `tools`, and the brief as body. A registered lens (Fovea's own or the repo's `.claude/agents/`) lists `review-lens-contract` under `skills:` so it receives this contract; other lenses get it through the launch prompt. The body states method and output only, under 60 lines, and begins with a `Lens: collect` or `Lens: triage` line. `use_when:` is required metadata here, not a selection filter.
+Agent file with `name`, `use_when: periodic project review.` directly above `description:`, optional `model`, `tools`, and the brief as body. A registered lens (Fovea's own or the repo's `.claude/agents/`) lists `project-lens-contract` under `skills:` so it receives this contract; other lenses get it through the launch prompt. The body states method and output only, under 60 lines, and begins with a `Lens: collect` or `Lens: triage` line. `use_when:` is required metadata here, not a selection filter.
 
 ## Discovery
 

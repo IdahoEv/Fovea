@@ -27,7 +27,7 @@ M1A_BASIC = {
 CLAUDE_ONLY = {"project-review", "project-review-apply", "prompt-audit"}
 PROCEDURE = {
     "github-review-procedure", "local-review-cycle-procedure", "project-review-procedure",
-    "project-review-apply-procedure", "reviewer-contract", "review-lens-contract", "security-review-rubric",
+    "project-review-apply-procedure", "pr-reviewer-contract", "project-lens-contract", "security-review-rubric",
     "prompt-review", "terse-docs",
 }
 # Claude-only constructs a shared prompt may use; every backend adapter needs a row for each one used.

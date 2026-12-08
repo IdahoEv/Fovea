@@ -1,6 +1,6 @@
 ---
 name: prompt-review
-description: Canonical rubric for reviewing Claude prompt files — CLAUDE.md, skills, commands, agents, hooks, settings — for staleness, bloat, scope leakage, and duplication. Apply directly for small interactive reviews; branch reviews and corpus audits run it through the pr-reviewer-prompt agent. Not for product code.
+description: Canonical rubric for reviewing agent prompt files for any coding agent — instruction files (CLAUDE.md, AGENTS.md), skills, commands, agent definitions, hooks, agent settings — for staleness, bloat, scope leakage, and duplication. Apply directly for small interactive reviews; branch reviews and corpus audits run it through the pr-reviewer-prompt agent. Not for product code.
 user-invocable: false
 ---
 
@@ -24,19 +24,22 @@ interactive request, apply this rubric directly.
 ## Scope
 
 Default is every committed prompt file in the repo — staleness does not appear
-in a diff, so a diff-scoped pass cannot find it. Files in scope:
+in a diff, so a diff-scoped pass cannot find it. A prompt file is anything an
+agent reads as instructions, for every agent the project uses:
 
-- `CLAUDE.md` at any depth
-- `.claude/skills/**/SKILL.md` and the files a skill references
-- `.claude/commands/*.md`
-- `.claude/agents/**/*.md`
-- `.claude/hooks/*`
-- `.claude/settings.json`, `settings.local.json`, and any other `.claude/*.json`
-- Other `.claude/*.md` a project keeps for context (`governor.md`,
-  kickoff preambles, and the like)
-- Source files that deploy to any of the above (for example a dotfiles
-  manager's `dot_claude/**` sources, including templated variants)
-- `AGENTS.md`, `.cursorrules`, and similar if present
+- Always-loaded instruction files at any depth: `CLAUDE.md`, `AGENTS.md`,
+  `GEMINI.md`, `.cursorrules`, and their equivalents
+- Each agent's config directory and files: skills (and the files a skill
+  references), commands, agent definitions, rules, hooks, and settings that
+  carry prompts or instruction paths — for example `.claude/**`,
+  `.opencode/**`, `opencode.json`, `.codex/**`. Fovea's backend adapters
+  (`assets/prompts/backends/*.md` in the Fovea clone) map each supported
+  agent's constructs to its locations
+- Context files a project keeps for agents (`governor.md`, kickoff
+  preambles, and the like)
+- Sources that a tool installs or renders into any of the above, including
+  templated variants: a plugin's `skills/`, `agents/` and `hooks/`, or prompt
+  asset trees such as Fovea's `assets/prompts/**` and `assets/skills/**`
 
 A skill's supporting scripts are in scope as prompts when they emit text the
 model reads, and out of scope as code otherwise. Review what they *say*, not
@@ -77,11 +80,11 @@ Each rule belongs in the narrowest scope that holds it, stated **once**.
 
 - **Global** (the user's agent config directory): true in every repo — tone, git hygiene,
   review gates, who the user is, tools on `PATH` everywhere.
-- **Project** (repo `CLAUDE.md`, `.claude/`): this repo's commands, paths,
+- **Project** (the repo's instruction files and agent config directories): this repo's commands, paths,
   services, schemas, test tiers, CI, conventions only it follows.
-- **Work vs. personal:** a Shortcut/employer-specific rule in a shared or
-  personal-machine section leaks work conventions where they don't apply. In
-  `.tmpl` files, check which conditional branch the text sits in.
+- **Context-specific rules:** a rule for one employer, team, or machine in a
+  file shared across contexts leaks it where it doesn't apply. In templated
+  files, check which conditional branch the text sits in.
 - **Private-repo references.** Project codenames, ticket titles, internal doc
   IDs, hostnames, and stack details from work or closed-source personal repos
   never belong in committed prompt files — examples must be generic. Flag
@@ -123,9 +126,10 @@ record of a specific past failure, and a reviewer who doesn't know the incident
 will cut it every time. When in doubt, flag it as a question rather than a
 deletion.
 
-Also flag: a rule firing every session that sits in a skill (belongs in
-`CLAUDE.md`), and a rule firing once per task that sits in `CLAUDE.md` (belongs
-in a skill, where it costs nothing until invoked). And a `description` that
+Also flag: a rule firing every session that sits in a skill (belongs in the
+always-loaded instruction file, such as `CLAUDE.md` or `AGENTS.md`), and a rule
+firing once per task that sits in that file (belongs in a skill, where it costs
+nothing until invoked). And a `description` that
 doesn't name the firing situations in the user's own words — it is matched
 before the body is ever read. A **reviewer agent** must
 additionally carry a `use_when: <conditions>.` key above `description:`:

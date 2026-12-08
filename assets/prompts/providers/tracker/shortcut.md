@@ -2,7 +2,7 @@
 
 ## Ticket references
 
-Story IDs (`74618`); the key prefix is `sc-` (`sc-74618`). Chains are not supported on Shortcut.
+Story IDs (`74618`). The key prefix is the `naming.provider.shortcut.brief` setting (default `sc-`: `sc-74618`); chains join IDs with `naming.key.ticket_separator` (default `+`: `sc-74618+74619`). `fovea config explain <key>` shows a value the prompt didn't print.
 
 ## Fetch a ticket
 

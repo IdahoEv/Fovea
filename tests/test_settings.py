@@ -82,7 +82,7 @@ def test_five_layer_precedence_and_telemetry_pool(tmp_path: Path) -> None:
     assert winner.value == 1
     assert winner.layer == "W"
     assert [o.layer for o in overridden] == ["P", "R", "U", "D"]
-    assert [o.value for o in overridden] == [2, 4, 3, 5]
+    assert [o.value for o in overridden] == [2, 4, 3, 3]
 
 
 def test_no_env_overrides_or_legacy_dotfiles_fallback(

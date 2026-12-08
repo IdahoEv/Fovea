@@ -59,20 +59,20 @@ tracker.sh list --state closed
 
 - **Exit 2** (provider cannot list): set `tracker_mode=unavailable` and continue in report-only mode (triage will report skipped; no live tracker `ALREADY TICKETED` matching).
 - **Any other non-zero exit, malformed JSON, or `"truncated": true`** on either call: **run snapshot cleanup (§3) immediately** and abort with an error naming which pull failed or truncated. Never synthesize from a partial issue set.
-- Otherwise retain the open and closed issue sets for synthesis and pass a concise summary of open/already-ticketed items to lenses.
+- Otherwise retain the open and closed issue sets for synthesis and pass a concise summary of open items (with their milestones or epics) and already-ticketed items to lenses.
 
 ## 5. Lens discovery & fan-out
 
-Discover lenses following `review-lens-contract` § Discovery:
+Discover lenses following `project-lens-contract` § Discovery:
 
 1. Scan every discovery location at once (use `grep -rnE` if `rg` is absent):
    ```bash
    CFG="${XDG_CONFIG_HOME:-$HOME/.config}/fovea"
    rg -H --no-messages '^(name|use_when):|^Lens:\s*(collect|triage)' "${CLAUDE_PLUGIN_ROOT}/agents" .fovea/agents "$CFG/projects/<owner>/<repo>/agents" "$CFG/agents" .claude/agents docs/local/reviewers
    ```
-2. Keep the first file for each `name` (warn about and skip later collisions), filter to `Lens: collect` or `Lens: triage`, and drop any lens in `project-review.md` § Lenses `Skip:` (ignoring `<...>` placeholders), per `review-lens-contract` § Discovery.
+2. Keep the first file for each `name` (warn about and skip later collisions), filter to `Lens: collect` or `Lens: triage`, and drop any lens in `project-review.md` § Lenses `Skip:` (ignoring `<...>` placeholders), per `project-lens-contract` § Discovery.
 
-Launch all remaining lenses in parallel against the same `<snapshot_dir>` (Fovea's lenses as `fovea:<name>`, repo `.claude/agents/` lenses by name, others via `general-purpose` per `review-lens-contract` § Discovery):
+Launch all remaining lenses in parallel against the same `<snapshot_dir>` (Fovea's lenses as `fovea:<name>`, repo `.claude/agents/` lenses by name, others via `general-purpose` per `project-lens-contract` § Discovery):
 
 - **Inputs for every lens:**
   - Snapshot path: `<snapshot_dir>` (literal path)

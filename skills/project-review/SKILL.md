@@ -36,4 +36,4 @@ Add nothing else: no opinions about the codebase, no suggested findings, no lens
 
 ## 3. Report
 
-Print the manager's report **unaltered, at top level** — no blockquote, no code fence, tables emitted directly, because quoting or fencing stops the terminal rendering its tables. Do not re-review or second-guess the manager's synthesis.
+Print the manager's report **unaltered, at top level** (session rules: tables). Do not re-review or second-guess the manager's synthesis.

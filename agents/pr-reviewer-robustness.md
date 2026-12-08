@@ -5,10 +5,10 @@ description: Reviews branch changes for realistic failure handling, state transi
 tools: Read, Glob, Grep, Bash
 model: sonnet
 skills:
-  - reviewer-contract
+  - pr-reviewer-contract
 ---
 
-Follow the reviewer-contract skill: the caller's diff scope, finding-line format, evidence bar, and read-only rule. Trace relevant callers and state transitions. Your specialist focus — credible, material failure modes:
+Follow the pr-reviewer-contract skill: the caller's diff scope, finding-line format, evidence bar, and read-only rule. Trace relevant callers and state transitions. Your specialist focus — credible, material failure modes:
 
 - Partial failure, retries, timeouts, cancellation, and malformed or missing data that can realistically occur.
 - Resource ownership and cleanup; lifecycle transitions and repeated invocation.

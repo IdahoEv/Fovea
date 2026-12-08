@@ -33,7 +33,7 @@ BASE: <ref>
 Working directory: <absolute cwd>
 Ticket: <ticket ref and one-line acceptance criteria | "none — <one-line change summary>">
 Flags: --confirm-commits | (none)
-Rounds: <N, only when --rounds was given | omit the line entirely>
+Rounds: <N from --rounds when given, else the reviews.local.max_rounds setting fovea prompt printed>
 Design context: <1–3 lines: the implementer's reasoning behind the diff's shape | omit the line entirely>
 ```
 
@@ -43,4 +43,4 @@ If the agent runs in the background, wait for its completion notice. Don't act o
 
 ## 3. Report
 
-Print the manager's report **unaltered, at top level** — no blockquote, no code fence, tables emitted directly, because quoting or fencing stops the terminal rendering its tables — then say the next step is `/open-pr`. The PR body's Review line comes from the counts the manager recorded with `pr-body.sh review-write`, not from this text. Do not re-review or second-guess the manager's triage.
+Print the manager's report **unaltered, at top level** (session rules: tables) — then say the next step is `/open-pr`. The PR body's Review line comes from the counts the manager recorded with `pr-body.sh review-write`, not from this text. Do not re-review or second-guess the manager's triage.

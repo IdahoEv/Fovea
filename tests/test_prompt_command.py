@@ -55,7 +55,7 @@ def test_prints_identity_rules_providers_defaults_and_settings(
     assert "# Fovea session rules" in out
     assert "# Tracker: GitHub issues" in out and "# Review bot: GitHub Copilot" in out
     assert "## AI disclosure" in out
-    assert "- `reviews.github.max_rounds`: 5" in out and "- `pr.risk.high`:" in out
+    assert "- `reviews.github.max_rounds`: 3" in out and "- `pr.risk.high`:" in out
     assert "reviews.local.max_rounds" not in out
     assert "Backend adapter" not in out
     rec = query.read_session(sid)

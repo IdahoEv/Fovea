@@ -4,13 +4,13 @@ reviews:
     source: local
     enabled: true
     required: false
-    max_rounds: 5
+    max_rounds: 3
     request: true
   github:
     source: github
     enabled: true
     required: false
-    max_rounds: 5
+    max_rounds: 3
     request: true
 
 review:

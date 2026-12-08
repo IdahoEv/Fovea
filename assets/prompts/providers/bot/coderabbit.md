@@ -2,7 +2,7 @@
 
 ## Request a review
 
-CodeRabbit reviews every push by itself; request a full pass with a PR comment `@coderabbitai review` only when it skipped one.
+A PR comment `@coderabbitai review`. Whether CodeRabbit reviews each push by itself depends on the repository's CodeRabbit configuration; if no new CodeRabbit review follows a push, request one.
 
 ## Count rounds
 

@@ -1,12 +1,12 @@
 ---
 name: prompt-audit
-description: Audit every committed Claude prompt file in a repo for staleness, bloat, scope leakage, and duplication
+description: Audit every committed agent prompt file in a repo, for any coding agent, for staleness, bloat, scope leakage, and duplication
 argument-hint: "[repo path, defaults to current] [--fix]"
 ---
 
 # Prompt Audit
 
-Catalog drift across **all committed Claude prompt files** in a repository. Built
+Catalog drift across **all committed agent prompt files** in a repository. Built
 to run unattended on a schedule, so it never asks questions and never stops
 halfway.
 
@@ -48,7 +48,7 @@ under "unverified" rather than guessing.
 ### 3. Report
 
 Write the catalog to `<repo>/.scratch/prompt-audit-<YYYY-MM-DD>.md`, following
-the repo's own scratch convention instead if its CLAUDE.md names one. Create
+the repo's own scratch convention instead if its instruction file (CLAUDE.md or AGENTS.md) names one. Create
 the directory when it doesn't exist, and add it to `.gitignore` if that file is
 tracked and doesn't already cover it — a scheduled run that emits only to chat
 leaves no artifact and no baseline for the week-over-week diff in step 4. Never

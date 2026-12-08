@@ -16,4 +16,4 @@ Launches a separate session in this repository's main checkout for a discussion,
 2. Run `fovea discuss "<topic>" "<description>" --session <id>`. It writes a kickoff, declares the pending launch, and launches the session with your agent's launcher. The memory guard can block a launch (exit 3): report its output and stop.
 3. Report the session ID it printed, or, with `launched=no`, the directory and kickoff path to start by hand.
 
-If the discussion later becomes work, the user runs `/start` with a ticket in that session or a new one.
+If the discussion turns into work, `/start <ticket>` always launches a new session for that ticket: an explicit id (`/start 1234`) or one just filed ("file a ticket for that and /start it"). Any other ask to implement ("agreed on that design, begin implementing it", "make a ticket for that and start work on it") converts the discussion session in place and keeps its context (talk promotion).

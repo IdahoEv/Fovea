@@ -21,7 +21,7 @@ argument-hint: "[automatically|quickly|slowly] [--max-rounds N]"
 
 ## 0. Mode
 
-Run `review-unattended.sh active`. Exit 0 means **unattended mode**: this machine opted in with `~/.config/github-review-unattended` and the `reviews.github.enabled` and `reviews.github.request` settings printed by `fovea prompt` are not `false`. Then run `review-unattended.sh next-round`, adding `--max <N>` when the user's prompt gave `--max-rounds <N>` (the default cap is the `reviews.github.max_rounds` setting printed by `fovea prompt`). It prints `round=<n>`, with `last=1` on the final round; remember whether this round is the last. If it prints `cap=reached`, skip to the stop procedure below with reason "round cap". Any other `next-round` result (an error exit) stops with the error, via the stop procedure. If `active` exits non-zero, behavior is interactive and every step below applies as written.
+Run `review-unattended.sh active`. Exit 0 means **unattended mode**: this machine opted in with `~/.config/github-review-unattended` and the `reviews.github.enabled` and `reviews.github.request` settings printed by `fovea prompt` are not `false`. Then run `review-unattended.sh next-round`, with `--max <N>`: the user's `--max-rounds <N>` when given, else the `reviews.github.max_rounds` setting printed by `fovea prompt`. It prints `round=<n>`, with `last=1` on the final round; remember whether this round is the last. If it prints `cap=reached`, skip to the stop procedure below with reason "round cap". Any other `next-round` result (an error exit) stops with the error, via the stop procedure. If `active` exits non-zero, behavior is interactive and every step below applies as written.
 
 **Stop procedure (unattended only).** Every stop in this command, including "No PR", a failed commit or push, and each exit below, goes through it. Run `review-unattended.sh reset` and `fovea phase --attn --session <id>`, then print the final report: one table across every local-review-cycle round and every GitHub round (columns: Cycle = `local` or `github`, Round, Reviewer, Findings, Fixed, Dismissed, Deferred), built from this session's history, followed by the stop reason. Then stop and wait for the user to review and approve the PR. Never merge.
 
@@ -58,7 +58,7 @@ Before anything else, whatever the report says (even `Files changed: no`), recor
 
 ## 4. Report
 
-Print the agent's report **unaltered, at top level** — no blockquote, no code fence, tables emitted directly, because quoting or fencing stops the terminal rendering its tables. If it says `Files changed: no` and lists no planned actions, run `fovea phase --review G ok`, say the round found nothing to do and polling has stopped, and stop. In unattended mode, use the stop procedure instead, reason "no valid fixes".
+Print the agent's report **unaltered, at top level** (session rules: tables). If it says `Files changed: no` and lists no planned actions, run `fovea phase --review G ok`, say the round found nothing to do and polling has stopped, and stop. In unattended mode, use the stop procedure instead, reason "no valid fixes".
 
 ## 5. Approve the commit
 
@@ -86,7 +86,7 @@ In unattended mode, if this is the last round (`last=1`), run the stop procedure
 
 ## 7. Re-request review
 
-GitHub auto-requests Copilot only when the PR opens. A later push gets no new pass unless one is requested. Skip this step when the printed `reviews.github.request` setting is `false`. In unattended mode, don't ask: run `request-review.sh` (below) and go to step 8. Otherwise ask:
+Unless the repository has its review bots review every push, a later push gets no new pass until one is requested (provider module: "Request a review"). Skip this step when the printed `reviews.github.request` setting is `false`. In unattended mode, don't ask: run `request-review.sh` (below) and go to step 8. Otherwise ask:
 
 ```text
 Question: "Request another Copilot review round for this push?"

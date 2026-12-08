@@ -1,5 +1,5 @@
 ---
-name: reviewer-contract
+name: pr-reviewer-contract
 description: Shared contract for review agents — diff scope, retrieval of callers/readers/neighbors/seams within a fixed budget, grounded finding format, read-only rule, triage context. Preloaded by every reviewer agent via skills:.
 user-invocable: false
 ---
@@ -39,7 +39,7 @@ Use Critical, High, Medium, or Low. Include only findings with evidence and a cr
 
 Specialist focus, evidence bars, and any verdict header your agent defines (e.g. a DESIGN gate) come from your agent file; this contract does not override them. If your agent file or another preloaded skill specifies a different output format or review mode — `pr-reviewer-prompt` follows the `prompt-review` rubric's format and may run in corpus mode, outside any single diff — follow that instead of the line above.
 
-*Terminology:* PR/workstream diff reviewers use `pr-reviewer-*` under this contract (`agents/pr-reviewer-*`); periodic whole-project snapshot reviewers use `project-lens-*` under `review-lens-contract` (`agents/project-lens-*`).
+*Terminology:* PR/workstream diff reviewers use `pr-reviewer-*` under this contract (`agents/pr-reviewer-*`); periodic whole-project snapshot reviewers use `project-lens-*` under `project-lens-contract` (`agents/project-lens-*`).
 
 ## Read-only
 
