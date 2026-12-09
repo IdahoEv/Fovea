@@ -1,4 +1,5 @@
-"""`fovea session ...` and `fovea dismiss <id>`: inspect, re-purpose, lead-check, release, and sweep sessions."""
+"""`fovea session ...`, `fovea dismiss <id>` and `fovea finish`: inspect, re-purpose, lead-check, release, and
+sweep sessions, and close a finished workstream."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from fovea.commands import runtime
 from fovea.lifecycle import attention, lead
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import query
 from fovea.record.schema import RecordError
 
@@ -36,6 +38,11 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
     sweep = sub.add_parser("sweep", help="Destroy unlinked records whose sessions ended or were removed")
     runtime.add_session_args(sweep)
+
+    finish = subparsers.add_parser(
+        "finish", help="Once the PR has landed: release this worktree's sessions and close its workstream"
+    )
+    runtime.add_session_args(finish)
 
     dismiss = subparsers.add_parser("dismiss", help="Destroy a session record now")
     dismiss.add_argument("id", help="Session ID (<tool>-<native_id>)")
@@ -72,23 +79,50 @@ def _lead_check(args: argparse.Namespace) -> int:
     return 0 if result.outcome in ("is_lead", "took", "running") else 3
 
 
+def _caller_id(args: argparse.Namespace, env: LifecycleEnv) -> str:
+    try:
+        return str(runtime.resolve_session(args, env).record["id"])
+    except session_lc.CallingSessionError:
+        return ""
+
+
 def _release(args: argparse.Namespace) -> int:
     env = runtime.lifecycle_env(args.dir)
-    caller = ""
-    try:
-        caller = runtime.resolve_session(args, env).record["id"]
-    except session_lc.CallingSessionError:
-        pass
     worktree = runtime.worktree_for_workstream(args.workstream)
     read = query.read_workstream(worktree) if worktree is not None else None
     tickets = workstream_lc.ticket_refs(read.record) if read is not None else None
     report = session_lc.release_for_close(
         args.workstream,
         outcome=args.outcome,
-        running_check=runtime.running_check(caller),
+        running_check=runtime.running_check(_caller_id(args, env)),
         env=env,
         tickets=tickets,
     )
+    _print_release(report)
+    return 0
+
+
+def handle_finish(args: argparse.Namespace) -> int:
+    env = runtime.lifecycle_env(args.dir)
+    worktree = runtime.worktree_of(args.dir)
+    record = workstream_lc.ensure_v0(worktree, env=env) if worktree is not None else None
+    if worktree is None or record is None:
+        print("no workstream record here; nothing to close")
+        return 0
+    report = session_lc.release_for_close(
+        record["id"],
+        outcome="finished",
+        running_check=runtime.running_check(_caller_id(args, env)),
+        env=env,
+        tickets=workstream_lc.ticket_refs(record),
+    )
+    _print_release(report)
+    workstream_lc.close(worktree, outcome="finished", env=env)
+    print(f"closed: {record['id']}")
+    return 0
+
+
+def _print_release(report: session_lc.ReleaseReport) -> None:
     for sid in report.destroyed:
         print(f"destroyed: {sid}")
     for sid in report.unlinked + report.kept:
@@ -97,7 +131,6 @@ def _release(args: argparse.Namespace) -> int:
         native = rec.get("native_id", "") if rec else ""
         hint = f" (remove with `opencode session delete {native}` or `fovea dismiss {sid}`)" if tool == "opencode" else ""
         print(f"unlinked: {sid}{hint}")
-    return 0
 
 
 def _sweep(args: argparse.Namespace) -> int:

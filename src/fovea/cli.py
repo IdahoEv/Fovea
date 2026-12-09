@@ -24,6 +24,7 @@ HANDLERS: dict[str, Handler] = {
     "phase": cmd_phase.handle,
     "session": cmd_session.handle,
     "dismiss": cmd_session.handle_dismiss,
+    "finish": cmd_session.handle_finish,
     "takeover": cmd_takeover.handle,
     "list": cmd_snapshot.handle,
     "show": cmd_snapshot.handle,

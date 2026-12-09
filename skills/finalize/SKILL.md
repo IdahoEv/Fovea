@@ -16,8 +16,14 @@ you just merged. Makes **no code changes**.
 ### 1. Run
 
 ```bash
+finalize-check.sh | grep -qx 'verdict=ready' && fovea finish
 finalize-run.sh
 ```
+
+`fovea finish` (add `--session <id>`) closes the Fovea workstream once the merge is proven:
+it destroys this worktree's stopped sessions, unlinks running ones, and drops the workstream
+record and its `fovea list` row. It must run before `finalize-run.sh` removes the worktree.
+On any other verdict it is skipped and `finalize-run.sh` reports why.
 
 It does the whole clean path without a model turn: the `finalize-check.sh` verdict, phase
 stamps, GitHub ticket close, base pull, worktree + branch removal, and
@@ -53,7 +59,8 @@ line such as `tracking_refspec=missing` (it carries the repair command).
   check didn't complete (`merge_commit_landed`, `base_fetch`, `shallow`), or gh/the base
   couldn't be resolved. Say which signal was missing and check the host by branch name if
   you can. The script cannot finish this case: report and stop, deleting nothing. If the
-  user confirms the merge, they remove the worktree and branch by hand.
+  user confirms the merge, they run `fovea finish` in the worktree, then remove the
+  worktree and branch by hand.
 - **`unclaimed-ticket`** — an open ticket the PR never closed (a draft PR from a stopped
   chain). Leave it open and report it as unfinished; finish the rest by hand.
 - **`needs-pull`** — `git pull --ff-only` failed in the base worktree, so the base is

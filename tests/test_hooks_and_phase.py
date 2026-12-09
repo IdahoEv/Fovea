@@ -268,3 +268,37 @@ def test_session_show_lead_check_and_dismiss(
     session_lc.start(AgentSessionFacts(tool="claude", native_id="gone", cwd=str(worktree)), env=env)
     assert cli.main(["dismiss", "claude-gone"]) == 0
     assert query.read_session("claude-gone") is None
+
+
+def test_finish_closes_the_workstream_and_releases_its_sessions(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    monkeypatch.setattr("fovea.adapters.agent.claude.background_session_ids", lambda run=None: set())
+    linked = {"workstream_id": ws["id"], "purpose_source": "launcher"}
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="me", cwd=str(worktree)), env=env,
+                     declaration={**linked, "role": "lead"})
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="old", cwd=str(worktree)), env=env,
+                     declaration={**linked, "role": "helper"})
+    session_lc.end("claude-old", reason="exit", env=env)
+    sessions = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    (sessions / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "me"}), encoding="utf-8")
+
+    rc = cli.main(["finish", "--session", "claude-me", "--dir", str(worktree)])
+
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert f"closed: {ws['id']}" in out and "destroyed: claude-old" in out and "unlinked: claude-me" in out
+    assert not (worktree / ".workstream.json").exists() and query.read_index(ws["id"]) is None
+    assert query.read_session("claude-old") is None
+    me = query.read_session("claude-me")
+    assert me is not None and "workstream_id" not in me
+    assert [e["outcome"] for e in events("workstream.closed")] == ["finished"]
+
+
+def test_finish_outside_a_workstream_is_a_no_op(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
+    assert "no workstream" in capsys.readouterr().out
