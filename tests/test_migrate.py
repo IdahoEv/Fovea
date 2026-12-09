@@ -169,6 +169,34 @@ def test_reads_leave_legacy_untouched_and_first_write_converts(state_root: Path,
     assert again is not None and again["id"] == written["id"]
 
 
+def test_a_legacy_rewrite_keeps_the_indexed_id_and_one_index_entry(state_root: Path, worktree: Path) -> None:
+    ws_file = worktree / ".workstream.json"
+    ws_file.write_text(json.dumps(LEGACY_PLAN), encoding="utf-8")
+    first = workstream.update(worktree, lambda r: r, env=LifecycleEnv(clock=lambda: NOW))
+    assert first is not None
+
+    ws_file.write_text(json.dumps(LEGACY_RUNNING), encoding="utf-8")
+    again = workstream.update(worktree, lambda r: r, env=LifecycleEnv(clock=lambda: NOW))
+
+    assert again is not None and again["id"] == first["id"]
+    assert [e["id"] for e in query.list_index()] == [first["id"]]
+
+
+def test_a_write_drops_stale_index_entries_for_its_worktree(state_root: Path, worktree: Path) -> None:
+    ws_file = worktree / ".workstream.json"
+    ws_file.write_text(json.dumps(LEGACY_PLAN), encoding="utf-8")
+    current = workstream.update(worktree, lambda r: r, env=LifecycleEnv(clock=lambda: NOW))
+    assert current is not None
+    stale = paths.index_path("ws-0123456789ab")
+    stale.write_text(json.dumps({"schema_version": 0, "id": "ws-0123456789ab", "path": str(worktree.resolve()),
+                                 "updated_at": "2026-11-29T12:00:00Z"}), encoding="utf-8")
+
+    workstream.update(worktree, lambda r: {**r, "title": "T"}, env=LifecycleEnv(clock=lambda: NOW))
+
+    assert not stale.exists()
+    assert [e["id"] for e in query.list_index()] == [current["id"]]
+
+
 def test_chain_file_loads_read_only_and_converts_on_first_write(state_root: Path, worktree: Path) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None

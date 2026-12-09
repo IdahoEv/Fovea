@@ -13,7 +13,7 @@ from fovea.record import paths
 from fovea.record.files import atomic_write_json, file_lock, read_json
 from fovea.record.locks import with_record_lock, with_session_lock
 from fovea.record.migrate import convert_legacy, is_legacy, load_chain
-from fovea.record.query import read_index, read_projects, read_session
+from fovea.record.query import list_index, read_index, read_projects, read_session
 from fovea.record.schema import RecordError, check_schema_version, parse_time, utc_now, validate
 
 Record = dict[str, Any]
@@ -127,7 +127,14 @@ def remove_index(workstream_id: str, *, root: Path | None = None) -> None:
     paths.index_path(workstream_id, root).unlink(missing_ok=True)
 
 
-def _load_for_write(worktree: Path, now: str, new_id: str | None) -> tuple[Record | None, bool]:
+def _indexed_id(worktree: Path, root: Path | None) -> str:
+    """The newest index entry's id for this worktree: a legacy writer that rewrites the record drops its id."""
+    path = str(worktree.resolve())
+    entries = [e for e in list_index(root) if e.get("path") == path and isinstance(e.get("id"), str)]
+    return str(max(entries, key=lambda e: str(e.get("updated_at", "")))["id"]) if entries else ""
+
+
+def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | None) -> tuple[Record | None, bool]:
     """Return (v0 record or None, converted_from_legacy). Raises SchemaVersionError on newer records."""
     path = paths.workstream_path(worktree)
     gitdir = paths.git_dir(worktree)
@@ -146,7 +153,8 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None) -> tuple[Recor
         return None, False
     check_schema_version(data, "workstream")
     if is_legacy(data):
-        return convert_legacy(data, branch=branch, now=now, new_id=new_id or new_workstream_id()), True
+        ws_id = new_id or _indexed_id(worktree, root) or new_workstream_id()
+        return convert_legacy(data, branch=branch, now=now, new_id=ws_id), True
     return data, False
 
 
@@ -155,9 +163,13 @@ def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | Non
     validate("workstream", rec)
     ensure_excluded(worktree)
     atomic_write_json(paths.workstream_path(worktree), rec)
+    path = str(worktree.resolve())
     entry = read_index(rec["id"], root)
-    if entry is None or entry.get("path") != str(worktree.resolve()):
+    if entry is None or entry.get("path") != path:
         write_index(rec["id"], worktree, root=root, now=now)
+    for other in list_index(root):
+        if other.get("path") == path and other.get("id") != rec["id"]:
+            remove_index(str(other["id"]), root=root)
     _register_quietly(worktree, root, now)
     return rec
 
@@ -189,7 +201,7 @@ def update_workstream(
     wt = Path(worktree)
     stamp = now or utc_now()
     with with_record_lock(wt, root):
-        current, _converted = _load_for_write(wt, stamp, new_id)
+        current, _converted = _load_for_write(wt, stamp, new_id, root)
         if current is None:
             raise RecordError(f"no workstream record in {wt}")
         updated = fn(copy.deepcopy(current))
@@ -234,7 +246,7 @@ def destroy_workstream(
 ) -> Record | None:
     wt = Path(worktree)
     with with_record_lock(wt, root):
-        current, _ = _load_for_write(wt, utc_now(), None)
+        current, _ = _load_for_write(wt, utc_now(), None, root)
         if current is None:
             return None
         gate = (lambda: before_delete(current)) if before_delete is not None else None

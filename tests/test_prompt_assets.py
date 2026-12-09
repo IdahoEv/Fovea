@@ -208,3 +208,23 @@ def test_line_limits_warn_only() -> None:
 def test_claude_plugin_validate() -> None:
     res = subprocess.run(["claude", "plugin", "validate", str(ROOT)], capture_output=True, text=True, timeout=120)
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_review_state_script_leaves_the_workstream_record_to_fovea(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    legacy_writer = bin_dir / "workstream.sh"
+    legacy_writer.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n', encoding="utf-8")
+    legacy_writer.chmod(0o755)
+    script = PROC_SKILLS / "github-review-procedure" / "github-review-state.sh"
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+
+    res = subprocess.run([str(script), "--set-local", "1*"], cwd=repo, env=env, capture_output=True, text=True)
+
+    assert res.returncode == 0, res.stderr
+    assert (repo / ".git" / "local-review-rounds").read_text(encoding="utf-8") == "1*\n"
+    assert not calls.exists()
