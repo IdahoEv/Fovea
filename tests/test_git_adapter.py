@@ -41,9 +41,25 @@ def _repo(path: Path, *, commit: bool) -> Path:
 
 
 def test_base_ref_returns_local_default_branch_when_it_has_a_commit(tmp_path: Path) -> None:
-    assert base_ref(_repo(tmp_path / "r", commit=True)) == "main"
+    assert base_ref(_repo(tmp_path / "r", commit=True)) == "refs/heads/main"
 
 
 def test_base_ref_raises_when_default_branch_does_not_resolve(tmp_path: Path) -> None:
     with pytest.raises(BaseRefError, match="main"):
         base_ref(_repo(tmp_path / "r", commit=False))
+
+
+def test_base_ref_ignores_a_tag_named_like_the_default_branch(tmp_path: Path) -> None:
+    repo = _repo(tmp_path / "r", commit=True)
+    _git(repo, "tag", "main")
+    _git(repo, "branch", "-m", "main", "other")
+    with pytest.raises(BaseRefError):
+        base_ref(repo)
+
+
+def test_base_ref_rejects_a_remote_tracking_ref_that_is_not_a_commit(tmp_path: Path) -> None:
+    repo = _repo(tmp_path / "r", commit=False)
+    tree = subprocess.run(["git", "write-tree"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    _git(repo, "update-ref", "refs/remotes/origin/main", tree)
+    with pytest.raises(BaseRefError):
+        base_ref(repo)

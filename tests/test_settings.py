@@ -628,3 +628,14 @@ def test_worktree_add_reports_unresolvable_base_as_git_failure(
 
     assert cli.main(["worktree", "add", "topic", "--dir", str(repo)]) == 1
     assert "cannot resolve base branch" in capsys.readouterr().err
+
+
+def test_start_reports_unresolvable_base_as_git_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    repo = tmp_path / "repo"
+    _feature_repo(repo, base_commit=False)
+
+    assert cli.main(["start", "1", "--dir", str(repo)]) == 1
+    assert "cannot resolve base branch" in capsys.readouterr().err
