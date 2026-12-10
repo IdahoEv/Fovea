@@ -11,6 +11,7 @@ from fovea.commands import install as cmd_install
 from fovea.commands import open_pr as cmd_open_pr
 from fovea.commands import phase as cmd_phase
 from fovea.commands import prompt as cmd_prompt
+from fovea.commands import runtime
 from fovea.commands import session as cmd_session
 from fovea.commands import snapshot as cmd_snapshot
 from fovea.commands import start as cmd_start
@@ -65,7 +66,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if handler is None:
         parser.print_help()
         return 0
-    return handler(args)
+    try:
+        return handler(args)
+    except runtime.BaseRefError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

@@ -106,7 +106,10 @@ def handle_start(args: argparse.Namespace) -> int:
     if not main_str:
         return runtime.fail(f"{directory} is not inside a git repository")
     main = Path(main_str)
-    ctx = runtime.settings_for(main)
+    try:
+        ctx = runtime.settings_for(main)
+    except git.GitError as exc:
+        return runtime.fail(str(exc))
     provider = str(resolve("tracker.provider", ctx) or "github")
     if provider != "github":
         return runtime.fail(f"`fovea start` fetches GitHub issues only in M1a; tracker.provider is {provider!r}")

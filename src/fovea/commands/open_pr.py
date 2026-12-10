@@ -121,7 +121,10 @@ def handle(args: argparse.Namespace) -> int:
     if branch == base:
         return runtime.fail(f"refusing to open a PR from the base branch {base}")
     repo = git.repo_slug(worktree)
-    ctx = runtime.settings_for(worktree, calling_tool=tool)
+    try:
+        ctx = runtime.settings_for(worktree, calling_tool=tool)
+    except git.GitError as exc:
+        return runtime.fail(str(exc))
     values = resolve_all(ctx)
     issues = [i.strip().removeprefix("#") for i in args.issue.split(",") if i.strip()]
 
