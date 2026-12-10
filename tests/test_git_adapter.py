@@ -1,10 +1,13 @@
-"""Tests for remote-URL slug parsing in the git worktree adapter."""
+"""Tests for remote-URL slug parsing and base-ref resolution in the git worktree adapter."""
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 import pytest
 
-from fovea.adapters.worktree.git import slug_from_remote_url
+from fovea.adapters.worktree.git import BaseRefError, base_ref, slug_from_remote_url
 
 
 @pytest.mark.parametrize(
@@ -19,3 +22,28 @@ from fovea.adapters.worktree.git import slug_from_remote_url
 )
 def test_slug_from_remote_url(url: str, slug: str) -> None:
     assert slug_from_remote_url(url) == slug
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def _repo(path: Path, *, commit: bool) -> Path:
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    _git(path, "config", "user.email", "t@example.com")
+    _git(path, "config", "user.name", "T")
+    if commit:
+        (path / "f.txt").write_text("x", encoding="utf-8")
+        _git(path, "add", ".")
+        _git(path, "commit", "-q", "-m", "base")
+    return path
+
+
+def test_base_ref_returns_local_default_branch_when_it_has_a_commit(tmp_path: Path) -> None:
+    assert base_ref(_repo(tmp_path / "r", commit=True)) == "main"
+
+
+def test_base_ref_raises_when_default_branch_does_not_resolve(tmp_path: Path) -> None:
+    with pytest.raises(BaseRefError, match="main"):
+        base_ref(_repo(tmp_path / "r", commit=False))

@@ -19,6 +19,7 @@ from fovea.settings.layers import SettingsContext
 
 Record = dict[str, Any]
 KNOWN_TOOLS = ("claude", "opencode")
+BaseRefError = git.BaseRefError
 
 
 def lifecycle_env(cwd: str | Path) -> LifecycleEnv:

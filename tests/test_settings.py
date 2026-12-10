@@ -559,3 +559,62 @@ def test_commands_enforce_base_branch_required_checks_against_weakened_worktree_
     assert "L- G-" in ws_entry["tags"]
     assert ws_entry["ready_to_merge"] is False
 
+
+
+def _feature_repo(repo: Path, *, base_commit: bool) -> None:
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "T")
+    if base_commit:
+        (repo / "README").write_text("x\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "checkout", "-q", "-b", "feature")
+
+
+def test_unresolvable_base_ref_fails_c3_commands(
+    state_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    repo = tmp_path / "repo"
+    _feature_repo(repo, base_commit=False)
+
+    assert cli.main(["config", "validate", "--dir", str(repo)]) == 2
+    assert "cannot resolve base branch" in capsys.readouterr().err
+
+    assert cli.main(["config", "explain", "--checks", "--dir", str(repo), "--json"]) == 2
+    assert "cannot resolve base branch" in capsys.readouterr().err
+
+    from fovea.lifecycle import workstream as workstream_lc
+    from fovea.lifecycle.context import LifecycleEnv
+
+    workstream_lc.create(
+        repo,
+        slug="test feature",
+        tickets=[{"provider": "github", "id": "1"}],
+        branch="feature",
+        origin="ticket",
+        env=LifecycleEnv(),
+    )
+    assert cli.main(["list", "--json"]) == 2
+    assert "cannot resolve base branch" in capsys.readouterr().err
+
+
+def test_base_branch_without_config_resolves_without_base_layer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fovea.commands import runtime
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    repo = tmp_path / "repo"
+    _feature_repo(repo, base_commit=True)
+
+    assert runtime.settings_for(repo).base_repo_layer is None
+    assert cli.main(["config", "validate", "--dir", str(repo)]) == 0
+    assert "cannot resolve base branch" not in capsys.readouterr().err
