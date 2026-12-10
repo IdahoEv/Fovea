@@ -67,6 +67,17 @@ def listed_native_ids(cwd: str, run: Runner = ex.run) -> list[str] | None:
     return None if items is None else [str(item["id"]) for item in items]
 
 
+def session_exists(native_id: str, run: Runner = ex.run) -> bool | None:
+    """Whether OpenCode still has the session, from any directory; None if that can't be told."""
+    try:
+        res = run(["opencode", "session", "export", native_id], cwd=str(Path.home()), timeout=30)
+    except (OSError, TimeoutError):
+        return None
+    if res.returncode == 0:
+        return True
+    return False if "session not found" in f"{res.stderr}{res.stdout}".lower() else None
+
+
 def running_state(
     native_id: str,
     cwd: str,
@@ -76,17 +87,18 @@ def running_state(
     listed: Callable[[str], list[str] | None] | None = None,
 ) -> str:
     """Absent from the list is `removed`; the calling session is `running`; anything else listed is
-    `unknown` ("can't tell") until M1b joins herdr's live terminal state."""
+    `unknown` ("can't tell") until M1b joins herdr's live terminal state. The list is per directory,
+    so a session whose directory is gone is looked up by ID instead."""
     if not cwd:
         return UNKNOWN
+    if caller_native_id and native_id == caller_native_id:
+        return RUNNING
+    if not Path(cwd).is_dir():
+        return REMOVED if session_exists(native_id, run) is False else UNKNOWN
     ids = listed(cwd) if listed is not None else listed_native_ids(cwd, run)
     if ids is None:
         return UNKNOWN
-    if native_id not in ids:
-        return REMOVED
-    if caller_native_id and native_id == caller_native_id:
-        return RUNNING
-    return UNKNOWN
+    return REMOVED if native_id not in ids else UNKNOWN
 
 
 def resume_command(native_id: str) -> str:

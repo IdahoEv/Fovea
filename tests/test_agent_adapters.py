@@ -73,6 +73,16 @@ def test_claude_hook_payload_and_end_reasons(state_root: Path) -> None:
     assert claude.parse_hook_payload("") == {} and claude.parse_hook_payload("[1]") == {}
 
 
+def test_opencode_session_in_a_removed_directory_is_looked_up_by_id(tmp_path: Path) -> None:
+    gone = str(tmp_path / "removed-worktree")
+    deleted = runner({"opencode session export ses_x": CommandResult(1, "", "Session not found: ses_x")})
+    assert opencode.running_state("ses_x", gone, run=deleted) == "removed"
+    assert opencode.running_state("ses_x", gone, run=runner({"opencode session export ses_x": ok("{}")})) == "unknown"
+    down = runner({"opencode session export ses_x": CommandResult(1, "", "connection refused")})
+    assert opencode.running_state("ses_x", gone, run=down) == "unknown"
+    assert opencode.running_state("ses_x", gone, caller_native_id="ses_x", run=deleted) == "running"
+
+
 def test_opencode_running_state_from_session_list(tmp_path: Path) -> None:
     listing = json.dumps(
         [
