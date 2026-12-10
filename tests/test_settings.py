@@ -639,3 +639,20 @@ def test_start_reports_unresolvable_base_as_git_failure(
 
     assert cli.main(["start", "1", "--dir", str(repo)]) == 1
     assert "cannot resolve base branch" in capsys.readouterr().err
+
+
+def test_worktree_add_with_explicit_base_fails_before_creating_worktree(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "feature")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "T")
+    (repo / "README").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "feature")
+
+    assert cli.main(["worktree", "add", "topic", "--base", "feature", "--dir", str(repo)]) == 1
+    assert "cannot resolve base branch" in capsys.readouterr().err
+    assert not (tmp_path / "topic").exists()
