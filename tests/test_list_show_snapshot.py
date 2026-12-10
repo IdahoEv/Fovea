@@ -131,6 +131,20 @@ def test_attention_on_one_session_flags_only_its_row_and_sorts_first(
     assert "!" not in cleared[two_agents["ws_b"]["id"]]["tags"]
 
 
+def test_list_clips_long_alert_text_but_show_and_json_keep_it(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    question = "PR #14 conflicts with main: " + "resolve the README merge and re-review " * 4 + "before landing?"
+    attention.raise_session(two_agents["sid_b"], cause="question", request=question, env=ENV)
+
+    rc, text = run_cli(capsys, "list")
+    shown = text.splitlines()[0].split('question "', 1)[1].split('"', 1)[0]
+    assert len(shown) <= 80 and shown.endswith("…") and question.startswith(shown[:-1])
+    assert list_json(capsys)[0]["alerts"][0]["request"] == question
+    rc, text = run_cli(capsys, "show", two_agents["ws_b"]["id"])
+    assert question in text
+
+
 def test_urgency_groups_and_ready_to_merge(
     two_agents: dict[str, Any], state_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

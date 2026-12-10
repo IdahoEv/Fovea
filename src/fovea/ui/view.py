@@ -315,8 +315,15 @@ def build_rows(
     return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))
 
 
+LIST_REQUEST_CHARS = 80
+
+
+def _clip(text: str, limit: int = LIST_REQUEST_CHARS) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def _alert_text(alert: Alert, now: str) -> str:
-    request = f' "{alert.request}"' if alert.request else ""
+    request = f' "{_clip(alert.request)}"' if alert.request else ""
     waited = age(alert.since, now)
     return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
 
