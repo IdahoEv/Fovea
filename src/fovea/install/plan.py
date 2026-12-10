@@ -1,0 +1,264 @@
+"""Non-destructive install/uninstall: plan owned files, detect clashes, record a manifest, reverse it."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fovea.install import assets
+from fovea.install import opencode as oc
+
+MANIFEST_VERSION = 0
+ABSENT = {"__fovea_absent__": True}
+
+
+@dataclass(frozen=True)
+class Action:
+    kind: str  # "file" | "symlink" | "config"
+    path: str
+    content: str = ""
+    target: str = ""
+    key: str = ""
+    value: Any = None
+    mode: int = 0o644
+
+
+@dataclass
+class Outcome:
+    written: list[str] = field(default_factory=list)
+    clashes: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    config_pending: list[str] = field(default_factory=list)
+
+
+def sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _description(name: str, spec: dict[str, Any], clone: Path) -> str:
+    skill = clone / "skills" / name / "SKILL.md"
+    for line in skill.read_text(encoding="utf-8").splitlines()[1:8]:
+        if line.startswith("description:"):
+            return line.split(":", 1)[1].strip()
+    return str(spec.get("description", name))
+
+
+def plan(*, clone: Path, opencode_dir: Path, bin_dir: Path) -> list[Action]:
+    actions: list[Action] = []
+    registry = assets.commands()
+    for name in assets.M1A_OPENCODE_COMMANDS:
+        spec = registry[name]
+        if "opencode" not in spec.get("agents", []):
+            continue
+        actions.append(
+            Action("file", str(opencode_dir / "commands" / f"{name}.md"),
+                   content=oc.wrapper_text(name, clone, _description(name, spec, clone)))
+        )
+    for skill_dir in sorted((clone / "assets" / "skills").iterdir()):
+        if (skill_dir / "SKILL.md").is_file():
+            actions.append(Action("symlink", str(opencode_dir / "skills" / skill_dir.name), target=str(skill_dir)))
+    actions.append(Action("file", str(bin_dir / "wm"), content='#!/bin/sh\nexec fovea worktree "$@"\n', mode=0o755))
+    config_path = oc.config_file(opencode_dir)
+    current = oc.read_config(opencode_dir) if config_path.is_file() else {}
+    gaps = oc.delegation_gaps(current)
+    if any(g.startswith("experimental.subagent_depth") for g in gaps):
+        actions.append(Action("config", str(config_path), key="experimental.subagent_depth", value=oc.MIN_SUBAGENT_DEPTH))
+    if any(oc.WORKFLOW_MANAGER in g for g in gaps):
+        agents_key = "agent" if isinstance(current.get("agent"), dict) and "agents" not in current else "agents"
+        actions.append(
+            Action("config", str(config_path), key=f"{agents_key}.{oc.WORKFLOW_MANAGER}", value=oc.WORKFLOW_MANAGER_CONFIG)
+        )
+    return actions
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {"schema_version": MANIFEST_VERSION, "entries": []}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        raise ValueError(f"{path}: malformed install manifest")
+    return data
+
+
+def _write_atomic(path: Path, text: str, mode: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def _owned(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {str(e["path"]) + ("#" + e["key"] if e.get("key") else ""): e for e in manifest["entries"]}
+
+
+def _get(data: dict[str, Any], dotted: str) -> Any:
+    node: Any = data
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return ABSENT
+        node = node[part]
+    return node
+
+
+def _set(data: dict[str, Any], dotted: str, value: Any) -> None:
+    parts = dotted.split(".")
+    node = data
+    for part in parts[:-1]:
+        node = node.setdefault(part, {})
+    if value == ABSENT:
+        node.pop(parts[-1], None)
+    else:
+        node[parts[-1]] = value
+
+
+def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
+    owned = _owned(manifest)
+    found: list[str] = []
+    for action in actions:
+        path = Path(action.path)
+        if action.kind == "config":
+            continue
+        entry = owned.get(action.path)
+        if action.kind == "symlink":
+            if path.is_symlink() and os.readlink(path) == action.target:
+                continue
+            if entry is not None and entry.get("kind") == "symlink" and path.is_symlink():
+                continue
+            if path.exists() or path.is_symlink():
+                found.append(f"{action.path} exists and was not written by Fovea")
+            continue
+        if not path.exists():
+            continue
+        on_disk = path.read_text(encoding="utf-8", errors="replace")
+        if entry is None or entry.get("sha256") != sha256(on_disk):
+            found.append(f"{action.path} exists and was not written by Fovea")
+    return found
+
+
+def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -> Outcome:
+    manifest = load_manifest(manifest_path)
+    outcome = Outcome(clashes=clashes(actions, manifest))
+    if outcome.clashes:
+        return outcome
+    owned = _owned(manifest)
+    entries: list[dict[str, Any]] = list(manifest["entries"])
+    config_actions = [a for a in actions if a.kind == "config"]
+    config_data: dict[str, Any] | None = None
+    if config_actions and approve_config:
+        config_path = Path(config_actions[0].path)
+        text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
+        try:
+            config_data = json.loads(text) if text.strip() else {"$schema": "https://opencode.ai/config.json"}
+            config_actions_pending = ""
+            probe = copy.deepcopy(config_data)
+            for action in config_actions:
+                _set(probe, action.key, action.value)
+        except ValueError:
+            config_actions_pending = "file is not plain JSON (comments or syntax); edit by hand"
+        except (AttributeError, TypeError):
+            config_actions_pending = "file has an unexpected structure; edit by hand"
+    else:
+        config_actions_pending = ""
+    for action in actions:
+        path = Path(action.path)
+        if action.kind == "file":
+            _write_atomic(path, action.content, action.mode)
+            if action.path not in owned:
+                entries.append({"kind": "file", "path": action.path, "sha256": sha256(action.content)})
+            else:
+                owned[action.path]["sha256"] = sha256(action.content)
+            outcome.written.append(action.path)
+        elif action.kind == "symlink":
+            if path.is_symlink() and os.readlink(path) == action.target:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                path.unlink()
+            os.symlink(action.target, path)
+            if action.path in owned:
+                owned[action.path]["target"] = action.target
+            else:
+                entries.append({"kind": "symlink", "path": action.path, "target": action.target})
+            outcome.written.append(action.path)
+    if config_actions:
+        config_path = Path(config_actions[0].path)
+        if not approve_config:
+            outcome.config_pending = [f"{a.key} = {json.dumps(a.value)}" for a in config_actions]
+        elif config_actions_pending or not isinstance(config_data, dict):
+            note = config_actions_pending or "file is not a JSON object; edit by hand"
+            outcome.config_pending = [f"{a.key} = {json.dumps(a.value)} ({note})" for a in config_actions]
+        else:
+            data = config_data
+            for action in config_actions:
+                previous = _get(data, action.key)
+                parts = action.key.split(".")
+                created = [".".join(parts[:i]) for i in range(1, len(parts)) if _get(data, ".".join(parts[:i])) == ABSENT]
+                _set(data, action.key, action.value)
+                owned_key = f"{action.path}#{action.key}"
+                if owned_key in owned:
+                    owned[owned_key]["value"] = action.value
+                else:
+                    entries.append({"kind": "config", "path": action.path, "key": action.key,
+                                    "previous": previous, "value": action.value, "created_parents": created})
+                outcome.written.append(f"{action.path} [{action.key}]")
+            _write_atomic(config_path, json.dumps(data, indent=2) + "\n", 0o644)
+    manifest = {"schema_version": MANIFEST_VERSION, "clone": str(assets.clone_root()), "entries": entries}
+    _write_atomic(manifest_path, json.dumps(manifest, indent=2) + "\n", 0o644)
+    return outcome
+
+
+def uninstall(manifest_path: Path) -> Outcome:
+    manifest = load_manifest(manifest_path)
+    outcome = Outcome()
+    keep: list[dict[str, Any]] = []
+    for entry in reversed(manifest["entries"]):
+        path = Path(entry["path"])
+        if entry["kind"] == "file":
+            if not path.exists():
+                continue
+            if sha256(path.read_text(encoding="utf-8", errors="replace")) != entry.get("sha256"):
+                outcome.skipped.append(f"{path} changed since install; left in place")
+                keep.append(entry)
+                continue
+            path.unlink()
+            outcome.written.append(str(path))
+        elif entry["kind"] == "symlink":
+            if path.is_symlink() and os.readlink(path) == entry.get("target"):
+                path.unlink()
+                outcome.written.append(str(path))
+        elif entry["kind"] == "config":
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            try:
+                data = json.loads(text) if text.strip() else {}
+            except ValueError:
+                data = None
+            if not isinstance(data, dict):
+                outcome.skipped.append(f"{path} [{entry['key']}] not plain JSON (comments or syntax); edit by hand")
+                keep.append(entry)
+                continue
+            if _get(data, entry["key"]) != entry.get("value"):
+                outcome.skipped.append(f"{path} [{entry['key']}] changed since install; left in place")
+                keep.append(entry)
+                continue
+            _set(data, entry["key"], entry.get("previous", ABSENT))
+            for parent in reversed(entry.get("created_parents", [])):
+                if _get(data, parent) == {}:
+                    _set(data, parent, ABSENT)
+            _write_atomic(path, json.dumps(data, indent=2) + "\n", 0o644)
+            outcome.written.append(f"{path} [{entry['key']}]")
+    if keep:
+        manifest["entries"] = list(reversed(keep))
+        _write_atomic(manifest_path, json.dumps(manifest, indent=2) + "\n", 0o644)
+    else:
+        manifest_path.unlink(missing_ok=True)
+    return outcome

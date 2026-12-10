@@ -1,0 +1,151 @@
+"""Agent hook entry point (`fovea-hook <event>`): Claude Code lifecycle hooks into session records."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, TextIO
+
+from fovea.adapters.agent import claude
+from fovea.adapters.telemetry.jsonl import JsonlSink
+from fovea.contracts import AgentSessionFacts
+from fovea.lifecycle import attention
+from fovea.lifecycle import session as session_lc
+from fovea.lifecycle.context import LifecycleEnv, build_env
+
+EVENTS = {
+    "sessionstart": "session-start",
+    "sessionend": "session-end",
+    "permissionrequest": "permission-request",
+    "notification": "notification",
+    "userpromptsubmit": "user-prompt-submit",
+    "stop": "stop",
+}
+
+
+def normalize_event(name: str) -> str:
+    return EVENTS.get(name.replace("-", "").replace("_", "").lower(), "")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="fovea-hook", description="Fovea agent hook dispatcher")
+    parser.add_argument(
+        "event",
+        nargs="?",
+        default="",
+        help="SessionStart, SessionEnd, PermissionRequest, Notification, UserPromptSubmit, or Stop",
+    )
+    parser.add_argument("--tool", default="claude", help="Agent tool name (only claude has hooks in M1a)")
+    return parser
+
+
+def _context_output(event_name: str, record: dict[str, Any], messages: Sequence[str]) -> str:
+    lines = [f"session_id: {record['id']}", session_lc.role_line(record), *messages]
+    return json.dumps(
+        {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": "\n".join(lines)}}
+    )
+
+
+def _ensure(facts: AgentSessionFacts, env: LifecycleEnv) -> dict[str, Any]:
+    return session_lc.start_from_pending(facts, env=env).record
+
+
+def on_session_start(facts: AgentSessionFacts, env: LifecycleEnv) -> str:
+    entry = facts.entry
+    messages: list[str] = []
+    if entry == "clear":
+        result = session_lc.start_after_clear(facts, env=env)
+    elif entry == "fork":
+        result = session_lc.start_fork(facts, env=env)
+    elif entry == "resume":
+        result = session_lc.start(facts, env=env)
+        rec = session_lc.reconcile(result.record["id"], env=env, clear_attention=False, activity="idle")
+        return _context_output("SessionStart", rec.record, rec.messages[1:])
+    elif entry == "compact":
+        result = session_lc.start(facts, env=env)
+    else:
+        result = session_lc.start_from_pending(facts, env=env)
+    messages.extend(result.messages)
+    return _context_output("SessionStart", result.record, messages)
+
+
+def _has_open(record: dict[str, Any], cause: str) -> bool:
+    return any(e.get("cause") == cause for e in attention.open_entries(record))
+
+
+def _permission(record: dict[str, Any], payload: Mapping[str, Any], env: LifecycleEnv) -> None:
+    if _has_open(record, "permission"):
+        session_lc.set_activity(record["id"], "waiting", env=env)
+        return
+    tool_name = str(payload.get("tool_name") or "a tool")
+    attention.raise_session(record["id"], cause="permission", request=f"Allow {tool_name}?", env=env)
+
+
+def dispatch(event: str, payload: Mapping[str, Any], env: LifecycleEnv, os_env: Mapping[str, str]) -> str:
+    facts = claude.facts_from_payload(payload, os_env)
+    if not facts.native_id:
+        raise ValueError("hook payload has no session_id")
+    sid = session_lc.session_id_of(facts.tool, facts.native_id)
+    if event == "session-start":
+        return on_session_start(facts, env)
+    if event == "session-end":
+        session_lc.start(facts, env=env)
+        session_lc.end(sid, reason=claude.end_reason(facts.end_reason), env=env)
+        return ""
+    record = _ensure(facts, env)
+    if event == "permission-request":
+        _permission(record, payload, env)
+    elif event == "notification":
+        kind = str(payload.get("notification_type") or "")
+        message = str(payload.get("message") or "")
+        if kind == "permission_prompt" or (not kind and "permission" in message.lower()):
+            _permission(record, payload, env)
+        elif kind == "elicitation_dialog" and not _has_open(record, "question"):
+            attention.raise_session(sid, cause="question", request=message[:200], env=env)
+        else:
+            session_lc.set_activity(sid, "waiting", env=env)
+    elif event == "user-prompt-submit":
+        session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
+    elif event == "stop":
+        session_lc.set_activity(sid, "idle", env=env)
+    return ""
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    stdin: TextIO | None = None,
+    os_env: Mapping[str, str] | None = None,
+) -> int:
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if not args.event:
+        parser.print_help()
+        return 0
+    event = normalize_event(args.event)
+    if not event:
+        print(f"fovea-hook: unknown event {args.event!r}", file=sys.stderr)
+        return 0
+    if args.tool != claude.TOOL:
+        print(f"fovea-hook: no {args.tool} hooks in M1a", file=sys.stderr)
+        return 0
+    environ = os.environ if os_env is None else os_env
+    payload = claude.parse_hook_payload((stdin or sys.stdin).read())
+    try:
+        cwd = str(payload.get("cwd") or os.getcwd())
+        env = build_env(cwd, sink_factory=lambda tdir, log_dir: JsonlSink(Path(tdir), log_dir))
+        output = dispatch(event, payload, env, environ)
+    except Exception as exc:  # a hook must never break the agent session
+        print(f"fovea-hook {event}: {exc}", file=sys.stderr)
+        return 0
+    if output:
+        print(output)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
