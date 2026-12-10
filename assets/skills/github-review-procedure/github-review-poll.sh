@@ -46,8 +46,9 @@ OWNER=$(gh repo view --json owner --jq '.owner.login')
 REPO=$(gh repo view --json name --jq '.name')
 
 # Known all-clear markers across AI reviewers. Bodies are matched case-blind.
-# LGTM counts only when it opens the body, so "not LGTM" or a quoted lgtm is no sign-off.
-DEFAULT_SIGNOFF='merge recommended|no issues found|merge approved|verified successful|ready to merge|\\A\\s*lgtm\\b'
+# LGTM counts only alone on the body's first line (markdown emphasis allowed), so a
+# negated, quoted, conditional ("LGTM once …") or questioning LGTM is no sign-off.
+DEFAULT_SIGNOFF='merge recommended|no issues found|merge approved|verified successful|ready to merge|\\A\\s*(#+\\s*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
 if [ -n "${POLL_SIGNOFF_PATTERNS:-}" ]; then
   SIGNOFF_RE="${DEFAULT_SIGNOFF}|${POLL_SIGNOFF_PATTERNS}"
 else

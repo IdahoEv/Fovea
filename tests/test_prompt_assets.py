@@ -252,7 +252,13 @@ def _pr(reviews: list[dict[str, Any]]) -> str:
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
 @pytest.mark.parametrize(("body", "exit_code"), [
     ("LGTM", 3),
-    ("lgtm, nice work", 3),
+    ("LGTM!\n\nNo findings.", 3),
+    ("LGTM\r\nNo findings.", 3),
+    ("**LGTM**", 3),
+    ("## LGTM\nNo findings.", 3),
+    ("lgtm, nice work", 0),
+    ("LGTM once the null check is fixed.", 0),
+    ("LGTM?", 0),
     ("This is not LGTM yet: the loop never exits.", 0),
     ("> lgtm\n\nQuoting the earlier note; the new commit still breaks the parser.", 0),
     ('You wrote "lgtm" but the tests fail.', 0),
