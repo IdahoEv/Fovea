@@ -2,9 +2,9 @@
 
 - **Status:** Proposed (draft, 2026-11-29)
 - **Milestone:** M1a
-- **Map items:** §1 code-layout row, §3, B1, B2, B3, B8
-- **Sources:** [#280][i280] / PR #286 ([code layout][layout]), amended by [#289][i289] ([effects on other issues][agents-effects]), B1–B3, B8
-- **Related:** [0003](0003-records-and-state-ownership.md), [0004](0004-session-identity-launch-and-linking.md), [0008](0008-prompt-delivery-and-composition.md), [0010](0010-telemetry-recording-subset.md)
+- **Map items:** §1 code-layout row, §3, B1, B2, B3, B8, B10–B12, B15, E8, E9
+- **Sources:** [#280][i280] / PR #286 ([code layout][layout]), amended by [#289][i289] ([effects on other issues][agents-effects]), B1–B3, B8, B10–B12, B15
+- **Related:** [0003](0003-records-and-state-ownership.md), [0004](0004-session-identity-launch-and-linking.md), [0005](0005-running-check-exit-resume-and-attention.md), [0008](0008-prompt-delivery-and-composition.md), [0010](0010-telemetry-recording-subset.md)
 
 ## Decision
 
@@ -14,7 +14,7 @@ Fovea is one Python 3.13 package with two entry points, `fovea` and `fovea-hook`
 
 - Runtime dependencies: standard library and PyYAML. Dev tooling: pytest, ruff, mypy strict, import-linter.
 - Local installation onto `PATH` (E9): `uv tool install --editable <clone>` places the `fovea` and `fovea-hook` console scripts (with a Python 3.13 interpreter) into `~/.local/bin`, and `fovea install` writes the `wm` alias/shim.
-- Imports point one way; `record` imports only the standard library. `record/write.py` is importable only from `lifecycle/`. Code adapters accept and return `contracts` dataclasses, never record types, and never emit telemetry.
+- Imports point one way; `record` imports only the standard library. `record/write.py` is importable only from `lifecycle/`. Code adapters accept and return `contracts` dataclasses, never record types, never import another adapter's module, never prompt the user, and never emit telemetry.
 - import-linter declares one contract per module row plus the write guard; `tests/test_boundaries.py` fails for any `src/fovea/` directory without a contract.
 - No daemon or background record writer. Records are files; a hook or the next command notices changes.
 
@@ -22,12 +22,15 @@ Fovea is one Python 3.13 package with two entry points, `fovea` and `fovea-hook`
 
 | #280 says | M1 contract | Source |
 |---|---|---|
-| Commands in `assets/commands/*.md` | Commands are skills; plugin folder layout is whatever `plugin.json` requires ([0008](0008-prompt-delivery-and-composition.md)) | #289, B3 |
-| No `commands/prompt.py` | Add `commands/prompt.py` for `fovea prompt <command>` | #289 |
+| Commands in `assets/commands/*.md` | Commands are skills; plugin folder layout is whatever `plugin.json` requires, keeping the 9 non-command procedure/rubric skills separate from the 18 command skills for non-Claude skill pointers ([0008](0008-prompt-delivery-and-composition.md)) | #289, B3 |
+| No `commands/prompt.py`; no `list`/`show`/`dismiss` verb mapping | Add `commands/prompt.py` for `fovea prompt <command\|kickoff>`; dispatch `fovea list` and `fovea show [<id>]` to `commands/snapshot.py` and `fovea dismiss <id>` to `commands/session.py` | #289, E8, B15 |
 | Adds nothing under `assets/prompts/` beyond kickoff, governor, project-review, backends | Adds `session-rules.md`, `defaults/`, `providers/`; adds `assets/data/commands.yaml` and `assets/data/hooks.yaml` | #289 |
-| `install/` renders assets per backend; release archive; `bootstrap.sh` | `install/` is the pointer script: wrappers, hook pointers, OpenCode delegation config. Claude loads the clone. Cloud archive and `fovea build` deferred | #289 |
+| `install/` renders assets per backend; release archive; `bootstrap.sh` | `install/` is the pointer script: wrappers, hook pointers, OpenCode delegation config, sandbox allowlisting (`B9`). Claude loads the clone. Cloud archive and `fovea build` deferred | #289, B9 |
 | `find_asset` resolves prose by same name across layers | No cross-layer replacement; reviewers and lenses are discovered additively ([0008](0008-prompt-delivery-and-composition.md)) | #289, B5 |
-| Launcher writes no records; the start hook links by `cwd`; `fovea session check` runs on every start | The launching command writes the session record or a pending-launch file; never link by `cwd`; no lead check on start ([0004](0004-session-identity-launch-and-linking.md)) | B1, B2 |
+| Launcher writes no records; the start hook links by `cwd`; `fovea session check` runs on every start | `lifecycle.session` writes `<git-dir>/fovea-pending-launch.json` **before** `adapters/launcher/<agent>.py` spawns the session (or writes the session record directly when `native_id` is known); never link by `cwd`; no lead check on start ([0004](0004-session-identity-launch-and-linking.md)) | B1, B2, E2 |
+| `fovea statusline` and its shim write no state | Read-only for session and workstream records, but atomically write disposable live session readings to `<state-root>/readings/<session-id>.json` via `record/` ([0003](0003-records-and-state-ownership.md)) | B11 |
+| No store for `projects.json`, `readings/`, or `cache/{hosts,prs}/` | `record/` owns atomic persistence and `record/query.py` reads for `projects.json`, `readings/`, and `cache/{hosts,prs}/`; `record/paths.py` resolves `.git` commondir in pure stdlib (`pathlib`) so `fovea-hook` (`lifecycle/session.py` → `record/write.py`) registers project roots without importing `adapters/worktree` or spawning `git` | B11, B12 |
+| No external session stop orchestration seam | `commands/{drop,session}.py` orchestrates external session stop (`hc` terminal stop via `adapters/ui/herdr.py` → per-agent stop primitive in `adapters/agent/<tool>.py` → interactive manual-stop prompt and recheck in `commands/`) ([0005](0005-running-check-exit-resume-and-attention.md)) | B15 |
 | Telemetry appends the dotfiles v1 JSONL schema | v0-only log ([0010](0010-telemetry-recording-subset.md)) | B8 |
 | `ui/tags.py` emits `MERGED` | `DONE` replaces `MERGED` | #275 |
 | `/remind` stays in dotfiles | `/remind` ships in Fovea | #289 |
@@ -37,9 +40,9 @@ Fovea is one Python 3.13 package with two entry points, `fovea` and `fovea-hook`
 
 B1 says "launchers create the session record". Within these boundaries that means:
 
-1. The launcher code adapter (`adapters/launcher/<agent>.py`) starts the session and returns a `contracts` fact carrying `native_id` when it can learn it.
-2. The launching command passes that fact to a `lifecycle.session` use case, which writes the record.
-3. When no `native_id` comes back, the same use case writes the pending-launch file. It is record-layer storage, kept apart from `record/pending.py`, which is the project-review pending-actions queue.
+1. Before invoking `adapters/launcher/<agent>.py`, the launching command (`/start`, `/discuss`, `fovea takeover`) calls `lifecycle.session.prepare_launch`, which writes `<git-dir>/fovea-pending-launch.json` under `with_record_lock` (or writes `<state-root>/sessions/<tool>-<native_id>.json` immediately if `native_id` is pre-assigned). It is record-layer storage, kept apart from `record/pending.py` (the project-review pending-actions queue).
+2. The launcher code adapter (`adapters/launcher/<agent>.py`) starts the session and returns a `contracts` fact carrying `native_id` when it can learn it.
+3. If `native_id` is returned and the pending-launch file was not already consumed by a `SessionStart` hook or step-1 `fovea prompt kickoff` during launch, `lifecycle.session.start` atomically consumes the pending-launch file and writes the session record.
 
 ## Consequences
 

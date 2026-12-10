@@ -2,8 +2,8 @@
 
 - **Status:** Proposed (draft, 2026-11-29)
 - **Milestone:** M1a
-- **Map items:** §1 agents row, §4 command support table, §6 M1a criterion 4, B1–B5, B7
-- **Sources:** [#289][i289] / PR #293 ([agents §Missing features][agents-feat], [agents §Feature inventory][agents-inv]), [`opencode-local.md`][oc-local], B1–B5, B7
+- **Map items:** §1 agents row, §4 command support table, §6 M1a criterion 4, B1–B5, B7, B9, B13, B14, E10
+- **Sources:** [#289][i289] / PR #293 ([agents §Missing features][agents-feat], [agents §Feature inventory][agents-inv]), [`opencode-local.md`][oc-local], B1–B5, B7, B9, B13, B14
 - **Related:** [0001](0001-m1-scope-and-decision-sources.md), [0004](0004-session-identity-launch-and-linking.md), [0005](0005-running-check-exit-resume-and-attention.md), [0007](0007-prompt-ownership.md), [0008](0008-prompt-delivery-and-composition.md)
 
 ## Decision
@@ -11,8 +11,8 @@
 `assets/data/commands.yaml` declares the target `agents`, `required` features, and `optional` features for every command.
 
 - **Agent not listed:** `fovea install` writes no wrapper for that agent.
-- **Required feature missing:** the command stops immediately and names the missing feature. It never runs subagent work inline as a fallback.
-- **Optional feature missing:** the command prints a notice, uses the feature's fallback below, and continues.
+- **Required feature missing:** `fovea prompt <command>` (step 1) stops immediately and names the missing feature. It never runs subagent work inline as a fallback.
+- **Optional feature missing:** `fovea prompt <command>` prints a notice, the command uses the feature's fallback below, and execution continues.
 
 ### Feature implementations and fallbacks on Claude Code and OpenCode
 
@@ -23,45 +23,48 @@
 | `parallel-subagents` | Parallel launches (up to 20) | Background subagent launches in batches | Run one subagent at a time |
 | `ask-user` | `AskUserQuestion` in main session | `question` tool in main session | Print full self-contained question and end turn; never assume approval |
 | `background-wait` | Background `github-review-poll.sh` | Unverified (`U`); uses fallback when unavailable | Print notice that the user must rerun `/github-review-comments` |
-| `session-launch` | `claude --bg` | `opencode run --title '<label>' "$(cat <kickoff>)"` on the shared server | Print worktree and kickoff paths |
+| `session-launch` | `adapters/launcher/claude.py` (`claude --bg`) | `adapters/launcher/opencode.py` (`opencode run --title '<label>' "$(cat <kickoff>)"` on the shared server; `lifecycle.session.prepare_launch` writes `<git-dir>/fovea-pending-launch.json` before spawn and step 1 of `<kickoff>` runs `fovea prompt kickoff`) | Print worktree and kickoff paths |
 | `plan-gate` | `--permission-mode plan` at launch | None; uses fallback | Ask for plan approval via blocking `question` with a notice that the gate rests on written rules |
 | `session-list` | `claude agents --json` + worktrees, PRs, Fovea records | `opencode session list --format json` per worktree + worktrees, PRs, Fovea records | Inspect worktrees and PRs only, and report that sessions weren't checked |
-| `session-close` | `claude rm` in background sessions; fallback in interactive sessions | None; uses fallback | Print the session ID and how to close or delete it |
+| `session-close` | `claude rm` in background sessions; fallback in interactive sessions | None; uses fallback | Print the session ID and how to close or delete it (`opencode session delete <native_id>` / `fovea dismiss <id>`) |
 | `phase-display` | Claude agent view and statusline | Session title prefix via `session_rename` | Fovea records still update |
 
 ### Subagent question routing (B3)
 
-Subagents on Claude Code and OpenCode cannot prompt the user directly. When a subagent needs user input (including `local-review-cycle-manager` at `--confirm-commits` or a `DESIGN: unsound` stop), it ends its report with the full self-contained question and waits. The parent session asks the user via `AskUserQuestion` (Claude) or `question` (OpenCode), then resumes the subagent with the answer.
+Subagents on Claude Code and OpenCode cannot prompt the user directly. When a subagent needs user input (including `local-review-cycle-manager` at `--confirm-commits` or a `DESIGN: unsound` stop), it ends its report with the full self-contained question and waits. The parent session runs `fovea phase --attn --session <parent-id>`, asks the user via `AskUserQuestion` (Claude) or `question` (OpenCode), clears `[!]` via `fovea phase --ok --session <parent-id>`, and resumes the subagent with the answer.
 
-### M1a command matrix
+### M1 command matrix (`commands.yaml` targeting across M1a and M1b)
 
-| Commands | Required | Optional | M1a support |
-|---|---|---|---|
-| `/governor` | — | `session-list`, `phase-display` | Claude + OpenCode |
-| `/pick`, `/remind` | — | `session-list` (`+ phase-display` where applicable) | Claude + OpenCode |
-| `/groom` | — | `ask-user`, `session-launch` | Claude + OpenCode |
-| `/start`, `/implement`, `/discuss`, `/talk` | — | `session-launch`, `plan-gate`, `phase-display` | Claude + OpenCode (B1, B2) |
-| `/local-review-cycle` | `subagent`, `nested-subagent` | `parallel-subagents`, `ask-user`, `phase-display` | Claude + OpenCode (B3, B5) |
-| `/open-pr` | — | `background-wait`, `session-launch`, `phase-display` | Claude + OpenCode |
-| `/github-review-comments` | `subagent` (Automatic mode) | `ask-user`, `background-wait`, `phase-display` | Claude + OpenCode |
-| `/merge`, `/sync` | — | — | Claude + OpenCode |
-| `/finalize`, `/land` | — | `session-close`, `phase-display`, `ask-user` | Claude + OpenCode (B4, B8) |
-| `/project-review`, `/project-review-apply` | `subagent`, `nested-subagent` | `parallel-subagents` | Claude-only in M1 |
-| `/prompt-audit` | `subagent` | — | Claude-only in M1 (B6) |
-| `/iterate` | — | — | Excluded from M1 (B7) |
+| Commands | Required | Optional | M1a `agents` | M1b additional `agents` ([roadmap §Commands][roadmap-cmd], B13) |
+|---|---|---|---|---|
+| `/governor`, `/pick` | — | `session-list` (`+ phase-display` on `/governor`) | `claude`, `opencode` | `codex`, `agy` |
+| `/remind` | — | `session-list` | `claude`, `opencode` | `agy` (`codex` deferred to M2) |
+| `/groom` | — | `ask-user`, `session-launch` | `claude`, `opencode` | `codex` (not on `agy`) |
+| `/start`, `/discuss` | — | `session-launch`, `plan-gate`, `phase-display` | `claude`, `opencode` (B1, B2) | `codex`, `agy` |
+| `/implement`, `/talk` | — | `session-launch`, `plan-gate`, `phase-display` | `claude`, `opencode` (fixed skills) | — |
+| `/local-review-cycle` | `subagent`, `nested-subagent` | `parallel-subagents`, `ask-user`, `phase-display` | `claude`, `opencode` (B3, B5) | `codex`, `agy` |
+| `/open-pr` | — | `background-wait`, `session-launch`, `phase-display` | `claude`, `opencode` | `codex`, `agy` |
+| `/github-review-comments` | `subagent` (Automatic mode) | `ask-user`, `background-wait`, `phase-display` | `claude`, `opencode` | `codex`, `agy` |
+| `/merge` | — | — | `claude`, `opencode` | `codex`, `agy` |
+| `/sync` | — | — | `claude`, `opencode` | `codex` (not on `agy`) |
+| `/finalize`, `/land` | — | `session-close`, `phase-display`, `ask-user` | `claude`, `opencode` (B4, B8) | `codex`, `agy` |
+| `/project-review`, `/project-review-apply` | `subagent`, `nested-subagent` | `parallel-subagents` | `claude` (Claude-only in M1) | — |
+| `/prompt-audit` | `subagent` | — | `claude` (Claude-only in M1, B6) | — |
+| `/iterate` | — | — | Excluded from M1 (B7) | Excluded from M1 (B7) |
 
 ## Consequences
 
 - OpenCode model hints in Claude agent frontmatter (`sonnet`, `auto`, etc.) are ignored on OpenCode; OpenCode subagents inherit the configured OpenCode model and log the actual model (`opencode-local.md` §Independent review).
-- Unless a CLI script or hook enforces a stop (such as `fovea merge` enforcing required checks), workflow stops and read-only subagent boundaries on OpenCode rest on the agent following written rules.
+- Unless a CLI script or hook enforces a stop (such as `fovea prompt <command>` enforcing `commands.yaml` required features or `fovea merge` enforcing required checks), workflow stops and read-only subagent boundaries on OpenCode rest on the agent following written rules.
 
 ## Deferred
 
-- Pre-launch memory guard (`adapters/host/memory.py`, `B14`): kept in M1b (`E10`); M1a skips native pre-launch memory guard (or falls back to dotfiles `mem-guard.sh` when on `PATH`).
-- Codex and agy runtime verification in M1b (B9, B13) and full Codex command parity in M2 ([roadmap §M2][roadmap-m2]).
+- Native pre-launch memory guard (`adapters/host/memory.py`, `B14`, `E10`): built in M1b with hard-coded M1 thresholds and `opencode` added to default `mem_agent_names` (`claude,agy,codex,opencode`), attributing per-session `{memory}` where a distinct client/child process tree exists and showing `NA` when shared-server RSS cannot be split. During M1a, `fovea start` and `fovea discuss` call `mem-guard.sh` via `adapters/exec.py` when present on `PATH` (preserving exit-3 block parity fixtures and `--force`/`MEM_GUARD_OVERRIDE` handling) until `adapters/host/memory.py` replaces it in M1b.
+- Codex (12 M1 commands in `${CODEX_HOME:-~/.codex}/skills/<name>/SKILL.md`, B13) and agy (11 M1 commands in `~/.gemini/config/skills/`) wrapper installation, sandbox allowlisting + `EPERM`/`EROFS` bypass retry in `backends/{codex,agy}.md` (B9), and runtime verification in M1b; full Codex command parity (`/remind`, `/iterate`, `/project-review`) in M2 ([roadmap §M2][roadmap-m2]).
 
 [i289]: https://github.com/IdahoEv/dotfiles/issues/289
 [agents-feat]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#missing-features
 [agents-inv]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#feature-inventory
 [oc-local]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/workflow/adapters/opencode-local.md
+[roadmap-cmd]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#commands
 [roadmap-m2]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#milestone-2

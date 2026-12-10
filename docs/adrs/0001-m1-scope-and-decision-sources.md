@@ -13,7 +13,7 @@ Milestone 1 ships in two slices.
 | Slice | Scope | Exit criteria |
 |---|---|---|
 | **M1a** | Claude Code and OpenCode on one host: records and lifecycle, single-host `fovea list` / `fovea show`, settings, prompt delivery, the 15 basic commands at parity, telemetry recording subset | Below |
-| **M1b** | Codex and agy, two hosts, Triage List and its views, collector and herdr panel, statuslines and templates, merge-readiness refresh, memory guard | Defined once B9–B15 are decided ([index](README.md#m1b-decisions-still-open)) |
+| **M1b** | Codex and agy, two hosts, Triage List and its views, collector and herdr panel, statuslines and templates, merge-readiness refresh, memory guard | `B10`–`B15` decided; `B9` target design gated on M1b opener spike ([index](README.md#m1b-decisions-b9b15)) |
 
 **M1a exit criteria** (decision map §6):
 

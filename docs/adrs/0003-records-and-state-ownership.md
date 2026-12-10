@@ -22,11 +22,11 @@
 
 | Rule | Contract |
 |---|---|
-| **Format & version** | JSON with UTC timestamps (`schema_version: 0`). Tools meeting a higher version report it and do not write ([schema][schema]). |
+| **Format, version & `updated_at` (`B10`)** | JSON with UTC timestamps (`schema_version: 0`). Session, workstream, and open-workstream index records all carry `updated_at`, bumped on every write by `record/write.py` (B10). Tools meeting a higher `schema_version` report it and do not write ([schema][schema]). |
 | **One-way link & role** | Session stores `workstream_id` and `role` (`lead` or `helper`, at most one `lead` created by v0 commands). Workstream stores no session list. Governor and talk sessions are never linked; subagents get no record. |
 | **Stored states** | Session `state`: `open` or `ended` (`end_reason`); destroyed = file deleted; running state is never stored ([0005](0005-running-check-exit-resume-and-attention.md)). Workstream state: **active** only (`finished` and `dropped` are outcomes logged at destruction). |
-| **Provisional fields** | `activity` and `herdr` are not written in M1a; `process` is written only when the agent adapter supplies it (pending B9). |
-| **Write path & locks** | All reads/writes go through `record/`; writes go through `lifecycle/` into `record/write.py` (validates, bumps `updated_at`, writes atomically). Workstream writes hold the per-worktree lock (`with_record_lock`); session read-modify-write holds a per-session lock (A2). |
+| **Provisional fields (`B9`)** | `process: {pid, started_at}` is written when the agent adapter supplies it; `activity: {value, updated_at}` is written in M1a by Claude hooks (`SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`, `Stop`) and by `fovea prompt` / `fovea phase` on OpenCode (with Codex and agy activity signals gated on the M1b `D2` spike); `herdr: {terminal, core_id}` is populated in M1b via the `B9` 3-step join cascade (`HC_TERMINAL_ID` in env/pending-launch file → `hc run --label fovea_launch=<launch_id>` or post-start `hc label <terminal> fovea_session=<id>` → collector child-record/PID+cwd fallback). |
+| **Write path & locks** | All reads/writes go through `record/`; session, workstream, index, and `projects.json` writes go through `lifecycle/` into `record/write.py` (validates, bumps `updated_at`, writes atomically; `record/paths.py` resolves `.git` commondir in pure stdlib). Disposable `readings/` and `cache/{hosts,prs}/` files use atomic `record/` store helpers read by `record/query.py` ([0002](0002-code-layout-and-boundaries.md)). Workstream writes hold the per-worktree lock (`with_record_lock`); session read-modify-write holds a per-session lock (A2). |
 | **Authority & surprises** | git and GitHub own their facts; workstream record owns `slug`, `title`, `tickets[]`, and `settings`. Expected changes sync silently; surprises pause, flag, suggest a fix, and wait ([concept][concept-storage]). |
 
 ### Lifetime
@@ -56,9 +56,7 @@ Tags follow [generated displays][schema-tags]: `PLAN`/`WIP`, review group (`L2�
 
 ## Deferred
 
-- General `updated_at` on workstream and index records, and a host snapshot format (B10).
-- Triage List data format and cache (B11, D13).
-- `herdr` and `activity` fields (B9).
+- M1b implementation of cross-host collector (`fovea snapshot --host-json` outputting `{schema_version: 0, host_id, read_at, sessions, running_checks, workstreams, readings, unlinked_worktrees}`, B10), auto-registered known-project registry `<state-root>/projects.json` for unlinked worktree (`○`) discovery (`git worktree list` excluding main/deploy checkouts, B12), and on-demand Triage List build in `ui/view.py` (via `record/query.py`) over disposable `<state-root>/cache/hosts/<host_id>.json`, `<state-root>/cache/prs/<owner>__<repo>__<number>.json` (with `read_at`), and `<state-root>/readings/<session-id>.json` (B11).
 - General step tracking: not approved ([concept][concept-steps]).
 
 [i272]: https://github.com/IdahoEv/dotfiles/issues/272
