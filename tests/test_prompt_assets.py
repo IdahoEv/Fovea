@@ -228,3 +228,46 @@ def test_review_state_script_leaves_the_workstream_record_to_fovea(tmp_path: Pat
     assert res.returncode == 0, res.stderr
     assert (repo / ".git" / "local-review-rounds").read_text(encoding="utf-8") == "1*\n"
     assert not calls.exists()
+
+
+FAKE_GH = r"""#!/bin/bash
+case "$1 $2" in
+  "repo view") [[ "$*" == *owner* ]] && echo o || echo r; exit 0 ;;
+esac
+while [ $# -gt 0 ]; do [ "$1" = --jq ] && filter=$2; shift; done
+n=$(cat "$STATE/count" 2>/dev/null || echo 0); echo $((n + 1)) > "$STATE/count"
+[ "$n" -eq 0 ] && fixture=baseline.json || fixture=review.json
+jq -r "$filter" "$STATE/$fixture"
+"""
+
+
+def _pr(reviews: list[dict[str, Any]]) -> str:
+    import json
+
+    pr = {"author": {"login": "me"}, "reviews": {"nodes": reviews}, "comments": {"nodes": []},
+          "reviewThreads": {"nodes": []}}
+    return json.dumps({"data": {"repository": {"pullRequest": pr}}})
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+@pytest.mark.parametrize(("body", "exit_code"), [
+    ("LGTM", 3),
+    ("lgtm, nice work", 3),
+    ("This is not LGTM yet: the loop never exits.", 0),
+    ("> lgtm\n\nQuoting the earlier note; the new commit still breaks the parser.", 0),
+    ('You wrote "lgtm" but the tests fail.', 0),
+])
+def test_review_poll_counts_only_an_explicit_lgtm_as_sign_off(tmp_path: Path, body: str, exit_code: int) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text(FAKE_GH, encoding="utf-8")
+    gh.chmod(0o755)
+    (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
+    review = {"author": {"login": "bot"}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
+    (tmp_path / "review.json").write_text(_pr([review]), encoding="utf-8")
+    script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
+    env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
+           "STATE": str(tmp_path), "POLL_INTERVAL": "0", "POLL_TIMEOUT": "5"}
+
+    res = subprocess.run([str(script), "1"], env=env, capture_output=True, text=True, timeout=30)
+
+    assert res.returncode == exit_code, res.stdout + res.stderr

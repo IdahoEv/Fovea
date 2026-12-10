@@ -33,8 +33,8 @@
 # 2 on setup error; 3 when AI reviewers have signed off (all-clear, no
 # unresolved threads); 4 when a reviewer reported it could not run.
 
-INTERVAL=45
-TIMEOUT=7200  # 2 hours
+INTERVAL=${POLL_INTERVAL:-45}
+TIMEOUT=${POLL_TIMEOUT:-7200}  # 2 hours
 
 PR_NUMBER=${1:-$(gh pr view --json number --jq '.number' 2>/dev/null)}
 if [ -z "$PR_NUMBER" ]; then
@@ -46,7 +46,8 @@ OWNER=$(gh repo view --json owner --jq '.owner.login')
 REPO=$(gh repo view --json name --jq '.name')
 
 # Known all-clear markers across AI reviewers. Bodies are matched case-blind.
-DEFAULT_SIGNOFF='merge recommended|no issues found|merge approved|verified successful|ready to merge|lgtm'
+# LGTM counts only when it opens the body, so "not LGTM" or a quoted lgtm is no sign-off.
+DEFAULT_SIGNOFF='merge recommended|no issues found|merge approved|verified successful|ready to merge|\\A\\s*lgtm\\b'
 if [ -n "${POLL_SIGNOFF_PATTERNS:-}" ]; then
   SIGNOFF_RE="${DEFAULT_SIGNOFF}|${POLL_SIGNOFF_PATTERNS}"
 else
