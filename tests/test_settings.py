@@ -613,6 +613,12 @@ def test_unresolvable_base_ref_fails_c3_commands(
     assert bad_entry["ready_to_merge"] is False
     assert good_entry["status"] != "unreadable"
 
+    assert cli.main(["show", ids["bad"], "--json"]) == 0
+    detail = json.loads(capsys.readouterr().out)
+    assert detail["status"] == "unreadable"
+    assert "cannot resolve base branch" in detail["reason"]
+    assert detail["ready_to_merge"] is False
+
 
 def test_base_branch_without_config_resolves_without_base_layer(
     tmp_path: Path,
