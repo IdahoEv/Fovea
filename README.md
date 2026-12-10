@@ -1,25 +1,55 @@
-# Fovea
+```
+░▒▓████████▓▒░    ░░▒▒▒▒▒░░    ░▒▓█▓▒░░▒▓█▓▒░▒▓████████▓▒░░▒▓██████▓▒░
+░▒▓█▓▒░         ░▒▒▒▒▒▒▒▒▒▒▒░  ░▒▓█▓▒░░▒▓█▓▒░▒▓█▓▒░      ░▒▓█▓▒░░▒▓█▓▒░
+░▒▓█▓▒░        ░▒▒▒▒█████▒▒▒▒░  ░▒▓█▓▒▒▓█▓▒░░▒▓█▓▒░      ░▒▓█▓▒░░▒▓█▓▒░
+░▒▓██████▓▒░   ░▒▒▒███████▒▒▒░  ░▒▓█▓▒▒▓█▓▒░░▒▓██████▓▒░ ░▒▓████████▓▒░
+░▒▓█▓▒░        ░▒▒▒▒█████▒▒▒▒░   ░▒▓█▓▓█▓▒░ ░▒▓█▓▒░      ░▒▓█▓▒░░▒▓█▓▒░
+░▒▓█▓▒░         ░▒▒▒▒▒▒▒▒▒▒▒░    ░▒▓█▓▓█▓▒░ ░▒▓█▓▒░      ░▒▓█▓▒░░▒▓█▓▒░
+░▒▓█▓▒░           ░░▒▒▒▒▒░░       ░▒▓██▓▒░  ░▒▓████████▓▒░▒▓█▓▒░░▒▓█▓▒░
+```
 
-## Apply Your Attention Efficiently
+# Fovea: Stay Focused
 
-Fovea is an an agentic software development workflow for optimizing the efficient use of human attention. In two years of daily work with coding agents like Claude Code, OpenCode, and Antigravity, I have found that human attention -- my attention -- is the bottleneck to efficient and effective agentic software development.
+## Human Attention Is Your Bottleneck
 
-I can squeeze out the most productivity when my tools help me apply my attention when it is needed, where it is needed. I hate repetitive, boring, or time-consuming work: that's the computer's job. Fovea is designed to help offload every ounce of boring work into automation, allow you - the developer - to apply creativity and judgment with absolute efficiency.
+Fovea is an an agentic development workflow for maximizing your most limited resource:  human attention. When coding with a fleet, keeping your agents unblocked and applying your judgment efficiently is your bottleneck.
 
-## Design Principles
+## Core Design Principles
 
-- Maximize efficient use of - the developer's time - above all other considerations. Enable me to apply attention when and where it will be the most impactful
-- Secondarily, optimize efficient consumption of token budget and agent response time
-- Maintain high-quality, test-backed code
-- Maintain agent toolset neutrality - the tools should work equally well in OpenCode, Claude Code, Codex, and Antigravity, and facilitate switching between them
-- Smooth out toolset differences, allowing the developer to use multiple tools in parallel and switch between them smoothly
-- Where possible, maintain neutrality with other tools, allowing the developer to pick between front-end, back-end, and plug-in tools as they choose
+- Maximize efficient use of the developer's attention
+- Minimize token budget and agent response time
+- Generate high-quality, test-backed and reviewed code
+- Maintain agent toolset neutrality: work equally well in OpenCode, Claude Code, Codex, and Antigravity
+- Optimize parallelism: keep many agents unblocked
+
+## Features
+
+- A predefined ticket -> review -> pr workflow, with worktrees and one agent session leading each ticket
+- Commands for every common action, minimizing prompt-authoring time
+- Easy-to-read summaries always visible in all session lists
+- Tooling to bring the most urgent session to your attention
+- Tooling to help you initiate parallel work without generating time-consuming conflicts
+- Switch between agents. Out of claude tokens? Continue sessions in Opencode, Codex, or Antigravity with an uninterrupted process
 
 ## Glossary
 
 - **Workstream**: a unit of work, usually backed by one or more tickets, intended to result in changes to code, being developed primarily by an AI agent.
 - **Session**: an agent session with a context window, for example in Claude Code or OpenCode
 - **Worktree**: A Git worktree (branch with a matching local directory). Fovea performs nearly all work in Git worktrees, and every workstream has one
+
+### Available Commands
+
+| Command | Purpose |
+| --- | --- |
+| `/governor` | Create a governor session |
+| `/discuss`, `/talk` | Create a discussion/planning session |
+| `/pick` | Select a set of parallel-safe tickets |
+| `/groom` | Identify unready tickets and groom them interactively |
+| `/start <ticket list>`, `/implement` | Launch one or more workstreams, in parallel |
+| `/open-pr` | Open a pull request |
+| `/finalize` | Clean up a finished workstream |
+| `/land` | Merge and finalize in one step |
+| `/iterate` | Coming post-M1 |
 
 ## Session Types
 
@@ -34,17 +64,5 @@ Fovea defines several types of interactive and non-interactive agent sessions, w
 
 ### Non-interactive Session Types
 
-- Review manager (command /local-review-cycle): a headless session automated code review cycles of a PR, using a farm of sub-agents.
-- Project review (command /project-review): a usually-headless session designed to provide overall review of a project, looking at high-level architecture, documentation, and ticket grooming. This tool watches for architectural problems, accumulation of technical debt, documentation drift, and other issues usually missed by the "tunnel vision" of PR-focused reviewers.
-
-### Available Commands
-
-- /pick
-- /groom
-- /start <ticket list>
-- /open-pr
-- /finalize
-- /land
-- /iterate (post-M1)
-- /start, /implement
-- /discuss, /talk
+- **Review manager** (command /local-review-cycle): a headless session automated code review cycles of a PR, using a farm of sub-agents.
+- **Project review** (command /project-review): a usually-headless session designed to provide overall review of a project, looking at high-level architecture, documentation, and ticket grooming. This tool watches for architectural problems, accumulation of technical debt, documentation drift, and other issues usually missed by the "tunnel vision" of PR-focused reviewers.
