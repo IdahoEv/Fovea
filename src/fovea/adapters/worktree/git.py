@@ -1,0 +1,172 @@
+"""Git facts and plumbing for worktrees and branches."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from fovea.adapters import exec as ex
+from fovea.contracts import RepoFacts, WorktreeFacts
+
+_REMOTE_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
+
+
+def _git(cwd: str | Path, *args: str) -> ex.CommandResult:
+    return ex.run(["git", *args], cwd=str(cwd))
+
+
+def _git_out(cwd: str | Path, *args: str) -> str:
+    res = _git(cwd, *args)
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def slug_from_remote_url(url: str) -> str:
+    m = _REMOTE_SLUG_RE.search(url.strip())
+    return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def toplevel(cwd: str | Path) -> str:
+    return _git_out(cwd, "rev-parse", "--show-toplevel")
+
+
+def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
+    return slug_from_remote_url(_git_out(cwd, "remote", "get-url", remote))
+
+
+def default_branch(cwd: str | Path, remote: str = "origin") -> str:
+    ref = _git_out(cwd, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD")
+    if ref.startswith(f"{remote}/"):
+        return ref.removeprefix(f"{remote}/")
+    for candidate in ("main", "master"):
+        if _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{candidate}").returncode == 0:
+            return candidate
+        if _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/heads/{candidate}").returncode == 0:
+            return candidate
+    return "main"
+
+
+def base_ref(cwd: str | Path, remote: str = "origin") -> str:
+    branch = default_branch(cwd, remote)
+    remote_ref = f"{remote}/{branch}"
+    if _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote_ref}").returncode == 0:
+        return remote_ref
+    return branch
+
+
+def show_file(cwd: str | Path, ref: str, path: str) -> str | None:
+    res = _git(cwd, "show", f"{ref}:{path}")
+    return res.stdout if res.returncode == 0 else None
+
+
+def repo_facts(cwd: str | Path) -> RepoFacts | None:
+    root = toplevel(cwd)
+    if not root:
+        return None
+    git_dir = _git_out(root, "rev-parse", "--absolute-git-dir")
+    common = _git_out(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    branch = _git_out(root, "branch", "--show-current")
+    dirty = bool(_git_out(root, "status", "--porcelain"))
+    return RepoFacts(
+        root=root,
+        common_dir=common,
+        git_dir=git_dir,
+        repo=repo_slug(root),
+        branch=branch,
+        default_branch=default_branch(root),
+        dirty=dirty,
+    )
+
+
+def head_sha(cwd: str | Path, ref: str = "HEAD") -> str:
+    return _git_out(cwd, "rev-parse", ref)
+
+
+def _worktree_entries(cwd: str | Path) -> list[tuple[str, str, bool]]:
+    """`(path, branch, bare)` for each `git worktree list` entry, in git's order."""
+    entries: list[tuple[str, str, bool]] = []
+    path, branch, bare = "", "", False
+    for line in [*_git_out(cwd, "worktree", "list", "--porcelain").splitlines(), ""]:
+        if line.startswith("worktree "):
+            path = line.removeprefix("worktree ")
+        elif line.startswith("branch "):
+            branch = line.removeprefix("branch refs/heads/")
+        elif line == "bare":
+            bare = True
+        elif not line and path:
+            entries.append((path, branch, bare))
+            path, branch, bare = "", "", False
+    return entries
+
+
+def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path) -> int | None:
+    """Index of the main checkout. A bare repository has none of its own and git lists its worktrees in name
+    order, so there the main checkout is the one on the default branch (`<project>/main`)."""
+    checkouts = [i for i, (_, _, bare) in enumerate(entries) if not bare]
+    if not checkouts:
+        return None
+    if entries[0][2]:
+        branch = default_branch(cwd)
+        on_default = [i for i in checkouts if entries[i][1] == branch]
+        if on_default:
+            return on_default[0]
+    return checkouts[0]
+
+
+def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
+    """Checkouts only: a bare repository's own entry is not a worktree anyone works in."""
+    common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    entries = _worktree_entries(cwd)
+    primary = _primary(entries, cwd)
+    facts: list[WorktreeFacts] = []
+    for index, (path, branch, bare) in enumerate(entries):
+        if bare:
+            continue
+        git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if Path(path).is_dir() else ""
+        facts.append(
+            WorktreeFacts(path=path, branch=branch, git_dir=git_dir, common_dir=common, is_main=index == primary)
+        )
+    return tuple(facts)
+
+
+class GitError(Exception):
+    pass
+
+
+def main_worktree(cwd: str | Path) -> str:
+    """Path of the repository's main checkout; new worktrees go beside it, so a bare-repo layout
+    (`<project>/.git` plus `<project>/main`) keeps them inside `<project>`."""
+    entries = _worktree_entries(cwd)
+    primary = _primary(entries, cwd)
+    if primary is not None:
+        return entries[primary][0]
+    return entries[0][0] if entries else ""
+
+
+def fetch(cwd: str | Path, remote: str = "origin") -> bool:
+    return _git(cwd, "fetch", "--quiet", remote).returncode == 0
+
+
+def branch_exists(cwd: str | Path, branch: str) -> bool:
+    return _git(cwd, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+
+
+def add_worktree(cwd: str | Path, path: str | Path, branch: str, start_point: str) -> None:
+    if branch_exists(cwd, branch):
+        res = _git(cwd, "worktree", "add", str(path), branch)
+    else:
+        res = _git(cwd, "worktree", "add", "-b", branch, str(path), start_point)
+    if res.returncode != 0:
+        raise GitError(f"git worktree add failed: {res.stderr.strip()}")
+
+
+def remove_worktree(cwd: str | Path, path: str | Path, *, force: bool = False) -> None:
+    args = ["worktree", "remove", str(path)] + (["--force"] if force else [])
+    res = _git(cwd, *args)
+    if res.returncode != 0:
+        raise GitError(f"git worktree remove failed: {res.stderr.strip()}")
+
+
+def push(cwd: str | Path, branch: str, remote: str = "origin") -> None:
+    res = _git(cwd, "push", "--set-upstream", remote, f"HEAD:refs/heads/{branch}")
+    if res.returncode != 0:
+        raise GitError(f"git push failed: {res.stderr.strip() or res.stdout.strip()}")

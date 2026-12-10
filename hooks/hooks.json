@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "fovea-hook SessionStart"}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "fovea-hook SessionEnd"}]}],
+    "PermissionRequest": [{"hooks": [{"type": "command", "command": "fovea-hook PermissionRequest"}]}],
+    "Notification": [{"hooks": [{"type": "command", "command": "fovea-hook Notification"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "fovea-hook UserPromptSubmit"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "fovea-hook Stop"}]}]
+  }
+}

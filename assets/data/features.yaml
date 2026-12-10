@@ -1,0 +1,33 @@
+# Agent features (ADR-0009). `agents` lists who has the feature natively; `fallback` is used when an
+# optional feature is missing. A missing required feature stops the command.
+subagent:
+  agents: [claude, opencode]
+  fallback: none
+nested-subagent:
+  agents: [claude]
+  configurable: {opencode: "experimental.subagent_depth >= 2 and the workflow-manager agent (fovea install)"}
+  fallback: none
+parallel-subagents:
+  agents: [claude, opencode]
+  fallback: Run one subagent at a time.
+ask-user:
+  agents: [claude, opencode]
+  fallback: Print the full self-contained question and end the turn; never assume approval.
+background-wait:
+  agents: [claude]
+  fallback: Say that the user must rerun the command when the background step finishes.
+session-launch:
+  agents: [claude, opencode]
+  fallback: Print the worktree and kickoff paths for the user to start a session.
+plan-gate:
+  agents: [claude]
+  fallback: Ask for plan approval with a blocking question; the gate rests on written rules.
+session-list:
+  agents: [claude, opencode]
+  fallback: Inspect worktrees and PRs only, and report that sessions weren't checked.
+session-close:
+  agents: [claude]
+  fallback: Print the session ID and how to close or delete it (`opencode session delete <native_id>` / `fovea dismiss <id>`).
+phase-display:
+  agents: [claude, opencode]
+  fallback: Fovea records still update; the agent's own UI shows no phase.

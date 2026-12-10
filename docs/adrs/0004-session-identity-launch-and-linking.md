@@ -12,39 +12,39 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 
 ### Record creation and linking at launch (B1, B2)
 
-`#274`'s ban on launcher record creation and `#280`'s `cwd`-linking walkthrough (steps 3–5) are superseded:
+`#274`'s ban on launcher record creation and `#280`'s `cwd`-linking walkthrough (steps 3–5) are superseded. `/start`, `/discuss`, and `fovea takeover` launch sessions through `fovea` (defaulting to the calling session's `tool` when `launch.launcher` is not explicitly set, replacing `opencode-local.md`'s `--no-tab`/`--launcher none` + raw Bash `opencode run`), and every generated kickoff runs `fovea prompt kickoff` as step 1:
 
 | Launch path | What happens |
 |---|---|
-| Launcher knows or assigns `native_id` at launch | The launching command (`/start`, `/discuss`, `fovea takeover`) calls `lifecycle.session.start` immediately and writes `<state-root>/sessions/<tool>-<native_id>.json` with the declared `workstream_id` (none for `/discuss`), `role` (`lead` for `/start` and `takeover`), and `purpose` (`purpose_source: "launcher"`). |
-| Launcher lacks `native_id` at launch | The launching command writes `<git-dir>/fovea-pending-launch.json` (`{tool, workstream_id, role, purpose, purpose_source: "launcher", created_at}`, 60 s TTL, E2) under `with_record_lock`. The first `SessionStart` hook (`fovea-hook`) or `fovea prompt <command>` in that worktree for that `tool` within 60 s atomically consumes (reads and deletes) the file and creates the linked session record; expired files are deleted without linking. |
+| Launcher knows or assigns `native_id` before spawn | The launching command (`/start`, `/discuss`, `fovea takeover`) calls `lifecycle.session.start` immediately and writes `<state-root>/sessions/<tool>-<native_id>.json` with the declared `workstream_id` (none for `/discuss`), `role` (`lead` for `/start` and `takeover`), and `purpose` (`purpose_source: "launcher"`). |
+| Launcher lacks `native_id` before spawn | **Before** `adapters/launcher/<agent>.py` spawns the child process, `lifecycle.session.prepare_launch` writes `<git-dir>/fovea-pending-launch.json` (`{tool, workstream_id, role, purpose, purpose_source: "launcher", created_at, launch_id?, herdr?}`, 60 s TTL, E2, B9) under `with_record_lock` (capturing `HC_TERMINAL_ID` before a child subshell can strip it). The first `SessionStart` hook (`fovea-hook`) or step-1 `fovea prompt kickoff` (or `fovea prompt <command>`) in that worktree for that `tool` within 60 s atomically consumes (reads and deletes) the file and creates the linked session record; expired files are deleted without linking. |
 | Hand-started session in any directory (including a worktree) | When no pending-launch file applies, its start hook or first `fovea prompt` creates an unlinked record (`workstream_id` and `role` unset). It stays standalone until told otherwise. |
 
 ### Calling-session ID resolution and propagation in CLI commands (E1)
 
-When an agent invokes `fovea prompt <command>` or another session-scoped CLI verb (`fovea phase`, etc.) without a hook stdin payload, `fovea` resolves `<tool>-<native_id>` in order:
+| Priority | Resolution source (`fovea prompt`, `fovea phase`, etc. with no hook stdin) |
+|---|---|
+| 1 | Explicit `--session <id>` CLI flag (every skill's step-1 `fovea prompt <command>` passes `--session <id>` whenever `session_id` is already present in conversation context from `SessionStart` or an earlier `fovea prompt`) |
+| 2 | Agent session env var (`CLAUDE_CODE_SESSION_ID`, etc.) when present |
+| 3 | `<git-dir>/fovea-pending-launch.json` within 60 s TTL (E2; for OpenCode, matched against the newest unrecorded session in `opencode session list --format json` for that worktree) |
+| 4 | For OpenCode, any session in `opencode session list --format json` for `cwd` without an existing session record creates a new **unlinked** session record (B2); otherwise, a single `state: open` session record for `(tool, cwd)` (never falling back to `role: lead` by `cwd`); if multiple open sessions of the same tool share `cwd`, `fovea` lists them and requires `--session <id>` |
 
-1. Explicit `--session <id>` flag.
-2. Agent session environment variable (`CLAUDE_CODE_SESSION_ID`, etc.) when present.
-3. Pending-launch file `<git-dir>/fovea-pending-launch.json` (within 60 s TTL, E2; for OpenCode, matched against the newest session in `opencode session list --format json` for that worktree).
-4. The single `state: open` session record for `(tool, cwd)` (or the worktree's `role: lead` record); if multiple open sessions of the same tool share `cwd`, `fovea` lists them and requires `--session <id>`.
-
-Both Claude's `SessionStart` hook (`additionalContext`) and `fovea prompt <command>` print `session_id: <tool>-<native_id>` so the agent knows its ID and passes `--session <id>` on subsequent `fovea` calls.
+Claude's `SessionStart` hook (`additionalContext`) and `fovea prompt <command|kickoff>` both print `session_id: <tool>-<native_id>` so the agent passes `--session <id>` on all subsequent `fovea` calls.
 
 ### Transitions after start
 
 | Event | Record effect |
 |---|---|
-| Resume | Reopens the existing `<tool>-<native_id>` record (`state: open`). If another session took `lead` while it was ended, its `role` is now `helper`; the resume hook or next `fovea prompt` tells the agent so (B4). |
+| Resume | Reopens the existing `<tool>-<native_id>` record (`state: open`). If another session took `lead` while it was ended, its `role` is now `helper`; the resume hook or next `fovea prompt` / `fovea phase` tells the agent so (B4). |
 | Compact | Updates the same record. |
-| `/clear` with new ID | Marks old record `ended` (`end_reason: clear`); creates new record with `previous_id` set to old `id`. Linked sessions carry over `workstream_id` and `purpose` (`lead` becomes `list`-consistent: new record takes `lead`, old becomes `helper`); unlinked sessions carry over `purpose` only for `talk` or `governor`. |
+| `/clear` with new ID | When matched to the prior session (via hook payload, `SessionEnd(clear)`, or same `process.pid`), marks old record `ended` (`end_reason: clear`) and creates new record with `previous_id` set to old `id`. Linked sessions carry over `workstream_id` and `purpose` (new record takes `lead`, old becomes `helper`; a `helper` stays `helper`); unlinked sessions carry over `purpose` only for `talk` or `governor`. When the old ID cannot be matched, creates an unlinked record with no purpose ([lifecycle][lifecycle]). |
 | Fork | Original unchanged; fork gets a new record (`role: helper` if linked). |
 | Talk promotion | Creates worktree and workstream record; updates the existing talk session record in place with `workstream_id`, `role: lead`, `purpose: implement`. |
 | Set purpose to `talk` or `governor` | Removes `workstream_id` and `role` (logs `session.unlinked`). An agent's guessed purpose never changes a link. |
 
 ### Lead check and takeover (B2)
 
-Starting a session never runs `lifecycle.lead.check` (B2). The lead check runs only when a user or command asks a session to resume work in a workstream, or when a governor checks workstreams:
+Starting a session never runs `lifecycle.lead.check` (B2). The lead check runs when a user or command asks a session to resume work in a workstream, when an unlinked session runs a workstream delivery/review command (`/local-review-cycle`, `/open-pr`, `/github-review-comments`, `/sync`, `/merge`, `/finalize`, `/land`) in a worktree with a `.workstream.json` (including a converted legacy workstream with no lead record), or when a governor checks workstreams:
 
 | Lead state found | Session asked to resume | Governor |
 |---|---|---|

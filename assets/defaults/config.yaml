@@ -1,0 +1,124 @@
+# Fovea shipped default configuration (Layer D)
+reviews:
+  local:
+    source: local
+    enabled: true
+    required: false
+    max_rounds: 3
+    request: true
+  github:
+    source: github
+    enabled: true
+    required: false
+    max_rounds: 3
+    request: true
+
+review:
+  independent: true
+
+merge:
+  conditions:
+    checks:
+      required: false
+    approval:
+      required: false
+    clean:
+      required: false
+
+workflow:
+  plan_approval: true
+  user_merges: true
+  attempt_limit: 3
+
+commits:
+  pause_outside_ticket: true
+
+safety:
+  keep_tests: true
+  protect_default_branch: true
+  honest_reporting: true
+
+attribution:
+  ai_disclosure: true
+
+tests:
+  file_pattern: "(?:^|/)test_.*\\.py$|_test\\.py$|\\.(?:test|spec)\\.[jt]sx?$"
+
+pick:
+  max_chains: 4
+
+groom:
+  sibling_threshold: 3
+
+pr:
+  risk:
+    high:
+      - "migrations/*"
+      - "**/migrations/*"
+      - "auth/*"
+      - "**/auth/*"
+      - "security/*"
+      - "**/security/*"
+      - ".github/workflows/*"
+      - "pyproject.toml"
+      - "package.json"
+    low:
+      - "docs/*"
+      - "**/*.md"
+      - "tests/*"
+      - "**/tests/*"
+
+forge:
+  provider: github
+
+git:
+  sync_method: merge
+  prune_force_delete: false
+
+worktree:
+  sync:
+    "docs/local/": link
+    ".env*": link
+    ".claude/": link
+
+naming:
+  base: "{key} {desc}"
+  key:
+    template: "{provider}{chain}"
+    ticket_separator: "+"
+  chain:
+    mode: all
+  provider:
+    github:
+      brief: "Is"
+      full: "Issue"
+    shortcut:
+      brief: "sc-"
+      full: "shortcut"
+  branch:
+    form: kebab
+    template: "{base}"
+  worktree:
+    form: kebab
+    template: "{base}"
+  session:
+    form: words
+    template: "{phase} {base}"
+  pr:
+    form: words
+    template: "{key}: {desc}"
+  commit:
+    form: words
+    template: "{desc}"
+
+ui:
+  currency: USD
+  herdr:
+    footer: true
+  templates:
+    simple_list: "{kind.helper}{attention}{tags} {ticket?} {goal<}"
+    rich_title: "{kind.helper}{attention}{tags} {project?} {ticket?} {goal<} {pr?} {git.sync?}"
+
+telemetry:
+  enabled: true
+  pool: personal

@@ -1,0 +1,11 @@
+{
+  "name": "fovea",
+  "version": "0.1.0",
+  "description": "Attention-first agentic software development workflow: tickets to worktrees, sessions, reviews and PRs across agents.",
+  "author": {
+    "name": "IdahoEv"
+  },
+  "homepage": "https://github.com/IdahoEv/Fovea",
+  "repository": "https://github.com/IdahoEv/Fovea",
+  "license": "MIT"
+}

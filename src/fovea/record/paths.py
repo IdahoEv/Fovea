@@ -1,0 +1,160 @@
+"""State-root, record, and git-dir path resolution in pure stdlib (no git subprocess)."""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Mapping
+from datetime import datetime
+from pathlib import Path
+
+WORKSTREAM_FILENAME = ".workstream.json"
+PENDING_LAUNCH_FILENAME = "fovea-pending-launch.json"
+RECORD_LOCK_FILENAME = "fovea-record.lock"
+
+
+def state_root(env: Mapping[str, str] | None = None) -> Path:
+    source = os.environ if env is None else env
+    xdg = source.get("XDG_STATE_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".local" / "state"
+    return base / "fovea"
+
+
+def sessions_dir(root: Path | None = None) -> Path:
+    return (root or state_root()) / "sessions"
+
+
+def session_path(session_id: str, root: Path | None = None) -> Path:
+    if not session_id or "/" in session_id or session_id.startswith("."):
+        raise ValueError(f"invalid session id: {session_id!r}")
+    return sessions_dir(root) / f"{session_id}.json"
+
+
+def open_dir(root: Path | None = None) -> Path:
+    return (root or state_root()) / "open"
+
+
+def index_path(workstream_id: str, root: Path | None = None) -> Path:
+    if not workstream_id or "/" in workstream_id or workstream_id.startswith("."):
+        raise ValueError(f"invalid workstream id: {workstream_id!r}")
+    return open_dir(root) / f"{workstream_id}.json"
+
+
+def telemetry_dir(root: Path | None = None) -> Path:
+    return (root or state_root()) / "telemetry"
+
+
+def telemetry_host_path(root: Path | None = None) -> Path:
+    return telemetry_dir(root) / "host.json"
+
+
+def telemetry_log_dir(root: Path | None = None) -> Path:
+    return telemetry_dir(root) / "log"
+
+
+def telemetry_log_path(when: datetime, log_dir: Path | None = None) -> Path:
+    return (log_dir or telemetry_log_dir()) / f"{when:%Y-%m}.jsonl"
+
+
+def projects_path(root: Path | None = None) -> Path:
+    return (root or state_root()) / "projects.json"
+
+
+def _component(value: str, what: str) -> str:
+    if not value or "/" in value or "\\" in value or value.startswith("."):
+        raise ValueError(f"invalid {what}: {value!r}")
+    return value
+
+
+def readings_path(session_id: str, root: Path | None = None) -> Path:
+    return (root or state_root()) / "readings" / f"{_component(session_id, 'session id')}.json"
+
+
+def cache_host_path(host_id: str, root: Path | None = None) -> Path:
+    return (root or state_root()) / "cache" / "hosts" / f"{_component(host_id, 'host id')}.json"
+
+
+def cache_pr_path(owner: str, repo: str, number: int, root: Path | None = None) -> Path:
+    name = f"{_component(owner, 'owner')}__{_component(repo, 'repo')}__{number}.json"
+    return (root or state_root()) / "cache" / "prs" / name
+
+
+def find_worktree_root(start: str | Path) -> Path | None:
+    current = Path(start).resolve()
+    for candidate in (current, *current.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def git_dir(worktree: str | Path) -> Path | None:
+    """Resolve `<worktree>/.git` (a directory, or a `gitdir:` file for linked worktrees)."""
+    dot_git = Path(worktree) / ".git"
+    if dot_git.is_dir():
+        return dot_git.resolve()
+    if dot_git.is_file():
+        try:
+            text = dot_git.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        if text.startswith("gitdir:"):
+            target = Path(text.removeprefix("gitdir:").strip())
+            if not target.is_absolute():
+                target = Path(worktree) / target
+            return target.resolve()
+    return None
+
+
+def common_dir(gitdir: Path) -> Path:
+    commondir_file = gitdir / "commondir"
+    if commondir_file.is_file():
+        try:
+            rel = commondir_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            return gitdir
+        target = Path(rel)
+        return (target if target.is_absolute() else gitdir / target).resolve()
+    return gitdir
+
+
+def current_branch(gitdir: Path) -> str:
+    try:
+        head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return head.removeprefix("ref: refs/heads/") if head.startswith("ref: refs/heads/") else ""
+
+
+def workstream_path(worktree: str | Path) -> Path:
+    return Path(worktree) / WORKSTREAM_FILENAME
+
+
+def pending_launch_path(gitdir: Path) -> Path:
+    return gitdir / PENDING_LAUNCH_FILENAME
+
+
+def info_exclude_path(gitdir: Path) -> Path:
+    return common_dir(gitdir) / "info" / "exclude"
+
+
+_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
+
+
+def repo_slug(gitdir: Path, remote: str = "origin") -> str:
+    """`owner/name` from the remote URL in the git config, else the repository directory name."""
+    common = common_dir(gitdir)
+    try:
+        lines = (common / "config").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    in_remote = False
+    for raw in lines:
+        line = raw.strip()
+        if line.startswith("["):
+            in_remote = line == f'[remote "{remote}"]'
+        elif in_remote and line.startswith("url") and "=" in line:
+            m = _SLUG_RE.search(line.split("=", 1)[1].strip())
+            if m:
+                return f"{m.group(1)}/{m.group(2)}"
+    parent = common.parent if common.name == ".git" else common
+    return parent.name.removesuffix(".git")

@@ -1,0 +1,333 @@
+"""Single-host `fovea list`, `fovea show`, and `fovea snapshot --host-json` fixtures (ADR-0001 E8, ADR-0003 B10)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from conftest import git
+from fovea import cli
+from fovea.contracts import AgentSessionFacts
+from fovea.lifecycle import attention, reviews
+from fovea.lifecycle import pr as pr_lc
+from fovea.lifecycle import session as session_lc
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv
+
+ENV = LifecycleEnv()
+
+
+@pytest.fixture
+def running(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """Controls the local running check: session id -> state (default unknown)."""
+    states: dict[str, str] = {}
+
+    def fake_running_check(caller_session_id: str = "") -> Any:
+        return lambda rec: states.get(str(rec.get("id")), "unknown")
+
+    monkeypatch.setattr("fovea.commands.runtime.running_check", fake_running_check)
+    return states
+
+
+def add_worktree(repo: Path, tmp_path: Path, branch: str) -> Path:
+    wt = tmp_path / branch
+    git(repo, "worktree", "add", "-q", "-b", branch, str(wt))
+    return wt
+
+
+def make_ws(wt: Path, ticket: str, slug: str) -> dict[str, Any]:
+    return workstream_lc.create(
+        wt, slug=slug, tickets=[{"provider": "github", "id": ticket, "title": slug.title()}],
+        branch=wt.name, origin="ticket", env=ENV,
+    )
+
+
+def launch(wt: Path, tool: str, native: str, ws_id: str, role: str = "lead", activity: str = "working") -> str:
+    session_lc.prepare_launch(wt, tool=tool, workstream_id=ws_id, role=role, purpose="implement", env=ENV)
+    result = session_lc.start_from_pending(AgentSessionFacts(tool=tool, native_id=native, cwd=str(wt)), env=ENV)
+    session_lc.set_activity(result.record["id"], activity, env=ENV)
+    return str(result.record["id"])
+
+
+def standalone(tool: str, native: str, cwd: Path, purpose: str) -> str:
+    sid = session_lc.start(AgentSessionFacts(tool=tool, native_id=native, cwd=str(cwd)), env=ENV).record["id"]
+    session_lc.set_purpose(sid, purpose, source="user", env=ENV)
+    session_lc.set_activity(sid, "idle", env=ENV)
+    return str(sid)
+
+
+def run_cli(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
+    rc = cli.main(list(args))
+    out = capsys.readouterr()
+    return rc, out.out + out.err
+
+
+def list_json(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
+    rc, out = run_cli(capsys, "list", "--json")
+    assert rc == 0
+    return list(json.loads(out)["entries"])
+
+
+@pytest.fixture
+def two_agents(state_root: Path, repo: Path, tmp_path: Path, running: dict[str, str]) -> dict[str, Any]:
+    wt_a = add_worktree(repo, tmp_path, "Is7-add-widget")
+    wt_b = add_worktree(repo, tmp_path, "Is8-fix-login")
+    ws_a = make_ws(wt_a, "7", "add widget")
+    ws_b = make_ws(wt_b, "8", "fix login")
+    sid_a = launch(wt_a, "claude", "c-a", ws_a["id"])
+    sid_b = launch(wt_b, "opencode", "ses_b", ws_b["id"], activity="idle")
+    running.update({sid_a: "running", sid_b: "running"})
+    return {"wt_a": wt_a, "wt_b": wt_b, "ws_a": ws_a, "ws_b": ws_b, "sid_a": sid_a, "sid_b": sid_b}
+
+
+def test_empty_state(state_root: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert list_json(capsys) == []
+    rc, out = run_cli(capsys, "list")
+    assert rc == 0 and "No open workstreams" in out
+
+
+def test_two_agent_workstreams_render_agent_ticket_stage_and_activity(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    reviews.set_stage(two_agents["wt_a"], "wip", env=ENV)
+    entries = list_json(capsys)
+    by_ws = {e["workstream_id"]: e for e in entries}
+    a = by_ws[two_agents["ws_a"]["id"]]
+    b = by_ws[two_agents["ws_b"]["id"]]
+    assert (a["kind"], a["glyph"], a["agent"], a["name"], a["tags"], a["status"]) == (
+        "workstream", "≋", "claude", "Is7 add widget", ["WIP"], "working",
+    )
+    assert (b["agent"], b["name"], b["tags"], b["status"]) == ("opencode", "Is8 fix login", ["PLAN"], "idle")
+    assert [e["workstream_id"] for e in entries] == [two_agents["ws_a"]["id"], two_agents["ws_b"]["id"]]
+
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0
+    assert "≋  claude     Is7 add widget  [WIP]  working" in text
+    assert "≋  opencode   Is8 fix login  [PLAN]  idle" in text
+
+
+def test_attention_on_one_session_flags_only_its_row_and_sorts_first(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = {e["workstream_id"]: e for e in list_json(capsys)}
+    attention.raise_session(two_agents["sid_b"], cause="question", request="Use Postgres?", env=ENV)
+    after = list_json(capsys)
+    assert after[0]["workstream_id"] == two_agents["ws_b"]["id"]
+    assert after[0]["tags"][0] == "!" and after[0]["group"] == 1
+    assert after[0]["alerts"][0]["cause"] == "question" and after[0]["alerts"][0]["request"] == "Use Postgres?"
+    other = next(e for e in after if e["workstream_id"] == two_agents["ws_a"]["id"])
+    assert other == before[two_agents["ws_a"]["id"]]
+
+    rc, text = run_cli(capsys, "list")
+    assert 'question "Use Postgres?"' in text.splitlines()[0]
+
+    session_lc.reconcile(two_agents["sid_b"], env=ENV, clear_attention=True, activity="idle")
+    cleared = {e["workstream_id"]: e for e in list_json(capsys)}
+    assert cleared[two_agents["ws_a"]["id"]] == before[two_agents["ws_a"]["id"]]
+    assert "!" not in cleared[two_agents["ws_b"]["id"]]["tags"]
+
+
+def test_list_clips_long_alert_text_but_show_and_json_keep_it(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    question = "PR #14 conflicts with main: " + "resolve the README merge and re-review " * 4 + "before landing?"
+    attention.raise_session(two_agents["sid_b"], cause="question", request=question, env=ENV)
+
+    rc, text = run_cli(capsys, "list")
+    shown = text.splitlines()[0].split('question "', 1)[1].split('"', 1)[0]
+    assert len(shown) <= 80 and shown.endswith("…") and question.startswith(shown[:-1])
+    assert list_json(capsys)[0]["alerts"][0]["request"] == question
+    rc, text = run_cli(capsys, "show", two_agents["ws_b"]["id"])
+    assert question in text
+
+
+def test_urgency_groups_and_ready_to_merge(
+    two_agents: dict[str, Any], state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt_a, wt_b = two_agents["wt_a"], two_agents["wt_b"]
+    for source in ("local", "github"):
+        reviews.transition(wt_a, source, "start", env=ENV)
+        reviews.transition(wt_a, source, "accept", env=ENV)
+    pr_lc.record_pr(wt_a, number=11, state="open", env=ENV)
+    attention.raise_workstream(wt_b, cause="review-stalled", request="bot silent", env=ENV)
+    attention.raise_session(two_agents["sid_a"], cause="permission", request="Allow Bash?", env=ENV)
+
+    entries = list_json(capsys)
+    assert [e["group"] for e in entries] == [1, 2]
+    attention.clear_session(two_agents["sid_a"], cleared_by="reply", resolution="approved", env=ENV)
+    entries = list_json(capsys)
+    ready = next(e for e in entries if e["workstream_id"] == two_agents["ws_a"]["id"])
+    assert ready["ready_to_merge"] and ready["group"] == 3 and ready["tags"] == ["!", "L1✓ G1✓", "PR"]
+    assert [e["group"] for e in entries] == [2, 3]
+
+
+def test_required_condition_without_cached_result_is_not_ready(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt_a = two_agents["wt_a"]
+    for source in ("local", "github"):
+        reviews.transition(wt_a, source, "accept", env=ENV)
+    pr_lc.record_pr(wt_a, number=11, state="open", env=ENV)
+    (wt_a / ".fovea").mkdir()
+    (wt_a / ".fovea" / "config.yaml").write_text("merge:\n  conditions:\n    checks:\n      required: true\n")
+    entry = next(e for e in list_json(capsys) if e["workstream_id"] == two_agents["ws_a"]["id"])
+    assert not entry["ready_to_merge"]
+
+
+def test_standalone_governor_and_talk_sessions_and_unknown_status(
+    state_root: Path, repo: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    gov = standalone("claude", "gov", repo, "governor")
+    talk = standalone("opencode", "ses_talk", repo, "talk")
+    gone = standalone("claude", "gone", repo, "talk")
+    running.update({gov: "running", talk: "unknown", gone: "not_running"})
+    entries = {e["session_id"]: e for e in list_json(capsys)}
+    assert set(entries) == {gov, talk}
+    assert (entries[gov]["kind"], entries[gov]["glyph"], entries[gov]["agent"], entries[gov]["status"]) == (
+        "standalone", "◇", "claude", "idle",
+    )
+    assert entries[talk]["tags"] == ["TALK"]
+    assert entries[talk]["agent"] == "opencode?" and entries[talk]["status"] == "unknown"
+    assert entries[talk]["last_activity"].startswith("idle")
+
+
+def test_standalone_session_in_a_removed_directory_is_hidden_unless_flagged(
+    state_root: Path, tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = tmp_path / "removed-worktree"
+    gone.mkdir()
+    sid = standalone("opencode", "ses_left", gone, "implement")
+    running[sid] = "unknown"
+    assert [e["session_id"] for e in list_json(capsys)] == [sid]
+
+    gone.rmdir()
+    assert list_json(capsys) == []
+    attention.raise_session(sid, cause="question", request="still there?", env=ENV)
+    assert [e["session_id"] for e in list_json(capsys)] == [sid]
+
+
+def test_helpers_collapse_unless_flagged(
+    two_agents: dict[str, Any], running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    helper = launch(two_agents["wt_a"], "opencode", "ses_help", two_agents["ws_a"]["id"], role="helper")
+    running[helper] = "unknown"
+    rc, text = run_cli(capsys, "list")
+    assert "(+1 helper)" in text and "↳" not in text
+    attention.raise_session(helper, cause="question", request="which file?", env=ENV)
+    rc, text = run_cli(capsys, "list")
+    lines = text.splitlines()
+    assert lines[0].startswith("≋") and "[!]" in lines[0]
+    assert lines[1].startswith("  ↳") and "which file?" in lines[1]
+
+
+def test_missing_and_unreadable_worktrees(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.rmtree(two_agents["wt_b"])
+    (two_agents["wt_a"] / ".workstream.json").write_text("{not json", encoding="utf-8")
+    entries = {e["workstream_id"]: e for e in list_json(capsys)}
+    assert entries[two_agents["ws_b"]["id"]]["status"] == "gone"
+    assert entries[two_agents["ws_a"]["id"]]["status"] == "unreadable"
+    assert all(e["group"] == 8 for e in entries.values())
+
+
+def test_show_resolves_workstream_session_ticket_and_current_worktree(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws_a = two_agents["ws_a"]
+    rc, out = run_cli(capsys, "show", ws_a["id"], "--json")
+    detail = json.loads(out)
+    assert rc == 0 and detail["id"] == ws_a["id"] and detail["name"] == "Is7 add widget"
+    [lead] = detail["sessions"]
+    assert lead["id"] == two_agents["sid_a"] and lead["role"] == "lead"
+    assert lead["resume"] == "claude --resume c-a"
+
+    for ident in ("7", "Is7", "github#7"):
+        rc, out = run_cli(capsys, "show", ident, "--json")
+        assert rc == 0 and json.loads(out)["id"] == ws_a["id"]
+
+    rc, out = run_cli(capsys, "show", two_agents["sid_b"], "--json")
+    session = json.loads(out)
+    assert session["id"] == two_agents["sid_b"] and session["resume"] == "opencode --session ses_b"
+    assert session["workstream"]["id"] == two_agents["ws_b"]["id"]
+
+    rc, out = run_cli(capsys, "show", "--dir", str(two_agents["wt_b"]))
+    assert rc == 0 and "≋ Is8 fix login" in out and "opencode --session ses_b" in out
+
+    rc, out = run_cli(capsys, "show", "999")
+    assert rc == 1 and "no workstream or session" in out
+
+
+def test_snapshot_host_json_shape(two_agents: dict[str, Any], state_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = run_cli(capsys, "snapshot", "--host-json")
+    snap = json.loads(out)
+    assert rc == 0
+    assert list(snap) == [
+        "schema_version", "host_id", "read_at", "sessions", "running_checks", "workstreams", "readings",
+        "unlinked_worktrees",
+    ]
+    assert snap["schema_version"] == 0 and len(snap["host_id"]) == 32
+    assert {s["id"] for s in snap["sessions"]} == {two_agents["sid_a"], two_agents["sid_b"]}
+    assert {c["state"] for c in snap["running_checks"]} == {"running"}
+    assert {w["id"] for w in snap["workstreams"]} == {two_agents["ws_a"]["id"], two_agents["ws_b"]["id"]}
+    host = json.loads((state_root / "telemetry" / "host.json").read_text(encoding="utf-8"))
+    assert snap["host_id"] == host["host_id"]
+
+
+def test_corrupt_index_entry_is_listed_as_unreadable(
+    two_agents: dict[str, Any], state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (state_root / "open" / "ws-deadbeef0000.json").write_text("{", encoding="utf-8")
+    entries = {e["workstream_id"]: e for e in list_json(capsys)}
+    assert entries["ws-deadbeef0000"]["status"] == "unreadable"
+    assert two_agents["ws_a"]["id"] in entries
+
+
+def test_show_unindexed_worktree_with_corrupt_record_fails_cleanly(
+    state_root: Path, repo: Path, tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt = add_worktree(repo, tmp_path, "Is9-broken")
+    (wt / ".workstream.json").write_text("{", encoding="utf-8")
+    rc, out = run_cli(capsys, "show", "--dir", str(wt))
+    assert rc == 1 and "unreadable workstream record" in out
+
+
+def test_show_does_not_match_title_words_without_a_ticket_key(
+    state_root: Path, repo: Path, tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt = add_worktree(repo, tmp_path, "no-ticket")
+    workstream_lc.create(wt, slug="fix login", tickets=[], branch=wt.name, origin="ticket", env=ENV)
+    rc, out = run_cli(capsys, "show", "fix")
+    assert rc == 1 and "no workstream or session" in out
+
+
+def test_ended_sessions_are_not_probed(
+    two_agents: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.end(two_agents["sid_b"], reason="exit", env=ENV, destroy_unlinked=False)
+    probed: list[str] = []
+
+    def check_factory(caller: str = "") -> Any:
+        def check(rec: dict[str, Any]) -> str:
+            probed.append(str(rec.get("id")))
+            return "running"
+
+        return check
+
+    monkeypatch.setattr("fovea.commands.runtime.running_check", check_factory)
+    list_json(capsys)
+    assert probed == [two_agents["sid_a"]]
+
+
+def test_show_session_json_includes_transcript_path(
+    state_root: Path, repo: Path, tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="c-t", cwd=str(repo), transcript_path="/t/c-t.jsonl"), env=ENV
+    ).record["id"]
+    rc, out = run_cli(capsys, "show", sid, "--json")
+    assert rc == 0 and json.loads(out)["transcript_path"] == "/t/c-t.jsonl"

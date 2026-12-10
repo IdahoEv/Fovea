@@ -1,0 +1,7 @@
+
+## Sequence
+
+1. Present your plan, then wait (`fovea phase --attn --cause plan-approval`). Plan approval authorizes everything below; no further approval is needed for commits or pushes.
+2. After approval run `fovea phase WIP`, then do not pause for approval (a chain follows the Chain workflow block above instead): implement until the acceptance criteria are met; commit; run `/local-review-cycle`; push and run `/open-pr`; then the remote review cycle (`/open-pr` requests the first review when `reviews.github.request` is true, and `/github-review-comments` re-requests after each round; when it is false, the repo's review bots review every push, so wait for them and request nothing).
+3. Stop before merge. The owner evaluates and merges (`/land`).
+4. If any step fails or a decision is needed, pause (`fovea phase --attn`), say what failed, and ask. No improvised workaround.
