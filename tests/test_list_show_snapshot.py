@@ -106,8 +106,8 @@ def test_two_agent_workstreams_render_agent_ticket_stage_and_activity(
 
     rc, text = run_cli(capsys, "list")
     assert rc == 0
-    assert "≋  claude    Is7 add widget  [WIP]  working" in text
-    assert "≋  opencode  Is8 fix login  [PLAN]  idle" in text
+    assert "≋  claude     Is7 add widget  [WIP]  working" in text
+    assert "≋  opencode   Is8 fix login  [PLAN]  idle" in text
 
 
 def test_attention_on_one_session_flags_only_its_row_and_sorts_first(
@@ -177,7 +177,7 @@ def test_standalone_governor_and_talk_sessions_and_unknown_status(
         "standalone", "◇", "claude", "idle",
     )
     assert entries[talk]["tags"] == ["TALK"]
-    assert entries[talk]["agent"] == "?" and entries[talk]["status"] == "unknown"
+    assert entries[talk]["agent"] == "opencode?" and entries[talk]["status"] == "unknown"
     assert entries[talk]["last_activity"].startswith("idle")
 
 

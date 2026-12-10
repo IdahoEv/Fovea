@@ -178,7 +178,7 @@ def _agent(session: Mapping[str, Any] | None, running: str) -> str:
         return ""
     if running == RUNNING:
         return str(session.get("tool", ""))
-    return "?"
+    return f"{session.get('tool', '')}?"
 
 
 def _helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
@@ -324,7 +324,7 @@ def _alert_text(alert: Alert, now: str) -> str:
 def render_row(row: Row, now: str, *, indent: str = "") -> str:
     tag_text = tag_rules.format_tags(list(row.tags))
     status = row.status + (f" ({row.last_activity})" if row.last_activity and row.status in ("unknown", "ended") else "")
-    parts = [f"{indent}{row.glyph}", f"{row.agent or '':<8}", row.name, tag_text, status]
+    parts = [f"{indent}{row.glyph}", f"{row.agent or '':<9}", row.name, tag_text, status]
     if row.alerts:
         parts.append("· " + "; ".join(_alert_text(a, now) for a in row.alerts))
     elif row.ready_to_merge:

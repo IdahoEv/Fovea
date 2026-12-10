@@ -151,7 +151,7 @@ def test_start_and_open_pr_from_claude_and_opencode(world: dict[str, Path]) -> N
 
     entries = {e["workstream_id"]: e for e in list_entries()}
     assert entries[ws_c]["agent"] == "claude" and entries[ws_c]["tags"] == ["PLAN", "PR"]
-    assert entries[ws_o]["agent"] == "?" and entries[ws_o]["status"] == "unknown"
+    assert entries[ws_o]["agent"] == "opencode?" and entries[ws_o]["status"] == "unknown"
     assert entries[ws_c]["name"] == "Is7 F7: Build widget part 7"
 
     rc, out = fovea("show", ws_o, "--json", cwd=repo)
