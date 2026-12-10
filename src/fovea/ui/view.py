@@ -266,10 +266,12 @@ def workstream_row(
 
 
 def standalone_row(session: Mapping[str, Any], running: str, now: str) -> Row | None:
-    """A session outside any workstream shows while it may be running or holds an open alert."""
+    """A session outside any workstream shows while it may be running or holds an open alert,
+    unless its directory is gone: once a worktree is removed its sessions have nothing left to do."""
     alerts = _alerts(session, "session", str(session.get("id", "")))
     status, note = session_status(session, running, now)
-    if not alerts and status == "ended":
+    cwd = str(session.get("cwd", ""))
+    if not alerts and (status == "ended" or (cwd and not Path(cwd).is_dir())):
         return None
     group, since = _group(alerts, False, status)
     return Row(

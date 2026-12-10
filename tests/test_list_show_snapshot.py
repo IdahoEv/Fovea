@@ -195,6 +195,21 @@ def test_standalone_governor_and_talk_sessions_and_unknown_status(
     assert entries[talk]["last_activity"].startswith("idle")
 
 
+def test_standalone_session_in_a_removed_directory_is_hidden_unless_flagged(
+    state_root: Path, tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = tmp_path / "removed-worktree"
+    gone.mkdir()
+    sid = standalone("opencode", "ses_left", gone, "implement")
+    running[sid] = "unknown"
+    assert [e["session_id"] for e in list_json(capsys)] == [sid]
+
+    gone.rmdir()
+    assert list_json(capsys) == []
+    attention.raise_session(sid, cause="question", request="still there?", env=ENV)
+    assert [e["session_id"] for e in list_json(capsys)] == [sid]
+
+
 def test_helpers_collapse_unless_flagged(
     two_agents: dict[str, Any], running: dict[str, str], capsys: pytest.CaptureFixture[str]
 ) -> None:
