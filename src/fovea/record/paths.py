@@ -60,16 +60,23 @@ def projects_path(root: Path | None = None) -> Path:
     return (root or state_root()) / "projects.json"
 
 
+def _component(value: str, what: str) -> str:
+    if not value or "/" in value or "\\" in value or value.startswith("."):
+        raise ValueError(f"invalid {what}: {value!r}")
+    return value
+
+
 def readings_path(session_id: str, root: Path | None = None) -> Path:
-    return (root or state_root()) / "readings" / f"{session_id}.json"
+    return (root or state_root()) / "readings" / f"{_component(session_id, 'session id')}.json"
 
 
 def cache_host_path(host_id: str, root: Path | None = None) -> Path:
-    return (root or state_root()) / "cache" / "hosts" / f"{host_id}.json"
+    return (root or state_root()) / "cache" / "hosts" / f"{_component(host_id, 'host id')}.json"
 
 
 def cache_pr_path(owner: str, repo: str, number: int, root: Path | None = None) -> Path:
-    return (root or state_root()) / "cache" / "prs" / f"{owner}__{repo}__{number}.json"
+    name = f"{_component(owner, 'owner')}__{_component(repo, 'repo')}__{number}.json"
+    return (root or state_root()) / "cache" / "prs" / name
 
 
 def find_worktree_root(start: str | Path) -> Path | None:

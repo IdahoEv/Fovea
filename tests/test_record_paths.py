@@ -33,6 +33,12 @@ def test_state_root_rejects_path_like_ids(state_root: Path) -> None:
         paths.session_path("../escape")
     with pytest.raises(ValueError):
         paths.index_path(".hidden")
+    with pytest.raises(ValueError):
+        paths.readings_path("../escape")
+    with pytest.raises(ValueError):
+        paths.cache_host_path("a/b")
+    with pytest.raises(ValueError):
+        paths.cache_pr_path("acme", "..", 4)
 
 
 def test_git_dirs_resolve_without_git_for_main_and_linked_worktrees(repo: Path, worktree: Path) -> None:
