@@ -84,9 +84,11 @@ def create(directory: Path, branch: str, *, name: str = "", base: str = "") -> t
         return Path(existing.path), []
     git.fetch(main)
     start_point = base or git.base_ref(main)
+    # Settings read the base ref too; resolve them first so a failure can't strand a new worktree.
+    rules = sync_rules(main)
     target = main.parent / (name or branch.replace("/", "-"))
     git.add_worktree(main, target, branch, start_point)
-    return target, seed(main, target, sync_rules(main))
+    return target, seed(main, target, rules)
 
 
 def handle(args: argparse.Namespace) -> int:

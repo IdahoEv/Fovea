@@ -46,11 +46,15 @@ def default_branch(cwd: str | Path, remote: str = "origin") -> str:
 
 
 def base_ref(cwd: str | Path, remote: str = "origin") -> str:
+    """The base branch's ref, verified to name a commit; raises BaseRefError when none does."""
     branch = default_branch(cwd, remote)
     remote_ref = f"{remote}/{branch}"
-    if _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote_ref}").returncode == 0:
+    if _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote_ref}^{{commit}}").returncode == 0:
         return remote_ref
-    return branch
+    local_ref = f"refs/heads/{branch}"
+    if _git(cwd, "rev-parse", "--verify", "--quiet", f"{local_ref}^{{commit}}").returncode == 0:
+        return local_ref
+    raise BaseRefError(f"cannot resolve base branch '{branch}' (no {remote_ref} or local {branch} commit)")
 
 
 def show_file(cwd: str | Path, ref: str, path: str) -> str | None:
@@ -129,6 +133,10 @@ def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
 
 
 class GitError(Exception):
+    pass
+
+
+class BaseRefError(GitError):
     pass
 
 
