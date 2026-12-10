@@ -56,7 +56,7 @@ def launch_session(
     )
     gitdir = paths.git_dir(worktree)
     log_path = str((gitdir or worktree) / f"fovea-launch-{launch_id}.log")
-    native_id = claude_launcher.assign_native_id() if tool == "claude" else opencode_launcher.assign_native_id()
+    native_id = opencode_launcher.assign_native_id() if tool == opencode_launcher.TOOL else ""
     spec = LaunchSpec(
         tool=tool,
         worktree=str(worktree),

@@ -113,7 +113,7 @@ def test_start_and_open_pr_from_claude_and_opencode(world: dict[str, Path]) -> N
 
     claude_session = linked_session(ws_c)
     assert claude_session is not None
-    assert claude_session["id"] == claude_run["session"] and claude_session["id"].startswith("claude-")
+    assert "session" not in claude_run and claude_session["id"].startswith("claude-")
     oc_session = linked_session(ws_o)
     assert oc_session is not None and oc_session["id"] == oc_run["session"]
     assert oc_session["id"].startswith("opencode-ses_fovea")

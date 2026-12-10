@@ -94,7 +94,7 @@ def test_launcher_argv(tmp_path: Path) -> None:
     spec = LaunchSpec(tool="claude", worktree=str(tmp_path), kickoff_path="k", label="[PLAN] Is7 add widget",
                       native_id="1111", permission_mode="plan")
     assert claude_launcher.argv(spec, "go") == [
-        "claude", "--bg", "--name", "[PLAN] Is7 add widget", "--session-id", "1111", "--permission-mode", "plan", "go",
+        "claude", "--bg", "--name", "[PLAN] Is7 add widget", "--permission-mode", "plan", "go",
     ]
     oc = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", label="Is7", native_id="ses_x")
     assert opencode_launcher.argv(oc, "go") == ["opencode", "run", "--session", "ses_x", "--title", "Is7", "go"]
@@ -129,7 +129,7 @@ def ws(state_root: Path, worktree: Path) -> dict[str, Any]:
     )
 
 
-def test_launch_flow_writes_pending_before_spawn_and_links_known_native_id(
+def test_claude_launch_leaves_linking_to_the_session_start_hook(
     ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     kickoff = worktree / "kickoff.md"
@@ -140,16 +140,24 @@ def test_launch_flow_writes_pending_before_spawn_and_links_known_native_id(
         gitdir = paths.git_dir(worktree)
         assert gitdir is not None
         seen["pending"] = json.loads((gitdir / "fovea-pending-launch.json").read_text(encoding="utf-8"))
-        return LaunchResult(tool="claude", launched=True, launcher_name="bg", native_id=spec.native_id)
+        seen["native_id"] = spec.native_id
+        return LaunchResult(tool="claude", launched=True, launcher_name="bg")
 
     monkeypatch.setattr(claude_launcher, "launch", fake_launch)
+    env = LifecycleEnv()
     outcome = launch.launch_session(
-        launcher="bg", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
+        launcher="bg", worktree=worktree, kickoff_path=kickoff, label="Is7", env=env,
         workstream_id=ws["id"], role="lead", purpose="implement",
     )
-    assert seen["pending"]["tool"] == "claude" and seen["pending"]["role"] == "lead"
-    rec = query.read_session(outcome.session_id)
-    assert rec is not None and rec["role"] == "lead" and rec["purpose"] == "implement" and outcome.linked
+    assert seen["pending"]["tool"] == "claude" and seen["pending"]["role"] == "lead" and seen["native_id"] == ""
+    assert outcome.result.launched and outcome.session_id == "" and not outcome.linked
+    assert query.list_sessions() == []
+
+    started = session_lc.start_from_pending(
+        AgentSessionFacts(tool="claude", native_id="spare-chosen", cwd=str(worktree)), env=env
+    )
+    rec = started.record
+    assert rec["workstream_id"] == ws["id"] and rec["role"] == "lead" and rec["purpose"] == "implement"
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
 

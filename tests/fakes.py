@@ -47,7 +47,7 @@ else:
 '''
 
 CLAUDE = r'''#!{py}
-import json, os, subprocess, sys
+import json, os, subprocess, sys, uuid
 state_path = os.environ["FAKE_CLAUDE_STATE"]
 state = json.load(open(state_path)) if os.path.exists(state_path) else {"sessions": []}
 args = sys.argv[1:]
@@ -56,7 +56,8 @@ if args[:2] == ["agents", "--json"]:
                       for s in state["sessions"]]))
     sys.exit(0)
 if "--bg" in args:
-    sid = args[args.index("--session-id") + 1]
+    assert "--session-id" not in args
+    sid = str(uuid.uuid4())
     state["sessions"].append(sid); json.dump(state, open(state_path, "w"))
     payload = json.dumps({"session_id": sid, "cwd": os.getcwd(), "source": "startup",
                           "transcript_path": f"/transcripts/{sid}.jsonl"})
