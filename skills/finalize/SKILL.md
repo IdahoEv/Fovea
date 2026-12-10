@@ -20,7 +20,7 @@ finalize-check.sh | grep -qx 'verdict=ready' && fovea finish
 finalize-run.sh
 ```
 
-`fovea finish` (add `--session <id>`) closes the Fovea workstream once the merge is proven:
+`fovea finish` (add `--session <id>` when a `session_id:` line is already in this conversation) closes the Fovea workstream once the merge is proven:
 it destroys this worktree's stopped sessions, unlinks running ones, and drops the workstream
 record and its `fovea list` row. It must run before `finalize-run.sh` removes the worktree.
 On any other verdict it is skipped and `finalize-run.sh` reports why.
