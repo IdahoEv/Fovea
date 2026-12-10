@@ -262,6 +262,8 @@ def _pr(reviews: list[dict[str, Any]]) -> str:
     ("This is not LGTM yet: the loop never exits.", 0),
     ("> lgtm\n\nQuoting the earlier note; the new commit still breaks the parser.", 0),
     ('You wrote "lgtm" but the tests fail.', 0),
+    ("\nLGTM", 0),
+    ("#\nLGTM", 0),
 ])
 def test_review_poll_counts_only_an_explicit_lgtm_as_sign_off(tmp_path: Path, body: str, exit_code: int) -> None:
     gh = tmp_path / "gh"

@@ -48,7 +48,7 @@ REPO=$(gh repo view --json name --jq '.name')
 # Known all-clear markers across AI reviewers. Bodies are matched case-blind.
 # LGTM counts only alone on the body's first line (markdown emphasis allowed), so a
 # negated, quoted, conditional ("LGTM once …") or questioning LGTM is no sign-off.
-DEFAULT_SIGNOFF='merge recommended|no issues found|merge approved|verified successful|ready to merge|\\A\\s*(#+\\s*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
+DEFAULT_SIGNOFF='merge recommended|no issues found|merge approved|verified successful|ready to merge|\\A[ \\t]*(#+[ \\t]*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
 if [ -n "${POLL_SIGNOFF_PATTERNS:-}" ]; then
   SIGNOFF_RE="${DEFAULT_SIGNOFF}|${POLL_SIGNOFF_PATTERNS}"
 else
