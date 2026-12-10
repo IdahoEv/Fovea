@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -44,17 +44,7 @@ def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
     running = {str(s.get("id")): "unknown" if s.get("state") == "ended" else check(s) for s in host.sessions}
-    settings: dict[str, SettingsContext] = {}
-    entries: list[WorkstreamEntry] = []
-    for w in host.workstreams:
-        if w.status == "ok":
-            try:
-                settings[w.id] = runtime.settings_for(w.path)
-            except runtime.BaseRefError as exc:
-                # One repo's unresolvable base must not blank the host view; its row fails closed.
-                w = replace(w, status="unreadable", reason=str(exc))
-        entries.append(w)
-    host = replace(host, workstreams=tuple(entries))
+    settings = {w.id: runtime.settings_for(w.path) for w in host.workstreams if w.status == "ok"}
     return Gathered(host, running, settings, utc_now())
 
 

@@ -592,32 +592,16 @@ def test_unresolvable_base_ref_fails_c3_commands(
     from fovea.lifecycle import workstream as workstream_lc
     from fovea.lifecycle.context import LifecycleEnv
 
-    good = tmp_path / "good"
-    _feature_repo(good, base_commit=True)
-    ids = {}
-    for name, path in (("bad", repo), ("good", good)):
-        ids[name] = workstream_lc.create(
-            path,
-            slug=f"{name} feature",
-            tickets=[{"provider": "github", "id": "1"}],
-            branch="feature",
-            origin="ticket",
-            env=LifecycleEnv(),
-        )["id"]
-
-    assert cli.main(["list", "--json"]) == 0
-    entries = {e["workstream_id"]: e for e in json.loads(capsys.readouterr().out)["entries"]}
-    bad_entry, good_entry = entries[ids["bad"]], entries[ids["good"]]
-    assert bad_entry["status"] == "unreadable"
-    assert "cannot resolve base branch" in bad_entry["last_activity"]
-    assert bad_entry["ready_to_merge"] is False
-    assert good_entry["status"] != "unreadable"
-
-    assert cli.main(["show", ids["bad"], "--json"]) == 0
-    detail = json.loads(capsys.readouterr().out)
-    assert detail["status"] == "unreadable"
-    assert "cannot resolve base branch" in detail["reason"]
-    assert detail["ready_to_merge"] is False
+    workstream_lc.create(
+        repo,
+        slug="test feature",
+        tickets=[{"provider": "github", "id": "1"}],
+        branch="feature",
+        origin="ticket",
+        env=LifecycleEnv(),
+    )
+    assert cli.main(["list", "--json"]) == 2
+    assert "cannot resolve base branch" in capsys.readouterr().err
 
 
 def test_base_branch_without_config_resolves_without_base_layer(
