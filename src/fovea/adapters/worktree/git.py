@@ -45,10 +45,6 @@ def default_branch(cwd: str | Path, remote: str = "origin") -> str:
     return "main"
 
 
-class BaseRefError(Exception):
-    pass
-
-
 def base_ref(cwd: str | Path, remote: str = "origin") -> str:
     """The base branch's ref, verified to name a commit; raises BaseRefError when none does."""
     branch = default_branch(cwd, remote)
@@ -136,6 +132,10 @@ def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
 
 
 class GitError(Exception):
+    pass
+
+
+class BaseRefError(GitError):
     pass
 
 

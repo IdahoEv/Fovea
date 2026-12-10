@@ -592,16 +592,26 @@ def test_unresolvable_base_ref_fails_c3_commands(
     from fovea.lifecycle import workstream as workstream_lc
     from fovea.lifecycle.context import LifecycleEnv
 
-    workstream_lc.create(
-        repo,
-        slug="test feature",
-        tickets=[{"provider": "github", "id": "1"}],
-        branch="feature",
-        origin="ticket",
-        env=LifecycleEnv(),
-    )
-    assert cli.main(["list", "--json"]) == 2
-    assert "cannot resolve base branch" in capsys.readouterr().err
+    good = tmp_path / "good"
+    _feature_repo(good, base_commit=True)
+    ids = {}
+    for name, path in (("bad", repo), ("good", good)):
+        ids[name] = workstream_lc.create(
+            path,
+            slug=f"{name} feature",
+            tickets=[{"provider": "github", "id": "1"}],
+            branch="feature",
+            origin="ticket",
+            env=LifecycleEnv(),
+        )["id"]
+
+    assert cli.main(["list", "--json"]) == 0
+    entries = {e["workstream_id"]: e for e in json.loads(capsys.readouterr().out)["entries"]}
+    bad_entry, good_entry = entries[ids["bad"]], entries[ids["good"]]
+    assert bad_entry["status"] == "unreadable"
+    assert "cannot resolve base branch" in bad_entry["last_activity"]
+    assert bad_entry["ready_to_merge"] is False
+    assert good_entry["status"] != "unreadable"
 
 
 def test_base_branch_without_config_resolves_without_base_layer(
@@ -618,3 +628,13 @@ def test_base_branch_without_config_resolves_without_base_layer(
     assert runtime.settings_for(repo).base_repo_layer is None
     assert cli.main(["config", "validate", "--dir", str(repo)]) == 0
     assert "cannot resolve base branch" not in capsys.readouterr().err
+
+
+def test_worktree_add_reports_unresolvable_base_as_git_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    _feature_repo(repo, base_commit=False)
+
+    assert cli.main(["worktree", "add", "topic", "--dir", str(repo)]) == 1
+    assert "cannot resolve base branch" in capsys.readouterr().err
