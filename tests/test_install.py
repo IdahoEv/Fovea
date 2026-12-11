@@ -160,3 +160,42 @@ def test_reinstall_after_config_edit_updates_manifest_in_place_for_clean_uninsta
     assert rc == 0, out
     assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == original
 
+
+
+JSONC_CONFIGURED = """{
+  "experimental": {"subagent_depth": 2}, // inline note
+  /* block
+     comment */
+  "agents": {"workflow-manager": {"mode": "all"} /* trailing block */},
+  "watch": ["src/**/*.ts", "http://example.com/a"],
+  "quote": "say \\"// not a comment\\""
+}
+"""
+
+
+def test_read_config_strips_inline_and_block_comments_outside_strings(tmp_path: Path) -> None:
+    from fovea.install import opencode as oc
+
+    (tmp_path / "opencode.jsonc").write_text(JSONC_CONFIGURED, encoding="utf-8")
+    config = oc.read_config(tmp_path)
+    assert config["experimental"] == {"subagent_depth": 2}
+    assert config["watch"] == ["src/**/*.ts", "http://example.com/a"]
+    assert config["quote"] == 'say "// not a comment"'
+    assert oc.delegation_gaps(config) == []
+
+
+def test_install_recognises_delegation_already_set_in_commented_jsonc(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    dirs["oc"].mkdir(parents=True)
+    (dirs["oc"] / "opencode.jsonc").write_text(JSONC_CONFIGURED, encoding="utf-8")
+    rc, out = run(capsys, "install", "--dry-run", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+    assert "config" not in [line.split()[0] for line in out.splitlines() if line.strip()]
+
+
+def test_unterminated_block_comment_is_not_parsed(tmp_path: Path) -> None:
+    from fovea.install import opencode as oc
+
+    (tmp_path / "opencode.jsonc").write_text('{"experimental": {"subagent_depth": 2}} /* open', encoding="utf-8")
+    assert oc.read_config(tmp_path) == {}
