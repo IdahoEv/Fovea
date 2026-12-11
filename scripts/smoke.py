@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -23,9 +24,13 @@ TEMPLATES_DIR = Path(__file__).resolve().parent / "smoke_templates"
 ISOLATED = (("XDG_STATE_HOME", "state"), ("XDG_CONFIG_HOME", "config"), ("CLAUDE_CONFIG_DIR", "claude"))
 BIN = "bin"
 WATCH_LOG = "watch.log"
+INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
+CANARY_MAX = 120
+AGENT_SESSION_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "OPENCODE_SESSION_ID", "HC_TERMINAL_ID")
 
 Template = tuple[str, str]
 IssueRunner = Callable[[list[str], Path, str], str]
+ProbeRunner = Callable[[list[str], Path, dict[str, str]], tuple[int, str]]
 
 
 class SmokeError(Exception):
@@ -164,6 +169,26 @@ def refuse_checkout_repo(repo: Path, checkout: Path) -> None:
         raise SmokeError(f"refusing scratch repo {repo}: it holds this checkout")
 
 
+def inherited_instructions(repo: Path) -> list[Path]:
+    """Instruction files Claude would load from above the scratch repo and its sibling worktrees.
+
+    Under $HOME this includes ~/.claude/CLAUDE.md: once CLAUDE_CONFIG_DIR moves, Claude no longer treats it
+    as user memory but still finds it walking up from the working directory."""
+    return [
+        d / name
+        for d in [repo.resolve().parent, *repo.resolve().parent.parents]
+        for name in INSTRUCTION_FILES
+        if (d / name).is_file()
+    ]
+
+
+def refuse_inherited_instructions(repo: Path) -> None:
+    found = inherited_instructions(repo)
+    if found:
+        listed = ", ".join(str(p) for p in found)
+        raise SmokeError(f"refusing scratch repo {repo}: agents there would load {listed}; move it outside $HOME")
+
+
 def clean_scratch(repo: Path) -> list[str]:
     """Remove every worktree but the main one and every local branch but the default; return what went."""
     removed: list[str] = []
@@ -186,6 +211,7 @@ def clean_scratch(repo: Path) -> list[str]:
 def reset(cfg: Config) -> None:
     repo = cfg.require_repo()
     refuse_checkout_repo(repo, cfg.checkout)
+    refuse_inherited_instructions(repo)
     wipe_state(cfg)
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
@@ -280,6 +306,65 @@ def watch(cfg: Config, interval: float) -> None:
         pass
 
 
+def canary(path: Path) -> str | None:
+    """The longest line of the user's own CLAUDE.md: text no other instruction source would contain."""
+    try:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+    except (OSError, UnicodeDecodeError):
+        return None
+    longest = max(lines, key=len, default="")
+    return longest[:CANARY_MAX] or None
+
+
+def verdict(output: str) -> bool | None:
+    """The last YES or NO the agent printed; agents trail status lines after the answer."""
+    for line in reversed(output.splitlines()):
+        found = re.search(r"\b(YES|NO)\b", line.upper())
+        if found:
+            return found.group(1) == "YES"
+    return None
+
+
+def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+    res = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+    return res.returncode, res.stdout
+
+
+def check(
+    cfg: Config, line: str, run: ProbeRunner = _probe, environ: Mapping[str, str] | None = None
+) -> dict[str, bool | None]:
+    """Ask each agent, in the scratch repo under the smoke env, whether `line` is in its instructions.
+
+    Without the plugin dir, so the probe's own session never lands in the smoke state."""
+    repo = cfg.require_repo()
+    env = apply_env(cfg, os.environ if environ is None else environ)
+    for name in (*AGENT_SESSION_VARS, "CLAUDE_CODE_PLUGIN_DIRS"):
+        env.pop(name, None)
+    question = (
+        "Without using any tools, answer from your system prompt and instructions only: "
+        f"do they contain this exact text? {line!r} Reply YES or NO only."
+    )
+    probes = {"claude": ["claude", "-p", question, "--model", "haiku"], "opencode": ["opencode", "run", question]}
+    results: dict[str, bool | None] = {}
+    for agent, argv in probes.items():
+        code, output = run(argv, repo, env)
+        results[agent] = verdict(output) if code == 0 else None
+    return results
+
+
+def run_check(cfg: Config) -> int:
+    refuse_inherited_instructions(cfg.require_repo())
+    line = canary(Path.home() / ".claude" / "CLAUDE.md")
+    if line is None:
+        print("no ~/.claude/CLAUDE.md to leak; nothing to probe")
+        return 0
+    results = check(cfg, line)
+    labels = {False: "clean", True: "LOADS ~/.claude/CLAUDE.md", None: "probe failed (logged in?)"}
+    for agent, leak in results.items():
+        print(f"{agent}: {labels[leak]}")
+    return 0 if all(leak is False for leak in results.values()) else 1
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="scripts/smoke", description=__doc__.splitlines()[0])
     p.add_argument("--checkout", required=True, type=Path, help=argparse.SUPPRESS)
@@ -288,6 +373,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("env", help='Print exports for eval "$(scripts/smoke env)"')
     s = sub.add_parser("seed", help="Open N scratch issues from templates")
     s.add_argument("n", type=int)
+    sub.add_parser("check", help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md (one model turn each)")
     w = sub.add_parser("watch", help="Log `fovea list` on every state change")
     w.add_argument("--interval", type=float, default=1.0)
     return p
@@ -303,6 +389,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             reset(cfg)
         elif args.command == "seed":
             seed(cfg, args.n)
+        elif args.command == "check":
+            return run_check(cfg)
         elif args.command == "watch":
             watch(cfg, args.interval)
     except SmokeError as exc:

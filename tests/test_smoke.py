@@ -252,3 +252,64 @@ def test_watch_tick_appends_labeled_list_output(tmp_path: Path) -> None:
         "=== 2026-12-10T12:00:00 sessions/x.json\nLIST OUTPUT\n\n"
         "=== 2026-12-10T12:00:01 open/y.json z\nMORE\n\n"
     )
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"])
+def test_inherited_instructions_finds_files_above_the_scratch_repo(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text("x", encoding="utf-8")
+    repo = make_repo(tmp_path / "src" / "scratch")
+    (repo / "CLAUDE.md").write_text("project's own", encoding="utf-8")
+    assert smoke.inherited_instructions(repo) == [(tmp_path / name).resolve()]
+
+
+def test_reset_refuses_a_repo_that_inherits_instructions(tmp_path: Path) -> None:
+    (tmp_path / "CLAUDE.md").write_text("x", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="CLAUDE.md"):
+        smoke.reset(c)
+    assert not c.root.exists()
+
+
+def test_canary_is_the_longest_line_capped(tmp_path: Path) -> None:
+    md = tmp_path / "CLAUDE.md"
+    md.write_text("# Head\n\nshort\n  a much longer distinctive line  \n", encoding="utf-8")
+    assert smoke.canary(md) == "a much longer distinctive line"
+    md.write_text("x" * 300, encoding="utf-8")
+    assert smoke.canary(md) == "x" * smoke.CANARY_MAX
+
+
+def test_canary_of_a_missing_file_is_none(tmp_path: Path) -> None:
+    assert smoke.canary(tmp_path / "nope.md") is None
+
+
+@pytest.mark.parametrize(("output", "leak"), [("YES", True), ("Thinking...\nyes.", True), ("NO\n\x1b[0m\n> build · model", False), ("KNOWN", None), ("", None)])
+def test_verdict_reads_the_last_line(output: str, leak: bool | None) -> None:
+    assert smoke.verdict(output) is leak
+
+
+def test_check_probes_each_agent_in_the_scratch_repo(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    calls: list[tuple[list[str], Path, dict[str, str]]] = []
+    answers = {"claude": "NO", "opencode": "YES"}
+
+    def run(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+        calls.append((argv, cwd, env))
+        return 0, answers[argv[0]]
+
+    environ = {"HOME": "/h", "PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "OPENCODE": "1"}
+    results = smoke.check(c, "distinctive line", run=run, environ=environ)
+    assert results == {"claude": False, "opencode": True}
+    assert [a[0] for a, _, _ in calls] == ["claude", "opencode"]
+    for argv, cwd, env in calls:
+        assert cwd == repo
+        assert "distinctive line" in " ".join(argv)
+        assert env["CLAUDE_CONFIG_DIR"] == str(c.root / "claude")
+        assert not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "CLAUDE_CODE_PLUGIN_DIRS"} & env.keys()
+
+
+def test_check_counts_a_failed_agent_as_unknown(tmp_path: Path) -> None:
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    results = smoke.check(c, "line", run=lambda argv, cwd, env: (1, "Not logged in"), environ={"HOME": "/h"})
+    assert results == {"claude": None, "opencode": None}
