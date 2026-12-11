@@ -167,6 +167,8 @@ Always also fetch reviews (`gh api repos/{owner}/{repo}/pulls/{pr}/reviews --pag
 
 ### 4. Process Each Unresolved Comment
 
+In Quick and Slow Mode, start the round before processing comments, even when none remain: `fovea phase --review G next --session <id>`.
+
 For each unresolved comment thread, do the following. In Automatic Mode, skip 4a–4c and every step in 4d that talks to the user (discuss, ask, menus, commit, return to the menu); run only 4d's code-edit and validation steps, and record each `gh api` write in 4d as a planned action instead of running it (see **Automatic Mode**). The `gh api` snippets in 4d are also the mechanics the command uses to post those actions.
 
 #### a. Display the Comment
@@ -398,7 +400,7 @@ Then record the round as described in **Bot telemetry** below.
 
 #### Bot telemetry
 
-Per-finding bot telemetry is deferred past M1a. At the end of each round, record the round with `fovea phase --review G <round> --session <id>` (and `fovea phase --review G ok` on sign-off), and the round's totals with `fovea phase --review-summary G --fixed <n> --dismissed <n> --deferred <n> --session <id>`.
+Per-finding bot telemetry is deferred past M1a. The round was started at the top of §4; on sign-off run `fovea phase --review G ok --session <id>`. At the end of each round record its totals with `fovea phase --review-summary G --fixed <n> --dismissed <n> --deferred <n> --session <id>`.
 
 #### Structured findings table format
 
@@ -456,7 +458,7 @@ If invoked with "slowly", perform this skill in "Slow Mode": work through the co
 ## Error Handling
 
 - **No PR found**: "No pull request found for the current branch."
-- **No unresolved comments**: "No unresolved review comments found on this PR."
+- **No unresolved comments**: "No unresolved review comments found on this PR." In Quick and Slow Mode, start the round as §4 directs if you haven't, then close it with `fovea phase --review G ok --session <id>`.
 - **GitHub API errors**: Show the error message and suggest the user check their GitHub authentication (`gh auth status`)
 
 ## Tips

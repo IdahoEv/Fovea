@@ -64,7 +64,7 @@ Each round:
    Once the round is committed (or nothing changed), close it on the statusline with `${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-state.sh --set-local "<k>"`.
 7. Stop when there are no actionable findings or remaining feedback is only repeats, speculative hardening, or low-value nits.
 
-Run `fovea phase --attn --session <id>` before every question to the user: the round approval, the design gate and the round-cap stop. An `AskUserQuestion` answer is not a prompt, so run `fovea phase --ok --session <id>` once it is answered.
+Run `fovea phase --attn --cause <question|design-gate> --request "<the question>" --session <id>` before every question to the user: the round approval, the design gate and the round-cap stop. An `AskUserQuestion` answer is not a prompt, so run `fovea phase --ok --session <id>` once it is answered.
 
 If the first architecture review returns `DESIGN: unsound`, stop before changing code and ask the user whether to keep or rework the design. Include the concrete alternative and trade-offs. This gate applies only when the reviewer demonstrates a materially better alternative—not for style preferences.
 

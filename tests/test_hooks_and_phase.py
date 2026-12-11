@@ -205,12 +205,12 @@ def test_phase_attn_and_ok_affect_only_the_asking_session(
         session_lc.start(AgentSessionFacts(tool="claude", native_id=native, cwd=str(worktree)), env=env)
     before_b = query.read_session("claude-b")
 
-    rc, out = _phase(capsys, "--attn", "--session", "claude-a", "--dir", str(worktree))
+    rc, out = _phase(capsys, "--attn", "--request", "Which schema?", "--session", "claude-a", "--dir", str(worktree))
     assert rc == 0 and "attention:" in out
     a = query.read_session("claude-a")
     assert a is not None
     [entry] = attention.open_entries(a)
-    assert entry["cause"] == "question" and entry["request"] == ""
+    assert entry["cause"] == "question" and entry["request"] == "Which schema?"
     assert query.read_session("claude-b") == before_b
 
     rc, out = _phase(capsys, "--ok", "--session", "claude-a", "--dir", str(worktree))
@@ -221,6 +221,109 @@ def test_phase_attn_and_ok_affect_only_the_asking_session(
     [closed] = events("attention.closed")
     assert opened["wait_id"] == closed["wait_id"]
     assert query.read_session("claude-b") == before_b
+
+
+@pytest.mark.parametrize("request_args", [(), ("--request", "  ")])
+def test_phase_attn_without_request_is_rejected(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], request_args: tuple[str, ...]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    rc, out = _phase(capsys, "--attn", *request_args, "--session", "claude-a", "--dir", str(worktree))
+    assert rc == 1 and "--attn needs --request" in out
+    a = query.read_session("claude-a")
+    assert a is not None and attention.open_entries(a) == []
+    assert events("attention.opened") == []
+
+
+def test_phase_review_ok_without_a_started_round_is_rejected(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    assert _phase(capsys, "--plan-reviews", *common)[0] == 0
+    rc, out = _phase(capsys, "--review", "G", "ok", *common)
+    assert rc == 1 and "no github round started" in out
+    read = query.read_workstream(worktree)
+    assert read is not None
+    github = next(r for r in read.record["reviews"] if r["source"] == "github")
+    assert (github["status"], github["round"]) == ("planned", 0)
+    assert all(e["change"] != "accepted" for e in events("review.state"))
+
+    assert _phase(capsys, "--review", "G", "1", *common)[0] == 0
+    assert _phase(capsys, "--review", "G", "ok", *common)[0] == 0
+    read = query.read_workstream(worktree)
+    assert read is not None
+    github = next(r for r in read.record["reviews"] if r["source"] == "github")
+    assert (github["status"], github["round"]) == ("accepted", 1)
+
+    rc, out = _phase(capsys, "--review", "G", "ok", *common)
+    assert rc == 1 and "no github round started" in out
+    assert _phase(capsys, "--review", "G", "next", *common)[0] == 0
+    assert _phase(capsys, "--review", "G", "-", *common)[0] == 0
+    rc, out = _phase(capsys, "--review", "G", "ok", *common)
+    assert rc == 1 and "no github round started" in out
+    accepted = [e for e in events("review.state") if e["change"] == "accepted"]
+    assert len(accepted) == 1
+
+
+def test_phase_review_round_zero_is_rejected(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    assert _phase(capsys, "--plan-reviews", *common)[0] == 0
+    rc, out = _phase(capsys, "--review", "G", "0", *common)
+    assert rc == 1 and "round must be 1 or more" in out
+    read = query.read_workstream(worktree)
+    assert read is not None
+    github = next(r for r in read.record["reviews"] if r["source"] == "github")
+    assert (github["status"], github["round"]) == ("planned", 0)
+
+
+def test_phase_source_only_review_targets_the_sole_named_entry(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    reviews_lc.plan(worktree, [("github", "copilot")], env=LifecycleEnv())
+    assert _phase(capsys, "--review", "G", "next", *common)[0] == 0
+    assert _phase(capsys, "--review", "G", "ok", *common)[0] == 0
+    read = query.read_workstream(worktree)
+    assert read is not None
+    github = [r for r in read.record["reviews"] if r["source"] == "github"]
+    assert [(r.get("reviewer"), r["status"], r["round"]) for r in github] == [("copilot", "accepted", 1)]
+
+
+def test_phase_source_only_review_applies_to_every_named_entry(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    reviews_lc.plan(worktree, [("github", "copilot"), ("github", "coderabbit")], env=LifecycleEnv())
+    assert _phase(capsys, "--review", "G", "next", *common)[0] == 0
+    assert _phase(capsys, "--review", "G", "ok", *common)[0] == 0
+    read = query.read_workstream(worktree)
+    assert read is not None
+    github = sorted(
+        (r.get("reviewer"), r["status"], r["round"]) for r in read.record["reviews"] if r["source"] == "github"
+    )
+    assert github == [("coderabbit", "accepted", 1), ("copilot", "accepted", 1)]
+    accepted = sorted(e.get("reviewer") for e in events("review.state") if e["change"] == "accepted")
+    assert accepted == ["coderabbit", "copilot"]
+
+
+def test_phase_source_only_ok_rejected_unless_every_entry_is_running(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    reviews_lc.plan(worktree, [("github", "copilot"), ("github", "coderabbit")], env=LifecycleEnv())
+    assert _phase(capsys, "--review", "G", "1", "--reviewer", "copilot", *common)[0] == 0
+    rc, out = _phase(capsys, "--review", "G", "ok", *common)
+    assert rc == 1 and "no github round started" in out
+    read = query.read_workstream(worktree)
+    assert read is not None
+    assert all(r["status"] != "accepted" for r in read.record["reviews"])
 
 
 def test_phase_ok_workstream_clears_workstream_alerts(
