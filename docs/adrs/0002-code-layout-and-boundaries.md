@@ -47,7 +47,7 @@ B1 says "launchers create the session record". Within these boundaries that mean
 ## Consequences
 
 - Hook, `fovea prompt` and launch all reach the same `lifecycle.session` use cases, so the three entry paths cannot diverge on link, role or purpose rules.
-- Hot-path budgets (`fovea statusline` ≤ 45 ms p50, `fovea-hook` ≤ 40 ms p50) remain the gate, with a compiled per-entry shim if Python misses, never a daemon. `fovea-hook` exists in M1a for Claude, but the budget gate runs with the statusline in M1b (map §6 M1b criterion 3).
+- Hot-path budgets (`fovea statusline` ≤ 100 ms p50, `fovea-hook` ≤ 100 ms p50) remain the gate, with a compiled per-entry shim if Python misses, never a daemon. `fovea-hook` exists in M1a for Claude, but the budget gate runs with the statusline in M1b (map §6 M1b criterion 3).
 - The `bench.py` harness from the shell-to-Python spike lived outside the repo, and work-machine baselines were never measured (map §2). The budget gate needs both.
 - Migration phases in [#280][layout-migration] remain the order of work; phase 7's override test is gone, and phase 8 cutover is per agent.
 

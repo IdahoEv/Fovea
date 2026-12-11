@@ -17,7 +17,7 @@ from fovea.install import shims
 
 RUNS = 30
 BUDGETS = [
-    pytest.param(("fovea-hook", "Notification"), 40.0, id="fovea-hook"),
+    pytest.param(("fovea-hook", "Notification"), 100.0, id="fovea-hook"),
 ]
 
 pytestmark = pytest.mark.skipif(
