@@ -10,6 +10,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -70,6 +71,8 @@ def smoke_env(cfg: Config, environ: Mapping[str, str]) -> list[tuple[str, str]]:
     pairs += [
         # Resolved before isolation, or gh would look for its login under the smoke config dir.
         ("GH_CONFIG_DIR", _real_gh_config_dir(environ)),
+        # OpenCode and `fovea install` both prefer this over XDG_CONFIG_HOME, so an inherited one would leak.
+        ("OPENCODE_CONFIG_DIR", str(cfg.root / "config" / "opencode")),
         ("OPENCODE_DISABLE_CLAUDE_CODE", "1"),
         ("FOVEA_CHECKOUT", str(cfg.checkout)),
         ("CLAUDE_CODE_PLUGIN_DIRS", str(cfg.checkout)),
@@ -151,16 +154,24 @@ def _default_branch(repo: Path) -> str:
     raise SmokeError(f"cannot tell the default branch of {repo}")
 
 
+def _worktrees(repo: Path) -> list[Path]:
+    lines = _git(repo, "worktree", "list", "--porcelain").splitlines()
+    return [Path(line.removeprefix("worktree ")).resolve() for line in lines if line.startswith("worktree ")]
+
+
+def refuse_checkout_repo(repo: Path, checkout: Path) -> None:
+    if checkout.resolve() in _worktrees(repo):
+        raise SmokeError(f"refusing scratch repo {repo}: it holds this checkout")
+
+
 def clean_scratch(repo: Path) -> list[str]:
     """Remove every worktree but the main one and every local branch but the default; return what went."""
     removed: list[str] = []
     main = Path(_git(repo, "rev-parse", "--show-toplevel")).resolve()
-    for line in _git(repo, "worktree", "list", "--porcelain").splitlines():
-        if line.startswith("worktree "):
-            path = Path(line.removeprefix("worktree ")).resolve()
-            if path != main:
-                _git(repo, "worktree", "remove", "--force", str(path))
-                removed.append(f"worktree {path}")
+    for path in _worktrees(repo):
+        if path != main:
+            _git(repo, "worktree", "remove", "--force", str(path))
+            removed.append(f"worktree {path}")
     _git(repo, "worktree", "prune")
     default = _default_branch(repo)
     if _git(repo, "branch", "--show-current") != default:
@@ -174,6 +185,7 @@ def clean_scratch(repo: Path) -> list[str]:
 
 def reset(cfg: Config) -> None:
     repo = cfg.require_repo()
+    refuse_checkout_repo(repo, cfg.checkout)
     wipe_state(cfg)
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
@@ -216,20 +228,27 @@ def seed(
     run: IssueRunner = _gh_issue,
     templates: Sequence[Template] | None = None,
     stamp: str | None = None,
-) -> list[str]:
+    emit: Callable[[str], object] = print,
+) -> None:
+    """Emit each URL as soon as its issue exists, so a mid-run failure still shows what was created."""
     repo = cfg.require_repo()
     specs = issue_specs(n, load_templates() if templates is None else templates, stamp or time.strftime("%H%M%S"))
-    return [run(["gh", "issue", "create", "--title", title, "--body-file", "-"], repo, body) for title, body in specs]
+    for title, body in specs:
+        emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], repo, body))
 
 
 def scan(directory: Path) -> dict[str, int]:
     if not directory.is_dir():
         return {}
-    return {
-        p.relative_to(directory).as_posix(): p.stat().st_mtime_ns
-        for p in directory.rglob("*")
-        if p.is_file()
-    }
+    found = {}
+    for p in directory.rglob("*"):
+        try:
+            st = p.stat()
+        except FileNotFoundError:
+            continue  # Fovea's atomic writes rename temp files away mid-scan.
+        if stat.S_ISREG(st.st_mode):
+            found[p.relative_to(directory).as_posix()] = st.st_mtime_ns
+    return found
 
 
 def changed_files(before: Mapping[str, int], after: Mapping[str, int]) -> list[str]:
@@ -283,8 +302,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "reset":
             reset(cfg)
         elif args.command == "seed":
-            for url in seed(cfg, args.n):
-                print(url)
+            seed(cfg, args.n)
         elif args.command == "watch":
             watch(cfg, args.interval)
     except SmokeError as exc:

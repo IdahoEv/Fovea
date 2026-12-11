@@ -128,6 +128,77 @@ def test_clean_scratch_removes_worktrees_and_branches(tmp_path: Path) -> None:
     assert removed == [f"worktree {(tmp_path / 'Is1-a').resolve()}", "branch Is1-a", "branch Is2-b", "branch Is3-c"]
 
 
+def _fake_checkout(tmp_path: Path) -> Path:
+    checkout = tmp_path / "checkout"
+    fovea = checkout / ".venv" / "bin" / "fovea"
+    fovea.parent.mkdir(parents=True)
+    fovea.write_text(
+        '#!/usr/bin/env bash\nprintf "%s\\n" "$@" "$XDG_CONFIG_HOME" "$OPENCODE_CONFIG_DIR" > "$SMOKE_RECORD"\n',
+        encoding="utf-8",
+    )
+    fovea.chmod(0o755)
+    return checkout
+
+
+def test_reset_installs_into_the_smoke_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    record = tmp_path / "record"
+    monkeypatch.setenv("SMOKE_RECORD", str(record))
+    monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "real-opencode"))
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=_fake_checkout(tmp_path))
+    smoke.reset(c)
+    lines = record.read_text(encoding="utf-8").splitlines()
+    assert lines == [
+        "install", "--yes", "--bin-dir", str(c.root / "bin"), str(c.root / "config"), str(c.root / "config" / "opencode")
+    ]
+
+
+def test_env_overrides_an_inherited_opencode_config_dir(cfg: Any) -> None:
+    env = dict(smoke.smoke_env(cfg, {"HOME": "/h", "OPENCODE_CONFIG_DIR": "/real"}))
+    assert env["OPENCODE_CONFIG_DIR"] == str(cfg.root / "config" / "opencode")
+
+
+@pytest.mark.parametrize("as_worktree", [False, True])
+def test_reset_refuses_the_checkouts_own_repo(tmp_path: Path, as_worktree: bool) -> None:
+    repo = make_repo(tmp_path / "fovea")
+    checkout = repo
+    if as_worktree:
+        checkout = tmp_path / "wt"
+        git(repo, "worktree", "add", "-q", "-b", "Is9-x", str(checkout))
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=checkout)
+    with pytest.raises(smoke.SmokeError, match="checkout"):
+        smoke.reset(c)
+    assert not c.root.exists()
+    assert checkout.exists()
+
+
+def test_seed_reports_issues_created_before_a_failure(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    created: list[str] = []
+
+    def run(argv: list[str], cwd: Path, body: str) -> str:
+        if len(created) == 1:
+            raise smoke.SmokeError("gh issue create failed")
+        return "https://github.com/o/r/issues/1"
+
+    with pytest.raises(smoke.SmokeError):
+        smoke.seed(cfg, 3, run=run, templates=[("T", "B")], stamp="1", emit=created.append)
+    assert created == ["https://github.com/o/r/issues/1"]
+
+
+def test_scan_skips_a_file_that_vanishes_mid_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "keep").write_text("1", encoding="utf-8")
+    (tmp_path / "gone.tmp").write_text("1", encoding="utf-8")
+    real_stat = Path.stat
+
+    def stat(self: Path, **kw: Any) -> Any:
+        if self.name == "gone.tmp":
+            raise FileNotFoundError(self)
+        return real_stat(self, **kw)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert list(smoke.scan(tmp_path)) == ["keep"]
+
+
 def test_issue_specs_cycle_templates_with_unique_titles() -> None:
     templates = [("Add a", "body a"), ("Add b", "body b")]
     specs = smoke.issue_specs(3, templates, stamp="1200")
@@ -151,7 +222,8 @@ def test_seed_creates_issues_with_gh_in_the_scratch_repo(cfg: Any) -> None:
         calls.append((argv, cwd, body))
         return f"https://github.com/o/r/issues/{len(calls)}"
 
-    urls = smoke.seed(cfg, 2, run=run, templates=[("T", "B")], stamp="1")
+    urls: list[str] = []
+    smoke.seed(cfg, 2, run=run, templates=[("T", "B")], stamp="1", emit=urls.append)
     assert urls == ["https://github.com/o/r/issues/1", "https://github.com/o/r/issues/2"]
     argv, cwd, body = calls[0]
     assert argv[:3] == ["gh", "issue", "create"] and "T [smoke 1.1]" in argv

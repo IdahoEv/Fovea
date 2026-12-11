@@ -61,19 +61,20 @@ The real tool no longer behaves the way Fovea assumes.
 | Export | Value |
 | --- | --- |
 | `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/state`, `/config`, `/claude` |
+| `OPENCODE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/config/opencode`, overriding any you export |
 | `GH_CONFIG_DIR` | Your real gh config dir, so gh stays logged in |
 | `OPENCODE_DISABLE_CLAUDE_CODE` | `1`, so OpenCode skips `~/.claude` commands and skills |
 | `FOVEA_CHECKOUT`, `CLAUDE_CODE_PLUGIN_DIRS` | This checkout, from `git rev-parse` |
 | `FOVEA_SMOKE_ROOT`, `FOVEA_SMOKE_REPO` | As configured, so `scripts/smoke` works in any smoke shell |
 | `PATH` | `$FOVEA_SMOKE_ROOT/bin` (the `wm` shim), then this checkout's `.venv/bin` (`fovea`, `fovea-hook`) |
 
-OpenCode reads its global config from `$XDG_CONFIG_HOME/opencode`, so your own OpenCode commands, which would shadow Fovea's, don't load in a smoke shell.
+OpenCode reads its global config from `OPENCODE_CONFIG_DIR`, so your own OpenCode commands, which would shadow Fovea's, don't load in a smoke shell.
 
 ### Subcommands
 
 | Command | Does |
 | --- | --- |
-| `reset` | Deletes and recreates `state/`, `config/`, `claude/` and `bin/` under the root (it refuses a root that is `/`, `$HOME`, or contains the checkout). Pre-trusts the scratch repo's parent dir in the Claude config, runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` from this checkout, then removes every worktree and every local branch except the default from the scratch repo |
+| `reset` | Deletes and recreates `state/`, `config/`, `claude/` and `bin/` under the root (it refuses a root that is `/`, `$HOME`, or contains the checkout, and a scratch repo that holds this checkout). Pre-trusts the scratch repo's parent dir in the Claude config, runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` from this checkout, then removes every worktree and every local branch except the default from the scratch repo |
 | `env` | Prints the exports above, for `eval "$(scripts/smoke env)"` |
 | `seed N` | Opens N issues in the scratch repo from `scripts/smoke_templates/`. Each one asks for a small module plus a pytest file, and its requested tests skip a behavior that the spec requires, so review has something to flag |
 | `watch [--interval S]` | Checks `$XDG_STATE_HOME/fovea` every second (default). When files change, appends `=== <time> <changed files>` followed by `fovea list` output to `$FOVEA_SMOKE_ROOT/watch.log` |
