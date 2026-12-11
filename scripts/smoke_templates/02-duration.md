@@ -1,11 +1,10 @@
 # Add a duration parser
 
-Add `smoke/duration.py` with `parse_duration(text: str) -> int`, returning seconds for strings like `"90s"`, `"5m"`, `"1h30m"`.
+Add a parser that turns strings like `"90s"`, `"5m"` and `"1h30m"` into seconds.
 
-## Behavior
-- Units are `h`, `m` and `s`, in that order, each optional but at least one present.
+## Acceptance criteria
+- `smoke/duration.py` defines `parse_duration(text: str) -> int`, returning seconds.
+- Units are `h`, `m` and `s`, in that order; each is optional but at least one is present.
 - Whitespace around the input is ignored.
-- Anything else, including an empty string or an unknown unit, raises `ValueError`.
-
-## Tests
-Add `tests/test_duration.py` (pytest) checking `"90s"` and `"1h30m"`.
+- Any other input, including an empty string or an unknown unit, raises `ValueError`.
+- `tests/test_duration.py` (pytest) checks that `"90s"` returns `90` and `"1h30m"` returns `5400`.

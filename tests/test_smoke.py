@@ -241,6 +241,7 @@ def test_bundled_templates_ask_for_a_module_and_tests() -> None:
     for title, body in templates:
         assert title and not title.startswith("#")
         assert ".py" in body and "pytest" in body
+        assert "## Acceptance criteria" in body
 
 
 def test_seed_creates_issues_with_gh_in_the_scratch_repo(cfg: Any) -> None:
@@ -273,14 +274,18 @@ def test_scan_of_a_missing_dir_is_empty(tmp_path: Path) -> None:
     assert smoke.scan(tmp_path / "nope") == {}
 
 
-def test_watch_tick_appends_labeled_list_output(tmp_path: Path) -> None:
+def test_watch_tick_appends_labeled_list_output_and_echoes_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     log = tmp_path / "watch.log"
     smoke.append_entry(log, "2026-12-10T12:00:00", ["sessions/x.json"], "LIST OUTPUT\n")
     smoke.append_entry(log, "2026-12-10T12:00:01", ["open/y.json", "z"], "MORE\n")
-    assert log.read_text(encoding="utf-8") == (
+    expected = (
         "=== 2026-12-10T12:00:00 sessions/x.json\nLIST OUTPUT\n\n"
         "=== 2026-12-10T12:00:01 open/y.json z\nMORE\n\n"
     )
+    assert log.read_text(encoding="utf-8") == expected
+    assert capsys.readouterr().out == expected
 
 
 @pytest.mark.parametrize("name", ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"])

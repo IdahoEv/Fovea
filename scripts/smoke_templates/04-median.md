@@ -1,11 +1,10 @@
 # Add a median function
 
-Add `smoke/stats.py` with `median(values: list[float]) -> float`.
+Add a median function for lists of numbers.
 
-## Behavior
-- Does not modify `values`.
-- For an even count, return the mean of the two middle values.
+## Acceptance criteria
+- `smoke/stats.py` defines `median(values: list[float]) -> float`.
+- `values` is unchanged after the call.
+- For an even count, the result is the mean of the two middle values.
 - An empty list raises `ValueError`.
-
-## Tests
-Add `tests/test_stats.py` (pytest) checking that `median([3, 1, 2])` returns `2`.
+- `tests/test_stats.py` (pytest) checks that `median([3, 1, 2])` returns `2`.

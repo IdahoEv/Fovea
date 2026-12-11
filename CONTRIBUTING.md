@@ -55,8 +55,8 @@ The real tool no longer behaves the way Fovea assumes.
 | --- | --- |
 | `reset` | Wipes the smoke state, config, Claude and bin dirs. Runs `fovea install` from this checkout into them, then removes the scratch repo's worktrees and every local branch except the default |
 | `env` | Prints the exports for `eval "$(scripts/smoke env)"`. These cover isolated `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `CLAUDE_CONFIG_DIR` and `OPENCODE_CONFIG_DIR`, your real `GH_CONFIG_DIR`, `OPENCODE_DISABLE_CLAUDE_CODE=1`, and this checkout first on `PATH` |
-| `seed N` | Opens N scratch issues from `scripts/smoke_templates/`. Each asks for a small module plus a pytest file, and its requested tests leave a gap a reviewer should flag |
-| `watch` | Appends `fovea list` to `$FOVEA_SMOKE_ROOT/watch.log` on each state change, labeled with the time and the changed files |
+| `seed N` | Opens N scratch issues from `scripts/smoke_templates/`. Each lists acceptance criteria for a small module plus a pytest file, and its requested tests leave a gap a reviewer should flag |
+| `watch` | Appends `fovea list` to `$FOVEA_SMOKE_ROOT/watch.log` and prints it on each state change, labeled with the time and the changed files |
 | `check` | Exits 1 if Claude or OpenCode in a smoke shell sees your `~/.claude/CLAUDE.md`. Costs one model turn per agent |
 
 A typical session:
