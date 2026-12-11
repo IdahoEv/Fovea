@@ -165,8 +165,17 @@ def _worktrees(repo: Path) -> list[Path]:
 
 
 def refuse_checkout_repo(repo: Path, checkout: Path) -> None:
-    if checkout.resolve() in _worktrees(repo):
+    # Ancestry, not equality: `clean_scratch` force-removes whole worktree directories.
+    here = checkout.resolve()
+    if any(here.is_relative_to(w) for w in _worktrees(repo)):
         raise SmokeError(f"refusing scratch repo {repo}: it holds this checkout")
+
+
+def refuse_repo_in_wipe_targets(cfg: Config, repo: Path) -> None:
+    here = repo.resolve()
+    for target in wipe_targets(cfg):
+        if here.is_relative_to(target.resolve()):
+            raise SmokeError(f"refusing scratch repo {repo}: reset would wipe it with {target}")
 
 
 def inherited_instructions(repo: Path) -> list[Path]:
@@ -211,6 +220,7 @@ def clean_scratch(repo: Path) -> list[str]:
 def reset(cfg: Config) -> None:
     repo = cfg.require_repo()
     refuse_checkout_repo(repo, cfg.checkout)
+    refuse_repo_in_wipe_targets(cfg, repo)
     refuse_inherited_instructions(repo)
     wipe_state(cfg)
     env = apply_env(cfg, os.environ)
@@ -233,6 +243,8 @@ def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
 
 
 def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Template]:
+    if n < 1:
+        raise SmokeError(f"issue count must be positive, got {n}")
     if not templates:
         raise SmokeError("no issue templates")
     return [
@@ -326,7 +338,12 @@ def verdict(output: str) -> bool | None:
 
 
 def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
-    res = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+    try:
+        res = subprocess.run(
+            argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300
+        )
+    except subprocess.TimeoutExpired:
+        return 1, ""
     return res.returncode, res.stdout
 
 

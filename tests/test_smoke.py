@@ -171,6 +171,28 @@ def test_reset_refuses_the_checkouts_own_repo(tmp_path: Path, as_worktree: bool)
     assert checkout.exists()
 
 
+def test_reset_refuses_a_checkout_nested_in_a_scratch_worktree(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    wt = tmp_path / "Is1-a"
+    git(repo, "worktree", "add", "-q", "-b", "Is1-a", str(wt))
+    checkout = wt / "fovea"
+    checkout.mkdir()
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=checkout)
+    with pytest.raises(smoke.SmokeError, match="checkout"):
+        smoke.reset(c)
+    assert checkout.exists()
+
+
+@pytest.mark.parametrize("sub", ["state", "bin"])
+def test_reset_refuses_a_repo_inside_a_wipe_target(tmp_path: Path, sub: str) -> None:
+    root = tmp_path / "smoke"
+    repo = make_repo(root / sub / "scratch")
+    c = smoke.Config(root=root, repo=repo, checkout=_fake_checkout(tmp_path))
+    with pytest.raises(smoke.SmokeError, match="wipe"):
+        smoke.reset(c)
+    assert (repo / ".git").exists()
+
+
 def test_seed_reports_issues_created_before_a_failure(cfg: Any) -> None:
     make_repo(cfg.repo)
     created: list[str] = []
@@ -204,6 +226,12 @@ def test_issue_specs_cycle_templates_with_unique_titles() -> None:
     specs = smoke.issue_specs(3, templates, stamp="1200")
     assert [s[1] for s in specs] == ["body a", "body b", "body a"]
     assert [s[0] for s in specs] == ["Add a [smoke 1200.1]", "Add b [smoke 1200.2]", "Add a [smoke 1200.3]"]
+
+
+@pytest.mark.parametrize("n", [0, -1])
+def test_issue_specs_refuse_a_non_positive_count(n: int) -> None:
+    with pytest.raises(smoke.SmokeError, match="positive"):
+        smoke.issue_specs(n, [("T", "B")], stamp="1")
 
 
 def test_bundled_templates_ask_for_a_module_and_tests() -> None:
@@ -313,6 +341,14 @@ def test_check_counts_a_failed_agent_as_unknown(tmp_path: Path) -> None:
     c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
     results = smoke.check(c, "line", run=lambda argv, cwd, env: (1, "Not logged in"), environ={"HOME": "/h"})
     assert results == {"claude": None, "opencode": None}
+
+
+def test_probe_reports_a_timeout_as_a_failed_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def run(argv: list[str], **kw: Any) -> Any:
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout", 0))
+
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    assert smoke._probe(["claude"], tmp_path, {}) == (1, "")
 
 
 @pytest.mark.parametrize(

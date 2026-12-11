@@ -30,7 +30,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 ### `reset`
 
-1. Refuses, before deleting anything, if the scratch repo holds this checkout or has a `CLAUDE.md` above it.
+1. Refuses, before deleting anything, if the scratch repo holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above it.
 2. Deletes and recreates `state/`, `config/`, `claude/` and `bin/` under the root. `watch.log` survives.
 3. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
 4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode wrappers, config and the `wm` shim all land under the root.
