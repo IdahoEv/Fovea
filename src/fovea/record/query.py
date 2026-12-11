@@ -65,12 +65,12 @@ def list_sessions(root: Path | None = None) -> list[dict[str, Any]]:
 def read_last_good(gitdir: Path, branch: str) -> dict[str, Any] | None:
     """Fovea's own last write of this worktree's record for `branch`, or None when absent, unreadable or stale.
 
-    An empty `branch` is a detached HEAD (mid-rebase); the copy still belongs to this worktree.
+    An empty `branch` is a detached HEAD; mid-rebase, the branch being rebased stands in for it.
     """
     data = _read_optional(paths.last_good_path(gitdir))
     if data is None or data.get("schema_version") != SCHEMA_VERSION or not data.get("id"):
         return None
-    return data if branch in ("", data.get("branch")) else None
+    return data if (branch or paths.rebasing_branch(gitdir)) == data.get("branch") else None
 
 
 def read_workstream(worktree: str | Path, *, now: str | None = None) -> WorkstreamRead | None:

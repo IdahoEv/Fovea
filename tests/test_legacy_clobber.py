@@ -191,13 +191,15 @@ def test_a_clobbered_record_with_no_last_good_copy_lists_under_its_index_id(
     assert entry["workstream_id"] == reviewed["id"]
 
 
-def test_a_write_on_a_detached_head_keeps_the_recovered_record(reviewed: dict[str, Any], worktree: Path) -> None:
+def test_a_write_mid_rebase_keeps_the_recovered_record(reviewed: dict[str, Any], worktree: Path) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
     head = gitdir / "HEAD"
     branch_head = head.read_text(encoding="utf-8")
     open_pr_sh(worktree)
     head.write_text("0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8")
+    (gitdir / "rebase-merge").mkdir()
+    (gitdir / "rebase-merge" / "head-name").write_text(f"refs/heads/{reviewed['branch']}\n", encoding="utf-8")
 
     reviews.transition(worktree, "github", "accept", env=ENV)
     head.write_text(branch_head, encoding="utf-8")
@@ -205,3 +207,14 @@ def test_a_write_on_a_detached_head_keeps_the_recovered_record(reviewed: dict[st
     read = query.read_workstream(worktree)
     assert read is not None and read.record["title"] == reviewed["title"]
     assert read.record["branch"] == reviewed["branch"]
+
+
+def test_a_detached_head_outside_a_rebase_ignores_the_last_good_copy(reviewed: dict[str, Any], worktree: Path) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    open_pr_sh(worktree)
+    (gitdir / "HEAD").write_text("0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8")
+
+    read = query.read_workstream(worktree)
+
+    assert read is not None and read.record["id"] == "" and "title" not in read.record

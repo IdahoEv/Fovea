@@ -126,6 +126,18 @@ def current_branch(gitdir: Path) -> str:
     return head.removeprefix("ref: refs/heads/") if head.startswith("ref: refs/heads/") else ""
 
 
+def rebasing_branch(gitdir: Path) -> str:
+    """The branch a rebase in progress will land on, or "" when no rebase is running."""
+    for state in ("rebase-merge", "rebase-apply"):
+        try:
+            head = (gitdir / state / "head-name").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if head.startswith("refs/heads/"):
+            return head.removeprefix("refs/heads/")
+    return ""
+
+
 def workstream_path(worktree: str | Path) -> Path:
     return Path(worktree) / WORKSTREAM_FILENAME
 
