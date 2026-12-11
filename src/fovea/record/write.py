@@ -12,8 +12,8 @@ from typing import Any
 from fovea.record import paths
 from fovea.record.files import atomic_write_json, file_lock, read_json
 from fovea.record.locks import with_record_lock, with_session_lock
-from fovea.record.migrate import convert_legacy, is_legacy, load_chain
-from fovea.record.query import list_index, read_index, read_projects, read_session
+from fovea.record.migrate import convert_legacy, is_legacy, load_chain, recover_clobbered
+from fovea.record.query import list_index, read_index, read_last_good, read_projects, read_session
 from fovea.record.schema import RecordError, check_schema_version, parse_time, utc_now, validate
 
 Record = dict[str, Any]
@@ -153,16 +153,40 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | N
         return None, False
     check_schema_version(data, "workstream")
     if is_legacy(data):
+        last_good = read_last_good(gitdir, branch) if gitdir is not None and path.is_file() else None
+        if last_good is not None:
+            converted = convert_legacy(data, branch=branch, now=now, new_id=last_good["id"])
+            return recover_clobbered(converted, last_good), True
         ws_id = new_id or _indexed_id(worktree, root) or new_workstream_id()
         return convert_legacy(data, branch=branch, now=now, new_id=ws_id), True
     return data, False
+
+
+def _write_record_and_last_good(worktree: Path, rec: Record) -> None:
+    """Write the last-good copy first: a copy older than the record would undo it on the next recovery.
+
+    If the record write then fails, the copy is dropped so a write the caller saw fail is never recovered.
+    """
+    gitdir = paths.git_dir(worktree)
+    last_good = paths.last_good_path(gitdir) if gitdir is not None else None
+    if last_good is not None:
+        atomic_write_json(last_good, rec)
+    try:
+        atomic_write_json(paths.workstream_path(worktree), rec)
+    except OSError:
+        if last_good is not None:
+            try:
+                last_good.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
 
 
 def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | None, now: str) -> Record:
     rec = {**record, "updated_at": now}
     validate("workstream", rec)
     ensure_excluded(worktree)
-    atomic_write_json(paths.workstream_path(worktree), rec)
+    _write_record_and_last_good(worktree, rec)
     path = str(worktree.resolve())
     entry = read_index(rec["id"], root)
     if entry is None or entry.get("path") != path:
@@ -249,7 +273,15 @@ def destroy_workstream(
         current, _ = _load_for_write(wt, utc_now(), None, root)
         if current is None:
             return None
-        gate = (lambda: before_delete(current)) if before_delete is not None else None
+        gitdir = paths.git_dir(wt)
+
+        def gate() -> None:
+            if before_delete is not None:
+                before_delete(current)
+            # Drop the copy while the record still exists, so a failure here leaves close retryable.
+            if gitdir is not None:
+                paths.last_good_path(gitdir).unlink(missing_ok=True)
+
         destroy(paths.workstream_path(wt), before_delete=gate)
         if current.get("id"):
             remove_index(current["id"], root=root)
