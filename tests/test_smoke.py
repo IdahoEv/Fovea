@@ -49,6 +49,7 @@ def test_config_defaults_root_and_leaves_repo_unset() -> None:
 def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     env = dict(smoke.smoke_env(cfg, {"HOME": "/h"}))
     assert env["XDG_STATE_HOME"] == str(cfg.root / "state")
+    assert env["XDG_DATA_HOME"] == str(cfg.root / "data")
     assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"

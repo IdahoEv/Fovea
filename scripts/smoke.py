@@ -21,7 +21,13 @@ from datetime import datetime
 from pathlib import Path
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "smoke_templates"
-ISOLATED = (("XDG_STATE_HOME", "state"), ("XDG_CONFIG_HOME", "config"), ("CLAUDE_CONFIG_DIR", "claude"))
+# XDG_DATA_HOME holds OpenCode's session database; its login lives elsewhere and survives a reset.
+ISOLATED = (
+    ("XDG_STATE_HOME", "state"),
+    ("XDG_CONFIG_HOME", "config"),
+    ("XDG_DATA_HOME", "data"),
+    ("CLAUDE_CONFIG_DIR", "claude"),
+)
 BIN = "bin"
 WATCH_LOG = "watch.log"
 INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")

@@ -22,7 +22,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 | Command | Does | Touches |
 | --- | --- | --- |
-| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `claude/` and `bin/` under the root; worktrees and local branches of the scratch repo |
+| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/` and `bin/` under the root; worktrees and local branches of the scratch repo |
 | `env` | Prints `export` lines for `eval "$(scripts/smoke env)"` | Nothing |
 | `seed N` | Opens N issues in the scratch repo | GitHub issues on the scratch repo |
 | `watch [--interval S]` | Logs `fovea list` each time Fovea state changes | `$FOVEA_SMOKE_ROOT/watch.log` |
@@ -31,7 +31,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 ### `reset`
 
 1. Refuses, before deleting anything, if the scratch repo holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above it.
-2. Deletes and recreates `state/`, `config/`, `claude/` and `bin/` under the root. `watch.log` survives.
+2. Deletes and recreates `state/`, `config/`, `data/`, `claude/` and `bin/` under the root. `watch.log` survives.
 3. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
 4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode wrappers, config and the `wm` shim all land under the root.
 5. Removes every worktree of the scratch repo except the main one, switches it to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
@@ -40,7 +40,8 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 | Export | Value | Why |
 | --- | --- | --- |
-| `XDG_STATE_HOME` | `$FOVEA_SMOKE_ROOT/state` | Fovea records and the install manifest |
+| `XDG_STATE_HOME` | `$FOVEA_SMOKE_ROOT/state` | Fovea records, the install manifest and OpenCode's background-service registration |
+| `XDG_DATA_HOME` | `$FOVEA_SMOKE_ROOT/data` | OpenCode's session database. Your OpenCode login isn't stored here and survives `reset`. gh extensions also live here, so they're unavailable in smoke shells |
 | `XDG_CONFIG_HOME` | `$FOVEA_SMOKE_ROOT/config` | Fovea settings and OpenCode's global config |
 | `OPENCODE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/config/opencode` | Overrides any you export, which OpenCode would load as well |
 | `CLAUDE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/claude` | Claude settings, sessions and login |
