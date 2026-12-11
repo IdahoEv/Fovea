@@ -8,7 +8,7 @@ user-invocable: false
 
 Run a bounded review-and-fix cycle on the current worktree before `/open-pr`. The implementer never reviews their own work: launch fresh, read-only reviewer agents. You commit fixes locally each round by default; never push — human review happens on the PR.
 
-Usage context: BASE comes from the kickoff and defaults to `origin/<default branch>`; a different ref targets a long-lived branch or, in a chain, the previous link's commit. A `Rounds: N` kickoff line lowers the round cap below 5; with `Rounds: 1` reviewers focus on design/architecture and obvious correctness bugs only.
+Usage context: BASE comes from the kickoff and defaults to `origin/<default branch>`; a different ref targets a long-lived branch or, in a chain, the previous link's commit. A `Rounds: N` kickoff line sets the round cap; with `Rounds: 1` reviewers focus on design/architecture and obvious correctness bugs only.
 
 Use the project's documented test commands. `FAST` is the quick suite; `FULL` is the complete suite. If neither is documented, ask once before starting.
 
@@ -45,8 +45,8 @@ rg -H --no-messages '^(name|use_when):|^description:.*Use when:' "${CLAUDE_PLUGI
 
 Each round:
 
-1. Round 1 scope is `BASE...HEAD`. At the start of each round, record the round-start SHA (`git rev-parse HEAD` at that moment, stated literally — a shell variable does not survive between tool calls). Round k+1's scope is `git diff <SHA recorded at the start of round k>..HEAD` — only round k's fix commits — plus a `pr-reviewer-correctness` pass over the files those fixes touched. Never re-state `BASE...HEAD` as a later round's scope.
-2. Launch fresh instances of the selected reviewers. State `BASE`, exact diff scope, ticket criteria, and already-triaged findings. Do not pre-read the implementation on the reviewer's behalf.
+1. Every round's scope is `BASE...HEAD`: the whole branch, earlier rounds' fixes included.
+2. Launch fresh instances of the selected reviewers. State `BASE`, exact diff scope, ticket criteria, and the working table of already-triaged findings with verdicts and dismissal reasons. Do not pre-read the implementation on the reviewer's behalf.
 3. Deduplicate overlapping findings. Keep findings only when they concern changed code and have evidence plus a credible failure path, meaningful test gap, or material design cost. Discard stylistic preferences, hypothetical risks, extremely unlikely edge cases, and fixes whose complexity/cost exceeds the plausible impact. Require stronger evidence for defensive hardening than for a direct correctness bug. Never resurrect a dismissed finding without new evidence. When two reviewers raise the same finding, it is one triaged finding but two `review.finding` events sharing one `finding_id`. Both events carry the triaged finding's single `verdict` and `validity` (`severity` stays each reviewer's own), with `reason` noting the duplicate, so verdict totals count each outcome once per reviewer instance rather than inventing a dismissal.
 4. Keep a working table of triaged findings: id `r<k>-<n>` (duplicates across reviewers share one id; a finding that reappears keeps its id), reviewer(s), severity, verdict (`fixed`, `dismissed`, `deferred`), validity (`valid`, `rejected`, `partial`), and a short reason for every dismissal or deferral. The report and the cycle summary are built from it.
 5. Fix only actionable findings. Write a failing test first for behavior bugs when practical. Make the smallest adequate fix; do not expand scope. A real but out-of-scope finding is deferred: file an issue for it under the project's bookkeeping rule (tracker, epic, milestone) instead of growing the branch. Record dismissed/deferred findings and brief reasons so later rounds do not repeat them. Never silently dismiss a judgment call on scope or design intent: disclose it in the round summary of your report, and put it in the round's approval question under `--confirm-commits`.
@@ -58,18 +58,18 @@ Each round:
    |---|---|---|---|
    | 1 | `path:line` | terse description | ✅ fixed / ❌ dismissed — reason / ⏭ deferred — issue ref |
 
-   Options: "Commit and run another round" (only when another round is worth it), "Commit and finish" (Recommended when the fixes were small), "Don't commit yet"; the `preview` on each commit option is the full commit message. With no file changes, ask only whether to run another round or finish. "Don't commit yet" pauses the cycle: act on the user's instructions, then ask again. The next round reviews only committed changes, so it starts only after this round's commit.
+   Options: "Commit and run another round" (only when another round is worth it), "Commit and finish" (Recommended when the fixes were small), "Don't commit yet"; the `preview` on each commit option is the full commit message. With no file changes, ask only whether to run another round or finish. "Don't commit yet" pauses the cycle: act on the user's instructions, then ask again. The next round starts only after this round's commit.
 
    Once the round is committed (or nothing changed), close it on the statusline with `${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-state.sh --set-local "<k>"`.
-7. Stop when there are no actionable findings or remaining feedback is only repeats, speculative hardening, or low-value nits. In later rounds, scope follows step 1: reviewers see only the fix-commit diff plus the correctness pass on touched files; a full `BASE...HEAD` re-review needs a concrete reason.
+7. Stop when there are no actionable findings or remaining feedback is only repeats, speculative hardening, or low-value nits.
 
-Run `fovea phase --attn --session <id>` before every question to the user: the round approval, the design gate and the round-5 stop. An `AskUserQuestion` answer is not a prompt, so run `fovea phase --ok --session <id>` once it is answered.
+Run `fovea phase --attn --session <id>` before every question to the user: the round approval, the design gate and the round-cap stop. An `AskUserQuestion` answer is not a prompt, so run `fovea phase --ok --session <id>` once it is answered.
 
 If the first architecture review returns `DESIGN: unsound`, stop before changing code and ask the user whether to keep or rework the design. Include the concrete alternative and trade-offs. This gate applies only when the reviewer demonstrates a materially better alternative—not for style preferences.
 
 Once the first architecture review returns `DESIGN: sound` (or, when no architecture reviewer was selected, once round 1 starts), launch one background subagent to draft the PR body's two model sections: Summary (at most 3 one-line `- ` bullets) and Needs your judgment (at most 3 one-line items, or `none`), from the `BASE...HEAD` diff only. State `git rev-parse HEAD` to it literally as `<sha>` and tell it to diff against that sha; it writes `$(git rev-parse --git-dir)/pr-draft.json` as `{"base": "<BASE>", "head": "<sha>", "summary": ["..."], "judgment": ["..."]}`. Don't wait for it. Fix commits make the draft stale; in Finish, if HEAD moved, launch the same subagent once more at the final HEAD.
 
-If significant, well-supported findings remain after round 5, stop and ask the user. Summarize what remains and the likely structural cause; do not silently extend the cycle.
+If significant, well-supported findings remain after the `Rounds: N` cap, stop and ask the user. Summarize what remains and the likely structural cause; do not silently extend the cycle.
 
 ## 4. Finish
 
