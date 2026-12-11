@@ -86,7 +86,8 @@ if args[:1] == ["run"]:
     sid = args[args.index("--session") + 1] if named else "ses_" + uuid.uuid4().hex[:10]
     # Like OpenCode, take the session directory from PWD rather than the process cwd.
     directory = os.path.realpath(os.environ.get("PWD") or os.getcwd())
-    state["sessions"].append({"id": sid, "directory": directory, "time": {"updated": time.time()}})
+    now = int(time.time() * 1000)
+    state["sessions"].append({"id": sid, "directory": directory, "created": now, "updated": now})
     json.dump(state, open(state_path, "w"))
     caller = ["--session", "opencode-" + sid] if named else ["--tool", "opencode"]
     res = subprocess.run([sys.executable, "-m", "fovea.cli", "prompt", "kickoff", *caller],
