@@ -249,6 +249,20 @@ def _pr(reviews: list[dict[str, Any]]) -> str:
     return json.dumps({"data": {"repository": {"pullRequest": pr}}})
 
 
+def _poll_with_review(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:
+    gh = tmp_path / "gh"
+    gh.write_text(FAKE_GH, encoding="utf-8")
+    gh.chmod(0o755)
+    (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
+    review = {"author": {"login": "bot"}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
+    (tmp_path / "review.json").write_text(_pr([review]), encoding="utf-8")
+    script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
+    env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
+           "STATE": str(tmp_path), "POLL_INTERVAL": "0", "POLL_TIMEOUT": "5"}
+
+    return subprocess.run([str(script), "1"], env=env, capture_output=True, text=True, timeout=30)
+
+
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
 @pytest.mark.parametrize(("body", "exit_code"), [
     ("LGTM", 3),
@@ -266,16 +280,42 @@ def _pr(reviews: list[dict[str, Any]]) -> str:
     ("#\nLGTM", 0),
 ])
 def test_review_poll_counts_only_an_explicit_lgtm_as_sign_off(tmp_path: Path, body: str, exit_code: int) -> None:
-    gh = tmp_path / "gh"
-    gh.write_text(FAKE_GH, encoding="utf-8")
-    gh.chmod(0o755)
-    (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
-    review = {"author": {"login": "bot"}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
-    (tmp_path / "review.json").write_text(_pr([review]), encoding="utf-8")
-    script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
-    env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
-           "STATE": str(tmp_path), "POLL_INTERVAL": "0", "POLL_TIMEOUT": "5"}
+    res = _poll_with_review(tmp_path, body)
 
-    res = subprocess.run([str(script), "1"], env=env, capture_output=True, text=True, timeout=30)
+    assert res.returncode == exit_code, res.stdout + res.stderr
+
+
+COPILOT_ALL_CLEAR = (
+    "<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\nNo active review issues remain.\n\n"
+    "**No open issues** 🎉\n"
+)
+COPILOT_CLOSER_LOOK = (
+    "<!-- ccr-overview-v2 -->\n\n### 🔵 Needs a closer look\n\nHuman assessment is needed.\n\n"
+    "**No open issues** 🎉\n"
+)
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+@pytest.mark.parametrize(("body", "exit_code"), [
+    (COPILOT_ALL_CLEAR, 3),
+    ("### 🟢 Merge recommended\n\nNothing to flag.", 3),
+    ("**No issues found** 🎉", 3),
+    ("Summary of the diff.\n\n- ✅️ Verified successful.\n", 3),
+    ("Merge approved", 3),
+    ("Ready to merge.\r\nThanks!", 3),
+    (COPILOT_CLOSER_LOOK, 0),
+    ("This is not ready to merge: the parser still drops input.", 0),
+    ("Not ready to merge", 0),
+    ("> Ready to merge\n\nQuoting the earlier note; the new commit breaks it.", 0),
+    ('"Ready to merge"', 0),
+    ('You said "no issues found" but the tests fail.', 0),
+    ("Ready to merge once CI passes.", 0),
+    ("Ready to merge?", 0),
+    ("Approval recommended only after the null check is fixed.", 0),
+    ("I would not call this merge recommended.", 0),
+])
+def test_review_poll_counts_only_a_standalone_marker_line_as_sign_off(
+        tmp_path: Path, body: str, exit_code: int) -> None:
+    res = _poll_with_review(tmp_path, body)
 
     assert res.returncode == exit_code, res.stdout + res.stderr
