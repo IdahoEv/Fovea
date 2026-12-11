@@ -41,17 +41,24 @@ def interpreter_of(script: str, search_path: str) -> str | None:
     if not words:
         return None
     if Path(words[0]).name == "env" and len(words) > 1:
-        return shutil.which(words[-1], path=search_path) or words[-1]
+        return shutil.which(words[-1], path=search_path)
     return words[0]
+
+
+def _is_direct_python(interpreter: str) -> bool:
+    path = Path(interpreter)
+    return path.is_absolute() and path.name.startswith("python") and not is_shim(interpreter)
 
 
 def wm_interpreter(search_path: str, fallback: str) -> tuple[str, str]:
     """(interpreter for the wm shim, warning or ""): `fovea`'s own interpreter, so wm tracks the installed tool."""
     fovea = shutil.which("fovea", path=search_path)
-    interpreter = interpreter_of(fovea, search_path) if fovea else None
-    if interpreter:
+    if not fovea:
+        return fallback, f"`fovea` is not on PATH; the wm shim uses {fallback} until you rerun `fovea install`"
+    interpreter = interpreter_of(fovea, search_path)
+    if interpreter and _is_direct_python(interpreter) and not is_shim(fovea):
         return interpreter, ""
-    return fallback, f"`fovea` is not on PATH; the wm shim uses {fallback} until you rerun `fovea install`"
+    return fallback, f"{fovea} does not start a Python directly; the wm shim uses {fallback}"
 
 
 def shim_warnings(search_path: str, clone: Path) -> list[str]:

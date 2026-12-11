@@ -302,3 +302,32 @@ def test_wm_shim_falls_back_to_the_running_interpreter_with_a_warning(
     rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
     assert rc == 0 and "`fovea` is not on PATH" in out
     assert (dirs["bin"] / "wm").read_text(encoding="utf-8").startswith(f"#!{sys.executable}\n")
+
+
+@pytest.mark.parametrize(
+    "shebang",
+    ["#!/usr/bin/env bash\n", "#!/bin/sh\nexec '/path with space/python' \"$0\" \"$@\"\n", "#!/usr/bin/env nosuchpy\n"],
+    ids=["pyenv-shim", "sh-trampoline", "env-missing"],
+)
+def test_wm_shim_falls_back_when_fovea_interpreter_is_not_a_real_python(
+    shebang: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    script(dirs["tools"] / "fovea", shebang)
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0 and f"wm shim uses {sys.executable}" in out, out
+    assert_single_hop((dirs["bin"] / "wm").read_text(encoding="utf-8"))
+
+
+def test_wm_fallback_warning_names_a_found_fovea_without_a_python_shebang(tmp_path: Path) -> None:
+    fovea = tmp_path / "shims" / "fovea"
+    fovea.parent.mkdir()
+    fovea.write_bytes(b"\xcf\xfa\xed\xfe binary")
+    fovea.chmod(0o755)
+    interpreter, warning = shims.wm_interpreter(str(fovea.parent), "/usr/bin/python3")
+    assert interpreter == "/usr/bin/python3"
+    assert str(fovea) in warning and "not on PATH" not in warning
+
+
+def test_interpreter_of_returns_none_when_env_target_is_missing(tmp_path: Path) -> None:
+    fovea = script(tmp_path / "fovea", "#!/usr/bin/env nosuchpy\n")
+    assert shims.interpreter_of(str(fovea), str(tmp_path)) is None
