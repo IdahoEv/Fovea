@@ -37,12 +37,40 @@ def has_comments(text: str) -> bool:
     return bool(re.search(r"^\s*//|/\*", text, re.M))
 
 
+def strip_jsonc(text: str) -> str | None:
+    """Drop `//` and `/* */` comments outside strings; None when a block comment is unterminated."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i : j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end < 0:
+                return None
+            out.append(" ")
+            i = end + 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def read_config(directory: Path) -> dict[str, Any]:
     path = config_file(directory)
     if not path.is_file():
         return {}
-    text = path.read_text(encoding="utf-8")
-    text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+    text = strip_jsonc(path.read_text(encoding="utf-8"))
+    if text is None:
+        return {}
     try:
         data = json.loads(text) if text.strip() else {}
     except ValueError:

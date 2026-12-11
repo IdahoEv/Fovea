@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fovea.install import assets
+from fovea.install import assets, shims
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
@@ -49,7 +49,7 @@ def _description(name: str, spec: dict[str, Any], clone: Path) -> str:
     return str(spec.get("description", name))
 
 
-def plan(*, clone: Path, opencode_dir: Path, bin_dir: Path) -> list[Action]:
+def plan(*, clone: Path, opencode_dir: Path, bin_dir: Path, interpreter: str) -> list[Action]:
     actions: list[Action] = []
     registry = assets.commands()
     for name in assets.M1A_OPENCODE_COMMANDS:
@@ -63,7 +63,7 @@ def plan(*, clone: Path, opencode_dir: Path, bin_dir: Path) -> list[Action]:
     for skill_dir in sorted((clone / "assets" / "skills").iterdir()):
         if (skill_dir / "SKILL.md").is_file():
             actions.append(Action("symlink", str(opencode_dir / "skills" / skill_dir.name), target=str(skill_dir)))
-    actions.append(Action("file", str(bin_dir / "wm"), content='#!/bin/sh\nexec fovea worktree "$@"\n', mode=0o755))
+    actions.append(Action("file", str(bin_dir / "wm"), content=shims.wm_text(interpreter), mode=0o755))
     config_path = oc.config_file(opencode_dir)
     current = oc.read_config(opencode_dir) if config_path.is_file() else {}
     gaps = oc.delegation_gaps(current)

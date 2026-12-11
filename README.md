@@ -37,6 +37,18 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 - **Session**: an agent session with a context window, for example in Claude Code or OpenCode
 - **Worktree**: A Git worktree (branch with a matching local directory). Fovea performs nearly all work in Git worktrees, and every workstream has one
 
+## Install
+
+```sh
+uv tool install --editable <clone>   # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13
+fovea install                        # OpenCode wrappers and config, the wm shim
+fovea install --check                # rerun the shim check alone
+```
+
+Keep `~/.local/bin` ahead of pyenv, asdf and mise `shims` directories on `PATH`; `fovea install` warns when `fovea`, `fovea-hook` or its interpreter resolves through one. On macOS every nested `#!` exec leaks about 1 KB of wired kernel memory until reboot ([pyenv/pyenv#3674](https://github.com/pyenv/pyenv/issues/3674)). A pyenv shim runs 14–16 scripts per call, so each statusline refresh or hook event leaks 15–21 KB and adds about 120 ms.
+
+Budget gate for the installed hot path: `FOVEA_BENCH=1 uv run pytest tests/test_hot_path_budget.py`.
+
 ### Available Commands
 
 | Command | Purpose |

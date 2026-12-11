@@ -4,11 +4,12 @@ Claude plugin and sandbox guidance — never overwriting a file Fovea didn't wri
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from fovea.commands import runtime
-from fovea.install import assets
+from fovea.install import assets, shims
 from fovea.install import opencode as oc
 from fovea.install import plan as install_plan
 from fovea.record import paths
@@ -19,6 +20,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     inst.add_argument("--yes", action="store_true", help="Apply OpenCode delegation config changes without asking")
     inst.add_argument("--bin-dir", default=str(Path.home() / ".local" / "bin"), help="Where to write the wm shim")
     inst.add_argument("--dry-run", action="store_true", help="Show what would be written")
+    inst.add_argument("--check", action="store_true", help="Only check that entry points avoid version-manager shims")
     uninst = subparsers.add_parser("uninstall", help="Remove exactly what fovea install wrote")
     del uninst
 
@@ -46,10 +48,24 @@ def _guidance(clone: Path) -> None:
     print("  record sessions; agents that can't must rerun `fovea` with their sandbox bypass on EPERM/EROFS.")
 
 
+def _warn(warnings: list[str]) -> None:
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+
+
 def handle_install(args: argparse.Namespace) -> int:
     clone = assets.clone_root()
+    search_path = shims.installed_search_path(os.environ)
+    shim_warnings = shims.shim_warnings(search_path, clone)
+    _warn(shim_warnings)
+    if args.check:
+        return 1 if shim_warnings else 0
+    interpreter, fallback_warning = shims.wm_interpreter(search_path, sys.executable)
+    _warn([fallback_warning] if fallback_warning else [])
     opencode_dir = oc.config_dir()
-    actions = install_plan.plan(clone=clone, opencode_dir=opencode_dir, bin_dir=Path(args.bin_dir).expanduser())
+    actions = install_plan.plan(
+        clone=clone, opencode_dir=opencode_dir, bin_dir=Path(args.bin_dir).expanduser(), interpreter=interpreter
+    )
     if args.dry_run:
         for action in actions:
             detail = action.target or (f"{action.key} = {action.value!r}" if action.key else "")

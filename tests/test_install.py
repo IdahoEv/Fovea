@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from fovea import cli
-from fovea.install import assets
+from fovea.install import assets, shims
 
 ROOT = assets.clone_root()
 
@@ -18,7 +21,18 @@ ROOT = assets.clone_root()
 def dirs(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     oc = tmp_path / "opencode"
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(oc))
-    return {"oc": oc, "bin": tmp_path / "bin", "state": state_root}
+    tools = tmp_path / "tools"
+    script(tools / "fovea", f"#!{sys.executable}\n")
+    monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    return {"oc": oc, "bin": tmp_path / "bin", "state": state_root, "tools": tools}
+
+
+def script(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+    return path
 
 
 def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
@@ -43,7 +57,7 @@ def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], c
     assert all(Path(os.readlink(dirs["oc"] / "skills" / s)) == ROOT / "assets" / "skills" / s for s in skills)
 
     shim = dirs["bin"] / "wm"
-    assert shim.read_text(encoding="utf-8") == '#!/bin/sh\nexec fovea worktree "$@"\n'
+    assert shim.read_text(encoding="utf-8").startswith(f"#!{sys.executable}\n")
     assert os.access(shim, os.X_OK)
 
     config = json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8"))
@@ -160,3 +174,173 @@ def test_reinstall_after_config_edit_updates_manifest_in_place_for_clean_uninsta
     assert rc == 0, out
     assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == original
 
+
+
+JSONC_CONFIGURED = """{
+  "experimental": {"subagent_depth": 2}, // inline note
+  /* block
+     comment */
+  "agents": {"workflow-manager": {"mode": "all"} /* trailing block */},
+  "watch": ["src/**/*.ts", "http://example.com/a"],
+  "quote": "say \\"// not a comment\\""
+}
+"""
+
+
+def test_read_config_strips_inline_and_block_comments_outside_strings(tmp_path: Path) -> None:
+    from fovea.install import opencode as oc
+
+    (tmp_path / "opencode.jsonc").write_text(JSONC_CONFIGURED, encoding="utf-8")
+    config = oc.read_config(tmp_path)
+    assert config["experimental"] == {"subagent_depth": 2}
+    assert config["watch"] == ["src/**/*.ts", "http://example.com/a"]
+    assert config["quote"] == 'say "// not a comment"'
+    assert oc.delegation_gaps(config) == []
+
+
+def test_install_recognises_delegation_already_set_in_commented_jsonc(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    dirs["oc"].mkdir(parents=True)
+    (dirs["oc"] / "opencode.jsonc").write_text(JSONC_CONFIGURED, encoding="utf-8")
+    rc, out = run(capsys, "install", "--dry-run", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0, out
+    assert "config" not in [line.split()[0] for line in out.splitlines() if line.strip()]
+
+
+def test_unterminated_block_comment_is_not_parsed(tmp_path: Path) -> None:
+    from fovea.install import opencode as oc
+
+    (tmp_path / "opencode.jsonc").write_text('{"experimental": {"subagent_depth": 2}} /* open', encoding="utf-8")
+    assert oc.read_config(tmp_path) == {}
+
+
+NESTED_EXEC = ("exec ", "subprocess", "os.exec", "os.system")
+
+
+def assert_single_hop(script: str) -> None:
+    shebang, _, body = script.partition("\n")
+    interpreter = shebang.removeprefix("#!").split()
+    assert shebang.startswith("#!") and len(interpreter) == 1, shebang
+    assert Path(interpreter[0]).is_absolute() and Path(interpreter[0]).name.startswith("python"), shebang
+    assert not shims.is_shim(interpreter[0]), shebang
+    assert not any(marker in body for marker in NESTED_EXEC), body
+
+
+def test_wm_shim_execs_python_directly_with_one_hop(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert_single_hop((dirs["bin"] / "wm").read_text(encoding="utf-8"))
+    for bad in ("#!/bin/sh\nexec fovea worktree \"$@\"\n", "#!/usr/bin/env python3\n", "#!python3\n",
+                "#!/home/u/.pyenv/shims/python3\n"):
+        with pytest.raises(AssertionError):
+            assert_single_hop(bad)
+
+
+def test_wm_shim_runs_the_worktree_command(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    res = subprocess.run([str(dirs["bin"] / "wm"), "--help"], capture_output=True, text=True, check=False)
+    assert res.returncode == 0 and "worktree" in res.stdout, res.stderr
+
+
+def test_hook_pointers_call_the_console_script_directly() -> None:
+    hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    commands = [h["command"] for groups in hooks.values() for group in groups for h in group["hooks"]]
+    assert commands
+    for command in commands:
+        argv = shlex.split(command)
+        assert argv[0] == "fovea-hook" and len(argv) == 2, command
+        assert not any(ch in command for ch in ";|&$`"), command
+
+
+def test_shim_warning_flags_entry_points_under_shims_or_with_shim_interpreters(tmp_path: Path) -> None:
+    shim_dir, real_dir = tmp_path / "pyenv" / "shims", tmp_path / "bin"
+    script(shim_dir / "fovea", "#!/bin/sh\n")
+    script(shim_dir / "python3", "#!/bin/sh\n")
+    script(real_dir / "fovea-hook", f"#!{shim_dir / 'python3'}\n")
+    path = os.pathsep.join([str(shim_dir), str(real_dir)])
+
+    warnings = shims.shim_warnings(path, ROOT)
+    assert warnings[0].startswith(f"fovea runs through a version-manager shim ({shim_dir / 'fovea'})")
+    assert warnings[1].startswith(f"fovea-hook runs through a version-manager shim ({shim_dir / 'python3'})")
+    assert all(f"uv tool install --editable {ROOT}" in w for w in warnings)
+
+    script(real_dir / "fovea-hook", "#!/usr/bin/env python3\n")
+    assert shims.shim_warnings(path, ROOT)[1].startswith("fovea-hook runs through a version-manager shim (")
+
+    script(real_dir / "fovea-hook", "#!/opt/tools/fovea/bin/python\n")
+    assert shims.shim_warnings(str(real_dir), ROOT) == []
+
+
+def test_install_check_reports_shims_without_writing(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script(tmp_path / "asdf" / "shims" / "fovea-hook", "#!/bin/sh\n")
+    monkeypatch.setenv("PATH", str(tmp_path / "asdf" / "shims"))
+    rc, out = run(capsys, "install", "--check", "--bin-dir", str(dirs["bin"]))
+    assert rc == 1 and "warning: fovea-hook runs through a version-manager shim" in out
+    assert not dirs["bin"].exists()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert run(capsys, "install", "--check", "--bin-dir", str(dirs["bin"]))[0] == 0
+
+
+def test_wm_shim_takes_the_installed_fovea_interpreter_not_the_active_venv(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    venv = tmp_path / "worktree" / ".venv"
+    script(venv / "bin" / "fovea", "#!/worktree/.venv/bin/python\n")
+    script(dirs["tools"] / "fovea", "#!/opt/tools/fovea/bin/python\n")
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(venv / "bin"), str(dirs["tools"])]))
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert (dirs["bin"] / "wm").read_text(encoding="utf-8").startswith("#!/opt/tools/fovea/bin/python\n")
+
+
+def test_wm_shim_falls_back_to_the_running_interpreter_with_a_warning(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0 and "`fovea` is not on PATH" in out
+    assert (dirs["bin"] / "wm").read_text(encoding="utf-8").startswith(f"#!{sys.executable}\n")
+
+
+@pytest.mark.parametrize(
+    "shebang",
+    ["#!/usr/bin/env bash\n", "#!/bin/sh\nexec '/path with space/python' \"$0\" \"$@\"\n", "#!/usr/bin/env nosuchpy\n"],
+    ids=["pyenv-shim", "sh-trampoline", "env-missing"],
+)
+def test_wm_shim_falls_back_when_fovea_interpreter_is_not_a_real_python(
+    shebang: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    script(dirs["tools"] / "bash", "#!/bin/sh\n")
+    script(dirs["tools"] / "fovea", shebang)
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0 and f"wm shim uses {sys.executable}" in out, out
+    assert_single_hop((dirs["bin"] / "wm").read_text(encoding="utf-8"))
+
+
+def test_wm_fallback_warning_names_a_found_fovea_without_a_python_shebang(tmp_path: Path) -> None:
+    fovea = tmp_path / "shims" / "fovea"
+    fovea.parent.mkdir()
+    fovea.write_bytes(b"\xcf\xfa\xed\xfe binary")
+    fovea.chmod(0o755)
+    interpreter, warning = shims.wm_interpreter(str(fovea.parent), "/usr/bin/python3")
+    assert interpreter == "/usr/bin/python3"
+    assert str(fovea) in warning and "not on PATH" not in warning
+
+
+def test_interpreter_of_returns_none_when_env_target_is_missing(tmp_path: Path) -> None:
+    fovea = script(tmp_path / "fovea", "#!/usr/bin/env nosuchpy\n")
+    assert shims.interpreter_of(str(fovea), str(tmp_path)) is None
+
+
+def test_wm_shim_ignores_a_python_shebang_on_a_fovea_under_shims(tmp_path: Path) -> None:
+    fovea = script(tmp_path / "shims" / "fovea", f"#!{sys.executable}\n")
+    interpreter, warning = shims.wm_interpreter(str(fovea.parent), "/usr/bin/python3")
+    assert interpreter == "/usr/bin/python3" and str(fovea) in warning
+
+
+def test_wm_interpreter_warns_when_the_fallback_path_has_spaces(tmp_path: Path) -> None:
+    interpreter, warning = shims.wm_interpreter(str(tmp_path / "empty"), "/Users/Jo Smith/.venv/bin/python")
+    assert interpreter == "/Users/Jo Smith/.venv/bin/python"
+    assert "contains whitespace" in warning and "`fovea worktree`" in warning
