@@ -1,0 +1,386 @@
+"""`scripts/smoke`: the manual smoke-run harness."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from conftest import git, make_repo
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("smoke", ROOT / "scripts" / "smoke.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["smoke"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+smoke = _load()
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> Any:
+    return smoke.Config(root=tmp_path / "smoke", repo=tmp_path / "scratch", checkout=ROOT)
+
+
+def test_config_reads_root_and_repo_from_env(tmp_path: Path) -> None:
+    env = {"FOVEA_SMOKE_ROOT": str(tmp_path / "r"), "FOVEA_SMOKE_REPO": str(tmp_path / "s")}
+    c = smoke.load_config(env, ROOT)
+    assert (c.root, c.repo, c.checkout) == (tmp_path / "r", tmp_path / "s", ROOT)
+
+
+def test_config_defaults_root_and_leaves_repo_unset() -> None:
+    c = smoke.load_config({"HOME": "/h"}, ROOT)
+    assert c.root == Path("/h/fovea-smoke")
+    assert c.repo is None
+
+
+def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
+    env = dict(smoke.smoke_env(cfg, {"HOME": "/h"}))
+    assert env["XDG_STATE_HOME"] == str(cfg.root / "state")
+    assert env["XDG_DATA_HOME"] == str(cfg.root / "data")
+    assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
+    assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
+    assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
+    assert env["FOVEA_CHECKOUT"] == str(ROOT)
+    assert env["CLAUDE_CODE_PLUGIN_DIRS"] == str(ROOT)
+    assert env["FOVEA_SMOKE_ROOT"] == str(cfg.root)
+    assert env["FOVEA_SMOKE_REPO"] == str(cfg.repo)
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({"HOME": "/h"}, "/h/.config/gh"),
+        ({"HOME": "/h", "XDG_CONFIG_HOME": "/x"}, "/x/gh"),
+        ({"HOME": "/h", "XDG_CONFIG_HOME": "/x", "GH_CONFIG_DIR": "/g"}, "/g"),
+    ],
+)
+def test_env_keeps_the_real_gh_config_dir(cfg: Any, environ: dict[str, str], expected: str) -> None:
+    assert dict(smoke.smoke_env(cfg, environ))["GH_CONFIG_DIR"] == expected
+
+
+def test_export_lines_eval_in_a_shell(cfg: Any, tmp_path: Path) -> None:
+    weird = smoke.Config(root=tmp_path / "a b'c", repo=cfg.repo, checkout=ROOT)
+    text = smoke.env_script(weird, {"HOME": "/h"})
+    script = f'PATH=/usr/bin:/bin\n{text}\nprintf "%s\\n%s" "$XDG_STATE_HOME" "$PATH"'
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
+    state, path = out.split("\n")
+    assert state == str(weird.root / "state")
+    assert path == f"{weird.root / 'bin'}:{ROOT / '.venv' / 'bin'}:/usr/bin:/bin"
+
+
+@pytest.mark.parametrize("root", ["/", "~"])
+def test_guard_refuses_root_or_home(tmp_path: Path, root: str) -> None:
+    c = smoke.Config(root=Path(root).expanduser(), repo=None, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError):
+        smoke.wipe_targets(c)
+
+
+def test_guard_refuses_a_root_containing_the_checkout() -> None:
+    c = smoke.Config(root=ROOT.parent, repo=None, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError):
+        smoke.wipe_targets(c)
+
+
+def test_wipe_targets_all_sit_inside_root(cfg: Any) -> None:
+    targets = smoke.wipe_targets(cfg)
+    assert targets
+    assert all(t.is_relative_to(cfg.root) and t != cfg.root for t in targets)
+
+
+def test_wipe_state_clears_only_targets_and_seeds_claude(cfg: Any, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep", encoding="utf-8")
+    keep = cfg.root / "watch.log"
+    for d in smoke.wipe_targets(cfg):
+        (d / "nested").mkdir(parents=True)
+        (d / "nested" / "f").write_text("x", encoding="utf-8")
+    keep.write_text("log", encoding="utf-8")
+    smoke.wipe_state(cfg)
+    assert outside.read_text(encoding="utf-8") == "keep"
+    assert keep.read_text(encoding="utf-8") == "log"
+    assert not any((d / "nested").exists() for d in smoke.wipe_targets(cfg))
+    state = json.loads((cfg.root / "claude" / ".claude.json").read_text(encoding="utf-8"))
+    assert state["hasCompletedOnboarding"] is True
+    assert state["projects"][str(cfg.repo.parent)]["hasTrustDialogAccepted"] is True
+
+
+def test_clean_scratch_removes_worktrees_and_branches(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    git(repo, "worktree", "add", "-q", "-b", "Is1-a", str(tmp_path / "Is1-a"))
+    git(repo, "branch", "Is2-b")
+    git(repo, "switch", "-q", "-c", "Is3-c")
+    removed = smoke.clean_scratch(repo)
+    assert not (tmp_path / "Is1-a").exists()
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert git(repo, "branch", "--format=%(refname:short)").split() == ["main"]
+    assert removed == [f"worktree {(tmp_path / 'Is1-a').resolve()}", "branch Is1-a", "branch Is2-b", "branch Is3-c"]
+
+
+def _fake_checkout(tmp_path: Path) -> Path:
+    checkout = tmp_path / "checkout"
+    fovea = checkout / ".venv" / "bin" / "fovea"
+    fovea.parent.mkdir(parents=True)
+    fovea.write_text(
+        '#!/usr/bin/env bash\nprintf "%s\\n" "$@" "$XDG_CONFIG_HOME" "$OPENCODE_CONFIG_DIR" > "$SMOKE_RECORD"\n',
+        encoding="utf-8",
+    )
+    fovea.chmod(0o755)
+    return checkout
+
+
+def test_reset_installs_into_the_smoke_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    record = tmp_path / "record"
+    monkeypatch.setenv("SMOKE_RECORD", str(record))
+    monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "real-opencode"))
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=_fake_checkout(tmp_path))
+    smoke.reset(c)
+    lines = record.read_text(encoding="utf-8").splitlines()
+    assert lines == [
+        "install", "--yes", "--bin-dir", str(c.root / "bin"), str(c.root / "config"), str(c.root / "config" / "opencode")
+    ]
+
+
+def test_env_overrides_an_inherited_opencode_config_dir(cfg: Any) -> None:
+    env = dict(smoke.smoke_env(cfg, {"HOME": "/h", "OPENCODE_CONFIG_DIR": "/real"}))
+    assert env["OPENCODE_CONFIG_DIR"] == str(cfg.root / "config" / "opencode")
+
+
+@pytest.mark.parametrize("as_worktree", [False, True])
+def test_reset_refuses_the_checkouts_own_repo(tmp_path: Path, as_worktree: bool) -> None:
+    repo = make_repo(tmp_path / "fovea")
+    checkout = repo
+    if as_worktree:
+        checkout = tmp_path / "wt"
+        git(repo, "worktree", "add", "-q", "-b", "Is9-x", str(checkout))
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=checkout)
+    with pytest.raises(smoke.SmokeError, match="checkout"):
+        smoke.reset(c)
+    assert not c.root.exists()
+    assert checkout.exists()
+
+
+def test_reset_refuses_a_checkout_nested_in_a_scratch_worktree(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    wt = tmp_path / "Is1-a"
+    git(repo, "worktree", "add", "-q", "-b", "Is1-a", str(wt))
+    checkout = wt / "fovea"
+    checkout.mkdir()
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=checkout)
+    with pytest.raises(smoke.SmokeError, match="checkout"):
+        smoke.reset(c)
+    assert checkout.exists()
+
+
+@pytest.mark.parametrize("sub", ["state", "bin"])
+def test_reset_refuses_a_repo_inside_a_wipe_target(tmp_path: Path, sub: str) -> None:
+    root = tmp_path / "smoke"
+    repo = make_repo(root / sub / "scratch")
+    c = smoke.Config(root=root, repo=repo, checkout=_fake_checkout(tmp_path))
+    with pytest.raises(smoke.SmokeError, match="wipe"):
+        smoke.reset(c)
+    assert (repo / ".git").exists()
+
+
+def test_seed_reports_issues_created_before_a_failure(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    created: list[str] = []
+
+    def run(argv: list[str], cwd: Path, body: str) -> str:
+        if len(created) == 1:
+            raise smoke.SmokeError("gh issue create failed")
+        return "https://github.com/o/r/issues/1"
+
+    with pytest.raises(smoke.SmokeError):
+        smoke.seed(cfg, 3, run=run, templates=[("T", "B")], stamp="1", emit=created.append)
+    assert created == ["https://github.com/o/r/issues/1"]
+
+
+def test_scan_skips_a_file_that_vanishes_mid_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "keep").write_text("1", encoding="utf-8")
+    (tmp_path / "gone.tmp").write_text("1", encoding="utf-8")
+    real_stat = Path.stat
+
+    def stat(self: Path, **kw: Any) -> Any:
+        if self.name == "gone.tmp":
+            raise FileNotFoundError(self)
+        return real_stat(self, **kw)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert list(smoke.scan(tmp_path)) == ["keep"]
+
+
+def test_issue_specs_cycle_templates_with_unique_titles() -> None:
+    templates = [("Add a", "body a"), ("Add b", "body b")]
+    specs = smoke.issue_specs(3, templates, stamp="1200")
+    assert [s[1] for s in specs] == ["body a", "body b", "body a"]
+    assert [s[0] for s in specs] == ["Add a [smoke 1200.1]", "Add b [smoke 1200.2]", "Add a [smoke 1200.3]"]
+
+
+@pytest.mark.parametrize("n", [0, -1])
+def test_issue_specs_refuse_a_non_positive_count(n: int) -> None:
+    with pytest.raises(smoke.SmokeError, match="positive"):
+        smoke.issue_specs(n, [("T", "B")], stamp="1")
+
+
+def test_bundled_templates_ask_for_a_module_and_tests() -> None:
+    templates = smoke.load_templates()
+    assert len(templates) >= 3
+    for title, body in templates:
+        assert title and not title.startswith("#")
+        assert ".py" in body and "pytest" in body
+
+
+def test_seed_creates_issues_with_gh_in_the_scratch_repo(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    calls: list[tuple[list[str], Path, str]] = []
+
+    def run(argv: list[str], cwd: Path, body: str) -> str:
+        calls.append((argv, cwd, body))
+        return f"https://github.com/o/r/issues/{len(calls)}"
+
+    urls: list[str] = []
+    smoke.seed(cfg, 2, run=run, templates=[("T", "B")], stamp="1", emit=urls.append)
+    assert urls == ["https://github.com/o/r/issues/1", "https://github.com/o/r/issues/2"]
+    argv, cwd, body = calls[0]
+    assert argv[:3] == ["gh", "issue", "create"] and "T [smoke 1.1]" in argv
+    assert (cwd, body) == (cfg.repo, "B")
+
+
+def test_changed_files_reports_new_modified_and_removed(tmp_path: Path) -> None:
+    a, b = tmp_path / "a", tmp_path / "sub" / "b"
+    a.write_text("1", encoding="utf-8")
+    before = smoke.scan(tmp_path)
+    b.parent.mkdir()
+    b.write_text("1", encoding="utf-8")
+    a.unlink()
+    assert smoke.changed_files(before, smoke.scan(tmp_path)) == ["a", "sub/b"]
+
+
+def test_scan_of_a_missing_dir_is_empty(tmp_path: Path) -> None:
+    assert smoke.scan(tmp_path / "nope") == {}
+
+
+def test_watch_tick_appends_labeled_list_output(tmp_path: Path) -> None:
+    log = tmp_path / "watch.log"
+    smoke.append_entry(log, "2026-12-10T12:00:00", ["sessions/x.json"], "LIST OUTPUT\n")
+    smoke.append_entry(log, "2026-12-10T12:00:01", ["open/y.json", "z"], "MORE\n")
+    assert log.read_text(encoding="utf-8") == (
+        "=== 2026-12-10T12:00:00 sessions/x.json\nLIST OUTPUT\n\n"
+        "=== 2026-12-10T12:00:01 open/y.json z\nMORE\n\n"
+    )
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"])
+def test_inherited_instructions_finds_files_above_the_scratch_repo(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text("x", encoding="utf-8")
+    repo = make_repo(tmp_path / "src" / "scratch")
+    (repo / "CLAUDE.md").write_text("project's own", encoding="utf-8")
+    assert smoke.inherited_instructions(repo) == [(tmp_path / name).resolve()]
+
+
+def test_reset_refuses_a_repo_that_inherits_instructions(tmp_path: Path) -> None:
+    (tmp_path / "CLAUDE.md").write_text("x", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="CLAUDE.md"):
+        smoke.reset(c)
+    assert not c.root.exists()
+
+
+def test_canary_is_the_longest_line_capped(tmp_path: Path) -> None:
+    md = tmp_path / "CLAUDE.md"
+    md.write_text("# Head\n\nshort\n  a much longer distinctive line  \n", encoding="utf-8")
+    assert smoke.canary(md) == "a much longer distinctive line"
+    md.write_text("x" * 300, encoding="utf-8")
+    assert smoke.canary(md) == "x" * smoke.CANARY_MAX
+
+
+def test_canary_of_a_missing_file_is_none(tmp_path: Path) -> None:
+    assert smoke.canary(tmp_path / "nope.md") is None
+
+
+@pytest.mark.parametrize(("output", "leak"), [("YES", True), ("Thinking...\nyes.", True), ("NO\n\x1b[0m\n> build · model", False), ("KNOWN", None), ("", None)])
+def test_verdict_reads_the_last_line(output: str, leak: bool | None) -> None:
+    assert smoke.verdict(output) is leak
+
+
+def test_check_probes_each_agent_in_the_scratch_repo(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    calls: list[tuple[list[str], Path, dict[str, str]]] = []
+    answers = {"claude": "NO", "opencode": "YES"}
+
+    def run(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+        calls.append((argv, cwd, env))
+        return 0, answers[argv[0]]
+
+    environ = {"HOME": "/h", "PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "OPENCODE": "1"}
+    results = smoke.check(c, "distinctive line", run=run, environ=environ)
+    assert results == {"claude": False, "opencode": True}
+    assert [a[0] for a, _, _ in calls] == ["claude", "opencode"]
+    for argv, cwd, env in calls:
+        assert cwd == repo
+        assert "distinctive line" in " ".join(argv)
+        assert env["CLAUDE_CONFIG_DIR"] == str(c.root / "claude")
+        assert not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "CLAUDE_CODE_PLUGIN_DIRS"} & env.keys()
+
+
+def test_check_counts_a_failed_agent_as_unknown(tmp_path: Path) -> None:
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    results = smoke.check(c, "line", run=lambda argv, cwd, env: (1, "Not logged in"), environ={"HOME": "/h"})
+    assert results == {"claude": None, "opencode": None}
+
+
+def test_probe_reports_a_timeout_as_a_failed_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def run(argv: list[str], **kw: Any) -> Any:
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout", 0))
+
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    assert smoke._probe(["claude"], tmp_path, {}) == (1, "")
+
+
+@pytest.mark.parametrize(
+    ("results", "code"),
+    [
+        ({"claude": False, "opencode": False}, 0),
+        ({"claude": False, "opencode": True}, 1),
+        ({"claude": None, "opencode": False}, 1),
+    ],
+)
+def test_run_check_passes_only_when_every_agent_is_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, results: dict[str, bool | None], code: int
+) -> None:
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "CLAUDE.md").write_text("a distinctive line\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    probed: list[str] = []
+
+    def check(cfg: Any, line: str) -> dict[str, bool | None]:
+        probed.append(line)
+        return results
+
+    monkeypatch.setattr(smoke, "check", check)
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == code
+    assert probed == ["a distinctive line"]
+
+
+def test_run_check_without_a_user_claude_md_probes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(smoke, "check", lambda cfg, line: pytest.fail("probed"))
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == 0
