@@ -80,12 +80,12 @@ def set_stage(worktree: str | Path, stage: str, *, env: LifecycleEnv) -> Record:
 
 
 def finish_stage(worktree: str | Path, *, env: LifecycleEnv) -> Record | None:
-    """Advance to `done` when the latest PR is merged; otherwise leave the stage as it is."""
+    """Advance to `done` when the latest PR is merged and none is open; otherwise leave the stage as it is."""
     read = query.read_workstream(worktree, now=env.now())
     if read is None:
         return None
     prs = [p for p in read.record.get("prs", []) if isinstance(p, dict)]
-    if not prs or prs[-1].get("state") != "merged":
+    if not prs or prs[-1].get("state") != "merged" or any(p.get("state") == "open" for p in prs):
         return read.record
     return _transition(worktree, "done", env=env)
 

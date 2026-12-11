@@ -309,6 +309,22 @@ def test_finish_after_merge_refreshes_the_pr_and_closes_at_done(
     assert closed["title"] == "add widget"
 
 
+def test_finish_with_an_earlier_pr_still_open_does_not_advance_to_done(
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    pr_lc.record_pr(worktree, number=40, state="open", env=env)
+    pr_lc.record_pr(worktree, number=41, state="open", env=env)
+    reviews_lc.set_stage(worktree, "review", env=env)
+    stub_pr_lookup(monkeypatch, PrFacts(number=41, state="merged", merged_at="2026-12-10T12:00:00Z"))
+
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
+
+    [closed] = events("workstream.closed")
+    assert closed["stage"] == "review"
+    assert [e for e in events("workstream.stage") if e.get("stage") == "done"] == []
+
+
 def test_finish_when_pr_lookup_fails_closes_with_stale_cached_state(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
