@@ -240,3 +240,19 @@ def test_a_detached_head_outside_a_rebase_ignores_the_last_good_copy(reviewed: d
     read = query.read_workstream(worktree)
 
     assert read is not None and read.record["id"] == "" and "title" not in read.record
+
+
+def test_a_last_good_copy_written_on_a_detached_head_is_ignored_on_another(
+    reviewed: dict[str, Any], worktree: Path
+) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    last_good = paths.last_good_path(gitdir)
+    last_good.write_text(json.dumps({**json.loads(last_good.read_text(encoding="utf-8")), "branch": ""}),
+                         encoding="utf-8")
+    open_pr_sh(worktree)
+    (gitdir / "HEAD").write_text("0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8")
+
+    read = query.read_workstream(worktree)
+
+    assert read is not None and read.record["id"] == "" and "title" not in read.record
