@@ -36,6 +36,11 @@ def _entry_for(record: Record, source: str, reviewer: str, now: str) -> dict[str
         if placeholder is not None:
             placeholder["reviewer"] = reviewer
             return placeholder
+    else:
+        # Source-only commands mean the source's one planned review, which open-pr may have named.
+        same_source = [e for e in record.get("reviews", []) if e.get("source") == source]
+        if len(same_source) == 1:
+            return same_source[0]  # type: ignore[no-any-return]
     created: dict[str, Any] = {"source": source, "status": "planned", "round": 0, "updated_at": now}
     if reviewer:
         created["reviewer"] = reviewer

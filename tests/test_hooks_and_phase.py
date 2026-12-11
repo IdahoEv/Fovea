@@ -13,6 +13,7 @@ import pytest
 from fovea import cli, hook
 from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import attention
+from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -274,6 +275,20 @@ def test_phase_review_round_zero_is_rejected(
     assert read is not None
     github = next(r for r in read.record["reviews"] if r["source"] == "github")
     assert (github["status"], github["round"]) == ("planned", 0)
+
+
+def test_phase_source_only_review_targets_the_sole_named_entry(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    reviews_lc.plan(worktree, [("github", "copilot")], env=LifecycleEnv())
+    assert _phase(capsys, "--review", "G", "next", *common)[0] == 0
+    assert _phase(capsys, "--review", "G", "ok", *common)[0] == 0
+    read = query.read_workstream(worktree)
+    assert read is not None
+    github = [r for r in read.record["reviews"] if r["source"] == "github"]
+    assert [(r.get("reviewer"), r["status"], r["round"]) for r in github] == [("copilot", "accepted", 1)]
 
 
 def test_phase_ok_workstream_clears_workstream_alerts(
