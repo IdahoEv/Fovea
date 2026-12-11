@@ -57,7 +57,8 @@ def require_claude_auth(env: dict[str, str]) -> None:
 
 
 def opencode_env(root: Path) -> dict[str, str]:
-    env = _base_env()
+    # An inherited OPENCODE_CONFIG_DIR would pull the user's real OpenCode config into the isolated run.
+    env = {k: v for k, v in _base_env().items() if k != "OPENCODE_CONFIG_DIR"}
     for kind in ("data", "config", "state", "cache"):
         (root / kind).mkdir(parents=True, exist_ok=True)
         env[f"XDG_{kind.upper()}_HOME"] = str(root / kind)

@@ -74,6 +74,7 @@ def test_session_list_item_shape(oc: OpenCode, dirs: tuple[Path, Path]) -> None:
     item = next(i for i in json.loads(res.stdout) if i["id"] == sid)
 
     assert Path(item["directory"]).resolve() == a
+    assert isinstance(item["created"], (int, float))
     assert isinstance(item["updated"], (int, float))
 
 
