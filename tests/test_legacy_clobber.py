@@ -112,25 +112,88 @@ def test_close_after_a_clobber_logs_the_title_and_removes_the_last_good_copy(
     assert not paths.last_good_path(gitdir).exists()
 
 
-def test_a_failed_last_good_write_leaves_no_stale_copy_to_recover_from(
+def fail_writes_to(monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
+    real_write = write.atomic_write_json
+
+    def failing(path: Path, data: Any) -> None:
+        if path == target:
+            raise OSError(f"{path.parent} is read-only")
+        real_write(path, data)
+
+    monkeypatch.setattr(write, "atomic_write_json", failing)
+
+
+def test_a_failed_last_good_write_leaves_the_record_and_its_copy_unchanged(
     reviewed: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
     last_good = paths.last_good_path(gitdir)
-    real_write = write.atomic_write_json
-
-    def fail_on_last_good(path: Path, data: Any) -> None:
-        if path == last_good:
-            raise OSError("git-dir is read-only")
-        real_write(path, data)
-
-    monkeypatch.setattr(write, "atomic_write_json", fail_on_last_good)
+    ws_file = worktree / ".workstream.json"
+    before = ws_file.read_text(encoding="utf-8")
+    fail_writes_to(monkeypatch, last_good)
 
     with pytest.raises(OSError):
         reviews.transition(worktree, "github", "start", round_number=1, env=ENV)
 
-    assert not last_good.exists()
+    assert ws_file.read_text(encoding="utf-8") == before
+    assert json.loads(last_good.read_text(encoding="utf-8")) == json.loads(before)
+
+
+def test_a_failed_record_write_leaves_no_copy_ahead_of_the_record(
+    reviewed: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    fail_writes_to(monkeypatch, worktree / ".workstream.json")
+
+    with pytest.raises(OSError):
+        reviews.transition(worktree, "github", "start", round_number=1, env=ENV)
+
+    assert not paths.last_good_path(gitdir).exists()
+
+
+def test_a_create_whose_last_good_write_fails_can_be_retried(
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    fail_writes_to(monkeypatch, paths.last_good_path(gitdir))
+
+    def create() -> dict[str, Any]:
+        return workstream_lc.create(
+            worktree, slug="retry", title="Retry", tickets=[], branch="Is7-add-widget", origin="ticket", env=ENV
+        )
+
+    with pytest.raises(OSError):
+        create()
+    assert not (worktree / ".workstream.json").exists()
+
+    monkeypatch.undo()
+    rec = create()
+    assert query.read_index(rec["id"]) is not None
+
+
+def test_a_close_that_cannot_remove_the_last_good_copy_keeps_the_record(
+    reviewed: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    last_good = paths.last_good_path(gitdir)
+    real_unlink = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == last_good:
+            raise OSError("git-dir is read-only")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    with pytest.raises(OSError):
+        workstream_lc.close(worktree, outcome="finished", env=ENV)
+
+    assert (worktree / ".workstream.json").is_file()
+    assert [e["id"] for e in query.list_index()] == [reviewed["id"]]
 
 
 def test_recovery_never_rolls_a_review_back_and_keeps_the_later_stage() -> None:

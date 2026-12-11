@@ -162,16 +162,23 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | N
     return data, False
 
 
-def _write_last_good(gitdir: Path, rec: Record) -> None:
-    """A copy older than the record just written would undo it on the next recovery, so none beats a stale one."""
-    target = paths.last_good_path(gitdir)
+def _write_record_and_last_good(worktree: Path, rec: Record) -> None:
+    """Write the last-good copy first: a copy older than the record would undo it on the next recovery.
+
+    If the record write then fails, the copy is dropped so a write the caller saw fail is never recovered.
+    """
+    gitdir = paths.git_dir(worktree)
+    last_good = paths.last_good_path(gitdir) if gitdir is not None else None
+    if last_good is not None:
+        atomic_write_json(last_good, rec)
     try:
-        atomic_write_json(target, rec)
+        atomic_write_json(paths.workstream_path(worktree), rec)
     except OSError:
-        try:
-            target.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if last_good is not None:
+            try:
+                last_good.unlink(missing_ok=True)
+            except OSError:
+                pass
         raise
 
 
@@ -179,10 +186,7 @@ def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | Non
     rec = {**record, "updated_at": now}
     validate("workstream", rec)
     ensure_excluded(worktree)
-    atomic_write_json(paths.workstream_path(worktree), rec)
-    gitdir = paths.git_dir(worktree)
-    if gitdir is not None:
-        _write_last_good(gitdir, rec)
+    _write_record_and_last_good(worktree, rec)
     path = str(worktree.resolve())
     entry = read_index(rec["id"], root)
     if entry is None or entry.get("path") != path:
@@ -269,11 +273,16 @@ def destroy_workstream(
         current, _ = _load_for_write(wt, utc_now(), None, root)
         if current is None:
             return None
-        gate = (lambda: before_delete(current)) if before_delete is not None else None
-        destroy(paths.workstream_path(wt), before_delete=gate)
         gitdir = paths.git_dir(wt)
-        if gitdir is not None:
-            paths.last_good_path(gitdir).unlink(missing_ok=True)
+
+        def gate() -> None:
+            if before_delete is not None:
+                before_delete(current)
+            # Drop the copy while the record still exists, so a failure here leaves close retryable.
+            if gitdir is not None:
+                paths.last_good_path(gitdir).unlink(missing_ok=True)
+
+        destroy(paths.workstream_path(wt), before_delete=gate)
         if current.get("id"):
             remove_index(current["id"], root=root)
         return current
