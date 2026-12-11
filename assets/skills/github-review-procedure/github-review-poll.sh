@@ -12,8 +12,8 @@
 # when anything newer appears (and still fires immediately on an unresolved thread).
 #
 # It also detects AI-reviewer SIGN-OFF: the latest non-author activity is a review
-# whose body carries a known all-clear marker (Copilot "Merge recommended" /
-# "No issues found", CodeRabbit "Merge approved" / "Verified successful", an
+# whose body carries a known all-clear marker (Copilot "Approval recommended" /
+# "Merge recommended" / "No issues found", CodeRabbit "Merge approved" / "Verified successful", an
 # APPROVED state from any reviewer) AND there are no unresolved threads. That
 # exits 3 so the caller can announce "ready to merge" instead of treating every
 # exit-0 event as complaints. Findings-in-body reviews (Suppressed/Outside-diff)
@@ -46,9 +46,11 @@ OWNER=$(gh repo view --json owner --jq '.owner.login')
 REPO=$(gh repo view --json name --jq '.name')
 
 # Known all-clear markers across AI reviewers. Bodies are matched case-blind.
-# LGTM counts only alone on the body's first line (markdown emphasis allowed), so a
-# negated, quoted, conditional ("LGTM once …") or questioning LGTM is no sign-off.
-DEFAULT_SIGNOFF='merge recommended|no issues found|merge approved|verified successful|ready to merge|\\A[ \\t]*(#+[ \\t]*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
+# A phrase marker counts only as a whole line (headings, bullets, emphasis and emoji
+# allowed); LGTM only alone on the first line. A negated, quoted, conditional
+# ("… once CI passes") or questioning marker is no sign-off.
+SIGNOFF_PHRASES='approval recommended|merge recommended|no issues found|merge approved|verified successful|ready to merge'
+DEFAULT_SIGNOFF='(\\A|\\n)[ \\t#*_+\\p{So}\\p{M}-]*('"$SIGNOFF_PHRASES"')[ \\t\\r*_.!\\p{So}\\p{M}]*(\\n|\\z)|\\A[ \\t]*(#+[ \\t]*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
 if [ -n "${POLL_SIGNOFF_PATTERNS:-}" ]; then
   SIGNOFF_RE="${DEFAULT_SIGNOFF}|${POLL_SIGNOFF_PATTERNS}"
 else
