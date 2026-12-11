@@ -11,8 +11,8 @@ import pytest
 from fovea import cli
 from fovea.lifecycle import reviews
 from fovea.lifecycle import workstream as workstream_lc
-from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import paths, query
+from fovea.lifecycle.context import LifecycleEnv, load_workstream_settings
+from fovea.record import paths, query, write
 from fovea.record.migrate import recover_clobbered
 
 ENV = LifecycleEnv()
@@ -166,3 +166,42 @@ def test_a_last_good_copy_from_another_branch_is_ignored(reviewed: dict[str, Any
     read = query.read_workstream(worktree)
 
     assert read is not None and read.record["id"] == "" and "title" not in read.record
+
+
+def test_workstream_settings_survive_a_dotfiles_rewrite(reviewed: dict[str, Any], worktree: Path) -> None:
+    write.update_workstream(worktree, lambda rec: {**rec, "settings": {"review": {"rounds": 2}}})
+    open_pr_sh(worktree)
+
+    settings, error, _ = load_workstream_settings(worktree)
+
+    assert error == "" and settings == {"review": {"rounds": 2}}
+
+
+def test_a_clobbered_record_with_no_last_good_copy_lists_under_its_index_id(
+    reviewed: dict[str, Any], worktree: Path, running: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    paths.last_good_path(gitdir).unlink()
+    open_pr_sh(worktree)
+
+    assert cli.main(["list", "--json"]) == 0
+    [entry] = json.loads(capsys.readouterr().out)["entries"]
+    assert entry["status"] != "unreadable"
+    assert entry["workstream_id"] == reviewed["id"]
+
+
+def test_a_write_on_a_detached_head_keeps_the_recovered_record(reviewed: dict[str, Any], worktree: Path) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    head = gitdir / "HEAD"
+    branch_head = head.read_text(encoding="utf-8")
+    open_pr_sh(worktree)
+    head.write_text("0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8")
+
+    reviews.transition(worktree, "github", "accept", env=ENV)
+    head.write_text(branch_head, encoding="utf-8")
+
+    read = query.read_workstream(worktree)
+    assert read is not None and read.record["title"] == reviewed["title"]
+    assert read.record["branch"] == reviewed["branch"]

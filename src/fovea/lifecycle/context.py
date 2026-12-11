@@ -40,7 +40,7 @@ def load_workstream_settings(worktree: Path) -> tuple[dict[str, Any] | None, str
         return None, f"cannot read workstream file: {exc.reason}", str(ws_path)
     if read is None:
         return None, "", str(ws_path)
-    if read.legacy:
+    if read.legacy and not read.record.get("id"):
         try:
             raw = json.loads(ws_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:

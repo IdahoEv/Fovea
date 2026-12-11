@@ -63,17 +63,21 @@ def list_sessions(root: Path | None = None) -> list[dict[str, Any]]:
 
 
 def read_last_good(gitdir: Path, branch: str) -> dict[str, Any] | None:
-    """Fovea's own last write of this worktree's record for `branch`, or None when absent, unreadable or stale."""
+    """Fovea's own last write of this worktree's record for `branch`, or None when absent, unreadable or stale.
+
+    An empty `branch` is a detached HEAD (mid-rebase); the copy still belongs to this worktree.
+    """
     data = _read_optional(paths.last_good_path(gitdir))
     if data is None or data.get("schema_version") != SCHEMA_VERSION or not data.get("id"):
         return None
-    return data if data.get("branch") == branch else None
+    return data if branch in ("", data.get("branch")) else None
 
 
 def read_workstream(worktree: str | Path, *, now: str | None = None) -> WorkstreamRead | None:
     """Read `<worktree>/.workstream.json` (v0 or legacy) or a legacy `<git-dir>/chain`.
 
-    Legacy records come back converted in memory with an empty `id`; nothing is written.
+    Legacy records come back converted in memory; nothing is written. A legacy rewrite of a v0 record is laid
+    over Fovea's last-good copy and keeps its `id`; any other legacy record has an empty `id`.
     """
     wt = Path(worktree)
     path = paths.workstream_path(wt)
@@ -190,6 +194,9 @@ def load_workstream_entry(entry: dict[str, Any]) -> WorkstreamEntry:
         return WorkstreamEntry(ws_id, path, "unreadable", None, exc.reason)
     if read is None:
         return WorkstreamEntry(ws_id, path, "unreadable", None, "no .workstream.json in the worktree")
+    if read.legacy and not read.record.get("id"):
+        # The index entry already ties this worktree to ws_id; the next write assigns the same id.
+        return WorkstreamEntry(ws_id, path, "ok", {**read.record, "id": ws_id})
     if read.record.get("id") != ws_id:
         return WorkstreamEntry(ws_id, path, "unreadable", read.record, "record id does not match the index entry")
     return WorkstreamEntry(ws_id, path, "ok", read.record)
