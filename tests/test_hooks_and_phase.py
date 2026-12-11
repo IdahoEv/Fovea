@@ -11,8 +11,11 @@ from typing import Any
 import pytest
 
 from fovea import cli, hook
-from fovea.contracts import AgentSessionFacts
+from fovea.adapters.forge import github as forge
+from fovea.contracts import AgentSessionFacts, PrFacts
 from fovea.lifecycle import attention
+from fovea.lifecycle import pr as pr_lc
+from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -270,11 +273,81 @@ def test_session_show_lead_check_and_dismiss(
     assert query.read_session("claude-gone") is None
 
 
+def stub_pr_lookup(monkeypatch: pytest.MonkeyPatch, result: PrFacts | None | Exception) -> list[tuple[str, str]]:
+    calls: list[tuple[str, str]] = []
+
+    def find_pr(repo: str, branch: str, **_: Any) -> PrFacts | None:
+        calls.append((repo, branch))
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr("fovea.adapters.worktree.git.repo_slug", lambda cwd, remote="origin": "acme/widgets")
+    monkeypatch.setattr("fovea.adapters.forge.github.find_pr", find_pr)
+    monkeypatch.setattr("fovea.adapters.agent.claude.background_session_ids", lambda run=None: set())
+    return calls
+
+
+def test_finish_after_merge_refreshes_the_pr_and_closes_at_done(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    pr_lc.record_pr(worktree, number=35, state="open", env=env)
+    reviews_lc.set_stage(worktree, "review", env=env)
+    merged = PrFacts(number=35, state="merged", merged_at="2026-12-10T12:00:00Z")
+    calls = stub_pr_lookup(monkeypatch, merged)
+
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
+
+    assert calls == [("acme/widgets", "Is7-add-widget")]
+    tail = [e for e in events() if e["type"] in ("workstream.stage", "workstream.closed")][-2:]
+    assert [(e["type"], e.get("stage")) for e in tail] == [("workstream.stage", "done"), ("workstream.closed", "done")]
+    closed = tail[1]
+    assert closed["prs"] == [{"number": 35, "state": "merged", "merged_at": "2026-12-10T12:00:00Z"}]
+    assert closed["pr_state"] == "refreshed"
+    assert closed["title"] == "add widget"
+
+
+def test_finish_when_pr_lookup_fails_closes_with_stale_cached_state(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    pr_lc.record_pr(worktree, number=36, state="open", env=env)
+    reviews_lc.set_stage(worktree, "review", env=env)
+    stub_pr_lookup(monkeypatch, forge.ForgeError("gh pr list failed: offline"))
+
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
+
+    out = capsys.readouterr().out
+    assert "warning: PR lookup failed" in out and f"closed: {ws['id']}" in out
+    assert not (worktree / ".workstream.json").exists()
+    [closed] = events("workstream.closed")
+    assert closed["stage"] == "review" and closed["pr_state"] == "stale"
+    assert closed["prs"] == [{"number": 36, "state": "open"}]
+    assert events("workstream.stage") == []
+
+
+def test_closed_title_falls_back_to_the_ticket_title(
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    workstream_lc.create(
+        worktree, slug="add widget", tickets=[{"provider": "github", "id": "7", "title": "Add the widget"}],
+        branch="Is7-add-widget", origin="ticket", env=env,
+    )
+    stub_pr_lookup(monkeypatch, None)
+
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
+
+    [closed] = events("workstream.closed")
+    assert closed["title"] == "Add the widget" and closed["pr_state"] == "refreshed"
+
+
 def test_finish_closes_the_workstream_and_releases_its_sessions(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = LifecycleEnv()
-    monkeypatch.setattr("fovea.adapters.agent.claude.background_session_ids", lambda run=None: set())
+    stub_pr_lookup(monkeypatch, None)
     linked = {"workstream_id": ws["id"], "purpose_source": "launcher"}
     session_lc.start(AgentSessionFacts(tool="claude", native_id="me", cwd=str(worktree)), env=env,
                      declaration={**linked, "role": "lead"})

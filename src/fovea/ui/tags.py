@@ -49,6 +49,8 @@ def effective_reviews(record: dict[str, Any]) -> list[dict[str, Any]]:
 
 def is_done(record: dict[str, Any]) -> bool:
     """Awaiting cleanup: no PR open, the latest PR merged, and no stage or review write after the merge."""
+    if record.get("stage") == "done":
+        return True
     latest = latest_pr(record)
     if latest is None or latest.get("state") != "merged" or open_pr(record) is not None:
         return False

@@ -5,9 +5,14 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
+from fovea.adapters.forge import github as forge
+from fovea.adapters.worktree import git
 from fovea.commands import runtime
 from fovea.lifecycle import attention, lead
+from fovea.lifecycle import pr as pr_lc
+from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -117,9 +122,24 @@ def handle_finish(args: argparse.Namespace) -> int:
         tickets=workstream_lc.ticket_refs(record),
     )
     _print_release(report)
-    workstream_lc.close(worktree, outcome="finished", env=env)
+    pr_state = _refresh_pr(worktree, record, env)
+    reviews_lc.finish_stage(worktree, env=env)
+    workstream_lc.close(worktree, outcome="finished", env=env, pr_state=pr_state)
     print(f"closed: {record['id']}")
     return 0
+
+
+def _refresh_pr(worktree: Path, record: dict[str, object], env: LifecycleEnv) -> str:
+    branch = str(record.get("branch") or "")
+    try:
+        found = forge.find_pr(git.repo_slug(worktree), branch, cwd=str(worktree)) if branch else None
+    except (git.GitError, forge.ForgeError) as exc:
+        print(f"warning: PR lookup failed; closing with cached PR state ({exc})")
+        return "stale"
+    if found is not None:
+        pr_lc.record_pr(worktree, number=found.number, state=found.state, url=found.url, title=found.title,
+                        merged_at=found.merged_at, env=env)
+    return "refreshed"
 
 
 def _print_release(report: session_lc.ReleaseReport) -> None:

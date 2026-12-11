@@ -76,6 +76,21 @@ def _apply_stage(record: Record, stage: str, now: str) -> tuple[bool, list[dict[
 def set_stage(worktree: str | Path, stage: str, *, env: LifecycleEnv) -> Record:
     if stage not in ("plan", "wip", "review"):
         raise ValueError(f"stage must be plan, wip, or review, got {stage!r}")
+    return _transition(worktree, stage, env=env)
+
+
+def finish_stage(worktree: str | Path, *, env: LifecycleEnv) -> Record | None:
+    """Advance to `done` when the latest PR is merged; otherwise leave the stage as it is."""
+    read = query.read_workstream(worktree, now=env.now())
+    if read is None:
+        return None
+    prs = [p for p in read.record.get("prs", []) if isinstance(p, dict)]
+    if not prs or prs[-1].get("state") != "merged":
+        return read.record
+    return _transition(worktree, "done", env=env)
+
+
+def _transition(worktree: str | Path, stage: str, *, env: LifecycleEnv) -> Record:
     now = env.now()
     outcome: dict[str, Any] = {}
 
