@@ -148,6 +148,8 @@ def transition(
                 outcome["stage_changed"], _, cleared = _apply_stage(rec, "review", now)
                 outcome["cleared"].extend(cleared)
         elif action == "accept":
+            if not int(entry.get("round", 0)):
+                raise ValueError(f"no {source} round started; run --review {source} <n> first")
             entry["status"] = "accepted"
             change = "accepted"
         elif action == "reset":

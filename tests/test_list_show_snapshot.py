@@ -170,6 +170,7 @@ def test_required_condition_without_cached_result_is_not_ready(
 ) -> None:
     wt_a = two_agents["wt_a"]
     for source in ("local", "github"):
+        reviews.transition(wt_a, source, "start", env=ENV)
         reviews.transition(wt_a, source, "accept", env=ENV)
     pr_lc.record_pr(wt_a, number=11, state="open", env=ENV)
     (wt_a / ".fovea").mkdir()

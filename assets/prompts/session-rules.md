@@ -24,7 +24,7 @@ These rules apply to every Fovea command and kickoff. `fovea prompt` prints them
 - Stop and ask after `workflow.attempt_limit` focused attempts at the same failure make no progress.
 - Report outcomes faithfully: failures, skips, and anything unverified.
 - Emit tables at the top level of a reply, never inside a blockquote or code fence, where they show as raw markdown. Question text (`AskUserQuestion` and equivalents) doesn't render tables: use one short line per item there.
-- A subagent never asks the user. It ends its report with the full self-contained question; the session that started it asks (after `fovea phase --attn`), then resumes it with the answer.
+- A subagent never asks the user. It ends its report with the full self-contained question; the session that started it asks (after the `--attn` call above), then resumes it with the answer.
 
 ## Agents other than Claude Code
 

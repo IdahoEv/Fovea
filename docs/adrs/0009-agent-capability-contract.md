@@ -31,7 +31,7 @@
 
 ### Subagent question routing (B3)
 
-Subagents on Claude Code and OpenCode cannot prompt the user directly. When a subagent needs user input (including `local-review-cycle-manager` at `--confirm-commits` or a `DESIGN: unsound` stop), it ends its report with the full self-contained question and waits. The parent session runs `fovea phase --attn --session <parent-id>`, asks the user via `AskUserQuestion` (Claude) or `question` (OpenCode), clears `[!]` via `fovea phase --ok --session <parent-id>`, and resumes the subagent with the answer.
+Subagents on Claude Code and OpenCode cannot prompt the user directly. When a subagent needs user input (including `local-review-cycle-manager` at `--confirm-commits` or a `DESIGN: unsound` stop), it ends its report with the full self-contained question and waits. The parent session runs `fovea phase --attn --cause question --request "<the question>" --session <parent-id>`, asks the user via `AskUserQuestion` (Claude) or `question` (OpenCode), clears `[!]` via `fovea phase --ok --session <parent-id>`, and resumes the subagent with the answer.
 
 ### M1 command matrix (`commands.yaml` targeting across M1a and M1b)
 

@@ -398,7 +398,7 @@ Then record the round as described in **Bot telemetry** below.
 
 #### Bot telemetry
 
-Per-finding bot telemetry is deferred past M1a. At the end of each round, record the round with `fovea phase --review G <round> --session <id>` (and `fovea phase --review G ok` on sign-off), and the round's totals with `fovea phase --review-summary G --fixed <n> --dismissed <n> --deferred <n> --session <id>`.
+Per-finding bot telemetry is deferred past M1a. In Quick and Slow Mode, start each round with `fovea phase --review G next --session <id>`, before the first comment; on sign-off run `fovea phase --review G ok --session <id>`. At the end of each round record its totals with `fovea phase --review-summary G --fixed <n> --dismissed <n> --deferred <n> --session <id>`.
 
 #### Structured findings table format
 

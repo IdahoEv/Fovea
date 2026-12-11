@@ -23,7 +23,7 @@ argument-hint: "[automatically|quickly|slowly] [--max-rounds N]"
 
 Run `review-unattended.sh active`. Exit 0 means **unattended mode**: this machine opted in with `~/.config/github-review-unattended` and the `reviews.github.enabled` and `reviews.github.request` settings printed by `fovea prompt` are not `false`. Then run `review-unattended.sh next-round`, with `--max <N>`: the user's `--max-rounds <N>` when given, else the `reviews.github.max_rounds` setting printed by `fovea prompt`. It prints `round=<n>`, with `last=1` on the final round; remember whether this round is the last. If it prints `cap=reached`, skip to the stop procedure below with reason "round cap". Any other `next-round` result (an error exit) stops with the error, via the stop procedure. If `active` exits non-zero, behavior is interactive and every step below applies as written.
 
-**Stop procedure (unattended only).** Every stop in this command, including "No PR", a failed commit or push, and each exit below, goes through it. Run `review-unattended.sh reset` and `fovea phase --attn --session <id>`, then print the final report: one table across every local-review-cycle round and every GitHub round (columns: Cycle = `local` or `github`, Round, Reviewer, Findings, Fixed, Dismissed, Deferred), built from this session's history, followed by the stop reason. Then stop and wait for the user to review and approve the PR. Never merge.
+**Stop procedure (unattended only).** Every stop in this command, including "No PR", a failed commit or push, and each exit below, goes through it. Run `review-unattended.sh reset` and `fovea phase --attn --cause question --request "<stop reason>: review and approve PR #<n>" --session <id>`, then print the final report: one table across every local-review-cycle round and every GitHub round (columns: Cycle = `local` or `github`, Round, Reviewer, Findings, Fixed, Dismissed, Deferred), built from this session's history, followed by the stop reason. Then stop and wait for the user to review and approve the PR. Never merge.
 
 ## 1. Identify the PR
 
@@ -37,6 +37,8 @@ pwd
 No PR → "No pull request found for the current branch." and stop (unattended: the stop procedure, reason "no PR").
 
 ## 2. Launch the agent
+
+Start this round's review stamp first, so every later `--review G ok` closes a started round: `fovea phase --review G <n> --session <id>` with the `round=<n>` from step 0 in unattended mode, else `fovea phase --review G next --session <id>`.
 
 Launch `github-review-repair-agent`. The kickoff carries only these lines:
 
@@ -58,7 +60,7 @@ Before anything else, whatever the report says (even `Files changed: no`), recor
 
 ## 4. Report
 
-Print the agent's report **unaltered, at top level** (session rules: tables). If it says `Files changed: no` and lists no planned actions, run `fovea phase --review G ok`, say the round found nothing to do and polling has stopped, and stop. In unattended mode, use the stop procedure instead, reason "no valid fixes".
+Print the agent's report **unaltered, at top level** (session rules: tables). If it says `Files changed: no` and lists no planned actions, run `fovea phase --review G ok --session <id>`, say the round found nothing to do and polling has stopped, and stop. In unattended mode, use the stop procedure instead, reason "no valid fixes".
 
 ## 5. Approve the commit
 
@@ -73,14 +75,14 @@ Otherwise, if files changed, ask one `AskUserQuestion`. Write it as if the print
 
 A typed `execute` commits with the proposed message; `execute <text>` uses `<text>` as the full message instead. Append this session's commit attribution trailer unless the message already has one.
 
-**On "Don't commit yet"**, post nothing: list the planned actions as not posted, run `fovea phase --attn --session <id>`, say polling has stopped, and stop.
+**On "Don't commit yet"**, post nothing: list the planned actions as not posted, run `fovea phase --attn --cause question --request "Commit and post this round's fixes for PR #<n>?" --session <id>`, say polling has stopped, and stop.
 
 ## 6. Commit, push, post
 
 1. `git add` exactly the paths the agent listed, commit, and `git push`. If either fails, post nothing, report the error, and stop (unattended: the stop procedure, reason "commit or push failed").
 2. **After the push succeeds**, run the planned actions in order using the `gh api` snippets in the `github-review-procedure` skill's §4d (reactions, Reply, Mark Resolved, including the review-body `[RESOLVED]` edit); `pr-comment` rows go through `gh pr comment`. Skip 4d's conversational steps — the bodies are already final. Post each body exactly as planned. Confirm each resolution through the API. Report every action that fails, and keep going.
 
-If no files changed but there are planned actions (for example, rejections only), post them directly. There's no commit to gate them on. Then run `fovea phase --review G ok`, say polling has stopped because nothing was pushed to trigger a new review, and stop (unattended: the stop procedure, reason "no valid fixes"). Skip steps 7 and 8.
+If no files changed but there are planned actions (for example, rejections only), post them directly. There's no commit to gate them on. Then run `fovea phase --review G ok --session <id>`, say polling has stopped because nothing was pushed to trigger a new review, and stop (unattended: the stop procedure, reason "no valid fixes"). Skip steps 7 and 8.
 
 In unattended mode, if this is the last round (`last=1`), run the stop procedure with reason "round cap" once the actions are posted, and skip steps 7 and 8: another review would never be handled.
 
@@ -100,7 +102,7 @@ On request, run `request-review.sh`. Pass `--pr <N>` if needed, or `--level copi
 
 ## 8. Poll
 
-Run `fovea phase --review G next`, then run this in the background:
+Run this in the background:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.sh
@@ -109,10 +111,10 @@ ${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.s
 It polls every 45 s for up to 2 h. Exit codes:
 
 - **0**: new review activity. Re-invoke `/github-review-comments` immediately, without waiting for the user. Each round gets a fresh agent.
-- **3**: reviewers signed off and there are no unresolved threads. Announce it, e.g. "✅ Reviewers signed off (Copilot, 14:32) — no unresolved threads. PR looks ready to merge." Run `fovea phase --review G ok` and stop.
-- **1**: timeout. Say "No new bot activity after 2 hours. Polling stopped." and run `fovea phase --attn --session <id>`.
-- **2**: no PR found. Say so, run `fovea phase --attn --session <id>`, and stop.
-- **4**: a reviewer couldn't run (Actions billing or spending limit). Name it, run `fovea phase --attn --session <id>`, and don't re-poll.
+- **3**: reviewers signed off and there are no unresolved threads. Announce it, e.g. "✅ Reviewers signed off (Copilot, 14:32) — no unresolved threads. PR looks ready to merge." Run `fovea phase --review G ok --session <id>` and stop.
+- **1**: timeout. Say "No new bot activity after 2 hours. Polling stopped." and run `fovea phase --attn --cause question --request "No bot review after 2 hours on PR #<n>; re-request or finish?" --session <id>`.
+- **2**: no PR found. Say so, run `fovea phase --attn --cause question --request "No PR found for this branch; how to proceed?" --session <id>`, and stop.
+- **4**: a reviewer couldn't run (Actions billing or spending limit). Name it, run `fovea phase --attn --cause question --request "<reviewer> couldn't run on PR #<n>; fix it or finish?" --session <id>`, and don't re-poll.
 
 In unattended mode, every exit other than 0 ends with the stop procedure, naming the reason: 3 is "reviewer sign-off", 1 "poll timeout", 2 "no PR", 4 "reviewer unavailable". Exit 0 re-invokes (repeat any `--max-rounds <N>` you were given), and `next-round` in step 0 enforces the round cap.
 

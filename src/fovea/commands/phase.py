@@ -32,7 +32,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
         p.add_argument(f"--{count}", type=int, default=None, help=f"With --review-summary: {count} count")
     p.add_argument("--attn", action="store_true", help="Raise [!] on the calling session")
     p.add_argument("--cause", default="question", help="Attention cause (default: question)")
-    p.add_argument("--request", default="", help="What is being asked")
+    p.add_argument("--request", default="", help="With --attn (required): what is being asked")
     p.add_argument("--effort", default="", help="Estimated effort to answer")
     p.add_argument("--holds-up", default="", help="What the wait holds up")
     p.add_argument("--ok", action="store_true", help="Clear [!] on the session (or --workstream)")
@@ -73,6 +73,8 @@ def handle(args: argparse.Namespace) -> int:
     stage = STAGES.get(str(args.stage).upper(), "") if args.stage else ""
     if args.stage and not stage:
         return runtime.fail(f"unknown stage {args.stage!r}; use PLAN, WIP, or REVIEW")
+    if args.attn and not args.request.strip():
+        return runtime.fail("--attn needs --request: the question or approval being asked")
 
     session_record: dict[str, Any] | None = None
     try:
