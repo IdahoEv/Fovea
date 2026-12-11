@@ -167,7 +167,7 @@ Always also fetch reviews (`gh api repos/{owner}/{repo}/pulls/{pr}/reviews --pag
 
 ### 4. Process Each Unresolved Comment
 
-In Quick and Slow Mode, start the round before the first comment: `fovea phase --review G next --session <id>`.
+In Quick and Slow Mode, start the round before processing comments, even when none remain: `fovea phase --review G next --session <id>`.
 
 For each unresolved comment thread, do the following. In Automatic Mode, skip 4a–4c and every step in 4d that talks to the user (discuss, ask, menus, commit, return to the menu); run only 4d's code-edit and validation steps, and record each `gh api` write in 4d as a planned action instead of running it (see **Automatic Mode**). The `gh api` snippets in 4d are also the mechanics the command uses to post those actions.
 

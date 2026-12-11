@@ -335,6 +335,17 @@ def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> 
     assert "\nSession: <session_id" in launcher
 
 
+@pytest.mark.parametrize(
+    "path", [SKILLS / "github-review-comments" / "SKILL.md", PROC_SKILLS / "github-review-procedure" / "SKILL.md"]
+)
+def test_github_rounds_start_with_next_before_any_accept(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    start = text.find("`fovea phase --review G next --session <id>`")
+    accept = text.find("`fovea phase --review G ok")
+    assert start != -1 and accept != -1 and start < accept
+    assert not re.search(r"--review G <n>", text)
+
+
 def test_every_attn_call_names_its_cause_and_request() -> None:
     calls = [
         (path, call)
