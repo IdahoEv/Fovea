@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -16,8 +17,8 @@ from fovea.adapters import exec as ex
 
 Runner = Callable[..., ex.CommandResult]
 
-# Auth and provider switches survive the CLAUDE_CODE_* strip, or token/Bedrock/Vertex users would skip as unauthenticated.
-CLAUDE_AUTH_VARS = frozenset({"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"})
+# Auth and provider switches survive the CLAUDE_CODE_* strip, or token/cloud-provider users would skip as unauthenticated.
+CLAUDE_AUTH_VAR = re.compile(r"CLAUDE_CODE_(OAUTH_TOKEN|USE_\w+|SKIP_\w+_AUTH)")
 
 
 def require_binary(name: str) -> str:
@@ -31,7 +32,7 @@ def _base_env() -> dict[str, str]:
     return {
         k: v
         for k, v in os.environ.items()
-        if k not in AGENT_ENV_VARS and (k in CLAUDE_AUTH_VARS or not k.startswith("CLAUDE_CODE_"))
+        if k not in AGENT_ENV_VARS and (CLAUDE_AUTH_VAR.fullmatch(k) or not k.startswith("CLAUDE_CODE_"))
     }
 
 
