@@ -162,6 +162,19 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | N
     return data, False
 
 
+def _write_last_good(gitdir: Path, rec: Record) -> None:
+    """A copy older than the record just written would undo it on the next recovery, so none beats a stale one."""
+    target = paths.last_good_path(gitdir)
+    try:
+        atomic_write_json(target, rec)
+    except OSError:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | None, now: str) -> Record:
     rec = {**record, "updated_at": now}
     validate("workstream", rec)
@@ -169,7 +182,7 @@ def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | Non
     atomic_write_json(paths.workstream_path(worktree), rec)
     gitdir = paths.git_dir(worktree)
     if gitdir is not None:
-        atomic_write_json(paths.last_good_path(gitdir), rec)
+        _write_last_good(gitdir, rec)
     path = str(worktree.resolve())
     entry = read_index(rec["id"], root)
     if entry is None or entry.get("path") != path:

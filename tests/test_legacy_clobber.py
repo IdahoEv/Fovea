@@ -112,6 +112,27 @@ def test_close_after_a_clobber_logs_the_title_and_removes_the_last_good_copy(
     assert not paths.last_good_path(gitdir).exists()
 
 
+def test_a_failed_last_good_write_leaves_no_stale_copy_to_recover_from(
+    reviewed: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    last_good = paths.last_good_path(gitdir)
+    real_write = write.atomic_write_json
+
+    def fail_on_last_good(path: Path, data: Any) -> None:
+        if path == last_good:
+            raise OSError("git-dir is read-only")
+        real_write(path, data)
+
+    monkeypatch.setattr(write, "atomic_write_json", fail_on_last_good)
+
+    with pytest.raises(OSError):
+        reviews.transition(worktree, "github", "start", round_number=1, env=ENV)
+
+    assert not last_good.exists()
+
+
 def test_recovery_never_rolls_a_review_back_and_keeps_the_later_stage() -> None:
     last_good = {
         "id": "ws-0123456789ab", "title": "T", "tickets": [{"provider": "github", "id": "1"}], "prs": [],
