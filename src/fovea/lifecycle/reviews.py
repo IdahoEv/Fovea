@@ -141,6 +141,8 @@ def transition(
         entry = _entry_for(rec, source, reviewer, now)
         subject = {"source": source, "reviewer": entry.get("reviewer", "")} if entry.get("reviewer") else {"source": source}
         if action == "start":
+            if round_number is not None and round_number < 1:
+                raise ValueError(f"--review round must be 1 or more, got {round_number}")
             entry["round"] = round_number if round_number is not None else int(entry.get("round", 0)) + 1
             entry["status"] = "running"
             change = "round_started"
@@ -148,7 +150,7 @@ def transition(
                 outcome["stage_changed"], _, cleared = _apply_stage(rec, "review", now)
                 outcome["cleared"].extend(cleared)
         elif action == "accept":
-            if not int(entry.get("round", 0)):
+            if entry.get("status") != "running" or not int(entry.get("round", 0)):
                 raise ValueError(f"no {source} round started; run --review {source} <n> first")
             entry["status"] = "accepted"
             change = "accepted"

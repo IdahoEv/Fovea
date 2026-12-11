@@ -252,6 +252,29 @@ def test_phase_review_ok_without_a_started_round_is_rejected(
     github = next(r for r in read.record["reviews"] if r["source"] == "github")
     assert (github["status"], github["round"]) == ("accepted", 1)
 
+    rc, out = _phase(capsys, "--review", "G", "ok", *common)
+    assert rc == 1 and "no github round started" in out
+    assert _phase(capsys, "--review", "G", "next", *common)[0] == 0
+    assert _phase(capsys, "--review", "G", "-", *common)[0] == 0
+    rc, out = _phase(capsys, "--review", "G", "ok", *common)
+    assert rc == 1 and "no github round started" in out
+    accepted = [e for e in events("review.state") if e["change"] == "accepted"]
+    assert len(accepted) == 1
+
+
+def test_phase_review_round_zero_is_rejected(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    assert _phase(capsys, "--plan-reviews", *common)[0] == 0
+    rc, out = _phase(capsys, "--review", "G", "0", *common)
+    assert rc == 1 and "round must be 1 or more" in out
+    read = query.read_workstream(worktree)
+    assert read is not None
+    github = next(r for r in read.record["reviews"] if r["source"] == "github")
+    assert (github["status"], github["round"]) == ("planned", 0)
+
 
 def test_phase_ok_workstream_clears_workstream_alerts(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
