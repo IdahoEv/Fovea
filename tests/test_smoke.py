@@ -313,3 +313,37 @@ def test_check_counts_a_failed_agent_as_unknown(tmp_path: Path) -> None:
     c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
     results = smoke.check(c, "line", run=lambda argv, cwd, env: (1, "Not logged in"), environ={"HOME": "/h"})
     assert results == {"claude": None, "opencode": None}
+
+
+@pytest.mark.parametrize(
+    ("results", "code"),
+    [
+        ({"claude": False, "opencode": False}, 0),
+        ({"claude": False, "opencode": True}, 1),
+        ({"claude": None, "opencode": False}, 1),
+    ],
+)
+def test_run_check_passes_only_when_every_agent_is_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, results: dict[str, bool | None], code: int
+) -> None:
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "CLAUDE.md").write_text("a distinctive line\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    probed: list[str] = []
+
+    def check(cfg: Any, line: str) -> dict[str, bool | None]:
+        probed.append(line)
+        return results
+
+    monkeypatch.setattr(smoke, "check", check)
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == code
+    assert probed == ["a distinctive line"]
+
+
+def test_run_check_without_a_user_claude_md_probes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(smoke, "check", lambda cfg, line: pytest.fail("probed"))
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == 0
