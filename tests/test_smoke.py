@@ -1,0 +1,182 @@
+"""`scripts/smoke`: the manual smoke-run harness."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from conftest import git, make_repo
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("smoke", ROOT / "scripts" / "smoke.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["smoke"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+smoke = _load()
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> Any:
+    return smoke.Config(root=tmp_path / "smoke", repo=tmp_path / "scratch", checkout=ROOT)
+
+
+def test_config_reads_root_and_repo_from_env(tmp_path: Path) -> None:
+    env = {"FOVEA_SMOKE_ROOT": str(tmp_path / "r"), "FOVEA_SMOKE_REPO": str(tmp_path / "s")}
+    c = smoke.load_config(env, ROOT)
+    assert (c.root, c.repo, c.checkout) == (tmp_path / "r", tmp_path / "s", ROOT)
+
+
+def test_config_defaults_root_and_leaves_repo_unset() -> None:
+    c = smoke.load_config({"HOME": "/h"}, ROOT)
+    assert c.root == Path("/h/fovea-smoke")
+    assert c.repo is None
+
+
+def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
+    env = dict(smoke.smoke_env(cfg, {"HOME": "/h"}))
+    assert env["XDG_STATE_HOME"] == str(cfg.root / "state")
+    assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
+    assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
+    assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
+    assert env["FOVEA_CHECKOUT"] == str(ROOT)
+    assert env["CLAUDE_CODE_PLUGIN_DIRS"] == str(ROOT)
+    assert env["FOVEA_SMOKE_ROOT"] == str(cfg.root)
+    assert env["FOVEA_SMOKE_REPO"] == str(cfg.repo)
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({"HOME": "/h"}, "/h/.config/gh"),
+        ({"HOME": "/h", "XDG_CONFIG_HOME": "/x"}, "/x/gh"),
+        ({"HOME": "/h", "XDG_CONFIG_HOME": "/x", "GH_CONFIG_DIR": "/g"}, "/g"),
+    ],
+)
+def test_env_keeps_the_real_gh_config_dir(cfg: Any, environ: dict[str, str], expected: str) -> None:
+    assert dict(smoke.smoke_env(cfg, environ))["GH_CONFIG_DIR"] == expected
+
+
+def test_export_lines_eval_in_a_shell(cfg: Any, tmp_path: Path) -> None:
+    weird = smoke.Config(root=tmp_path / "a b'c", repo=cfg.repo, checkout=ROOT)
+    text = smoke.env_script(weird, {"HOME": "/h"})
+    script = f'PATH=/usr/bin:/bin\n{text}\nprintf "%s\\n%s" "$XDG_STATE_HOME" "$PATH"'
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
+    state, path = out.split("\n")
+    assert state == str(weird.root / "state")
+    assert path == f"{weird.root / 'bin'}:{ROOT / '.venv' / 'bin'}:/usr/bin:/bin"
+
+
+@pytest.mark.parametrize("root", ["/", "~"])
+def test_guard_refuses_root_or_home(tmp_path: Path, root: str) -> None:
+    c = smoke.Config(root=Path(root).expanduser(), repo=None, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError):
+        smoke.wipe_targets(c)
+
+
+def test_guard_refuses_a_root_containing_the_checkout() -> None:
+    c = smoke.Config(root=ROOT.parent, repo=None, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError):
+        smoke.wipe_targets(c)
+
+
+def test_wipe_targets_all_sit_inside_root(cfg: Any) -> None:
+    targets = smoke.wipe_targets(cfg)
+    assert targets
+    assert all(t.is_relative_to(cfg.root) and t != cfg.root for t in targets)
+
+
+def test_wipe_state_clears_only_targets_and_seeds_claude(cfg: Any, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep", encoding="utf-8")
+    keep = cfg.root / "watch.log"
+    for d in smoke.wipe_targets(cfg):
+        (d / "nested").mkdir(parents=True)
+        (d / "nested" / "f").write_text("x", encoding="utf-8")
+    keep.write_text("log", encoding="utf-8")
+    smoke.wipe_state(cfg)
+    assert outside.read_text(encoding="utf-8") == "keep"
+    assert keep.read_text(encoding="utf-8") == "log"
+    assert not any((d / "nested").exists() for d in smoke.wipe_targets(cfg))
+    state = json.loads((cfg.root / "claude" / ".claude.json").read_text(encoding="utf-8"))
+    assert state["hasCompletedOnboarding"] is True
+    assert state["projects"][str(cfg.repo.parent)]["hasTrustDialogAccepted"] is True
+
+
+def test_clean_scratch_removes_worktrees_and_branches(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    git(repo, "worktree", "add", "-q", "-b", "Is1-a", str(tmp_path / "Is1-a"))
+    git(repo, "branch", "Is2-b")
+    git(repo, "switch", "-q", "-c", "Is3-c")
+    removed = smoke.clean_scratch(repo)
+    assert not (tmp_path / "Is1-a").exists()
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert git(repo, "branch", "--format=%(refname:short)").split() == ["main"]
+    assert removed == [f"worktree {(tmp_path / 'Is1-a').resolve()}", "branch Is1-a", "branch Is2-b", "branch Is3-c"]
+
+
+def test_issue_specs_cycle_templates_with_unique_titles() -> None:
+    templates = [("Add a", "body a"), ("Add b", "body b")]
+    specs = smoke.issue_specs(3, templates, stamp="1200")
+    assert [s[1] for s in specs] == ["body a", "body b", "body a"]
+    assert [s[0] for s in specs] == ["Add a [smoke 1200.1]", "Add b [smoke 1200.2]", "Add a [smoke 1200.3]"]
+
+
+def test_bundled_templates_ask_for_a_module_and_tests() -> None:
+    templates = smoke.load_templates()
+    assert len(templates) >= 3
+    for title, body in templates:
+        assert title and not title.startswith("#")
+        assert ".py" in body and "pytest" in body
+
+
+def test_seed_creates_issues_with_gh_in_the_scratch_repo(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    calls: list[tuple[list[str], Path, str]] = []
+
+    def run(argv: list[str], cwd: Path, body: str) -> str:
+        calls.append((argv, cwd, body))
+        return f"https://github.com/o/r/issues/{len(calls)}"
+
+    urls = smoke.seed(cfg, 2, run=run, templates=[("T", "B")], stamp="1")
+    assert urls == ["https://github.com/o/r/issues/1", "https://github.com/o/r/issues/2"]
+    argv, cwd, body = calls[0]
+    assert argv[:3] == ["gh", "issue", "create"] and "T [smoke 1.1]" in argv
+    assert (cwd, body) == (cfg.repo, "B")
+
+
+def test_changed_files_reports_new_modified_and_removed(tmp_path: Path) -> None:
+    a, b = tmp_path / "a", tmp_path / "sub" / "b"
+    a.write_text("1", encoding="utf-8")
+    before = smoke.scan(tmp_path)
+    b.parent.mkdir()
+    b.write_text("1", encoding="utf-8")
+    a.unlink()
+    assert smoke.changed_files(before, smoke.scan(tmp_path)) == ["a", "sub/b"]
+
+
+def test_scan_of_a_missing_dir_is_empty(tmp_path: Path) -> None:
+    assert smoke.scan(tmp_path / "nope") == {}
+
+
+def test_watch_tick_appends_labeled_list_output(tmp_path: Path) -> None:
+    log = tmp_path / "watch.log"
+    smoke.append_entry(log, "2026-12-10T12:00:00", ["sessions/x.json"], "LIST OUTPUT\n")
+    smoke.append_entry(log, "2026-12-10T12:00:01", ["open/y.json", "z"], "MORE\n")
+    assert log.read_text(encoding="utf-8") == (
+        "=== 2026-12-10T12:00:00 sessions/x.json\nLIST OUTPUT\n\n"
+        "=== 2026-12-10T12:00:01 open/y.json z\nMORE\n\n"
+    )
