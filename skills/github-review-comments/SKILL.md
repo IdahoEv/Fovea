@@ -38,7 +38,7 @@ No PR → "No pull request found for the current branch." and stop (unattended: 
 
 ## 2. Launch the agent
 
-Start this round's review stamp first, so every later `--review G ok` closes a started round: `fovea phase --review G <n> --session <id>` with the `round=<n>` from step 0 in unattended mode, else `fovea phase --review G next --session <id>`.
+Start this round's review stamp first, so every later `--review G ok` closes a started round: `fovea phase --review G next --session <id>`. Use `next` in unattended mode too: step 0's `round=<n>` restarts at 1 after each stop and would move the review tag backwards.
 
 Launch `github-review-repair-agent`. The kickoff carries only these lines:
 

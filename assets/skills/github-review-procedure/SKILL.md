@@ -167,6 +167,8 @@ Always also fetch reviews (`gh api repos/{owner}/{repo}/pulls/{pr}/reviews --pag
 
 ### 4. Process Each Unresolved Comment
 
+In Quick and Slow Mode, start the round before the first comment: `fovea phase --review G next --session <id>`.
+
 For each unresolved comment thread, do the following. In Automatic Mode, skip 4a–4c and every step in 4d that talks to the user (discuss, ask, menus, commit, return to the menu); run only 4d's code-edit and validation steps, and record each `gh api` write in 4d as a planned action instead of running it (see **Automatic Mode**). The `gh api` snippets in 4d are also the mechanics the command uses to post those actions.
 
 #### a. Display the Comment
@@ -398,7 +400,7 @@ Then record the round as described in **Bot telemetry** below.
 
 #### Bot telemetry
 
-Per-finding bot telemetry is deferred past M1a. In Quick and Slow Mode, start each round with `fovea phase --review G next --session <id>`, before the first comment; on sign-off run `fovea phase --review G ok --session <id>`. At the end of each round record its totals with `fovea phase --review-summary G --fixed <n> --dismissed <n> --deferred <n> --session <id>`.
+Per-finding bot telemetry is deferred past M1a. The round was started at the top of §4; on sign-off run `fovea phase --review G ok --session <id>`. At the end of each round record its totals with `fovea phase --review-summary G --fixed <n> --dismissed <n> --deferred <n> --session <id>`.
 
 #### Structured findings table format
 

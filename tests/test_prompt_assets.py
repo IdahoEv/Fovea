@@ -333,3 +333,14 @@ def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> 
 
     launcher = (SKILLS / "local-review-cycle" / "SKILL.md").read_text(encoding="utf-8")
     assert "\nSession: <session_id" in launcher
+
+
+def test_every_attn_call_names_its_cause_and_request() -> None:
+    calls = [
+        (path, call)
+        for path in shipped_prompt_files()
+        for call in re.findall(r"`(fovea phase [^`]*--attn[^`]*)`", path.read_text(encoding="utf-8"))
+    ]
+    assert calls
+    bare = [(str(path.relative_to(ROOT)), call) for path, call in calls if "--cause" not in call or "--request" not in call]
+    assert bare == []
