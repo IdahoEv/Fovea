@@ -338,3 +338,9 @@ def test_wm_shim_ignores_a_python_shebang_on_a_fovea_under_shims(tmp_path: Path)
     fovea = script(tmp_path / "shims" / "fovea", f"#!{sys.executable}\n")
     interpreter, warning = shims.wm_interpreter(str(fovea.parent), "/usr/bin/python3")
     assert interpreter == "/usr/bin/python3" and str(fovea) in warning
+
+
+def test_wm_interpreter_warns_when_the_fallback_path_has_spaces(tmp_path: Path) -> None:
+    interpreter, warning = shims.wm_interpreter(str(tmp_path / "empty"), "/Users/Jo Smith/.venv/bin/python")
+    assert interpreter == "/Users/Jo Smith/.venv/bin/python"
+    assert "contains whitespace" in warning and "`fovea worktree`" in warning

@@ -54,11 +54,23 @@ def wm_interpreter(search_path: str, fallback: str) -> tuple[str, str]:
     """(interpreter for the wm shim, warning or ""): `fovea`'s own interpreter, so wm tracks the installed tool."""
     fovea = shutil.which("fovea", path=search_path)
     if not fovea:
-        return fallback, f"`fovea` is not on PATH; the wm shim uses {fallback} until you rerun `fovea install`"
+        return fallback, _with_space_warning(
+            fallback,
+            f"`fovea` is not on PATH; the wm shim uses {fallback} until you rerun `fovea install`",
+        )
     interpreter = interpreter_of(fovea, search_path)
     if interpreter and _is_direct_python(interpreter) and not is_shim(fovea):
         return interpreter, ""
-    return fallback, f"{fovea} does not start a Python directly; the wm shim uses {fallback}"
+    return fallback, _with_space_warning(
+        fallback, f"{fovea} does not start a Python directly; the wm shim uses {fallback}"
+    )
+
+
+def _with_space_warning(interpreter: str, warning: str) -> str:
+    # A #! line cannot quote its interpreter, so a path with spaces makes wm unrunnable.
+    if any(ch.isspace() for ch in interpreter):
+        return f"{warning}; that path contains whitespace, so `wm` will not run: use `fovea worktree` instead"
+    return warning
 
 
 def shim_warnings(search_path: str, clone: Path) -> list[str]:
