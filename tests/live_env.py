@@ -16,6 +16,9 @@ from fovea.adapters import exec as ex
 
 Runner = Callable[..., ex.CommandResult]
 
+# Auth and provider switches survive the CLAUDE_CODE_* strip, or token/Bedrock/Vertex users would skip as unauthenticated.
+CLAUDE_AUTH_VARS = frozenset({"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"})
+
 
 def require_binary(name: str) -> str:
     path = shutil.which(name)
@@ -25,7 +28,11 @@ def require_binary(name: str) -> str:
 
 
 def _base_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in AGENT_ENV_VARS and not k.startswith("CLAUDE_CODE_")}
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k not in AGENT_ENV_VARS and (k in CLAUDE_AUTH_VARS or not k.startswith("CLAUDE_CODE_"))
+    }
 
 
 def claude_env(config_dir: Path, trusted: Iterable[Path]) -> dict[str, str]:

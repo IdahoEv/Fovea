@@ -53,7 +53,11 @@ def _agents_at(run: Runner, worktree: Path) -> list[dict[str, Any]]:
     res = run(["claude", "agents", "--json", "--all", "--cwd", str(worktree)], timeout=30)
     if res.returncode != 0:
         return []
-    return [a for a in json.loads(res.stdout or "[]") if Path(str(a.get("cwd", ""))).resolve() == worktree]
+    try:
+        listed = json.loads(res.stdout or "[]")
+    except ValueError:
+        return []
+    return [a for a in listed if Path(str(a.get("cwd", ""))).resolve() == worktree]
 
 
 @pytest.fixture(scope="module")
