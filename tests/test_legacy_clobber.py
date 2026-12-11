@@ -135,6 +135,28 @@ def test_recovery_never_rolls_a_review_back_and_keeps_the_later_stage() -> None:
     assert rec["prs"] == [{"number": 5, "state": "open"}]
 
 
+def test_recovery_keeps_each_reviewer_of_a_source_and_advances_those_behind() -> None:
+    last_good = {
+        "id": "ws-0123456789ab", "tickets": [], "prs": [], "stage": "review",
+        "reviews": [
+            {"source": "github", "reviewer": "copilot", "status": "planned", "round": 0, "updated_at": NOW},
+            {"source": "github", "reviewer": "coderabbit", "status": "running", "round": 2, "updated_at": NOW},
+        ],
+    }
+    converted = {
+        "tickets": [], "prs": [], "stage": "review", "stage_updated_at": NOW,
+        "reviews": [{"source": "github", "status": "running", "round": 1, "updated_at": NOW}],
+    }
+
+    rec = recover_clobbered(converted, last_good)
+
+    assert [(r["reviewer"], r["status"], r["round"]) for r in rec["reviews"]] == [
+        ("copilot", "running", 1),
+        ("coderabbit", "running", 2),
+    ]
+    assert last_good["reviews"][0]["status"] == "planned"
+
+
 def test_a_record_caught_mid_write_is_retried_before_it_is_unreadable(
     reviewed: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

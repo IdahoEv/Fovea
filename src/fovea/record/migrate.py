@@ -174,15 +174,20 @@ def _review_progress(review: dict[str, Any]) -> tuple[int, int]:
 
 
 def _merge_reviews(kept: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    by_source = {str(r.get("source")): r for r in kept if isinstance(r, dict)}
+    """Legacy progress is per source, so it advances every reviewer of that source still behind it."""
+    merged = [dict(r) for r in kept if isinstance(r, dict)]
     for review in incoming:
-        source = str(review["source"])
-        current = by_source.get(source)
-        if current is None or _review_progress(review) > _review_progress(current):
-            by_source[source] = review
-    order = [str(r.get("source")) for r in kept if isinstance(r, dict)]
-    order += [s for s in ("local", "github", "human") if s in by_source and s not in order]
-    return [by_source[s] for s in order]
+        same_source = [r for r in merged if str(r.get("source")) == str(review["source"])]
+        if not same_source:
+            merged.append(dict(review))
+        for current in same_source:
+            if _review_progress(review) > _review_progress(current):
+                reviewer = current.get("reviewer")
+                current.clear()
+                current.update(review)
+                if reviewer:
+                    current["reviewer"] = reviewer
+    return merged
 
 
 def _merge_prs(kept: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
