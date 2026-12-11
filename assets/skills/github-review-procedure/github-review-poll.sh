@@ -50,7 +50,7 @@ REPO=$(gh repo view --json name --jq '.name')
 # allowed); LGTM only alone on the first line. A negated, quoted, conditional
 # ("… once CI passes") or questioning marker is no sign-off.
 SIGNOFF_PHRASES='approval recommended|merge recommended|no issues found|merge approved|verified successful|ready to merge'
-DEFAULT_SIGNOFF='(\\A|\\n)[ \\t#*_\\p{So}\\p{M}-]*('"$SIGNOFF_PHRASES"')[ \\t\\r*_.!\\p{So}\\p{M}]*(\\n|\\z)|\\A[ \\t]*(#+[ \\t]*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
+DEFAULT_SIGNOFF='(\\A|\\n)[ \\t#*_+\\p{So}\\p{M}-]*('"$SIGNOFF_PHRASES"')[ \\t\\r*_.!\\p{So}\\p{M}]*(\\n|\\z)|\\A[ \\t]*(#+[ \\t]*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
 if [ -n "${POLL_SIGNOFF_PATTERNS:-}" ]; then
   SIGNOFF_RE="${DEFAULT_SIGNOFF}|${POLL_SIGNOFF_PATTERNS}"
 else

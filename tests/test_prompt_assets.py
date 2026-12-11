@@ -303,6 +303,7 @@ COPILOT_CLOSER_LOOK = (
     ("Summary of the diff.\n\n- ✅️ Verified successful.\n", 3),
     ("Merge approved", 3),
     ("Ready to merge.\r\nThanks!", 3),
+    ("Summary of the diff.\n\n+ Ready to merge\n", 3),
     (COPILOT_CLOSER_LOOK, 0),
     ("This is not ready to merge: the parser still drops input.", 0),
     ("Not ready to merge", 0),
