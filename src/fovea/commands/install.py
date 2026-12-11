@@ -48,21 +48,23 @@ def _guidance(clone: Path) -> None:
     print("  record sessions; agents that can't must rerun `fovea` with their sandbox bypass on EPERM/EROFS.")
 
 
-def _warn_shims(clone: Path) -> bool:
-    warnings = shims.shim_warnings(os.environ.get("PATH", ""), sys.executable, clone)
+def _warn(warnings: list[str]) -> None:
     for warning in warnings:
         print(f"warning: {warning}", file=sys.stderr)
-    return bool(warnings)
 
 
 def handle_install(args: argparse.Namespace) -> int:
     clone = assets.clone_root()
-    shimmed = _warn_shims(clone)
+    search_path = shims.installed_search_path(os.environ)
+    shim_warnings = shims.shim_warnings(search_path, clone)
+    _warn(shim_warnings)
     if args.check:
-        return 1 if shimmed else 0
+        return 1 if shim_warnings else 0
+    interpreter, fallback_warning = shims.wm_interpreter(search_path, sys.executable)
+    _warn([fallback_warning] if fallback_warning else [])
     opencode_dir = oc.config_dir()
     actions = install_plan.plan(
-        clone=clone, opencode_dir=opencode_dir, bin_dir=Path(args.bin_dir).expanduser(), interpreter=sys.executable
+        clone=clone, opencode_dir=opencode_dir, bin_dir=Path(args.bin_dir).expanduser(), interpreter=interpreter
     )
     if args.dry_run:
         for action in actions:

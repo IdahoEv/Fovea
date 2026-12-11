@@ -21,7 +21,18 @@ ROOT = assets.clone_root()
 def dirs(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     oc = tmp_path / "opencode"
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(oc))
-    return {"oc": oc, "bin": tmp_path / "bin", "state": state_root}
+    tools = tmp_path / "tools"
+    script(tools / "fovea", f"#!{sys.executable}\n")
+    monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    return {"oc": oc, "bin": tmp_path / "bin", "state": state_root, "tools": tools}
+
+
+def script(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+    return path
 
 
 def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
@@ -241,32 +252,53 @@ def test_hook_pointers_call_the_console_script_directly() -> None:
         assert not any(ch in command for ch in ";|&$`"), command
 
 
-def test_shim_warning_flags_entry_points_and_interpreter_under_shims(tmp_path: Path) -> None:
+def test_shim_warning_flags_entry_points_under_shims_or_with_shim_interpreters(tmp_path: Path) -> None:
     shim_dir, real_dir = tmp_path / "pyenv" / "shims", tmp_path / "bin"
-    for directory, name in ((shim_dir, "fovea"), (real_dir, "fovea-hook")):
-        directory.mkdir(parents=True)
-        (directory / name).write_text("#!/bin/sh\n", encoding="utf-8")
-        (directory / name).chmod(0o755)
+    script(shim_dir / "fovea", "#!/bin/sh\n")
+    script(shim_dir / "python3", "#!/bin/sh\n")
+    script(real_dir / "fovea-hook", f"#!{shim_dir / 'python3'}\n")
     path = os.pathsep.join([str(shim_dir), str(real_dir)])
 
-    warnings = shims.shim_warnings(path, str(shim_dir / "python3"), ROOT)
-    assert len(warnings) == 2
+    warnings = shims.shim_warnings(path, ROOT)
     assert warnings[0].startswith(f"fovea runs through a version-manager shim ({shim_dir / 'fovea'})")
-    assert "the Python interpreter" in warnings[1]
+    assert warnings[1].startswith(f"fovea-hook runs through a version-manager shim ({shim_dir / 'python3'})")
     assert all(f"uv tool install --editable {ROOT}" in w for w in warnings)
-    assert shims.shim_warnings(str(real_dir), "/usr/local/bin/python3.13", ROOT) == []
+
+    script(real_dir / "fovea-hook", "#!/usr/bin/env python3\n")
+    assert shims.shim_warnings(path, ROOT)[1].startswith("fovea-hook runs through a version-manager shim (")
+
+    script(real_dir / "fovea-hook", "#!/opt/tools/fovea/bin/python\n")
+    assert shims.shim_warnings(str(real_dir), ROOT) == []
 
 
 def test_install_check_reports_shims_without_writing(
     dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    shim_dir = tmp_path / "asdf" / "shims"
-    shim_dir.mkdir(parents=True)
-    (shim_dir / "fovea-hook").write_text("#!/bin/sh\n", encoding="utf-8")
-    (shim_dir / "fovea-hook").chmod(0o755)
-    monkeypatch.setenv("PATH", str(shim_dir))
+    script(tmp_path / "asdf" / "shims" / "fovea-hook", "#!/bin/sh\n")
+    monkeypatch.setenv("PATH", str(tmp_path / "asdf" / "shims"))
     rc, out = run(capsys, "install", "--check", "--bin-dir", str(dirs["bin"]))
     assert rc == 1 and "warning: fovea-hook runs through a version-manager shim" in out
     assert not dirs["bin"].exists()
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     assert run(capsys, "install", "--check", "--bin-dir", str(dirs["bin"]))[0] == 0
+
+
+def test_wm_shim_takes_the_installed_fovea_interpreter_not_the_active_venv(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    venv = tmp_path / "worktree" / ".venv"
+    script(venv / "bin" / "fovea", "#!/worktree/.venv/bin/python\n")
+    script(dirs["tools"] / "fovea", "#!/opt/tools/fovea/bin/python\n")
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(venv / "bin"), str(dirs["tools"])]))
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert (dirs["bin"] / "wm").read_text(encoding="utf-8").startswith("#!/opt/tools/fovea/bin/python\n")
+
+
+def test_wm_shim_falls_back_to_the_running_interpreter_with_a_warning(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    assert rc == 0 and "`fovea` is not on PATH" in out
+    assert (dirs["bin"] / "wm").read_text(encoding="utf-8").startswith(f"#!{sys.executable}\n")
