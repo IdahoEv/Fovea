@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 from pathlib import Path
 
 from fovea.adapters.forge import github as forge
@@ -131,9 +132,11 @@ def handle_finish(args: argparse.Namespace) -> int:
 
 def _refresh_pr(worktree: Path, record: dict[str, object], env: LifecycleEnv) -> str:
     branch = str(record.get("branch") or "")
+    if not branch:
+        return "stale"
     try:
-        found = forge.find_pr(git.repo_slug(worktree), branch, cwd=str(worktree)) if branch else None
-    except (git.GitError, forge.ForgeError) as exc:
+        found = forge.find_pr(git.repo_slug(worktree), branch, cwd=str(worktree))
+    except (git.GitError, forge.ForgeError, OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"warning: PR lookup failed; closing with cached PR state ({exc})")
         return "stale"
     if found is not None:

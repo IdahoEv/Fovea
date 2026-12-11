@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -325,6 +326,38 @@ def test_finish_when_pr_lookup_fails_closes_with_stale_cached_state(
     assert closed["stage"] == "review" and closed["pr_state"] == "stale"
     assert closed["prs"] == [{"number": 36, "state": "open"}]
     assert events("workstream.stage") == []
+
+
+@pytest.mark.parametrize("error", [
+    FileNotFoundError("gh"),
+    subprocess.TimeoutExpired(["gh"], 60),
+    json.JSONDecodeError("bad", "", 0),
+])
+def test_finish_closes_stale_when_the_pr_lookup_cannot_run(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    stub_pr_lookup(monkeypatch, error)
+
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
+
+    assert "warning: PR lookup failed" in capsys.readouterr().out
+    assert not (worktree / ".workstream.json").exists()
+    [closed] = events("workstream.closed")
+    assert closed["pr_state"] == "stale"
+
+
+def test_finish_without_a_branch_skips_the_lookup_and_closes_stale(
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workstream_lc.create(worktree, slug="talk", tickets=[], branch="", origin="talk", env=LifecycleEnv())
+    calls = stub_pr_lookup(monkeypatch, None)
+
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
+
+    assert calls == []
+    [closed] = events("workstream.closed")
+    assert closed["pr_state"] == "stale"
 
 
 def test_closed_title_falls_back_to_the_ticket_title(
