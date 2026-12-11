@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from fovea import cli
-from fovea.install import assets
+from fovea.install import assets, shims
 
 ROOT = assets.clone_root()
 
@@ -43,7 +46,7 @@ def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], c
     assert all(Path(os.readlink(dirs["oc"] / "skills" / s)) == ROOT / "assets" / "skills" / s for s in skills)
 
     shim = dirs["bin"] / "wm"
-    assert shim.read_text(encoding="utf-8") == '#!/bin/sh\nexec fovea worktree "$@"\n'
+    assert shim.read_text(encoding="utf-8").startswith(f"#!{sys.executable}\n")
     assert os.access(shim, os.X_OK)
 
     config = json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8"))
@@ -199,3 +202,71 @@ def test_unterminated_block_comment_is_not_parsed(tmp_path: Path) -> None:
 
     (tmp_path / "opencode.jsonc").write_text('{"experimental": {"subagent_depth": 2}} /* open', encoding="utf-8")
     assert oc.read_config(tmp_path) == {}
+
+
+NESTED_EXEC = ("exec ", "subprocess", "os.exec", "os.system")
+
+
+def assert_single_hop(script: str) -> None:
+    shebang, _, body = script.partition("\n")
+    interpreter = shebang.removeprefix("#!").split()
+    assert shebang.startswith("#!") and len(interpreter) == 1, shebang
+    assert Path(interpreter[0]).is_absolute() and Path(interpreter[0]).name.startswith("python"), shebang
+    assert not shims.is_shim(interpreter[0]), shebang
+    assert not any(marker in body for marker in NESTED_EXEC), body
+
+
+def test_wm_shim_execs_python_directly_with_one_hop(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert_single_hop((dirs["bin"] / "wm").read_text(encoding="utf-8"))
+    for bad in ("#!/bin/sh\nexec fovea worktree \"$@\"\n", "#!/usr/bin/env python3\n", "#!python3\n",
+                "#!/home/u/.pyenv/shims/python3\n"):
+        with pytest.raises(AssertionError):
+            assert_single_hop(bad)
+
+
+def test_wm_shim_runs_the_worktree_command(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    res = subprocess.run([str(dirs["bin"] / "wm"), "--help"], capture_output=True, text=True, check=False)
+    assert res.returncode == 0 and "worktree" in res.stdout, res.stderr
+
+
+def test_hook_pointers_call_the_console_script_directly() -> None:
+    hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    commands = [h["command"] for groups in hooks.values() for group in groups for h in group["hooks"]]
+    assert commands
+    for command in commands:
+        argv = shlex.split(command)
+        assert argv[0] == "fovea-hook" and len(argv) == 2, command
+        assert not any(ch in command for ch in ";|&$`"), command
+
+
+def test_shim_warning_flags_entry_points_and_interpreter_under_shims(tmp_path: Path) -> None:
+    shim_dir, real_dir = tmp_path / "pyenv" / "shims", tmp_path / "bin"
+    for directory, name in ((shim_dir, "fovea"), (real_dir, "fovea-hook")):
+        directory.mkdir(parents=True)
+        (directory / name).write_text("#!/bin/sh\n", encoding="utf-8")
+        (directory / name).chmod(0o755)
+    path = os.pathsep.join([str(shim_dir), str(real_dir)])
+
+    warnings = shims.shim_warnings(path, str(shim_dir / "python3"), ROOT)
+    assert len(warnings) == 2
+    assert warnings[0].startswith(f"fovea runs through a version-manager shim ({shim_dir / 'fovea'})")
+    assert "the Python interpreter" in warnings[1]
+    assert all(f"uv tool install --editable {ROOT}" in w for w in warnings)
+    assert shims.shim_warnings(str(real_dir), "/usr/local/bin/python3.13", ROOT) == []
+
+
+def test_install_check_reports_shims_without_writing(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shim_dir = tmp_path / "asdf" / "shims"
+    shim_dir.mkdir(parents=True)
+    (shim_dir / "fovea-hook").write_text("#!/bin/sh\n", encoding="utf-8")
+    (shim_dir / "fovea-hook").chmod(0o755)
+    monkeypatch.setenv("PATH", str(shim_dir))
+    rc, out = run(capsys, "install", "--check", "--bin-dir", str(dirs["bin"]))
+    assert rc == 1 and "warning: fovea-hook runs through a version-manager shim" in out
+    assert not dirs["bin"].exists()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert run(capsys, "install", "--check", "--bin-dir", str(dirs["bin"]))[0] == 0
