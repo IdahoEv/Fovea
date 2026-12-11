@@ -320,3 +320,16 @@ def test_review_poll_counts_only_a_standalone_marker_line_as_sign_off(
     res = _poll_with_review(tmp_path, body)
 
     assert res.returncode == exit_code, res.stdout + res.stderr
+
+
+def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> None:
+    procedure = (PROC_SKILLS / "local-review-cycle-procedure" / "SKILL.md").read_text(encoding="utf-8")
+    calls = re.findall(r"`(fovea phase [^`]*)`", procedure)
+    for stamp in ("--plan-reviews", "--review L 1", "--review L <k>", "--review L ok"):
+        assert any(stamp in call for call in calls), stamp
+    assert all("--session <id>" in call for call in calls), calls
+    assert "when available" not in procedure
+    assert "No reviewer matched" in procedure
+
+    launcher = (SKILLS / "local-review-cycle" / "SKILL.md").read_text(encoding="utf-8")
+    assert "\nSession: <session_id" in launcher
