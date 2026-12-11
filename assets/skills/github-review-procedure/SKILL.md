@@ -458,7 +458,7 @@ If invoked with "slowly", perform this skill in "Slow Mode": work through the co
 ## Error Handling
 
 - **No PR found**: "No pull request found for the current branch."
-- **No unresolved comments**: "No unresolved review comments found on this PR."
+- **No unresolved comments**: "No unresolved review comments found on this PR." In Quick and Slow Mode, start the round as §4 directs if you haven't, then close it with `fovea phase --review G ok --session <id>`.
 - **GitHub API errors**: Show the error message and suggest the user check their GitHub authentication (`gh auth status`)
 
 ## Tips
