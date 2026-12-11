@@ -75,7 +75,7 @@ If significant, well-supported findings remain after the `Rounds: N` cap, stop a
 ## 4. Finish
 
 - Run `fovea phase --review L ok --session <id>`.
-- If `git rev-parse HEAD` differs from the sha the early draft was written against, relaunch the draft subagent (§3) at the final HEAD once the last fix is committed.
+- If an early draft was launched and `git rev-parse HEAD` differs from the sha it was written against, relaunch the draft subagent (§3) at the final HEAD once the last fix is committed.
 - Run `FULL` once after final review fixes. Re-run only failing checks as needed and compare against the baseline.
 - Record the cycle totals with `fovea phase --review-summary L --fixed <n> --dismissed <n> --deferred <n> --findings <n> --session <id>`; counts are triaged findings, so a finding raised by two reviewers counts once. A failure surfaced by `FULL` and fixed here still counts.
 - Report reviewers selected and why, rounds, findings fixed/dismissed/deferred (with validity), overlap count (findings raised by ≥2 reviewers), test status (including baseline failures), and commits added. Keep output terse: one line per round (`R<k>: N fixed / M dismissed or deferred`).
