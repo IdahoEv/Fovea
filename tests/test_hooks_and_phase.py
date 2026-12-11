@@ -360,6 +360,19 @@ def test_finish_without_a_branch_skips_the_lookup_and_closes_stale(
     assert closed["pr_state"] == "stale"
 
 
+def test_finish_when_lookup_finds_no_pr_marks_cached_prs_stale(
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pr_lc.record_pr(worktree, number=37, state="open", env=LifecycleEnv())
+    stub_pr_lookup(monkeypatch, None)
+
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
+
+    [closed] = events("workstream.closed")
+    assert closed["pr_state"] == "stale"
+    assert closed["prs"] == [{"number": 37, "state": "open"}]
+
+
 def test_closed_title_falls_back_to_the_ticket_title(
     state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

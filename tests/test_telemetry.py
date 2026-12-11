@@ -162,6 +162,7 @@ def test_free_text_caps_and_uncapped_transcript_path(state_root: Path) -> None:
             "slug": "s",
             "tickets": [{"provider": "github", "id": "1", "title": "t" * 300, "type": "y" * 300, "labels": ["l" * 300]}],
             "prs": [],
+            "pr_state": "stale",
             "title": "T" * 300,
             "workstream_type": "w" * 300,
             "drop_reason": "d" * 300,
@@ -247,6 +248,7 @@ def test_failed_workstream_closed_write_keeps_record_and_index(state_root: Path,
     assert event["type"] == "workstream.closed"
     assert event["outcome"] == "finished" and event["workstream_id"] == rec["id"]
     assert event["repo"] == "acme/widget" and event["tickets"] == [{"provider": "github", "id": "7"}]
+    assert event["pr_state"] == "stale"
 
 
 def test_workstream_created_is_logged(state_root: Path, worktree: Path) -> None:

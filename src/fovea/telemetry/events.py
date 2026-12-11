@@ -76,7 +76,7 @@ CATALOG: dict[str, EventSpec] = {
             "slug": FieldSpec(required=True),
             "tickets": FieldSpec(required=True, kind="described_tickets"),
             "prs": FieldSpec(required=True, kind="prs"),
-            "pr_state": FieldSpec(enum=("refreshed", "stale")),
+            "pr_state": FieldSpec(required=True, enum=("refreshed", "stale")),
             "title": FieldSpec(required=True, cap=TITLE_CAP),
             "workstream_type": FieldSpec(cap=TRACKER_CAP),
             "drop_reason": FieldSpec(cap=REQUEST_CAP),

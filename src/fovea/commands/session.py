@@ -139,9 +139,10 @@ def _refresh_pr(worktree: Path, record: dict[str, object], env: LifecycleEnv) ->
     except (git.GitError, forge.ForgeError, OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"warning: PR lookup failed; closing with cached PR state ({exc})")
         return "stale"
-    if found is not None:
-        pr_lc.record_pr(worktree, number=found.number, state=found.state, url=found.url, title=found.title,
-                        merged_at=found.merged_at, env=env)
+    if found is None:
+        return "stale" if record.get("prs") else "refreshed"
+    pr_lc.record_pr(worktree, number=found.number, state=found.state, url=found.url, title=found.title,
+                    merged_at=found.merged_at, env=env)
     return "refreshed"
 
 

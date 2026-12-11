@@ -159,7 +159,7 @@ def close(
     outcome: str,
     env: LifecycleEnv,
     drop_reason: str = "",
-    pr_state: str = "",
+    pr_state: str = "stale",
 ) -> Record | None:
     """Destroy the workstream record and index entry after `workstream.closed` is logged.
 
@@ -184,9 +184,8 @@ def close(
                 for p in record.get("prs", [])
                 if isinstance(p, dict)
             ],
+            "pr_state": pr_state,
         }
-        if pr_state:
-            fields["pr_state"] = pr_state
         if record.get("type"):
             fields["workstream_type"] = record["type"]
         if outcome == "dropped" and drop_reason:
