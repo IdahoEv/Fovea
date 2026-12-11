@@ -291,6 +291,38 @@ def test_phase_source_only_review_targets_the_sole_named_entry(
     assert [(r.get("reviewer"), r["status"], r["round"]) for r in github] == [("copilot", "accepted", 1)]
 
 
+def test_phase_source_only_review_applies_to_every_named_entry(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    reviews_lc.plan(worktree, [("github", "copilot"), ("github", "coderabbit")], env=LifecycleEnv())
+    assert _phase(capsys, "--review", "G", "next", *common)[0] == 0
+    assert _phase(capsys, "--review", "G", "ok", *common)[0] == 0
+    read = query.read_workstream(worktree)
+    assert read is not None
+    github = sorted(
+        (r.get("reviewer"), r["status"], r["round"]) for r in read.record["reviews"] if r["source"] == "github"
+    )
+    assert github == [("coderabbit", "accepted", 1), ("copilot", "accepted", 1)]
+    accepted = sorted(e.get("reviewer") for e in events("review.state") if e["change"] == "accepted")
+    assert accepted == ["coderabbit", "copilot"]
+
+
+def test_phase_source_only_ok_rejected_unless_every_entry_is_running(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=LifecycleEnv())
+    common = ("--session", "claude-a", "--dir", str(worktree))
+    reviews_lc.plan(worktree, [("github", "copilot"), ("github", "coderabbit")], env=LifecycleEnv())
+    assert _phase(capsys, "--review", "G", "1", "--reviewer", "copilot", *common)[0] == 0
+    rc, out = _phase(capsys, "--review", "G", "ok", *common)
+    assert rc == 1 and "no github round started" in out
+    read = query.read_workstream(worktree)
+    assert read is not None
+    assert all(r["status"] != "accepted" for r in read.record["reviews"])
+
+
 def test_phase_ok_workstream_clears_workstream_alerts(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

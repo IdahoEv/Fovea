@@ -27,25 +27,25 @@ def _find(record: Record, source: str, reviewer: str) -> dict[str, Any] | None:
     return None
 
 
-def _entry_for(record: Record, source: str, reviewer: str, now: str) -> dict[str, Any]:
+def _entries_for(record: Record, source: str, reviewer: str, now: str) -> list[dict[str, Any]]:
     entry = _find(record, source, reviewer)
     if entry is not None:
-        return entry
+        return [entry]
     if reviewer:
         placeholder = _find(record, source, "")
         if placeholder is not None:
             placeholder["reviewer"] = reviewer
-            return placeholder
+            return [placeholder]
     else:
-        # Source-only commands mean the source's one planned review, which open-pr may have named.
+        # One review command round covers every reviewer of the source, including ones open-pr named.
         same_source = [e for e in record.get("reviews", []) if e.get("source") == source]
-        if len(same_source) == 1:
-            return same_source[0]  # type: ignore[no-any-return]
+        if same_source:
+            return same_source
     created: dict[str, Any] = {"source": source, "status": "planned", "round": 0, "updated_at": now}
     if reviewer:
         created["reviewer"] = reviewer
     record.setdefault("reviews", []).append(created)
-    return created
+    return [created]
 
 
 def _review_event(entry: dict[str, Any], change: str) -> dict[str, Any]:
@@ -137,41 +137,45 @@ def transition(
     round_number: int | None = None,
     head_sha: str = "",
 ) -> Record:
-    """Apply `start` (round N or next), `accept`, `reset` (back to planned), or `remove` to one review."""
+    """Apply `start` (round N or next), `accept`, `reset` (back to planned), or `remove` to the matching reviews."""
     source = normalize_source(source)
     now = env.now()
     outcome: dict[str, Any] = {"stage_changed": False, "cleared": []}
 
     def mutate(rec: Record) -> Record:
-        entry = _entry_for(rec, source, reviewer, now)
-        subject = {"source": source, "reviewer": entry.get("reviewer", "")} if entry.get("reviewer") else {"source": source}
+        entries = _entries_for(rec, source, reviewer, now)
         if action == "start":
             if round_number is not None and round_number < 1:
                 raise ValueError(f"--review round must be 1 or more, got {round_number}")
-            entry["round"] = round_number if round_number is not None else int(entry.get("round", 0)) + 1
-            entry["status"] = "running"
-            change = "round_started"
             if rec.get("stage") != "review":
                 outcome["stage_changed"], _, cleared = _apply_stage(rec, "review", now)
                 outcome["cleared"].extend(cleared)
         elif action == "accept":
-            if entry.get("status") != "running" or not int(entry.get("round", 0)):
+            if any(e.get("status") != "running" or not int(e.get("round", 0)) for e in entries):
                 raise ValueError(f"no {source} round started; run --review {source} <n> first")
-            entry["status"] = "accepted"
-            change = "accepted"
-        elif action == "reset":
-            entry["status"] = "planned"
-            change = "reset"
-        elif action == "remove":
-            rec["reviews"] = [e for e in rec.get("reviews", []) if e is not entry]
-            entry = {**entry, "status": "removed"}
-            change = "removed"
-        else:
+        elif action not in ("reset", "remove"):
             raise ValueError(f"unknown review action {action!r}")
-        entry["updated_at"] = now
-        outcome["cleared"].extend(attention.clear_entries(rec, now=now, subject=subject))
-        outcome["entry"] = entry
-        outcome["change"] = change
+        changed: list[tuple[dict[str, Any], str]] = []
+        for entry in entries:
+            if action == "start":
+                entry["round"] = round_number if round_number is not None else int(entry.get("round", 0)) + 1
+                entry["status"] = "running"
+                change = "round_started"
+            elif action == "accept":
+                entry["status"] = "accepted"
+                change = "accepted"
+            elif action == "reset":
+                entry["status"] = "planned"
+                change = "reset"
+            else:
+                rec["reviews"] = [e for e in rec.get("reviews", []) if e is not entry]
+                entry = {**entry, "status": "removed"}
+                change = "removed"
+            entry["updated_at"] = now
+            subject = {"source": source, "reviewer": entry["reviewer"]} if entry.get("reviewer") else {"source": source}
+            outcome["cleared"].extend(attention.clear_entries(rec, now=now, subject=subject))
+            changed.append((entry, change))
+        outcome["changed"] = changed
         return rec
 
     written = record_write.update_workstream(worktree, mutate, root=env.state_root, now=now)
@@ -179,10 +183,11 @@ def transition(
     ctx = _context(written, worktree)
     if outcome["stage_changed"]:
         env.emitter.emit_best_effort("workstream.stage", {"stage": "review"}, context=ctx)
-    fields = _review_event(outcome["entry"], outcome["change"])
-    if head_sha:
-        fields["head_sha"] = head_sha
-    env.emitter.emit_best_effort("review.state", fields, context=ctx)
+    for entry, change in outcome["changed"]:
+        fields = _review_event(entry, change)
+        if head_sha:
+            fields["head_sha"] = head_sha
+        env.emitter.emit_best_effort("review.state", fields, context=ctx)
     attention.emit_closed(env, outcome["cleared"], cleared_by="subject_changed", resolution="unknown", context=ctx)
     return written
 
