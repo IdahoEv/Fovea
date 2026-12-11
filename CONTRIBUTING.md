@@ -68,7 +68,7 @@ The real tool no longer behaves the way Fovea assumes.
 | `FOVEA_SMOKE_ROOT`, `FOVEA_SMOKE_REPO` | As configured, so `scripts/smoke` works in any smoke shell |
 | `PATH` | `$FOVEA_SMOKE_ROOT/bin` (the `wm` shim), then this checkout's `.venv/bin` (`fovea`, `fovea-hook`) |
 
-OpenCode reads its global config from `OPENCODE_CONFIG_DIR`, so your own OpenCode commands, which would shadow Fovea's, don't load in a smoke shell.
+OpenCode reads its global config from `$XDG_CONFIG_HOME/opencode` and extra config from `OPENCODE_CONFIG_DIR`. Both point under the smoke root, so your own OpenCode commands, which would shadow Fovea's, don't load in a smoke shell.
 
 ### Subcommands
 
