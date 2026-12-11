@@ -67,6 +67,11 @@ def test_done_replaces_stage_and_pr_after_merge() -> None:
     assert workstream_tags(rec, attention=False) == ["DONE"]
 
 
+def test_done_stage_written_after_merge_is_done() -> None:
+    rec = ws(stage="done", stage_updated_at=T2, prs=[{"number": 3, "state": "merged", "merged_at": T1}])
+    assert workstream_tags(rec, attention=False) == ["DONE"]
+
+
 def test_work_after_merge_is_not_done_and_old_acceptances_count_as_planned() -> None:
     merged = [{"number": 3, "state": "merged", "merged_at": T1}]
     later_stage = ws(stage="wip", stage_updated_at=T2, prs=merged)

@@ -28,7 +28,7 @@ Provenance: drafted from [`fovea-m1-decision-map.md`](file:///Users/evan/Documen
 | **Linked / Unlinked** | A session with `workstream_id` set is **linked** (`role: lead` or `helper`). A session without `workstream_id` is **unlinked** (`governor` and `talk` are never linked; subagents get no record). |
 | **Lead / Helper** | `lead` is the one linked session responsible for moving the workstream forward (whether working, waiting, or exited). Any other linked session is a `helper`. |
 | **Purpose** | Session intent tag (`implement`, `talk`, `governor`, `project-review`, `iterate`), tracked with `purpose_source` (`user`, `launcher`, `agent`). |
-| **Stage** | Workstream lifecycle stage (`plan`, `wip`, `review`), stored in `<worktree>/.workstream.json`. Display tags (`PLAN`, `WIP`, `L2✓ G2`, `DONE`, `PR`, `[!]`) are generated read-only. |
+| **Stage** | Workstream lifecycle stage (`plan`, `wip`, `review`, `done`; only `fovea finish` writes `done`, once the PR is merged), stored in `<worktree>/.workstream.json`. Display tags (`PLAN`, `WIP`, `L2✓ G2`, `DONE`, `PR`, `[!]`) are generated read-only. |
 | **Code adapter vs Prompt backend adapter** | **Code adapters** (`src/fovea/adapters/<domain>/<name>.py`) implement Python runtime boundaries. **Prompt backend adapters** (`assets/prompts/backends/<agent>.md`) translate Claude-format skills at agent runtime. |
 
 ## State Ownership

@@ -148,14 +148,22 @@ def update_description(worktree: str | Path, changes: dict[str, Any], *, env: Li
     return written
 
 
+def closed_title(record: Record) -> str:
+    ticket_titles = [str(t["title"]) for t in described_tickets(record) if t.get("title")]
+    return str(record.get("title") or (ticket_titles[0] if ticket_titles else "") or record.get("slug", ""))
+
+
 def close(
     worktree: str | Path,
     *,
     outcome: str,
     env: LifecycleEnv,
     drop_reason: str = "",
+    pr_state: str = "stale",
 ) -> Record | None:
     """Destroy the workstream record and index entry after `workstream.closed` is logged.
+
+    `pr_state` says whether `prs` was refreshed from the forge just before closing or is the stale cached copy.
 
     With telemetry enabled, a failed `workstream.closed` write raises and leaves the record on disk.
     """
@@ -169,15 +177,15 @@ def close(
             "stage": record.get("stage", "wip"),
             "repo": repo,
             "slug": record.get("slug", ""),
+            "title": closed_title(record),
             "tickets": described_tickets(record),
             "prs": [
                 {k: p[k] for k in ("number", "state", "merged_at") if k in p}
                 for p in record.get("prs", [])
                 if isinstance(p, dict)
             ],
+            "pr_state": pr_state,
         }
-        if record.get("title"):
-            fields["title"] = record["title"]
         if record.get("type"):
             fields["workstream_type"] = record["type"]
         if outcome == "dropped" and drop_reason:

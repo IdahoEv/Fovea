@@ -75,7 +75,7 @@ def test_session_validation_rejects_bad_fields(over: dict[str, Any], fragment: s
     ("over", "fragment"),
     [
         ({"id": "ws-NOTHEX"}, "ws-<12 hex>"),
-        ({"stage": "done"}, "'stage' must be one of"),
+        ({"stage": "merged"}, "'stage' must be one of"),
         ({"prs": [{"number": 3, "state": "merged"}]}, "merged_at"),
         ({"reviews": [{"source": "local", "status": "planned", "round": 0}]}, "updated_at"),
         (
