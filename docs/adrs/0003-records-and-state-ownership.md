@@ -42,6 +42,8 @@ Finish and drop destroy linked session records first, then the workstream record
 
 Convert on write, per the [migration table][schema-migrate]: new code reads both formats, and the first write rewrites as v0, assigns `id` and adds the index entry. `<git-dir>/chain` files load read-only. A companion dotfiles PR teaches the five readers (`workstream.py`, `repo_facts.py`, `repo-facts.sh`, `open-pr.sh`, `github-review-state.sh`) to read v0, and ships with Fovea's first real conversion.
 
+The dotfiles writer (`workstream.py`, behind `agent-phase.sh` and `open-pr.sh`) still saves a v0 record back in legacy shape, dropping `id`, `title` and `reviews[]`. Every Fovea write also saves the record to `<git-dir>/fovea-workstream.json`; reads and writes lay a legacy rewrite over that copy, taking only review progress, PRs and a later stage. Destroy removes it.
+
 ### Generated tags
 
 Tags follow [generated displays][schema-tags]: `PLAN`/`WIP`, review group (`L2✓ G2`), `PR`, `TALK`/`ITERATE`, and gray `DONE`, which replaces `MERGED`. `[L- G-]` no longer shows before a review starts.

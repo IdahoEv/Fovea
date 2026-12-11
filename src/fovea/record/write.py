@@ -12,8 +12,8 @@ from typing import Any
 from fovea.record import paths
 from fovea.record.files import atomic_write_json, file_lock, read_json
 from fovea.record.locks import with_record_lock, with_session_lock
-from fovea.record.migrate import convert_legacy, is_legacy, load_chain
-from fovea.record.query import list_index, read_index, read_projects, read_session
+from fovea.record.migrate import convert_legacy, is_legacy, load_chain, recover_clobbered
+from fovea.record.query import list_index, read_index, read_last_good, read_projects, read_session
 from fovea.record.schema import RecordError, check_schema_version, parse_time, utc_now, validate
 
 Record = dict[str, Any]
@@ -153,6 +153,10 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | N
         return None, False
     check_schema_version(data, "workstream")
     if is_legacy(data):
+        last_good = read_last_good(gitdir, branch) if gitdir is not None and path.is_file() else None
+        if last_good is not None:
+            converted = convert_legacy(data, branch=branch, now=now, new_id=last_good["id"])
+            return recover_clobbered(converted, last_good), True
         ws_id = new_id or _indexed_id(worktree, root) or new_workstream_id()
         return convert_legacy(data, branch=branch, now=now, new_id=ws_id), True
     return data, False
@@ -163,6 +167,9 @@ def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | Non
     validate("workstream", rec)
     ensure_excluded(worktree)
     atomic_write_json(paths.workstream_path(worktree), rec)
+    gitdir = paths.git_dir(worktree)
+    if gitdir is not None:
+        atomic_write_json(paths.last_good_path(gitdir), rec)
     path = str(worktree.resolve())
     entry = read_index(rec["id"], root)
     if entry is None or entry.get("path") != path:
@@ -251,6 +258,9 @@ def destroy_workstream(
             return None
         gate = (lambda: before_delete(current)) if before_delete is not None else None
         destroy(paths.workstream_path(wt), before_delete=gate)
+        gitdir = paths.git_dir(wt)
+        if gitdir is not None:
+            paths.last_good_path(gitdir).unlink(missing_ok=True)
         if current.get("id"):
             remove_index(current["id"], root=root)
         return current

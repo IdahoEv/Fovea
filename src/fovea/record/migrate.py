@@ -164,6 +164,56 @@ def convert_legacy(data: dict[str, Any], *, branch: str, now: str, new_id: str) 
     return record
 
 
+_STAGE_ORDER = ("plan", "wip", "review")
+_STATUS_ORDER = ("planned", "running", "accepted")
+
+
+def _review_progress(review: dict[str, Any]) -> tuple[int, int]:
+    status = review.get("status")
+    return _int(review.get("round")), _STATUS_ORDER.index(status) if status in _STATUS_ORDER else -1
+
+
+def _merge_reviews(kept: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_source = {str(r.get("source")): r for r in kept if isinstance(r, dict)}
+    for review in incoming:
+        source = str(review["source"])
+        current = by_source.get(source)
+        if current is None or _review_progress(review) > _review_progress(current):
+            by_source[source] = review
+    order = [str(r.get("source")) for r in kept if isinstance(r, dict)]
+    order += [s for s in ("local", "github", "human") if s in by_source and s not in order]
+    return [by_source[s] for s in order]
+
+
+def _merge_prs(kept: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged = [dict(p) for p in kept if isinstance(p, dict)]
+    for pr in incoming:
+        match = next((p for p in merged if p.get("number") == pr["number"]), None)
+        if match is None:
+            merged.append(pr)
+        else:
+            match.update(pr)
+    return merged
+
+
+def recover_clobbered(converted: dict[str, Any], last_good: dict[str, Any]) -> dict[str, Any]:
+    """Lay a converted legacy rewrite of a v0 record over Fovea's last write of it.
+
+    The dotfiles writer rewrites v0 records in legacy shape, dropping id, title and reviews[];
+    only its review, PR and stage changes are taken.
+    """
+    record = dict(last_good)
+    record["reviews"] = _merge_reviews(list(last_good.get("reviews") or []), converted["reviews"])
+    record["prs"] = _merge_prs(list(last_good.get("prs") or []), converted["prs"])
+    if not record.get("tickets"):
+        record["tickets"] = converted["tickets"]
+    stage = last_good.get("stage")
+    if stage in _STAGE_ORDER and _STAGE_ORDER.index(converted["stage"]) > _STAGE_ORDER.index(stage):
+        record["stage"] = converted["stage"]
+        record["stage_updated_at"] = converted["stage_updated_at"]
+    return record
+
+
 def legacy_reader_view(record: dict[str, Any]) -> dict[str, Any]:
     """Project a v0 record onto the fields the dotfiles readers query from legacy records.
 

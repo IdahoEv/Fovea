@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from fovea.record import paths
 from fovea.record.files import read_json
-from fovea.record.migrate import convert_legacy, is_legacy, load_chain
-from fovea.record.schema import utc_now
+from fovea.record.migrate import convert_legacy, is_legacy, load_chain, recover_clobbered
+from fovea.record.schema import SCHEMA_VERSION, utc_now
+
+READ_RETRIES = 3
+READ_RETRY_DELAY = 0.05
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,14 @@ def list_sessions(root: Path | None = None) -> list[dict[str, Any]]:
     return sessions
 
 
+def read_last_good(gitdir: Path, branch: str) -> dict[str, Any] | None:
+    """Fovea's own last write of this worktree's record for `branch`, or None when absent, unreadable or stale."""
+    data = _read_optional(paths.last_good_path(gitdir))
+    if data is None or data.get("schema_version") != SCHEMA_VERSION or not data.get("id"):
+        return None
+    return data if data.get("branch") == branch else None
+
+
 def read_workstream(worktree: str | Path, *, now: str | None = None) -> WorkstreamRead | None:
     """Read `<worktree>/.workstream.json` (v0 or legacy) or a legacy `<git-dir>/chain`.
 
@@ -77,6 +89,9 @@ def read_workstream(worktree: str | Path, *, now: str | None = None) -> Workstre
     if not is_legacy(data):
         return WorkstreamRead(path=path, record=data, legacy=False, source=source)
     converted = convert_legacy(data, branch=branch, now=now or utc_now(), new_id="")
+    last_good = read_last_good(gitdir, branch) if source == "record" and gitdir is not None else None
+    if last_good is not None:
+        converted = recover_clobbered(converted, last_good)
     return WorkstreamRead(path=path, record=converted, legacy=True, source=source)
 
 
@@ -152,13 +167,25 @@ class HostState:
     workstreams: tuple[WorkstreamEntry, ...]
 
 
+def _read_workstream_retrying(path: str) -> WorkstreamRead | None:
+    """A writer that bypasses Fovea may leave a partial file for a moment; retry before calling it unreadable."""
+    for attempt in range(READ_RETRIES):
+        try:
+            return read_workstream(path)
+        except UnreadableRecord:
+            if attempt == READ_RETRIES - 1:
+                raise
+            time.sleep(READ_RETRY_DELAY)
+    return None
+
+
 def load_workstream_entry(entry: dict[str, Any]) -> WorkstreamEntry:
     ws_id = str(entry.get("id", ""))
     path = str(entry.get("path", ""))
     if not path or not Path(path).is_dir():
         return WorkstreamEntry(ws_id, path, "gone", None, "worktree is missing")
     try:
-        read = read_workstream(path)
+        read = _read_workstream_retrying(path)
     except UnreadableRecord as exc:
         return WorkstreamEntry(ws_id, path, "unreadable", None, exc.reason)
     if read is None:

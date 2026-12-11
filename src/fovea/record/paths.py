@@ -10,6 +10,7 @@ from pathlib import Path
 
 WORKSTREAM_FILENAME = ".workstream.json"
 PENDING_LAUNCH_FILENAME = "fovea-pending-launch.json"
+LAST_GOOD_FILENAME = "fovea-workstream.json"
 RECORD_LOCK_FILENAME = "fovea-record.lock"
 
 
@@ -131,6 +132,10 @@ def workstream_path(worktree: str | Path) -> Path:
 
 def pending_launch_path(gitdir: Path) -> Path:
     return gitdir / PENDING_LAUNCH_FILENAME
+
+
+def last_good_path(gitdir: Path) -> Path:
+    return gitdir / LAST_GOOD_FILENAME
 
 
 def info_exclude_path(gitdir: Path) -> Path:

@@ -1,0 +1,168 @@
+"""A v0 record rewritten in legacy shape by the dotfiles `open-pr.sh` keeps Fovea's title, tickets and reviews."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fovea import cli
+from fovea.lifecycle import reviews
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths, query
+from fovea.record.migrate import recover_clobbered
+
+ENV = LifecycleEnv()
+NOW = "2026-12-10T22:27:56Z"
+PR = {"number": 36, "url": "https://github.com/acme/widget/pull/36", "state": "open"}
+
+
+@pytest.fixture
+def running(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller_session_id="": lambda rec: "unknown")
+
+
+def dotfiles_rewrite(worktree: Path, tags: list[str], pr: dict[str, Any] | None) -> None:
+    """What dotfiles `workstream.py` saves after loading a v0 record: legacy shape, every v0-only field gone."""
+    ws_file = worktree / ".workstream.json"
+    current = json.loads(ws_file.read_text(encoding="utf-8"))
+    ws_file.write_text(json.dumps({
+        "version": 1,
+        "kind": "ticket",
+        "tickets": [{"id": str(t["id"]), "url": str(t.get("url", ""))} for t in current.get("tickets", [])],
+        "ticket_provider": current.get("ticket_provider", ""),
+        "key": "",
+        "key_aliases": [],
+        "desc": current.get("desc", ""),
+        "type": "",
+        "template_source": "default",
+        "tags": tags,
+        "pr": pr,
+        "reviews": {"local": 0, "remote": 0},
+        "claude_sessions": [],
+        "codex_sessions": [],
+    }), encoding="utf-8")
+
+
+def open_pr_sh(worktree: Path) -> None:
+    """`open-pr.sh`: `agent-phase.sh --review G next`, `agent-phase.sh --pr`, `workstream.sh set-pr`."""
+    dotfiles_rewrite(worktree, ["G1"], None)
+    dotfiles_rewrite(worktree, ["G1", "PR"], None)
+    dotfiles_rewrite(worktree, ["G1", "PR"], PR)
+
+
+@pytest.fixture
+def reviewed(state_root: Path, worktree: Path) -> dict[str, Any]:
+    """Is34 at the moment of the smoke failure: local review accepted in round 2, GitHub review planned."""
+    rec = workstream_lc.create(
+        worktree, slug="add duration parser", title="Is34 Add a duration parser [smoke 221733.2]",
+        tickets=[{"provider": "github", "id": "34", "url": "https://github.com/acme/widget/issues/34"}],
+        branch="Is7-add-widget", origin="ticket", env=ENV,
+    )
+    reviews.plan(worktree, [("local", ""), ("github", "")], env=ENV)
+    reviews.transition(worktree, "local", "start", round_number=2, env=ENV)
+    reviews.transition(worktree, "local", "accept", env=ENV)
+    return rec
+
+
+def review_tags(record: dict[str, Any]) -> dict[str, tuple[str, int]]:
+    return {r["source"]: (r["status"], r["round"]) for r in record["reviews"]}
+
+
+def test_fovea_list_keeps_title_tickets_and_review_tags_after_open_pr_sh(
+    reviewed: dict[str, Any], worktree: Path, running: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_pr_sh(worktree)
+
+    assert cli.main(["list", "--json"]) == 0
+    [entry] = json.loads(capsys.readouterr().out)["entries"]
+    assert entry["status"] != "unreadable"
+    assert entry["workstream_id"] == reviewed["id"]
+    assert "Add a duration parser [smoke 221733.2]" in entry["name"]
+    assert entry["tags"] == ["L2✓ G1", "PR"]
+
+
+def test_the_next_fovea_write_persists_the_recovered_record(reviewed: dict[str, Any], worktree: Path) -> None:
+    open_pr_sh(worktree)
+
+    reviews.transition(worktree, "github", "accept", env=ENV)
+
+    on_disk = json.loads((worktree / ".workstream.json").read_text(encoding="utf-8"))
+    assert on_disk["id"] == reviewed["id"]
+    assert on_disk["title"] == reviewed["title"]
+    assert on_disk["tickets"] == reviewed["tickets"]
+    assert review_tags(on_disk) == {"local": ("accepted", 2), "github": ("accepted", 1)}
+    assert [(p["number"], p["state"]) for p in on_disk["prs"]] == [(36, "open")]
+    assert [e["id"] for e in query.list_index()] == [reviewed["id"]]
+
+
+def test_close_after_a_clobber_logs_the_title_and_removes_the_last_good_copy(
+    reviewed: dict[str, Any], worktree: Path
+) -> None:
+    open_pr_sh(worktree)
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None and paths.last_good_path(gitdir).is_file()
+
+    closed = workstream_lc.close(worktree, outcome="finished", env=ENV)
+
+    assert closed is not None and closed["title"] == reviewed["title"]
+    assert not paths.last_good_path(gitdir).exists()
+
+
+def test_recovery_never_rolls_a_review_back_and_keeps_the_later_stage() -> None:
+    last_good = {
+        "id": "ws-0123456789ab", "title": "T", "tickets": [{"provider": "github", "id": "1"}], "prs": [],
+        "stage": "wip", "stage_updated_at": "2026-12-10T22:00:00Z",
+        "reviews": [{"source": "local", "status": "accepted", "round": 2, "updated_at": "2026-12-10T22:00:00Z"}],
+    }
+    converted = {
+        "tickets": [{"provider": "github", "id": "1"}], "prs": [{"number": 5, "state": "open"}],
+        "stage": "review", "stage_updated_at": NOW,
+        "reviews": [
+            {"source": "local", "status": "running", "round": 1, "updated_at": NOW},
+            {"source": "github", "status": "running", "round": 1, "updated_at": NOW},
+        ],
+    }
+
+    rec = recover_clobbered(converted, last_good)
+
+    assert rec["id"] == "ws-0123456789ab" and rec["title"] == "T"
+    assert review_tags(rec) == {"local": ("accepted", 2), "github": ("running", 1)}
+    assert rec["stage"] == "review" and rec["stage_updated_at"] == NOW
+    assert rec["prs"] == [{"number": 5, "state": "open"}]
+
+
+def test_a_record_caught_mid_write_is_retried_before_it_is_unreadable(
+    reviewed: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = query.read_workstream
+    calls: list[int] = []
+
+    def torn_once(path: Any, **kw: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise query.UnreadableRecord(Path(path), "Expecting value: line 1 column 1 (char 0)")
+        return real(path, **kw)
+
+    monkeypatch.setattr(query, "read_workstream", torn_once)
+    monkeypatch.setattr(query, "READ_RETRY_DELAY", 0)
+
+    [entry] = query.load_host().workstreams
+
+    assert entry.status == "ok" and len(calls) == 2
+
+
+def test_a_last_good_copy_from_another_branch_is_ignored(reviewed: dict[str, Any], worktree: Path) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    last_good = paths.last_good_path(gitdir)
+    last_good.write_text(json.dumps({**json.loads(last_good.read_text(encoding="utf-8")), "branch": "Is1-old"}),
+                         encoding="utf-8")
+    open_pr_sh(worktree)
+
+    read = query.read_workstream(worktree)
+
+    assert read is not None and read.record["id"] == "" and "title" not in read.record
