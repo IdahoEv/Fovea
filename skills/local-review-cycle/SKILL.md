@@ -30,6 +30,7 @@ Run local-review-cycle-procedure on the current branch.
 Repo: <owner>/<repo>
 Branch: <branch>
 BASE: <ref>
+Session: <session_id fovea prompt printed>
 Working directory: <absolute cwd>
 Ticket: <ticket ref and one-line acceptance criteria | "none — <one-line change summary>">
 Flags: --confirm-commits | (none)

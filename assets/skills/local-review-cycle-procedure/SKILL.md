@@ -18,7 +18,7 @@ Use the project's documented test commands. `FAST` is the quick suite; `FULL` is
 - Stop and report if the branch is the base/default branch or the tree is dirty (the implementing session must commit or resolve stray changes first). Do not rewrite history or force-update branches. If behind BASE, merge BASE into the branch and resolve conflicts before review.
 - Record the changed-file set from `git diff --name-only BASE...HEAD`. Stop if empty.
 - Run `FAST` as a baseline. Record pre-existing failures and compare later runs against them.
-- Run `fovea phase --plan-reviews` then `fovea phase --review L 1` when available (they no-op outside a workstream or background session). At the start of each later round k, run `fovea phase --review L <k>`. Mark the running round on the statusline with `${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-state.sh --set-local "<k-1>*"`.
+- `<id>` in every `fovea phase` call is the kickoff's `Session:` value. Always run `fovea phase --plan-reviews --session <id>` then `fovea phase --review L 1 --session <id>`, before reviewer selection. At the start of each later round k, run `fovea phase --review L <k> --session <id>`. Mark the running round on the statusline with `${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-state.sh --set-local "<k-1>*"`.
 
 ## 2. Discover and select reviewers
 
@@ -34,6 +34,7 @@ rg -H --no-messages '^(name|use_when):|^description:.*Use when:' "${CLAUDE_PLUGI
 - **Names must be distinct.** A custom reviewer never replaces one of Fovea's or an earlier-discovered one: on a `name` collision, keep the earlier file, skip the later one, and warn in the report naming the skipped path and asking the user to rename it.
 - Candidates outside `${CLAUDE_PLUGIN_ROOT}/agents/` and `.claude/agents/` are not registered agent types. To launch a selected one, read its file, honor its `model` frontmatter when launching, and run it as a `general-purpose` agent whose prompt is the file's body as its brief, prefixed with the same context given to registered reviewers: `BASE`, exact diff scope, ticket criteria, already-triaged findings, and an instruction to follow the `pr-reviewer-contract` skill. `tools` frontmatter is not enforced on these launches — the contract's read-only rule is the guard. Its `use_when:` participates in selection exactly like a registered agent's.
 - Match each candidate's `use_when:` against the changed-file set (`git diff --name-only BASE...HEAD`) and the diff's risk signals — concurrency, persistence, external services, API or data-flow changes, prompt files, multiple modules touched. A reviewer is selected when its `use_when:` matches; a reviewer without the key is not auto-selected — its project docs must state the trigger. Legacy exception: a file with no `use_when:` whose single-line `description` ends in a `Use when:` clause is selected from that clause, and its path is recorded for the report (see Report).
+- If no candidate's `use_when:` matches, select none and skip §3: round 1 stands as recorded, so go straight to §4 with zero findings. The report says "No reviewer matched the diff", and `review-report.json` has `"rounds": 1, "reviewers": []`.
 - Choose the smallest set whose `use_when:` conditions cover the actual risks. Risk, coupling, and behavior matter more than raw line count. Do not run every available reviewer by default.
 - Do not send code reviewers a prompt-only diff: their failing-input bar finds nothing in prose. Code files in the same diff still go to the code reviewers.
 - Do not add a syntax reviewer. Use the project's formatter, compiler/type checker, linter, and tests for deterministic issues.
@@ -73,7 +74,7 @@ If significant, well-supported findings remain after the `Rounds: N` cap, stop a
 
 ## 4. Finish
 
-- Run `fovea phase --review L ok`.
+- Run `fovea phase --review L ok --session <id>`.
 - If `git rev-parse HEAD` differs from the sha the early draft was written against, relaunch the draft subagent (§3) at the final HEAD once the last fix is committed.
 - Run `FULL` once after final review fixes. Re-run only failing checks as needed and compare against the baseline.
 - Record the cycle totals with `fovea phase --review-summary L --fixed <n> --dismissed <n> --deferred <n> --findings <n> --session <id>`; counts are triaged findings, so a finding raised by two reviewers counts once. A failure surfaced by `FULL` and fixed here still counts.
