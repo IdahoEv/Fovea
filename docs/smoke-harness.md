@@ -25,7 +25,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 | `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/` and `bin/` under the root; worktrees and local branches of the scratch repo |
 | `env` | Prints `export` lines for `eval "$(scripts/smoke env)"` | Nothing |
 | `seed N` | Opens N issues in the scratch repo | GitHub issues on the scratch repo |
-| `watch [--interval S]` | Logs `fovea list` each time Fovea state changes | `$FOVEA_SMOKE_ROOT/watch.log` |
+| `watch [--interval S]` | Logs and prints `fovea list` each time Fovea state changes | `$FOVEA_SMOKE_ROOT/watch.log` |
 | `check` | Asks each agent whether your `~/.claude/CLAUDE.md` is in its context. Exits 1 unless both are clean | One short model turn per agent |
 
 ### `reset`
@@ -55,18 +55,18 @@ HOME stays unchanged: Claude can't find its login under a different HOME.
 
 ### `seed N`
 
-Opens N issues through `gh issue create`, cycling through `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke HHMMSS.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file. Its spec requires a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
+Opens N issues through `gh issue create`, cycling through `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke HHMMSS.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file, its requirements listed under `## Acceptance criteria`. The criteria require a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
 
 ### `watch`
 
-Polls `$FOVEA_SMOKE_ROOT/state/fovea` every second, or every `--interval` seconds. On each change it appends this block to `watch.log`:
+Polls `$FOVEA_SMOKE_ROOT/state/fovea` every second, or every `--interval` seconds. On each change it appends this block to `watch.log` and prints it to stdout:
 
 ```text
 === 2026-12-10T12:00:00 open/Is3.json sessions/abc.json
 <fovea list output>
 ```
 
-Stop it with Ctrl-C. It runs in the foreground; `tail -f` the log from another tab.
+Stop it with Ctrl-C.
 
 ### `check`
 
@@ -92,10 +92,7 @@ scripts/smoke seed 3
 # Tab 2
 eval "$(scripts/smoke env)"; scripts/smoke watch
 
-# Tab 3
-tail -f "$FOVEA_SMOKE_ROOT/watch.log"
-
-# Tabs 4+: drive the workflow
+# Tabs 3+: drive the workflow
 eval "$(scripts/smoke env)"; cd "$FOVEA_SMOKE_REPO"
 claude      # or opencode; then /start an issue that seed opened
 ```

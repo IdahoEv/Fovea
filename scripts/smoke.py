@@ -300,8 +300,10 @@ def changed_files(before: Mapping[str, int], after: Mapping[str, int]) -> list[s
 
 
 def append_entry(log: Path, stamp: str, files: Sequence[str], output: str) -> None:
+    entry = f"=== {stamp} {' '.join(files)}\n{output.rstrip(chr(10))}\n\n"
     with log.open("a", encoding="utf-8") as fh:
-        fh.write(f"=== {stamp} {' '.join(files)}\n{output.rstrip(chr(10))}\n\n")
+        fh.write(entry)
+    print(entry, end="", flush=True)
 
 
 def watch(cfg: Config, interval: float) -> None:
@@ -309,7 +311,7 @@ def watch(cfg: Config, interval: float) -> None:
     state = cfg.root / "state" / "fovea"
     log = cfg.root / WATCH_LOG
     log.parent.mkdir(parents=True, exist_ok=True)
-    print(f"watching {state}; logging to {log} (Ctrl-C to stop)")
+    print(f"watching {state}; logging to {log} and here (Ctrl-C to stop)")
     before = scan(state)
     try:
         while True:
@@ -397,7 +399,7 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("seed", help="Open N scratch issues from templates")
     s.add_argument("n", type=int)
     sub.add_parser("check", help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md (one model turn each)")
-    w = sub.add_parser("watch", help="Log `fovea list` on every state change")
+    w = sub.add_parser("watch", help="Log and print `fovea list` on every state change")
     w.add_argument("--interval", type=float, default=1.0)
     return p
 

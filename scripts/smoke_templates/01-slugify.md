@@ -1,12 +1,11 @@
 # Add a slugify helper
 
-Add `smoke/slug.py` with `slugify(text: str) -> str` for building URL slugs.
+Add a helper for building URL slugs.
 
-## Behavior
-- Lowercase the text.
-- Replace each run of characters that are not ASCII letters or digits with a single `-`.
-- Strip leading and trailing `-`.
+## Acceptance criteria
+- `smoke/slug.py` defines `slugify(text: str) -> str`.
+- The result is lowercase.
+- Each run of characters that are not ASCII letters or digits becomes a single `-`.
+- The result has no leading or trailing `-`.
 - An empty or all-punctuation input returns `""`.
-
-## Tests
-Add `tests/test_slug.py` (pytest) checking that `slugify("Hello World")` returns `"hello-world"`.
+- `tests/test_slug.py` (pytest) checks that `slugify("Hello World")` returns `"hello-world"`.
