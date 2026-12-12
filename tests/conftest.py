@@ -22,6 +22,17 @@ def git(cwd: Path, *args: str) -> str:
     return res.stdout.strip()
 
 
+@pytest.fixture(autouse=True)
+def github_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads real GitHub through the PR refresh; tests that need results patch `fetch_status`."""
+    from fovea.adapters.forge.github import ForgeError
+
+    def offline(repo: str, number: int) -> object:
+        raise ForgeError("GitHub is offline in tests")
+
+    monkeypatch.setattr("fovea.commands.pr_cache.fetch_status", offline)
+
+
 @pytest.fixture
 def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     xdg_state = tmp_path / "xdg-state"

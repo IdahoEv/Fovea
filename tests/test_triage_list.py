@@ -1,0 +1,145 @@
+"""Triage List built from host snapshots and rendered for a terminal, against fixture snapshots.
+
+Set FOVEA_UPDATE_GOLDEN=1 to rewrite the expected renders after an intended change, then review the diff."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fovea.ui import triage
+
+FIXTURES = Path(__file__).parent / "fixtures" / "triage"
+NOW = "2026-12-11T12:00:00Z"
+
+
+def load(name: str) -> Any:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def snapshot() -> dict[str, Any]:
+    return dict(load("local.json"))
+
+
+@pytest.fixture
+def prs() -> dict[str, Any]:
+    return dict(load("local-prs.json"))
+
+
+def rows_of(*snapshots: dict[str, Any], prs: dict[str, Any] | None = None) -> list[Any]:
+    return triage.build(list(snapshots), now=NOW, prs=prs, dir_exists=lambda path: True)
+
+
+def assert_golden(name: str, text: str) -> None:
+    path = FIXTURES / name
+    if os.environ.get("FOVEA_UPDATE_GOLDEN"):
+        path.write_text(text + "\n", encoding="utf-8")
+    assert text + "\n" == path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("golden", "options"),
+    [
+        ("local-wide.txt", {}),
+        ("local-narrow.txt", {"width": 72}),
+        ("local-all-helpers.txt", {"show_helpers": True}),
+        ("local-by-project.txt", {"group_by": "project", "width": 100}),
+    ],
+)
+def test_fixture_renders(snapshot: dict[str, Any], prs: dict[str, Any], golden: str, options: dict[str, Any]) -> None:
+    assert_golden(golden, triage.render_list(rows_of(snapshot, prs=prs), NOW, **options))
+
+
+@pytest.mark.parametrize("width", [40, 72, 100])
+def test_no_line_exceeds_the_width(snapshot: dict[str, Any], prs: dict[str, Any], width: int) -> None:
+    text = triage.render_list(rows_of(snapshot, prs=prs), NOW, width=width, show_helpers=True)
+    assert max(len(line) for line in text.splitlines()) <= width
+
+
+@pytest.mark.parametrize("group_by", ["project", "host"])
+@pytest.mark.parametrize("width", [20, 40])
+def test_grouped_headers_fit_the_width(snapshot: dict[str, Any], prs: dict[str, Any], group_by: str, width: int) -> None:
+    text = triage.render_list(rows_of(snapshot, prs=prs), NOW, width=width, group_by=group_by, show_helpers=True)
+    assert max(len(line) for line in text.splitlines()) <= width
+
+
+def test_urgency_order(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
+    order = [(r.name, r.group) for r in rows_of(snapshot, prs=prs)]
+    assert order == [
+        ("Fix login redirect", 1),        # question, oldest
+        ("implement Is20-old-work", 1),   # permission, newer
+        ("Add slugify helper", 3),        # ready to merge, no agent running
+        ("Rate limiter", 7),              # idle; GitHub unavailable so not ready
+        ("governor widget", 7),
+        ("Docs pass", 8),                 # unknown, never idle
+        ("talk docs", 8),
+        ("ws-aaaaaaaaaaa5", 8),           # worktree gone
+    ]
+
+
+def test_unknown_is_never_shown_as_idle(snapshot: dict[str, Any]) -> None:
+    by_name = {r.name: r for r in rows_of(snapshot)}
+    for name in ("Docs pass", "talk docs"):
+        assert by_name[name].status == "unknown" and by_name[name].agent.endswith("?")
+        assert by_name[name].last_activity.startswith("idle")
+
+
+def test_without_a_github_read_nothing_is_ready(snapshot: dict[str, Any]) -> None:
+    ready = [r for r in rows_of(snapshot) if r.ready_to_merge]
+    assert ready == []
+    slugify = next(r for r in rows_of(snapshot) if r.name == "Add slugify helper")
+    assert slugify.remaining == ("GitHub state not read yet",) and slugify.group == 8
+
+
+def test_entries_carry_summary_project_and_host(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
+    by_name = {r.name: r for r in rows_of(snapshot, prs=prs)}
+    assert by_name["Add slugify helper"].summary == "Slugify ticket titles for branch and folder names"
+    assert by_name["governor widget"].summary == "Grooming the M1b backlog"
+    assert (by_name["Docs pass"].project, by_name["talk docs"].project) == ("acme/docs", "acme/docs")
+    assert {r.host for r in by_name.values()} == {"4f1c2a9e"}
+    assert all(h.host == "4f1c2a9e" for h in by_name["Fix login redirect"].helpers)
+
+
+def test_workstream_project_prefers_the_caller_mapping(snapshot: dict[str, Any]) -> None:
+    rows = triage.build([snapshot], now=NOW, projects={"ws-aaaaaaaaaaa5": "acme/old"}, dir_exists=lambda p: True)
+    assert next(r for r in rows if r.workstream_id == "ws-aaaaaaaaaaa5").project == "acme/old"
+
+
+def second_host(snapshot: dict[str, Any]) -> dict[str, Any]:
+    other = copy.deepcopy(snapshot)
+    other["host_id"] = "9b8a7c6d5e4f30211203f4e5d6c7b8a9"
+    other["workstreams"] = [w for w in other["workstreams"] if w["id"] == "ws-aaaaaaaaaaa4"]
+    other["sessions"] = [s for s in other["sessions"] if s["id"] == "claude-docs"]
+    other["running_checks"] = [{"session_id": "claude-docs", "state": "running"}]
+    return other
+
+
+def test_filter_by_project_and_host(snapshot: dict[str, Any]) -> None:
+    rows = rows_of(snapshot, second_host(snapshot))
+    docs = triage.filter_rows(rows, project="acme/docs")
+    assert sorted((r.name, r.host) for r in docs) == [
+        ("Docs pass", "4f1c2a9e"), ("Docs pass", "9b8a7c6d"), ("talk docs", "4f1c2a9e"),
+    ]
+    assert {r.host for r in triage.filter_rows(rows, host="9b8a")} == {"9b8a7c6d"}
+    assert {r.host for r in triage.filter_rows(rows, host="9b8a7c6d5e4f30211203f4e5d6c7b8a9")} == {"9b8a7c6d"}
+    assert triage.filter_rows(rows, project="acme/nothing") == []
+
+
+def test_group_by_host_orders_groups_by_their_most_urgent_entry(snapshot: dict[str, Any]) -> None:
+    text = triage.render_list(rows_of(snapshot, second_host(snapshot)), NOW, group_by="host")
+    headers = [line for line in text.splitlines() if not line.startswith(" ")]
+    assert headers == ["4f1c2a9e (8)", "9b8a7c6d (1)"]
+
+
+def test_snapshot_round_trips_to_host_state(snapshot: dict[str, Any]) -> None:
+    host, running = triage.host_state(snapshot)
+    assert len(host.sessions) == 9 and len(host.workstreams) == 5
+    assert running["claude-docs"] == "unknown"
+    gone = next(w for w in host.workstreams if w.id == "ws-aaaaaaaaaaa5")
+    assert (gone.status, gone.reason, gone.record) == ("gone", "worktree is missing", None)
