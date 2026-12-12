@@ -243,7 +243,11 @@ def render_line(
     measure: _Measure = len,
     measure_is_monotonic: bool = False,
 ) -> str:
-    """Render item or item.format values. Opt into binary fitting for monotonic width measures."""
+    """Render item or item.format values within an optional width budget.
+
+    Binary fitting requires nondecreasing width across fully rendered candidates
+    as a shortened field or final prefix retains more text.
+    """
     if width is not None and width < 0:
         raise ValueError("width must be nonnegative")
     grouped = not isinstance(template, str)
