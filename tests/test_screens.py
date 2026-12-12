@@ -13,7 +13,7 @@ import pytest
 
 from fovea.settings.layers import SettingsContext, load_yaml_with_lines
 from fovea.ui import screens, triage
-from fovea.ui.view import Row
+from fovea.ui.view import Row, current_pr_number
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -67,6 +67,27 @@ def test_titles_mark_helpers_and_attention() -> None:
 def test_rich_title_adds_project_and_pr() -> None:
     row = helper_row(kind="workstream", tags=("PR",), project="acme/widget", ticket="Is7", pr=12)
     assert screens.render_title("rich_title", row, settings()) == "[PR] widget Is7 check redirects PR #12"
+
+
+MERGED = {"number": 4, "state": "merged", "merged_at": "2026-12-10T00:00:00Z"}
+CLOSED = {"number": 5, "state": "closed"}
+OPEN = {"number": 6, "state": "open"}
+
+
+@pytest.mark.parametrize(
+    ("stage", "stage_updated_at", "prs", "number"),
+    [
+        ("wip", "2026-12-09T00:00:00Z", [OPEN, CLOSED], 6),
+        ("wip", "2026-12-09T00:00:00Z", [CLOSED], 0),
+        ("done", "2026-12-09T00:00:00Z", [CLOSED], 0),
+        ("done", "2026-12-09T00:00:00Z", [MERGED], 4),
+        ("review", "2026-12-09T00:00:00Z", [MERGED], 4),
+        ("wip", "2026-12-11T00:00:00Z", [MERGED], 0),
+    ],
+)
+def test_only_the_current_pr_is_numbered(stage: str, stage_updated_at: str, prs: list[dict[str, Any]], number: int) -> None:
+    record = {"stage": stage, "stage_updated_at": stage_updated_at, "prs": prs}
+    assert current_pr_number(record) == number
 
 
 @pytest.mark.parametrize(

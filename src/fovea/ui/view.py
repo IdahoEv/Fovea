@@ -252,7 +252,11 @@ def workstream_name(record: Mapping[str, Any], settings_ctx: SettingsContext | N
 
 
 def current_pr_number(record: Mapping[str, Any]) -> int:
-    pr = tag_rules.open_pr(dict(record)) or tag_rules.latest_pr(dict(record))
+    """The open PR, or the merged one while the work is done; a closed or superseded PR isn't current."""
+    pr = tag_rules.open_pr(dict(record))
+    if pr is None and tag_rules.is_done(dict(record)):
+        latest = tag_rules.latest_pr(dict(record))
+        pr = latest if latest and latest.get("state") == "merged" else None
     return int(pr.get("number", 0) or 0) if pr else 0
 
 
