@@ -27,6 +27,7 @@ AMBER = "\x1b[38;2;169;116;0m"
 RED = "\x1b[38;2;200;50;50m"
 BLUE = "\x1b[38;2;0;135;175m"
 ORANGE = "\x1b[38;2;215;95;0m"
+DIM = "\x1b[38;2;140;140;140m"
 
 
 def plain(text: str) -> str:
@@ -269,6 +270,7 @@ def test_project_without_a_remote_name_is_the_repository(
     directory: str, state_root: Path, repo: Path, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
+    git(repo, "remote", "remove", "origin")
     if directory == "subdirectory":
         cwd = repo / "src"
         cwd.mkdir()
@@ -280,6 +282,50 @@ def test_project_without_a_remote_name_is_the_repository(
     line1 = plain(run_statusline(payload, monkeypatch, capsys)).splitlines()[0]
 
     assert line1.split(" | ")[0] == repo.name
+
+
+@pytest.mark.parametrize(
+    ("common_dir", "project"),
+    [("proj/.bare", "proj"), ("widget.git", "widget"), ("home/.dotfiles", ".dotfiles")],
+)
+def test_project_of_a_bare_repository_worktree(
+    common_dir: str, project: str, state_root: Path, repo: Path, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    bare = tmp_path / common_dir
+    bare.parent.mkdir(parents=True, exist_ok=True)
+    git(tmp_path, "clone", "-q", "--bare", str(repo), str(bare))
+    git(bare, "remote", "remove", "origin")
+    cwd = tmp_path / "linked"
+    git(bare, "worktree", "add", "-q", str(cwd), "-b", "side")
+    payload = captured(cwd, workspace={"current_dir": str(cwd)})
+
+    line1 = plain(run_statusline(payload, monkeypatch, capsys)).splitlines()[0]
+
+    assert line1.split(" | ")[0] == project
+
+
+def test_project_without_a_payload_name_matches_the_recorded_remote_name(
+    state_root: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(repo, "remote", "set-url", "origin", "git@github.com:acme/gadget.git")
+    payload = captured(repo, workspace={"current_dir": str(repo)})
+
+    line1 = plain(run_statusline(payload, monkeypatch, capsys)).splitlines()[0]
+
+    assert line1.split(" | ")[0] == "gadget"
+
+
+def test_accepted_review_mark_and_unused_context_have_their_own_colors(
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workstream_record(state_root, worktree, stage="review", reviews=[review("local", "accepted", 2)])
+    payload = captured(worktree, context_window={"used_percentage": 36})
+
+    out = run_statusline(payload, monkeypatch, capsys)
+
+    assert f"{GREEN}✓{ORANGE}" in out
+    assert f"{GREEN}███{DIM}░░░░░░░" in out
 
 
 def test_control_characters_from_input_and_records_never_reach_the_terminal(

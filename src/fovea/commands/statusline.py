@@ -92,10 +92,7 @@ def _workstream(session: Record | None, status: StatusInput) -> tuple[Record | N
 def _directory_project(cwd: str, worktree: Path | None) -> str:
     """Name the repository rather than the subdirectory or linked worktree the agent is in."""
     gitdir = paths.git_dir(worktree) if worktree is not None else None
-    if gitdir is None:
-        return Path(cwd).name
-    common = paths.common_dir(gitdir)
-    return common.parent.name if common.name.startswith(".") else common.name.removesuffix(".git")
+    return paths.repo_slug(gitdir).rpartition("/")[2] if gitdir is not None else Path(cwd).name
 
 
 def render(status: StatusInput) -> str:
