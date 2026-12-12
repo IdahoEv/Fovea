@@ -151,3 +151,17 @@ def test_a_clean_retry_clears_the_alert_and_removes_the_entry(
 
     assert not paths.workstream_path(ws_worktree).exists()
     assert listed(capsys) == []
+
+
+def test_unreadable_worktree_status_blocks_with_an_alert(
+    ws_worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pr_lc.record_pr(ws_worktree, number=35, state="open", env=ENV)
+    stub_finish_lookup(monkeypatch)
+    monkeypatch.setattr("fovea.adapters.worktree.git.changed_paths", lambda cwd: None)
+
+    assert finish(ws_worktree) == 4
+
+    [alert] = finish_alerts(ws_worktree)
+    assert alert["request"] == "Cleanup blocked: git cannot read the worktree's status"
+    assert paths.workstream_path(ws_worktree).is_file()
