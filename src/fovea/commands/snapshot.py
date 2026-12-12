@@ -13,7 +13,7 @@ from typing import Any
 
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
-from fovea.commands import pr_cache, runtime
+from fovea.commands import discovery, pr_cache, runtime
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
@@ -193,6 +193,7 @@ def _snapshot(args: argparse.Namespace) -> int:
         read_at=data.now,
         running=data.running,
         readings=query.list_readings(),
+        unlinked_worktrees=discovery.unlinked_worktrees(data.host),
     )
     print(json.dumps(payload, indent=2))
     return 0

@@ -52,10 +52,12 @@ def test_installed_entry_point_meets_p50_budget(
         "XDG_CONFIG_HOME": str(tmp_path / "config"),
         "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"),
     }
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
     payload = json.dumps(
         {
             "session_id": "bench-session",
-            "cwd": str(tmp_path),
+            "cwd": str(repo),
             "hook_event_name": "Notification",
             "notification_type": "idle_prompt",
             "message": "Claude is waiting for your input",

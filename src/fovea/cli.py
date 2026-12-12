@@ -69,6 +69,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if handler is None:
         parser.print_help()
         return 0
+    runtime.register_project_here()
     try:
         return handler(args)
     except runtime.BaseRefError as exc:

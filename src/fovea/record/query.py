@@ -128,6 +128,19 @@ def read_projects(root: Path | None = None) -> dict[str, Any]:
     return data or {"schema_version": 0, "projects": {}}
 
 
+def known_repos(host: HostState, root: Path | None = None) -> list[str]:
+    """Git common dirs to scan for worktrees: registered projects plus repos the records point into."""
+    repos = {str(k) for k in read_projects(root).get("projects", {})}
+    places = [w.path for w in host.workstreams if w.path]
+    places += [str(s["cwd"]) for s in host.sessions if isinstance(s.get("cwd"), str) and s["cwd"]]
+    for place in places:
+        worktree = paths.find_worktree_root(place) if Path(place).exists() else None
+        gitdir = paths.git_dir(worktree) if worktree is not None else None
+        if gitdir is not None:
+            repos.add(str(paths.common_dir(gitdir)))
+    return sorted(repos)
+
+
 def _read_optional(path: Path) -> dict[str, Any] | None:
     try:
         return _read_object(path)

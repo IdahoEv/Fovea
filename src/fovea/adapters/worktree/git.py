@@ -116,8 +116,9 @@ def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path) -> int | Non
     return checkouts[0]
 
 
-def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
-    """Checkouts only: a bare repository's own entry is not a worktree anyone works in."""
+def list_worktrees(cwd: str | Path, *, git_dirs: bool = True) -> tuple[WorktreeFacts, ...]:
+    """Checkouts only: a bare repository's own entry is not a worktree anyone works in. Without `git_dirs`
+    each entry's `git_dir` is left empty, saving one `git` call per worktree."""
     common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     entries = _worktree_entries(cwd)
     primary = _primary(entries, cwd)
@@ -125,7 +126,7 @@ def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
     for index, (path, branch, bare) in enumerate(entries):
         if bare:
             continue
-        git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if Path(path).is_dir() else ""
+        git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if git_dirs and Path(path).is_dir() else ""
         facts.append(
             WorktreeFacts(path=path, branch=branch, git_dir=git_dir, common_dir=common, is_main=index == primary)
         )

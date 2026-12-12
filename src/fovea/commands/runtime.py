@@ -11,6 +11,7 @@ from typing import Any
 from fovea.adapters.agent import claude, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
+from fovea.lifecycle import projects
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
 from fovea.lifecycle.context import settings_for as _hook_settings_for
@@ -24,6 +25,14 @@ BaseRefError = git.BaseRefError
 
 def lifecycle_env(cwd: str | Path) -> LifecycleEnv:
     return build_env(cwd, sink_factory=lambda tdir, log_dir: JsonlSink(Path(tdir), log_dir))
+
+
+def register_project_here() -> None:
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        return
+    projects.register_quietly(cwd, LifecycleEnv())
 
 
 def settings_for(
