@@ -24,8 +24,9 @@ finalize-run.sh
 it destroys this worktree's stopped sessions, unlinks running ones, and drops the workstream
 record and its `fovea list` row. It must run before `finalize-run.sh` removes the worktree.
 On any other verdict it is skipped and `finalize-run.sh` reports why. If the worktree has
-uncommitted or untracked files, it prints `blocked: <files>`, exits 4 and keeps the record:
-the row stays gray `DONE` with `[!]` naming the files, and `finalize-run.sh` hands off
+uncommitted or untracked files (up to 3 paths shown) or git cannot read its status, it prints
+`blocked: <reason>`, exits 4 and keeps the record: the row stays gray `DONE` with `[!]` naming
+the blocker, and `finalize-run.sh` hands off
 `dirty`. A later `/finalize` on a clean worktree clears the alert and removes the row.
 
 It does the whole clean path without a model turn: the `finalize-check.sh` verdict, phase
