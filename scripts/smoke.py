@@ -85,6 +85,8 @@ def smoke_env(cfg: Config, environ: Mapping[str, str]) -> list[tuple[str, str]]:
         # OpenCode and `fovea install` both prefer this over XDG_CONFIG_HOME, so an inherited one would leak.
         ("OPENCODE_CONFIG_DIR", str(cfg.root / "config" / "opencode")),
         ("OPENCODE_DISABLE_CLAUDE_CODE", "1"),
+        # Claude's updater installs under XDG_DATA_HOME and repoints ~/.local/bin/claude; reset would break it.
+        ("DISABLE_AUTOUPDATER", "1"),
         ("FOVEA_CHECKOUT", str(cfg.checkout)),
         ("CLAUDE_CODE_PLUGIN_DIRS", str(cfg.checkout)),
         ("FOVEA_SMOKE_ROOT", str(cfg.root)),

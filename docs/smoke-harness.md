@@ -47,6 +47,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 | `CLAUDE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/claude` | Claude settings, sessions and login |
 | `GH_CONFIG_DIR` | Your real gh config dir | Keeps gh logged in |
 | `OPENCODE_DISABLE_CLAUDE_CODE` | `1` | OpenCode otherwise loads `~/.claude/CLAUDE.md`, commands and skills |
+| `DISABLE_AUTOUPDATER` | `1` | Claude's native updater installs under `XDG_DATA_HOME` and repoints your real `~/.local/bin/claude` there; `reset` wipes `data/`, leaving that symlink dangling |
 | `FOVEA_CHECKOUT`, `CLAUDE_CODE_PLUGIN_DIRS` | This checkout | Claude loads Fovea's plugin from it |
 | `FOVEA_SMOKE_ROOT`, `FOVEA_SMOKE_REPO` | As configured | `scripts/smoke` behaves the same in every smoke shell |
 | `PATH` | `$FOVEA_SMOKE_ROOT/bin`, then `<checkout>/.venv/bin`, then yours | `wm`, `fovea` and `fovea-hook` come from this checkout |
@@ -107,5 +108,6 @@ When you're done, close the seeded issues on GitHub if you like. The next `reset
 | `refusing scratch repo …: it holds this checkout` | `FOVEA_SMOKE_REPO` points at the Fovea repo; point it at the scratch repo |
 | `fovea install exited 1` with `clash:` lines | A file under the smoke root wasn't written by Fovea. Delete it and rerun `reset` |
 | Claude says `Not logged in` or `Login expired` | Run `claude auth login` in a smoke shell |
+| `claude: command not found` after `reset`, outside smoke shells | An auto-update from a smoke shell moved `claude` into the wiped `data/`. Repoint it: `ln -sfn ~/.local/share/claude/versions/<ver> ~/.local/bin/claude` |
 | gh asks you to log in | `GH_CONFIG_DIR` is wrong. Run `scripts/smoke env` in a non-smoke shell and check it |
 | Your own `/commands` appear in OpenCode | Run `scripts/smoke check` and confirm the shell ran `eval "$(scripts/smoke env)"` |

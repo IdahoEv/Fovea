@@ -53,6 +53,7 @@ def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
+    assert env["DISABLE_AUTOUPDATER"] == "1"
     assert env["FOVEA_CHECKOUT"] == str(ROOT)
     assert env["CLAUDE_CODE_PLUGIN_DIRS"] == str(ROOT)
     assert env["FOVEA_SMOKE_ROOT"] == str(cfg.root)
@@ -79,6 +80,10 @@ def test_export_lines_eval_in_a_shell(cfg: Any, tmp_path: Path) -> None:
     state, path = out.split("\n")
     assert state == str(weird.root / "state")
     assert path == f"{weird.root / 'bin'}:{ROOT / '.venv' / 'bin'}:/usr/bin:/bin"
+
+
+def test_env_script_disables_the_claude_autoupdater(cfg: Any) -> None:
+    assert "export DISABLE_AUTOUPDATER=1" in smoke.env_script(cfg, {"HOME": "/h"})
 
 
 @pytest.mark.parametrize("root", ["/", "~"])
