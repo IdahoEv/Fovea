@@ -141,6 +141,16 @@ def test_a_stored_alert_clears_beside_ready_to_merge(
     assert "ready to merge" in out
 
 
+def test_a_lead_session_id_reports_ready_to_merge(
+    ws: dict[str, Any], worktree: Path, only_local_review: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = lead(worktree, ws["id"])
+    ready_to_merge(worktree)
+    rc, out = run(capsys, "clear-alert", sid)
+    assert rc == 1
+    assert "ready to merge" in out
+
+
 @pytest.mark.parametrize("cause", attention.DERIVED_CAUSES)
 def test_derived_causes_refuse(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], cause: str

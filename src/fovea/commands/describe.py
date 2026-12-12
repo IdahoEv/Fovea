@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any
 
 from fovea.commands import runtime, targets
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.record import query
-from fovea.record.query import HostState, WorkstreamEntry
+from fovea.record.query import WorkstreamEntry
 from fovea.record.schema import RecordError
 
 ID_HELP = "ws-<id>, <tool>-<native_id>, or ticket ID/key"
@@ -29,11 +28,6 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     runtime.add_session_args(summary)
 
 
-def _workstream_of(host: HostState, session: dict[str, Any]) -> WorkstreamEntry | None:
-    ws_id = session.get("workstream_id")
-    return next((w for w in host.workstreams if ws_id and w.id == ws_id), None)
-
-
 def _writable_path(entry: WorkstreamEntry) -> Path:
     if entry.status != "ok":
         raise ValueError(f"{entry.id} is {entry.status}: {entry.reason}")
@@ -49,13 +43,13 @@ def handle(args: argparse.Namespace) -> int:
             return runtime.fail(f"no workstream or session found for {args.id}")
         kind, obj = target
         if args.command == "rename":
-            entry = obj if kind == "workstream" else _workstream_of(host, obj)
+            entry = obj if kind == "workstream" else targets.workstream_of(host, obj)
             if entry is None:
                 return runtime.fail(f"{args.id} is not part of a workstream")
             workstream_lc.rename(_writable_path(entry), args.slug, env=env)
             print(f"renamed: {entry.id}")
             return 0
-        if kind == "session" and obj.get("role") == "lead" and (entry := _workstream_of(host, obj)):
+        if kind == "session" and obj.get("role") == "lead" and (entry := targets.workstream_of(host, obj)):
             kind, obj = "workstream", entry
         if kind == "workstream":
             target_id = obj.id

@@ -37,6 +37,11 @@ def _key_matches(entry: WorkstreamEntry, ident: str, settings: SettingsContext |
     return bool(key) and key == ident
 
 
+def workstream_of(host: HostState, session: dict[str, Any]) -> WorkstreamEntry | None:
+    ws_id = session.get("workstream_id")
+    return next((w for w in host.workstreams if ws_id and w.id == ws_id), None)
+
+
 def resolve(
     ident: str, host: HostState, settings: Mapping[str, SettingsContext], args: argparse.Namespace
 ) -> tuple[str, Any] | None:

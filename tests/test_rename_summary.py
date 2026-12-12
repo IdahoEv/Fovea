@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -9,11 +10,13 @@ import pytest
 
 from conftest import git
 from fovea import cli
+from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import query
+from fovea.record import paths, query
+from fovea.telemetry.emitter import Emitter
 
 ENV = LifecycleEnv()
 
@@ -185,3 +188,16 @@ def test_an_agent_running_the_summary_command_keeps_the_users_text(
     assert rc == 0, out
     assert "kept the user's summary" in out
     assert (record_of(worktree)["summary"], record_of(worktree)["summary_source"]) == ("mine", "user")
+
+
+def test_a_summary_edit_is_logged_and_a_refused_one_is_not(state_root: Path, worktree: Path) -> None:
+    make_ws(worktree)
+    env = LifecycleEnv(emitter=Emitter(JsonlSink(paths.telemetry_dir(state_root)), pool="work"))
+    workstream_lc.set_summary(worktree, "mine", source="user", env=env)
+    workstream_lc.set_summary(worktree, "theirs", source="agent", env=env)
+    events = [
+        json.loads(line)
+        for file in paths.telemetry_log_dir(state_root).glob("*.jsonl")
+        for line in file.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [e["type"] for e in events] == ["workstream.updated"]

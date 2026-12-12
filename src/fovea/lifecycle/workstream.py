@@ -168,11 +168,15 @@ def update_description(worktree: str | Path, changes: dict[str, Any], *, env: Li
 
     written = update(worktree, apply, env=env)
     if written is not None:
-        repo = repo_of(worktree)
-        env.emitter.emit_best_effort(
-            "workstream.updated", _description_fields(written, repo), context=telemetry_context(written, repo)
-        )
+        _emit_updated(worktree, written, env)
     return written
+
+
+def _emit_updated(worktree: str | Path, record: Record, env: LifecycleEnv) -> None:
+    repo = repo_of(worktree)
+    env.emitter.emit_best_effort(
+        "workstream.updated", _description_fields(record, repo), context=telemetry_context(record, repo)
+    )
 
 
 def rename(worktree: str | Path, slug: str, *, env: LifecycleEnv) -> Record | None:
@@ -194,7 +198,10 @@ def set_summary(worktree: str | Path, text: str, *, source: str, env: LifecycleE
             return None
         return {**rec, "summary": summary, "summary_source": source}
 
-    return update(worktree, apply, env=env)
+    written = update(worktree, apply, env=env)
+    if written is not None:
+        _emit_updated(worktree, written, env)
+    return written
 
 
 def closed_title(record: Record) -> str:

@@ -50,7 +50,11 @@ def _clear_alert(args: argparse.Namespace) -> int:
     entry: WorkstreamEntry | None = obj if kind == "workstream" else None
     sessions = [obj] if entry is None else [s for s in host.sessions if s.get("workstream_id") == entry.id]
     cleared = _clear(entry, sessions, env)
-    ready = entry is not None and _ready_to_merge(entry)
+    # A lead's row is its workstream's row, so it carries that workstream's derived alert.
+    row = entry
+    if row is None and sessions[0].get("role") == "lead":
+        row = targets.workstream_of(host, sessions[0])
+    ready = row is not None and _ready_to_merge(row)
     if cleared:
         print(f"cleared {cleared} alert(s)")
         if ready:
