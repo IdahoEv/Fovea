@@ -70,6 +70,11 @@ def test_cached_state_for_an_older_push_is_outdated() -> None:
     assert readiness(pushed, cache(head="h2")).ready
 
 
+def test_cached_state_for_a_different_remote_head_is_outdated() -> None:
+    remote = record(prs=[{"number": 11, "state": "open", "head": "h2", "head_source": "remote"}])
+    assert readiness(remote, cache(head="h1")).remaining == ("GitHub state predates the last push",)
+
+
 @pytest.mark.parametrize(("state", "reason"), [("merged", "PR merged on GitHub"), ("closed", "PR closed on GitHub")])
 def test_pr_no_longer_open_on_github(state: str, reason: str) -> None:
     assert readiness(record(), cache(state=state)).remaining == (reason,)

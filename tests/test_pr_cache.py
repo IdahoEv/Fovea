@@ -121,10 +121,19 @@ def test_rate_limited_pr_waits_out_the_backoff_even_when_forced(state_root: Path
     gh.results[11] = forge.RateLimited("rate limit")
     pr_cache.refresh([target()], now=T0, fetch=gh)
     del gh.results[11]
-    pr_cache.refresh([target()], now=at(pr_cache.RATE_LIMIT_BACKOFF - 1), fetch=gh, force=True)
+    forced = pr_cache.refresh([target()], now=at(pr_cache.RATE_LIMIT_BACKOFF - 1), fetch=gh, force=True)
     assert len(gh.calls) == 1
+    assert forced.deferred == [target()] and forced.rate_limited
     pr_cache.refresh([target()], now=at(pr_cache.RATE_LIMIT_BACKOFF), fetch=gh)
     assert len(gh.calls) == 2 and "rate_limited" not in cached()
+
+
+def test_prs_not_due_are_not_deferred_by_a_rate_limit(state_root: Path, gh: FakeGitHub) -> None:
+    targets = [target(11), target(12, "ws-000000000002")]
+    pr_cache.refresh([targets[1]], now=at(590), fetch=gh)
+    gh.results[11] = forge.RateLimited("rate limit")
+    report = pr_cache.refresh(targets, now=at(600), fetch=gh)
+    assert report.rate_limited and report.deferred == []
 
 
 def make_ws_with_pr(repo: Path, tmp_path: Path, branch: str, number: int | None, state: str = "open") -> str:

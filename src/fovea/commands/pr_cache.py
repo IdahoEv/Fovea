@@ -67,9 +67,14 @@ def _due(entry: dict[str, Any] | None, now: str, *, force: bool) -> bool:
     since = _seconds_between(str(entry.get("attempted_at", "")), now)
     if since is None:
         return True
-    if entry.get("rate_limited") and since < RATE_LIMIT_BACKOFF:
+    if _backing_off(entry, now):
         return False
     return force or since >= FRESH_FOR
+
+
+def _backing_off(entry: dict[str, Any] | None, now: str) -> bool:
+    since = _seconds_between(str((entry or {}).get("attempted_at", "")), now)
+    return bool(entry and entry.get("rate_limited") and since is not None and since < RATE_LIMIT_BACKOFF)
 
 
 def repo_slug_of(worktree: str) -> str:
@@ -122,7 +127,12 @@ def refresh(
     for target in found:
         previous = target.read(root)
         if report.rate_limited:
+            if _due(previous, now, force=force):
+                report.deferred.append(target)
+            continue
+        if force and _backing_off(previous, now):
             report.deferred.append(target)
+            report.rate_limited = True
             continue
         if not _due(previous, now, force=force):
             continue

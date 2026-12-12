@@ -198,7 +198,7 @@ def current_github(
         return None, "GitHub state not read yet"
     if old > READINESS_MAX_AGE:
         return None, f"GitHub state {age(read_at, now)} old"
-    pushed = str(open_pr.get("head", "")) if open_pr.get("head_source") == "push" else ""
+    pushed = str(open_pr.get("head", ""))
     if pushed and pushed != str(pr.get("head", "")):
         return None, "GitHub state predates the last push"
     return pr, ""
