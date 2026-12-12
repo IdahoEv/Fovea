@@ -136,6 +136,11 @@ def _lines(rows: list[Row], now: str, show_helpers: bool, width: int) -> list[st
     return lines
 
 
+def _group_header(name: str, count: int, width: int) -> str:
+    suffix = f" ({count})"
+    return _clip(name, width - len(suffix)) + suffix if width and len(name + suffix) > width else name + suffix
+
+
 def render_list(
     rows: list[Row], now: str, *, show_helpers: bool = False, group_by: str = "", width: int = 0
 ) -> str:
@@ -148,6 +153,6 @@ def render_list(
         groups.setdefault(getattr(row, group_by) or f"(no {group_by})", []).append(row)
     out: list[str] = []
     for name, members in groups.items():
-        out.append(f"{name} ({len(members)})")
+        out.append(_group_header(name, len(members), width))
         out.extend(f"  {line}" for line in _lines(members, now, show_helpers, max(0, width - 2) if width else 0))
     return "\n".join(out)

@@ -31,6 +31,8 @@ RATE_LIMIT_RE = re.compile(r"rate limit|HTTP 429", re.IGNORECASE)
 FAILED_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}
 FAILED_STATES = {"FAILURE", "ERROR"}
 PENDING_STATES = {"PENDING", "EXPECTED"}
+PASSING_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+PASSING_STATES = {"SUCCESS"}
 DECISIONS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "REVIEW_REQUIRED": "review_required"}
 
 
@@ -69,16 +71,20 @@ def _checks(rollup: object) -> str:
     items = [i for i in rollup if isinstance(i, dict)] if isinstance(rollup, list) else []
     if not items:
         return "none"
-    failing = pending = False
+    failing = pending = unknown = False
     for item in items:
         if item.get("__typename") == "StatusContext":
             state = str(item.get("state", "")).upper()
             failing |= state in FAILED_STATES
             pending |= state in PENDING_STATES
+            unknown |= state not in FAILED_STATES | PENDING_STATES | PASSING_STATES
         else:
-            failing |= str(item.get("conclusion", "") or "").upper() in FAILED_CONCLUSIONS
-            pending |= str(item.get("status", "")).upper() != "COMPLETED"
-    return "failing" if failing else "pending" if pending else "passing"
+            conclusion = str(item.get("conclusion", "") or "").upper()
+            completed = str(item.get("status", "")).upper() == "COMPLETED"
+            failing |= conclusion in FAILED_CONCLUSIONS
+            pending |= not completed
+            unknown |= completed and conclusion not in FAILED_CONCLUSIONS | PASSING_CONCLUSIONS
+    return "failing" if failing else "pending" if pending else "unknown" if unknown else "passing"
 
 
 def _approval(decision: object, latest_reviews: object) -> str:

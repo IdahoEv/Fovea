@@ -62,6 +62,13 @@ def test_no_line_exceeds_the_width(snapshot: dict[str, Any], prs: dict[str, Any]
     assert max(len(line) for line in text.splitlines()) <= width
 
 
+@pytest.mark.parametrize("group_by", ["project", "host"])
+@pytest.mark.parametrize("width", [20, 40])
+def test_grouped_headers_fit_the_width(snapshot: dict[str, Any], prs: dict[str, Any], group_by: str, width: int) -> None:
+    text = triage.render_list(rows_of(snapshot, prs=prs), NOW, width=width, group_by=group_by, show_helpers=True)
+    assert max(len(line) for line in text.splitlines()) <= width
+
+
 def test_urgency_order(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
     order = [(r.name, r.group) for r in rows_of(snapshot, prs=prs)]
     assert order == [

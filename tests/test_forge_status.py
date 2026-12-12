@@ -57,6 +57,10 @@ def test_reads_one_pr_by_number_and_repo() -> None:
         ([check_run(), status_context("PENDING")], "pending"),
         ([check_run(status="IN_PROGRESS", conclusion=""), check_run(conclusion="FAILURE")], "failing"),
         ([status_context("ERROR")], "failing"),
+        ([check_run(conclusion="NEW_THING")], "unknown"),
+        ([check_run(conclusion="")], "unknown"),
+        ([status_context("MYSTERY")], "unknown"),
+        ([check_run(conclusion="NEW_THING"), check_run(conclusion="FAILURE")], "failing"),
         ([check_run(conclusion="TIMED_OUT")], "failing"),
     ],
 )
