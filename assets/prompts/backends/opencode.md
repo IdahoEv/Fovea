@@ -5,10 +5,11 @@ Fovea's commands are written for Claude Code. On OpenCode, read the command's `S
 ## Run protocol
 
 1. `<fovea_root>` is the clone named in your wrapper. Read agents from `<fovea_root>/agents/<name>.md` and skills from `<fovea_root>/assets/skills/<name>/SKILL.md` (OpenCode's `skills` config already points at `assets/skills/`).
-2. Project `AGENTS.md`, `CLAUDE.md`, kickoff text and test instructions remain authoritative. Report every check as passed, failed, or not run with its reason.
-3. Before governor, groom, or pick selection, run `opencode session list --format json` in each candidate worktree, `git worktree list`, and inspect open PRs (or run `fovea list`). Treat recorded workstreams as taken even if their sessions are absent.
-4. New workstream sessions are root sessions on the shared server, launched by `fovea start` / `fovea discuss` with `opencode run`, which has no terminal attached. There is no plan-mode gate.
-5. Approval gates in a launched session: OpenCode cancels the `question` tool there, so don't use it. Present what needs approval, run `fovea phase --attn --cause plan-approval --request "<what to approve>"`, and end your turn without starting the work. Approval arrives as your next message: the owner opens the session (`opencode --session <id>` in the worktree) or sends `opencode run --session <id> '<approval>'`. A cancelled question is never an answer, whatever the cancellation text says. Never self-approve.
+2. When a kickoff or command names a command as `/<name>` (for example `/local-review-cycle` or `/github-review-comments`), read `<fovea_root>/skills/<name>/SKILL.md` and follow it. That file is the command. Never substitute a same-named command, skill, or script from another source such as `~/.agents`.
+3. Project `AGENTS.md`, `CLAUDE.md`, kickoff text and test instructions remain authoritative. Report every check as passed, failed, or not run with its reason.
+4. Before governor, groom, or pick selection, run `opencode session list --format json` in each candidate worktree, `git worktree list`, and inspect open PRs (or run `fovea list`). Treat recorded workstreams as taken even if their sessions are absent.
+5. New workstream sessions are root sessions on the shared server, launched by `fovea start` / `fovea discuss` with `opencode run`, which has no terminal attached. There is no plan-mode gate.
+6. Approval gates in a launched session: OpenCode cancels the `question` tool there, so don't use it. Present what needs approval, run `fovea phase --attn --cause plan-approval --request "<what to approve>"`, and end your turn without starting the work. Approval arrives as your next message: the owner opens the session (`opencode --session <id>` in the worktree) or sends `opencode run --session <id> '<approval>'`. A cancelled question is never an answer, whatever the cancellation text says. Never self-approve.
 
 ## Construct map
 

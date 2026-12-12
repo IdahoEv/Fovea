@@ -144,6 +144,24 @@ def is_known_doc(ref: str) -> bool:
     return target in PROJECT_DOCS or target.startswith(PROJECT_DOC_PREFIXES) or (ROOT / target).is_file()
 
 
+def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
+    text = (PROMPTS / "backends" / "opencode.md").read_text(encoding="utf-8")
+    assert "read `<fovea_root>/skills/<name>/SKILL.md` and follow it" in text
+    assert "~/.agents" in text
+
+
+def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
+    named = {
+        span.strip("/").split()[0]
+        for path in PROMPTS.joinpath("kickoff").glob("*.md")
+        for span in re.findall(r"`(/[^`\n]*)`", path.read_text(encoding="utf-8"))
+    }
+    assert {"local-review-cycle", "open-pr", "github-review-comments", "land", "start"} <= named
+    for name in sorted(named):
+        assert name in REGISTRY, f"kickoff names /{name}, which is not a registered command"
+        assert (SKILLS / name / "SKILL.md").is_file(), f"kickoff names /{name}, which has no SKILL.md"
+
+
 def test_followed_markdown_docs_are_shipped_or_project_owned() -> None:
     problems = [
         f"{path.relative_to(ROOT)}: follows {ref}"
