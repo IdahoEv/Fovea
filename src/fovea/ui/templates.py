@@ -6,9 +6,11 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
+from itertools import groupby
 from typing import Literal
 
 _DELIMITER = re.compile(r"[{}()]")
+_LITERAL = re.compile(r"\s+|\S+")
 _REFERENCE = re.compile(
     r"(?P<key>[a-zA-Z_][\w-]*(?:\.[a-zA-Z_][\w-]*)?)"
     r"(?P<arrow>[<>]?)(?P<optional>\?)?(?:\|(?P<fallback>[^{}]*))?",
@@ -36,6 +38,16 @@ class TemplateValue:
 
 
 @dataclass(frozen=True)
+class _DisplayValue:
+    text: str = ""
+    prefix: str = ""
+    suffix: str = ""
+
+    def decorate(self, text: str) -> str:
+        return self.prefix + text + self.suffix
+
+
+@dataclass(frozen=True)
 class _Field:
     index: int
     key: str
@@ -43,19 +55,20 @@ class _Field:
     optional: bool
     fallback: str | None
 
-    def render(self, value: TemplateValue) -> str:
+    def resolve(self, value: TemplateValue) -> _DisplayValue:
         if value.text is None:
-            if self.fallback is None:
-                return value.unavailable
-            return self.fallback or "NA"
-        text = value.text
-        if not text:
-            return ""
+            fallback = value.unavailable if self.fallback is None else self.fallback or "NA"
+            return _DisplayValue(fallback)
+        if not value.text:
+            return _DisplayValue()
+        prefix = suffix = ""
         if value.quality == "estimated":
-            text = f"~{text}"
+            prefix = "~"
         elif value.quality == "lower_bound":
-            text = f"≥{text} (incomplete)"
-        return f"{text} (stale)" if value.stale else text
+            prefix, suffix = "≥", " (incomplete)"
+        if value.stale:
+            suffix += " (stale)"
+        return _DisplayValue(value.text, prefix, suffix)
 
 
 class _Group(Enum):
@@ -74,7 +87,7 @@ def _parse_entry(template: str, fields: list[_Field]) -> list[_Part]:
     while match := _DELIMITER.search(template, offset):
         start = match.start()
         if start > offset:
-            parts.append(template[offset:start])
+            parts.extend(_LITERAL.findall(template, offset, start))
         offset = match.end()
         match match.group():
             case "{":
@@ -103,12 +116,27 @@ def _parse_entry(template: str, fields: list[_Field]) -> list[_Part]:
                 raise TemplateSyntaxError("unexpected closing brace", start)
     if groups:
         raise TemplateSyntaxError("unclosed group", groups[-1])
-    parts.append(template[offset:])
+    parts.extend(_LITERAL.findall(template, offset))
     return parts
 
 
-def _render_entry(parts: Sequence[_Part], texts: Sequence[str], *, grouped: bool) -> str:
+def _join_parts(parts: Sequence[str | None]) -> str:
     output: list[str] = []
+    end = 0
+    for whitespace, segments in groupby(parts, lambda part: part is None or part.isspace()):
+        run = list(segments)
+        end += len(run)
+        text = [part for part in run if part is not None]
+        if whitespace and len(text) < len(run):
+            if output and end < len(parts):
+                output.extend(text[:1])
+        else:
+            output.extend(text)
+    return "".join(output)
+
+
+def _render_entry(parts: Sequence[_Part], texts: Sequence[str], *, grouped: bool) -> str:
+    output: list[str | None] = []
     groups: list[tuple[int, int, int]] = []
     seen = visible = 0
     for part in parts:
@@ -118,16 +146,17 @@ def _render_entry(parts: Sequence[_Part], texts: Sequence[str], *, grouped: bool
             text = texts[part.index]
             seen += 1
             visible += bool(text)
-            output.append(text)
+            output.append(text or None)
         elif part is _Group.OPEN:
             groups.append((len(output), seen, visible))
         else:
             start, prev_seen, prev_visible = groups.pop()
             if seen > prev_seen and visible == prev_visible:
                 del output[start:]
+                output.append(None)
     if grouped and seen and not visible:
         return ""
-    return "".join(output)
+    return _join_parts(output)
 
 
 def _shortened(text: str, kept: int, arrow: str) -> str:
@@ -136,38 +165,49 @@ def _shortened(text: str, kept: int, arrow: str) -> str:
     return _ELLIPSIS + text[len(text) - kept:]
 
 
+def _longest_fit(upper: int, fits: Callable[[int], bool]) -> int:
+    lower = 0
+    while lower < upper:
+        middle = (lower + upper + 1) // 2
+        if fits(middle):
+            lower = middle
+        else:
+            upper = middle - 1
+    return lower
+
+
 def _shorten_field(
     field: _Field,
+    value: _DisplayValue,
     texts: list[str],
     render: Callable[[], str],
     width: int,
     measure: _Measure,
     current: str,
 ) -> str:
-    original = texts[field.index]
+    original = value.text
     if not original:
         return current
+
+    def render_shortened(kept: int) -> str:
+        texts[field.index] = value.decorate(_shortened(original, kept, field.arrow))
+        return render()
+
     if measure is len:
         if len(original) == 1:
             return current
         kept = max(0, len(original) - (len(current) - width) - 1)
-        texts[field.index] = _shortened(original, kept, field.arrow)
-        return render()
+        return render_shortened(kept)
 
-    best_text = original
-    best_line = current
-    best_width = measure(current)
-    for kept in range(len(original) - 1, -1, -1):
-        texts[field.index] = _shortened(original, kept, field.arrow)
-        candidate = render()
-        candidate_width = measure(candidate)
-        if candidate_width <= width:
-            return candidate
-        if candidate_width < best_width:
-            best_text, best_line = texts[field.index], candidate
-            best_width = candidate_width
-    texts[field.index] = best_text
-    return best_line
+    shortest = render_shortened(0)
+    shortest_width = measure(shortest)
+    if shortest_width <= width:
+        kept = _longest_fit(len(original) - 1, lambda kept: measure(render_shortened(kept)) <= width)
+        return render_shortened(kept)
+    if shortest_width < measure(current):
+        return shortest
+    texts[field.index] = value.decorate(original)
+    return current
 
 
 def render_line(
@@ -178,7 +218,7 @@ def render_line(
     width: int | None = None,
     measure: _Measure = len,
 ) -> str:
-    """Render a line with values keyed by item or item.format and an optional width budget."""
+    """Render item or item.format values. A width measure should grow monotonically."""
     if width is not None and width < 0:
         raise ValueError("width must be nonnegative")
     grouped = not isinstance(template, str)
@@ -186,7 +226,8 @@ def render_line(
     templates = (template,) if isinstance(template, str) else template
     entries = [_parse_entry(entry, fields) for entry in templates]
     missing = TemplateValue(None)
-    texts = [field.render(values.get(field.key, missing)) for field in fields]
+    display_values = [field.resolve(values.get(field.key, missing)) for field in fields]
+    texts = [value.decorate(value.text) for value in display_values]
 
     def render() -> str:
         return separator.join(filter(None, (_render_entry(entry, texts, grouped=grouped) for entry in entries)))
@@ -197,7 +238,7 @@ def render_line(
 
     for field in reversed(fields):
         if field.arrow:
-            line = _shorten_field(field, texts, render, width, measure, line)
+            line = _shorten_field(field, display_values[field.index], texts, render, width, measure, line)
             if measure(line) <= width:
                 return line
     for field in reversed(fields):
@@ -208,4 +249,5 @@ def render_line(
                 return line
     if measure is len:
         return line[:width]
-    return next((line[:end] for end in range(len(line) - 1, 0, -1) if measure(line[:end]) <= width), "")
+    end = _longest_fit(len(line) - 1, lambda end: measure(line[:end]) <= width)
+    return line[:end]

@@ -57,6 +57,20 @@ def test_uncertain_values(value: TemplateValue, template: str, expected: str) ->
 
 
 @pytest.mark.parametrize(
+    ("value", "template", "width", "expected"),
+    [
+        (TemplateValue("$4.10", quality="estimated"), "{cost>}", 5, "~….10"),
+        (TemplateValue("$4.10", stale=True), "{cost<}", 10, "$… (stale)"),
+        (TemplateValue("$4.10", quality="lower_bound"), "{cost<}", 16, "≥$… (incomplete)"),
+    ],
+)
+def test_fitting_keeps_uncertainty_markers(
+    value: TemplateValue, template: str, width: int, expected: str
+) -> None:
+    assert render_line(template, {"cost": value}, width=width) == expected
+
+
+@pytest.mark.parametrize(
     ("template", "width", "expected"),
     [
         ("{goal<}", None, "design workflow"),
@@ -72,6 +86,10 @@ def test_uncertain_values(value: TemplateValue, template: str, expected: str) ->
         ("{label}( / {path?})", 3, "ok"),
         ("{label}: {path}", 6, "ok: 12"),
         ("{label}( / ({path?}))", 3, "ok"),
+        ("{label} {path?} rest", 7, "ok rest"),
+        ("{ticket?} {location?} {label}", 2, "ok"),
+        ("{ticket} {missing} {label}", None, "ok"),
+        ("  {label}  {path}  ", None, "  ok  123  "),
         (["start", "PR {ticket}", "{label}"], None, "start | ok"),
         ([], 0, ""),
     ],
@@ -96,6 +114,19 @@ def test_fitting_uses_supplied_measurement() -> None:
     assert render_line("{goal<}", values, width=3, measure=measure) == "界…"
     assert render_line("{goal}", values, width=3, measure=measure) == "界"
     assert render_line("{label<}", values, width=1, measure=measure) == "…"
+
+
+@pytest.mark.parametrize(("template", "expected"), [("{goal<}", "界" * 39 + "…"), ("{goal}", "界" * 40)])
+def test_fitting_measures_long_values_with_a_bounded_search(template: str, expected: str) -> None:
+    calls = 0
+
+    def measure(text: str) -> int:
+        nonlocal calls
+        calls += 1
+        return sum(2 if char == "界" else 1 for char in text)
+
+    assert render_line(template, {"goal": TemplateValue("界" * 8000)}, width=80, measure=measure) == expected
+    assert calls <= 20
 
 
 @pytest.mark.parametrize(
