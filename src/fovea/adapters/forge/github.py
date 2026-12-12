@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 from fovea.adapters import exec as ex
-from fovea.contracts import PrFacts
+from fovea.contracts import PrFacts, PrStatus
 
 Runner = Callable[..., ex.CommandResult]
 FIELDS = "number,state,url,title,headRefOid,mergedAt"
@@ -15,6 +17,21 @@ FIELDS = "number,state,url,title,headRefOid,mergedAt"
 
 class ForgeError(Exception):
     pass
+
+
+class RateLimited(ForgeError):
+    pass
+
+
+STATUS_FIELDS = (
+    "number,state,headRefOid,mergedAt,isDraft,url,mergeable,reviewDecision,latestReviews,statusCheckRollup"
+)
+STATUS_TIMEOUT = 20
+RATE_LIMIT_RE = re.compile(r"rate limit|HTTP 429", re.IGNORECASE)
+FAILED_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}
+FAILED_STATES = {"FAILURE", "ERROR"}
+PENDING_STATES = {"PENDING", "EXPECTED"}
+DECISIONS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "REVIEW_REQUIRED": "review_required"}
 
 
 def _facts(data: dict[str, object]) -> PrFacts:
@@ -46,6 +63,63 @@ def find_pr(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = N
     open_items = [i for i in items if str(i.get("state", "")).lower() == "open"]
     chosen = (open_items or items)[:1]
     return _facts(chosen[0]) if chosen else None
+
+
+def _checks(rollup: object) -> str:
+    items = [i for i in rollup if isinstance(i, dict)] if isinstance(rollup, list) else []
+    if not items:
+        return "none"
+    failing = pending = False
+    for item in items:
+        if item.get("__typename") == "StatusContext":
+            state = str(item.get("state", "")).upper()
+            failing |= state in FAILED_STATES
+            pending |= state in PENDING_STATES
+        else:
+            failing |= str(item.get("conclusion", "") or "").upper() in FAILED_CONCLUSIONS
+            pending |= str(item.get("status", "")).upper() != "COMPLETED"
+    return "failing" if failing else "pending" if pending else "passing"
+
+
+def _approval(decision: object, latest_reviews: object) -> str:
+    """With no review rule on the branch GitHub reports no decision, so fall back to the latest reviews."""
+    if str(decision or "") in DECISIONS:
+        return DECISIONS[str(decision)]
+    states = {str(r.get("state", "")) for r in latest_reviews if isinstance(r, dict)} if isinstance(
+        latest_reviews, list
+    ) else set()
+    if "CHANGES_REQUESTED" in states:
+        return "changes_requested"
+    return "approved" if "APPROVED" in states else "none"
+
+
+def pr_status(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None = None) -> PrStatus:
+    argv = ["gh", "pr", "view", str(number), *_repo_args(repo), "--json", STATUS_FIELDS]
+    try:
+        res = run(argv, cwd=cwd, timeout=STATUS_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ForgeError(f"gh pr view failed: {exc}") from exc
+    if res.returncode != 0:
+        message = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+        raise (RateLimited if RATE_LIMIT_RE.search(message) else ForgeError)(f"gh pr view failed: {message}")
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError as exc:
+        raise ForgeError(f"gh pr view returned unreadable output: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ForgeError("gh pr view returned unreadable output")
+    facts = _facts(data)
+    return PrStatus(
+        number=facts.number,
+        state=facts.state,
+        head=facts.head,
+        checks=_checks(data.get("statusCheckRollup")),
+        approval=_approval(data.get("reviewDecision"), data.get("latestReviews")),
+        conflicts={"MERGEABLE": "clean", "CONFLICTING": "conflicting"}.get(str(data.get("mergeable", "")), "unknown"),
+        draft=bool(data.get("isDraft")),
+        merged_at=facts.merged_at,
+        url=facts.url,
+    )
 
 
 def create_pr(
