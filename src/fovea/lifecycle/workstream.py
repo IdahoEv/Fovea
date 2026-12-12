@@ -12,6 +12,7 @@ from fovea.record import write as record_write
 from fovea.record.write import Record
 
 ORIGINS = ("ticket", "iterate", "talk", "request")
+SUMMARY_FIT_CHARS = 80
 
 
 def repo_of(worktree: str | Path) -> str:
@@ -37,6 +38,22 @@ def described_tickets(record: Record) -> list[dict[str, Any]]:
             entry["title"] = ticket["title"]
         out.append(entry)
     return out
+
+
+def one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def default_summary(tickets: list[dict[str, Any]]) -> str:
+    """The sole ticket's title when it fits a line; a chain needs a summary written for it."""
+    if len(tickets) != 1:
+        return ""
+    title = one_line(str(tickets[0].get("title") or ""))
+    return title if len(title) <= SUMMARY_FIT_CHARS else ""
+
+
+def may_replace_summary(record: Record, source: str) -> bool:
+    return source == "user" or record.get("summary_source") != "user"
 
 
 def telemetry_context(record: Record, repo: str, **extra: str) -> dict[str, Any]:
@@ -99,6 +116,9 @@ def create(
     if summary:
         record["summary"] = summary
         record["summary_source"] = summary_source or "agent"
+    elif fitting := default_summary(tickets):
+        record["summary"] = fitting
+        record["summary_source"] = "ticket"
     if workstream_type:
         record["type"] = workstream_type
     if settings:
@@ -139,13 +159,42 @@ def update_description(worktree: str | Path, changes: dict[str, Any], *, env: Li
     unknown = set(changes) - allowed
     if unknown:
         raise ValueError(f"not description fields: {sorted(unknown)}")
-    written = update(worktree, lambda rec: {**rec, **changes}, env=env)
+    def apply(rec: Record) -> Record:
+        allowed_changes = dict(changes)
+        if not may_replace_summary(rec, str(changes.get("summary_source", ""))):
+            allowed_changes.pop("summary", None)
+            allowed_changes.pop("summary_source", None)
+        return {**rec, **allowed_changes}
+
+    written = update(worktree, apply, env=env)
     if written is not None:
         repo = repo_of(worktree)
         env.emitter.emit_best_effort(
             "workstream.updated", _description_fields(written, repo), context=telemetry_context(written, repo)
         )
     return written
+
+
+def rename(worktree: str | Path, slug: str, *, env: LifecycleEnv) -> Record | None:
+    """Change the displayed slug only; the branch and folder keep their names."""
+    name = one_line(slug)
+    if not name:
+        raise ValueError("the new name is empty")
+    return update_description(worktree, {"slug": name}, env=env)
+
+
+def set_summary(worktree: str | Path, text: str, *, source: str, env: LifecycleEnv) -> Record | None:
+    """Returns None, writing nothing, when `source` may not replace the user's own summary."""
+    summary = one_line(text)
+    if not summary:
+        raise ValueError("the summary is empty")
+
+    def apply(rec: Record) -> Record | None:
+        if not may_replace_summary(rec, source):
+            return None
+        return {**rec, "summary": summary, "summary_source": source}
+
+    return update(worktree, apply, env=env)
 
 
 def closed_title(record: Record) -> str:
