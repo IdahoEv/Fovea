@@ -15,6 +15,7 @@ from conftest import git
 from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
 from fovea.contracts import AgentSessionFacts, TreeState
+from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -77,7 +78,9 @@ def test_helper() -> None:
 
 
 def test_standalone() -> None:
-    assert_golden("standalone.txt", session_text("claude-governor"))
+    text = session_text("claude-governor")
+    assert "  state: " in text
+    assert_golden("standalone.txt", text)
 
 
 def test_worktree() -> None:
@@ -161,6 +164,29 @@ def test_show_an_unrecorded_worktree(unrecorded: Path, by: str, capsys: pytest.C
     rc, out = run_cli(capsys, "show", *args)
     assert rc == 0, out
     assert "○ spike" in out and "no workstream record" in out and "1 untracked" in out
+
+
+def test_show_an_unrecorded_worktree_from_inside_an_agent_session(
+    unrecorded: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    rc, out = run_cli(capsys, "show", "--dir", str(unrecorded))
+    assert rc == 0, out
+    assert "○ spike" in out and "no workstream record" in out
+
+
+def test_show_does_not_compare_with_a_head_only_the_record_has(
+    state_root: Path, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt = tmp_path / "Is7-widget"
+    git(repo, "worktree", "add", "-q", "-b", wt.name, str(wt))
+    git(wt, "branch", "-q", "--set-upstream-to=main")
+    ws = workstream_lc.create(wt, slug="widget", tickets=[], branch=wt.name, origin="ticket", env=ENV)
+    pr_lc.record_pr(wt, number=9, state="merged", head=commit(wt, "opened"), env=ENV)
+    commit(wt, "review-fix")
+    rc, out = run_cli(capsys, "show", ws["id"])
+    assert rc == 0, out
+    assert "PR head" not in out and "ahead 2, behind 0 of main" in out
 
 
 def test_show_a_corrupt_session_record_as_unknown(state_root: Path, capsys: pytest.CaptureFixture[str]) -> None:

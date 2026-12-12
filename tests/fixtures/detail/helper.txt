@@ -2,6 +2,7 @@
   kind: helper
   id: claude-login-helper
   role: helper
+  state: open
   project: acme/widget
   host: 4f1c2a9e
   agent: claude

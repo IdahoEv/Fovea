@@ -254,6 +254,7 @@ def render_session_detail(detail: Mapping[str, Any]) -> str:
             ("kind", detail["kind"]),
             ("id", detail["id"]),
             ("role", detail.get("role")),
+            ("state", detail.get("state")),
             ("project", detail.get("repo")),
             ("host", detail.get("host")),
         ],

@@ -408,15 +408,23 @@ def standalone_row(
     )
 
 
-def inside(cwd: str, folder: str) -> bool:
+def _inside(cwd: str, folder: str) -> bool:
     return bool(cwd and folder) and (cwd == folder or cwd.startswith(folder.rstrip("/") + "/"))
+
+
+def unlinked_sessions(host: HostState) -> list[dict[str, Any]]:
+    known = {w.id for w in host.workstreams}
+    return [s for s in host.sessions if str(s.get("workstream_id", "")) not in known]
+
+
+def open_sessions_in(folder: str, sessions: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return [s for s in sessions if s.get("state") != "ended" and _inside(str(s.get("cwd", "")), folder)]
 
 
 def worktree_row(worktree: Mapping[str, Any], unlinked_sessions: Sequence[Mapping[str, Any]]) -> Row:
     """A worktree no record covers, noting any open session working in its folder without a link."""
     path = str(worktree.get("path", ""))
-    here = [session_name(s) for s in unlinked_sessions
-            if s.get("state") != "ended" and inside(str(s.get("cwd", "")), path)]
+    here = [session_name(s) for s in open_sessions_in(path, unlinked_sessions)]
     note = f"unlinked session{'s' if len(here) > 1 else ''} here: {', '.join(here)}" if here else ""
     return Row(
         kind="worktree",
@@ -443,15 +451,12 @@ def build_rows(
     unlinked_worktrees: Sequence[Mapping[str, Any]] = (),
 ) -> list[Row]:
     """Entries in urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown/none."""
-    known = {w.id for w in host.workstreams}
+    standalone = unlinked_sessions(host)
+    unlinked_ids = {id(s) for s in standalone}
     linked: dict[str, list[dict[str, Any]]] = {}
-    standalone: list[dict[str, Any]] = []
     for session in host.sessions:
-        ws_id = str(session.get("workstream_id", ""))
-        if ws_id and ws_id in known:
-            linked.setdefault(ws_id, []).append(session)
-        else:
-            standalone.append(session)
+        if id(session) not in unlinked_ids:
+            linked.setdefault(str(session.get("workstream_id", "")), []).append(session)
     rows = [
         workstream_row(
             entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id),

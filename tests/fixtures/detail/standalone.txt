@@ -1,6 +1,7 @@
 ◇ governor widget
   kind: standalone
   id: claude-governor
+  state: open
   project: acme/widget
   host: 4f1c2a9e
   agent: claude

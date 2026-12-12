@@ -127,7 +127,8 @@ def _resolve_target(ident: str, data: Gathered, args: argparse.Namespace) -> tup
         if read is not None:
             unindexed = WorkstreamEntry(read.record.get("id", "") or "(unconverted)", here, "ok", read.record)
             return "workstream", unindexed
-    if args.session or runtime.calling_tool(args):
+    # The folder outranks the calling agent; an explicit --session still names a session.
+    if args.session or (runtime.calling_tool(args) and not _unlinked_worktree(host, "", args.dir)):
         env = runtime.lifecycle_env(args.dir)
         record = runtime.resolve_session(args, env).record
         return "session", record
@@ -162,13 +163,12 @@ def _tree(path: str, pr_head: str = "") -> TreeState | None:
 
 
 def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
-    """The current PR's head, preferring GitHub's last read over the record, which later pushes don't update."""
-    record = entry.record or {}
-    number = view.current_pr_number(record)
+    """The current PR's head as GitHub last gave it. The record's head isn't used: later pushes don't update it."""
+    number = view.current_pr_number(entry.record or {})
     cached = (pr_entry or {}).get("pr")
     if number and pr_entry and pr_entry.get("number") == number and isinstance(cached, dict) and cached.get("head"):
         return str(cached["head"])
-    return next((str(p.get("head", "")) for p in record.get("prs", []) if p.get("number") == number), "")
+    return ""
 
 
 def _workstream_output(entry: WorkstreamEntry, data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
@@ -198,11 +198,7 @@ def _session_output(session: dict[str, Any], data: Gathered, host_id: str) -> tu
 
 def _worktree_output(worktree: dict[str, Any], data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
     path = str(worktree["path"])
-    known = {w.id for w in data.host.workstreams}
-    here = [
-        s for s in data.host.sessions
-        if s.get("workstream_id") not in known and s.get("state") != "ended" and view.inside(str(s.get("cwd", "")), path)
-    ]
+    here = view.open_sessions_in(path, view.unlinked_sessions(data.host))
     found = detail.worktree_detail(
         worktree, here, data.running, data.now, resume_command, tree=_tree(path), host=host_id,
     )
