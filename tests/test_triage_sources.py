@@ -99,7 +99,7 @@ def test_an_old_host_report_moves_to_the_stale_section_with_its_read_time(snapsh
 
     text = triage.render_list(rows, NOW)
     tail = text.split("\nStale (2)\n", 1)[1].splitlines()
-    assert tail and all(line.startswith("  ") and "read 10m ago" in line for line in tail)
+    assert tail and all(line.startswith("  ") and "[9b8a7c6d, read 10m ago]" in line for line in tail)
 
 
 def test_a_recent_host_report_stays_in_the_main_list(snapshot: dict[str, Any]) -> None:
@@ -164,3 +164,22 @@ def test_list_shows_unrecorded_worktrees_and_stale_cached_hosts(
     worktree = next(e for e in entries if e["kind"] == "worktree")
     assert (worktree["name"], worktree["project"], worktree["stale"]) == ("Is8-forgotten", "acme/widget", False)
     assert {e["host"] for e in entries if e["stale"]} == {"9b8a7c6d"}
+
+
+def test_list_filters_and_groups_cached_hosts_at_a_narrow_width(
+    state_root: Path, capsys: pytest.CaptureFixture[str], snapshot: dict[str, Any]
+) -> None:
+    store.write_cache_host(REMOTE, remote(snapshot, "2020-01-01T00:00:00Z"))
+
+    assert cli.main(["list", "--no-refresh", "--host", "9b8a", "--group-by", "project", "--width", "50"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Stale (2)"
+    assert all(len(line) <= 50 for line in lines)
+
+    assert cli.main(["list", "--no-refresh", "--host", "9b8a", "--json"]) == 0
+    entries = json.loads(capsys.readouterr().out)["entries"]
+    assert entries and {(e["host"], e["stale"]) for e in entries} == {("9b8a7c6d", True)}
+
+    assert cli.main(["list", "--no-refresh", "--project", "acme/nothing"]) == 0
+    assert capsys.readouterr().out.strip() == "No open workstreams, worktrees or sessions."

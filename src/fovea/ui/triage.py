@@ -145,7 +145,7 @@ def _alert_text(alert: Alert, now: str) -> str:
 
 
 def _status(row: Row, now: str, *, brief: bool = False) -> str:
-    read = f" [read {age(row.read_at, now) or '?'} ago]" if row.stale else ""
+    read = f" [{row.host}, read {age(row.read_at, now) or '?'} ago]" if row.stale else ""
     if row.status in LIVE_STATUSES and row.status_since:
         return f"{row.status} {age(row.status_since, now)}{read}"
     if row.last_activity and row.status in ("unknown", "ended") and not brief:
@@ -224,7 +224,7 @@ def render_list(
 ) -> str:
     """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale"."""
     if not rows:
-        return "No open workstreams or sessions on this host."
+        return "No open workstreams, worktrees or sessions."
     current = [r for r in rows if not r.stale]
     stale = [r for r in rows if r.stale]
     out = _section(current, now, show_helpers, group_by, width, color)

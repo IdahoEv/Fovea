@@ -52,7 +52,7 @@ def gather(caller_session_id: str = "") -> Gathered:
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    lst = subparsers.add_parser("list", help="Workstreams and sessions on this host, most urgent first")
+    lst = subparsers.add_parser("list", help="Workstreams, worktrees and sessions across hosts, most urgent first")
     lst.add_argument("--json", action="store_true")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
     lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR state without reading GitHub")

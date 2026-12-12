@@ -1,0 +1,15 @@
+4f1c2a9e (10)
+  ≋  opencode   Fix login redirect  [!][WIP]  working 3m  (+1 helper)  · question "Which redirect U…
+    ↳  claude     research Is22-fix-login-redirect  [!]  waiting 10m  · question "Which redirect UR…
+  ◇  claude     implement Is20-old-work  [!]  waiting 2m  · permission "Allow Bash(rm -rf build)?"…
+  ≋             Add slugify helper  [!][L1✓ G2✓][PR]  ended (idle 1h ago)  · ready to merge
+  ≋  claude     Rate limiter  [L1✓][PR]  idle 30m  · remains: GitHub refresh failed (gh pr view fai…
+  ◇  claude     governor widget  idle 40m  — Grooming the M1b backlog
+  ≋  claude?    Docs pass  [PLAN]  unknown (idle 15m ago)
+  ○             Is30-forgotten  none  · unlinked session here: Stray fix
+  ◇  claude?    Stray fix  unknown
+  ◇  opencode?  talk docs  [TALK]  unknown (idle 20m ago)
+  ≋             ws-aaaaaaaaaaa5  gone
+Stale (2)
+  ≋  claude     Docs pass  [PLAN]  idle 15m [9b8a7c6d, read 15m ago]
+  ?             host 7e6d5c4b  unknown [7e6d5c4b, read 2m ago]
