@@ -107,7 +107,7 @@ def wrapper_text(name: str, clone: Path, description: str) -> str:
         f"description: {description}\n"
         "---\n\n"
         "<!-- Written by `fovea install`; `fovea uninstall` removes it. -->\n\n"
-        f"Read and follow `{source}` step by step, applying the construct map in `{adapter}`. "
+        f"Read and follow `{source}` step by step, applying the run protocol and construct map in `{adapter}`. "
         f"`<fovea_root>` is `{clone}`.\n\n"
         "Arguments: $ARGUMENTS\n"
     )

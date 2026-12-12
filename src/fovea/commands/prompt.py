@@ -212,6 +212,6 @@ def handle(args: argparse.Namespace) -> int:
     if tool != "claude":
         adapter = assets.asset("assets", "prompts", "backends", f"{tool}.md")
         if adapter.is_file():
-            out += ["", f"Backend adapter: `{adapter}` — apply its construct map to every Claude construct."]
+            out += ["", f"Backend adapter: `{adapter}` — apply its run protocol and construct map to every Claude construct."]
     print("\n".join(out))
     return 0

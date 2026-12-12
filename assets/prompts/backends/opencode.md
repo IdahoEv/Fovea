@@ -4,8 +4,8 @@ Fovea's commands are written for Claude Code. On OpenCode, read the command's `S
 
 ## Run protocol
 
-1. `<fovea_root>` is the clone named in your wrapper. Read agents from `<fovea_root>/agents/<name>.md` and skills from `<fovea_root>/assets/skills/<name>/SKILL.md` (OpenCode's `skills` config already points at `assets/skills/`).
-2. When a kickoff or command names a command as `/<name>` (for example `/local-review-cycle` or `/github-review-comments`), read `<fovea_root>/skills/<name>/SKILL.md` and follow it. That file is the command. Never substitute a same-named command, skill, or script from another source such as `~/.agents`.
+1. `<fovea_root>` is the clone named in your wrapper. Read agents from `<fovea_root>/agents/<name>.md` and procedure skills from `<fovea_root>/assets/skills/<name>/SKILL.md` (OpenCode's `skills` config already points at `assets/skills/`).
+2. When a kickoff or command names a command as `/<name>` (for example `/local-review-cycle` or `/github-review-comments`), read `<fovea_root>/skills/<name>/SKILL.md` and follow it. That file is the command. Never substitute a same-named command, skill, or script from another source — a global skills directory, a plugin, or an installed skill.
 3. Project `AGENTS.md`, `CLAUDE.md`, kickoff text and test instructions remain authoritative. Report every check as passed, failed, or not run with its reason.
 4. Before governor, groom, or pick selection, run `opencode session list --format json` in each candidate worktree, `git worktree list`, and inspect open PRs (or run `fovea list`). Treat recorded workstreams as taken even if their sessions are absent.
 5. New workstream sessions are root sessions on the shared server, launched by `fovea start` / `fovea discuss` with `opencode run`, which has no terminal attached. There is no plan-mode gate.
@@ -19,7 +19,7 @@ Fovea's commands are written for Claude Code. On OpenCode, read the command's `S
 | `fovea phase` | Run as written. Also set the phase prefix on the session title with `session_rename`; nothing synchronizes it automatically. |
 | `fovea:<agent>` | Launch a fresh subagent that reads `<fovea_root>/agents/<agent>.md`, every skill in its `skills:` frontmatter, and this adapter. Managers that launch reviewers run as the delegation-capable `workflow-manager` agent; leaf reviewers may be `general`. |
 | `${CLAUDE_PLUGIN_ROOT}` | Replace with `<fovea_root>`. |
-| `AskUserQuestion` | Use the `question` tool with the full proposal in its question text, except in a launched session (run protocol step 5). Wait for an explicit answer; never assume approval. A subagent has no question tool: it ends its report with the full question; the parent asks, then resumes the subagent with the answer. |
+| `AskUserQuestion` | Use the `question` tool with the full proposal in its question text, except in a launched session (run protocol step 6). Wait for an explicit answer; never assume approval. A subagent has no question tool: it ends its report with the full question; the parent asks, then resumes the subagent with the answer. |
 | `ListAgents` | Use `fovea list`, plus `opencode session list --format json` per worktree and open PRs. |
 | `ExitWorktree` | Use `session_move` for deliberate relocation; a governor never moves out of its primary checkout. |
 | `/add-dir` | Ask the user to make the directory available and wait; never work around an unavailable path. |

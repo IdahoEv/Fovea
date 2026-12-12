@@ -37,7 +37,7 @@ CLAUDE_CONSTRUCTS = (
     "github-review-poll.sh", "Co-Authored-By", "mcp__shortcut__",
 )
 ALWAYS_PRESENT = {"fovea prompt <command>", "fovea phase", "fovea:<agent>", "${CLAUDE_PLUGIN_ROOT}"}
-PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|/Users/|wf-event\.sh")
+PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|~/\.agents|/Users/|wf-event\.sh")
 # Docs the project or the host supplies, so they are not Fovea assets and cannot be path-checked here.
 PROJECT_DOCS = frozenset({
     "CLAUDE.md", "AGENTS.md", "governor.md", "project-review.md", "workflow/adapters/claude-cloud.md",
@@ -146,8 +146,8 @@ def is_known_doc(ref: str) -> bool:
 
 def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
     text = (PROMPTS / "backends" / "opencode.md").read_text(encoding="utf-8")
-    assert "read `<fovea_root>/skills/<name>/SKILL.md` and follow it" in text
-    assert "~/.agents" in text
+    assert re.search(r"`<fovea_root>/skills/<name>/SKILL\.md` and follow it", text)
+    assert re.search(r"Never substitute a same-named command", text)
 
 
 def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
@@ -159,6 +159,7 @@ def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
     assert {"local-review-cycle", "open-pr", "github-review-comments", "land", "start"} <= named
     for name in sorted(named):
         assert name in REGISTRY, f"kickoff names /{name}, which is not a registered command"
+        assert "opencode" in REGISTRY[name]["agents"], f"kickoff names /{name}, which OpenCode cannot run"
         assert (SKILLS / name / "SKILL.md").is_file(), f"kickoff names /{name}, which has no SKILL.md"
 
 
