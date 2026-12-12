@@ -362,7 +362,7 @@ def test_snapshot_host_json_shape(two_agents: dict[str, Any], state_root: Path, 
     assert rc == 0
     assert list(snap) == [
         "schema_version", "host_id", "read_at", "sessions", "running_checks", "workstreams", "readings",
-        "unlinked_worktrees",
+        "unlinked_worktrees", "projects",
     ]
     assert snap["schema_version"] == 0 and len(snap["host_id"]) == 32
     assert {s["id"] for s in snap["sessions"]} == {two_agents["sid_a"], two_agents["sid_b"]}

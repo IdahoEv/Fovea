@@ -143,3 +143,61 @@ def test_snapshot_round_trips_to_host_state(snapshot: dict[str, Any]) -> None:
     assert running["claude-docs"] == "unknown"
     gone = next(w for w in host.workstreams if w.id == "ws-aaaaaaaaaaa5")
     assert (gone.status, gone.reason, gone.record) == ("gone", "worktree is missing", None)
+
+
+def every_source(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """The local host with a forgotten worktree, a host whose last report is old, and one in a newer format."""
+    local = copy.deepcopy(snapshot)
+    local["unlinked_worktrees"] = [
+        {"path": "/work/Is30-forgotten", "branch": "Is30-forgotten", "project": "acme/widget"}
+    ]
+    local["sessions"].append(
+        {"id": "claude-stray", "tool": "claude", "state": "open", "cwd": "/work/Is30-forgotten", "goal": "Stray fix"}
+    )
+    old = second_host(snapshot)
+    old["read_at"] = "2026-12-11T11:45:00Z"
+    newer = {"schema_version": 99, "host_id": "7e6d5c4b3a2910f8e7d6c5b4a3928170", "read_at": "2026-12-11T11:58:00Z"}
+    return [local, old, newer]
+
+
+@pytest.mark.parametrize(
+    ("golden", "options"),
+    [
+        ("hosts-wide.txt", {}),
+        ("hosts-narrow.txt", {"width": 60}),
+        ("hosts-by-host.txt", {"group_by": "host", "width": 100}),
+    ],
+)
+def test_every_source_renders(
+    snapshot: dict[str, Any], prs: dict[str, Any], golden: str, options: dict[str, Any]
+) -> None:
+    assert_golden(golden, triage.render_list(rows_of(*every_source(snapshot), prs=prs), NOW, **options))
+
+
+@pytest.mark.parametrize("group_by", ["", "project", "host"])
+@pytest.mark.parametrize("width", [40, 60, 100])
+def test_every_source_fits_the_width(
+    snapshot: dict[str, Any], prs: dict[str, Any], group_by: str, width: int
+) -> None:
+    rows = rows_of(*every_source(snapshot), prs=prs)
+    text = triage.render_list(rows, NOW, width=width, group_by=group_by, show_helpers=True)
+    assert max(len(line) for line in text.splitlines()) <= width
+
+
+def test_helpers_stay_collapsed_unless_they_need_you_or_are_expanded(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    login = next(r for r in rows_of(snapshot, prs=prs) if r.name == "Fix login redirect")
+    needs_you = [h for h in login.helpers if h.alerts]
+    assert needs_you and len(needs_you) < len(login.helpers)
+
+    def helper_lines(**options: Any) -> list[str]:
+        return [line for line in triage.render_list([login], NOW, **options).splitlines() if "↳" in line]
+
+    assert len(helper_lines()) == len(needs_you)
+    assert f"(+{len(login.helpers) - len(needs_you)} helper" in triage.render_list([login], NOW)
+    assert len(helper_lines(show_helpers=True)) == len(login.helpers)
+
+
+def test_an_empty_list_says_so() -> None:
+    assert triage.render_list([], NOW) == "No open workstreams, worktrees or sessions."
