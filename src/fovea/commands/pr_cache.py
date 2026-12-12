@@ -72,7 +72,7 @@ def _due(entry: dict[str, Any] | None, now: str, *, force: bool) -> bool:
     return force or since >= FRESH_FOR
 
 
-def _repo_slug(worktree: str) -> str:
+def repo_slug_of(worktree: str) -> str:
     gitdir = paths.git_dir(worktree)
     return paths.repo_slug(gitdir) if gitdir is not None else ""
 
@@ -84,7 +84,7 @@ def targets(host: HostState) -> list[Target]:
         if entry.status != "ok" or entry.record is None:
             continue
         open_prs = [p for p in entry.record.get("prs", []) if isinstance(p, dict) and p.get("state") == "open"]
-        slug = _repo_slug(entry.path) if open_prs else ""
+        slug = repo_slug_of(entry.path) if open_prs else ""
         if open_prs and slug.count("/") == 1:
             found.append(Target(entry.id, slug, int(open_prs[-1]["number"])))
     return found

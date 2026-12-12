@@ -286,6 +286,24 @@ def test_finished_session_keeps_its_row_name_after_changing_directory(
     assert entry["path"] == str(elsewhere)
 
 
+def test_list_filters_groups_and_fits_from_the_local_snapshot(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = run_cli(capsys, "snapshot", "--host-json")
+    host_id = json.loads(out)["host_id"]
+    entries = list_json(capsys)
+    assert {(e["project"], e["host"]) for e in entries} == {("acme/widget", host_id[:8])}
+
+    rc, text = run_cli(capsys, "list", "--project", "acme/widget", "--group-by", "project", "--width", "40")
+    lines = text.splitlines()
+    assert rc == 0 and lines[0] == "acme/widget (2)" and max(len(line) for line in lines) <= 40
+    rc, text = run_cli(capsys, "list", "--host", host_id[:4])
+    assert "Is7 add widget" in text
+    for flag, value in (("--project", "acme/other"), ("--host", "zzzz")):
+        rc, text = run_cli(capsys, "list", flag, value)
+        assert rc == 0 and "No open workstreams" in text
+
+
 def test_helpers_collapse_unless_flagged(
     two_agents: dict[str, Any], running: dict[str, str], capsys: pytest.CaptureFixture[str]
 ) -> None:

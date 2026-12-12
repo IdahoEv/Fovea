@@ -25,6 +25,16 @@ UNKNOWN = "unknown"
 STOPPED = ("not_running", "removed")
 
 ResumeCommand = Callable[[str, str], str]
+DirExists = Callable[[str], bool]
+
+
+def is_dir(path: str) -> bool:
+    return Path(path).is_dir()
+
+
+def activity_since(session: Mapping[str, Any] | None) -> str:
+    activity = session.get("activity") if session else None
+    return str(activity.get("updated_at", "")) if isinstance(activity, dict) else ""
 
 
 @dataclass(frozen=True)
@@ -54,6 +64,10 @@ class Row:
     ready_to_merge: bool = False
     remaining: tuple[str, ...] = ()
     waiting_on_teammate: bool = False
+    summary: str = ""
+    status_since: str = ""
+    project: str = ""
+    host: str = ""
     workstream_id: str = ""
     session_id: str = ""
     path: str = ""
@@ -263,6 +277,9 @@ def _helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
         since=since,
         last_activity=note,
         alerts=tuple(alerts),
+        summary=str(session.get("summary", "")),
+        status_since=activity_since(session),
+        project=str(session.get("repo", "")),
         workstream_id=str(session.get("workstream_id", "")),
         session_id=str(session.get("id", "")),
         path=str(session.get("cwd", "")),
@@ -285,6 +302,7 @@ def workstream_row(
     settings_ctx: SettingsContext | None,
     now: str,
     pr_entry: Mapping[str, Any] | None = None,
+    project: str = "",
 ) -> Row:
     record = entry.record or {}
     lead = _lead_of(linked)
@@ -329,6 +347,9 @@ def workstream_row(
         ready_to_merge=ready,
         remaining=readiness.remaining if tag_rules.open_pr(record) else (),
         waiting_on_teammate=readiness.waiting_on_teammate,
+        summary=str(record.get("summary", "")),
+        status_since=activity_since(lead) if entry.status == "ok" else "",
+        project=project or next((str(s["repo"]) for s in linked if s.get("repo")), ""),
         workstream_id=entry.id,
         session_id=str(lead.get("id", "")) if lead else "",
         path=entry.path,
@@ -336,13 +357,15 @@ def workstream_row(
     )
 
 
-def standalone_row(session: Mapping[str, Any], running: str, now: str) -> Row | None:
+def standalone_row(
+    session: Mapping[str, Any], running: str, now: str, dir_exists: DirExists = is_dir
+) -> Row | None:
     """A session outside any workstream shows while it may be running or holds an open alert,
     unless its directory is gone: once a worktree is removed its sessions have nothing left to do."""
     alerts = _alerts(session, "session", str(session.get("id", "")))
     status, note = session_status(session, running, now)
     cwd = str(session.get("cwd", ""))
-    if not alerts and (status == "ended" or (cwd and not Path(cwd).is_dir())):
+    if not alerts and (status == "ended" or (cwd and not dir_exists(cwd))):
         return None
     group, since = _group(alerts, False, status)
     return Row(
@@ -356,6 +379,9 @@ def standalone_row(session: Mapping[str, Any], running: str, now: str) -> Row | 
         since=since,
         last_activity=note,
         alerts=tuple(alerts),
+        summary=str(session.get("summary", "")),
+        status_since=activity_since(session),
+        project=str(session.get("repo", "")),
         session_id=str(session.get("id", "")),
         path=str(session.get("cwd", "")),
     )
@@ -367,6 +393,8 @@ def build_rows(
     settings: Mapping[str, SettingsContext],
     now: str,
     prs: Mapping[str, Mapping[str, Any]] | None = None,
+    projects: Mapping[str, str] | None = None,
+    dir_exists: DirExists = is_dir,
 ) -> list[Row]:
     """Entries in M1 urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown."""
     known = {w.id for w in host.workstreams}
@@ -379,57 +407,17 @@ def build_rows(
         else:
             standalone.append(session)
     rows = [
-        workstream_row(entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id))
+        workstream_row(
+            entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id),
+            (projects or {}).get(entry.id, ""),
+        )
         for entry in host.workstreams
     ]
     for session in standalone:
-        row = standalone_row(session, running.get(str(session.get("id")), UNKNOWN), now)
+        row = standalone_row(session, running.get(str(session.get("id")), UNKNOWN), now, dir_exists)
         if row is not None:
             rows.append(row)
     return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))
-
-
-LIST_REQUEST_CHARS = 80
-
-
-def _clip(text: str, limit: int = LIST_REQUEST_CHARS) -> str:
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
-def _alert_text(alert: Alert, now: str) -> str:
-    request = f' "{_clip(alert.request)}"' if alert.request else ""
-    waited = age(alert.since, now)
-    return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
-
-
-def render_row(row: Row, now: str, *, indent: str = "") -> str:
-    tag_text = tag_rules.format_tags(list(row.tags))
-    status = row.status + (f" ({row.last_activity})" if row.last_activity and row.status in ("unknown", "ended") else "")
-    parts = [f"{indent}{row.glyph}", f"{row.agent or '':<9}", row.name, tag_text, status]
-    if row.alerts:
-        parts.append("· " + "; ".join(_alert_text(a, now) for a in row.alerts))
-    elif row.ready_to_merge:
-        parts.append("· ready to merge")
-    elif row.waiting_on_teammate:
-        parts.append("· waiting on teammate approval")
-    elif row.remaining:
-        parts.append("· remains: " + ", ".join(row.remaining))
-    hidden = [h for h in row.helpers if not h.alerts]
-    if hidden:
-        parts.append(f"(+{len(hidden)} helper{'s' if len(hidden) > 1 else ''})")
-    return "  ".join(p for p in parts if p)
-
-
-def render_list(rows: list[Row], now: str, *, show_helpers: bool = False) -> str:
-    if not rows:
-        return "No open workstreams or sessions on this host."
-    lines: list[str] = []
-    for row in rows:
-        lines.append(render_row(row, now))
-        for helper in row.helpers:
-            if show_helpers or helper.alerts:
-                lines.append(render_row(helper, now, indent="  "))
-    return "\n".join(lines)
 
 
 def session_detail(
