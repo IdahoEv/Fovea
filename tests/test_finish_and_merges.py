@@ -138,7 +138,7 @@ def test_the_same_blocker_keeps_one_alert_and_a_new_one_replaces_it(
 
 
 def test_a_clean_retry_clears_the_alert_and_removes_the_entry(
-    ws_worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ws_worktree: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pr_lc.record_pr(ws_worktree, number=35, state="open", env=ENV)
     stub_finish_lookup(monkeypatch)
@@ -150,6 +150,8 @@ def test_a_clean_retry_clears_the_alert_and_removes_the_entry(
     assert finish(ws_worktree) == 0
 
     assert not paths.workstream_path(ws_worktree).exists()
+    assert [(e["kind"], e["name"], e["alerts"]) for e in listed(capsys)] == [("worktree", "Is7-add-widget", [])]
+    git(repo, "worktree", "remove", str(ws_worktree))
     assert listed(capsys) == []
 
 

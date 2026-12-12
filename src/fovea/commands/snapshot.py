@@ -169,12 +169,15 @@ def _list(args: argparse.Namespace) -> int:
     prs = pr_cache.targets(data.host)
     if not args.no_refresh and pr_cache.refresh(prs, now=data.now).settled:
         data = gather()
+    host_id = JsonlSink(paths.telemetry_dir()).host_id()
     snapshot = ui_snapshot.host_snapshot(
-        data.host, host_id=JsonlSink(paths.telemetry_dir()).host_id(), read_at=data.now, running=data.running
+        data.host, host_id=host_id, read_at=data.now, running=data.running,
+        unlinked_worktrees=discovery.unlinked_worktrees(data.host),
     )
     projects = {w.id: pr_cache.repo_slug_of(w.path) for w in data.host.workstreams if w.status == "ok"}
     rows = triage.build(
-        [snapshot], now=data.now, settings=data.settings, prs=pr_cache.entries(prs), projects=projects
+        [snapshot, *query.list_cache_hosts()], now=data.now, settings=data.settings, prs=pr_cache.entries(prs),
+        projects=projects, local_host=host_id,
     )
     rows = triage.filter_rows(rows, project=args.project, host=args.host)
     if args.json:

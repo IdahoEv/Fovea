@@ -167,6 +167,14 @@ def read_cache_host(host_id: str, root: Path | None = None) -> dict[str, Any] | 
     return _read_optional(paths.cache_host_path(host_id, root))
 
 
+def list_cache_hosts(root: Path | None = None) -> list[dict[str, Any]]:
+    """Every cached host snapshot. An unreadable file stays as its bare host ID so the host shows as unknown."""
+    directory = (root or paths.state_root()) / "cache" / "hosts"
+    if not directory.is_dir():
+        return []
+    return [_read_optional(file) or {"host_id": file.stem} for file in sorted(directory.glob("*.json"))]
+
+
 def read_cache_pr(owner: str, repo: str, number: int, root: Path | None = None) -> dict[str, Any] | None:
     return _read_optional(paths.cache_pr_path(owner, repo, number, root))
 

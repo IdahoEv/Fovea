@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +15,7 @@ from fovea.settings.resolve import resolve_all
 from fovea.ui import tags as tag_rules
 from fovea.ui.names import derive_key
 
-GLYPHS = {"workstream": "≋", "standalone": "◇", "helper": "↳"}
+GLYPHS = {"workstream": "≋", "standalone": "◇", "helper": "↳", "worktree": "○", "host": "?"}
 URGENT_CAUSES = ("permission", "question")
 STATUS_GROUPS = {"waiting": 5, "working": 6, "idle": 7}
 LATE_GROUP = 8
@@ -72,6 +72,9 @@ class Row:
     session_id: str = ""
     path: str = ""
     done: bool = False
+    note: str = ""
+    stale: bool = False
+    read_at: str = ""
     helpers: tuple[Row, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
@@ -129,7 +132,8 @@ def _alerts(record: Mapping[str, Any] | None, scope: str, session_id: str = "") 
     ]
 
 
-def _group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
+def urgency_group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
+    """[!] groups 1 (permission or question) and 2 (other alerts), 3 ready to merge, then by status."""
     if alerts:
         oldest = min(a.since for a in alerts)
         urgent = any(a.cause in URGENT_CAUSES for a in alerts)
@@ -157,7 +161,7 @@ class Readiness:
     waiting_on_teammate: bool = False
 
 
-def _seconds_old(since: str, now: str) -> int | None:
+def seconds_old(since: str, now: str) -> int | None:
     start, end = _parse(since), _parse(now)
     return None if start is None or end is None else int((end - start).total_seconds())
 
@@ -195,7 +199,7 @@ def current_github(pr_entry: Mapping[str, Any] | None, now: str) -> tuple[Mappin
         last = f"last read {age(read_at, now)} ago" if read_at else "never read"
         return None, f"GitHub refresh failed ({pr_entry['error']}); {last}"
     pr = pr_entry.get("pr")
-    old = _seconds_old(read_at, now)
+    old = seconds_old(read_at, now)
     if not isinstance(pr, dict) or old is None:
         return None, "GitHub state not read yet"
     if old > READINESS_MAX_AGE:
@@ -264,7 +268,7 @@ def _agent(session: Mapping[str, Any] | None, running: str) -> str:
 def _helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
     status, note = session_status(session, running, now)
     alerts = _alerts(session, "session", str(session.get("id", "")))
-    group, since = _group(alerts, False, status)
+    group, since = urgency_group(alerts, False, status)
     return Row(
         kind="helper",
         glyph=GLYPHS["helper"],
@@ -319,7 +323,7 @@ def workstream_row(
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
     ready = readiness.ready
     done = entry.status == "ok" and tag_rules.is_done(record)
-    group, since = _group(alerts, ready, status)
+    group, since = urgency_group(alerts, ready, status)
     if entry.status != "ok" or done:
         group = LATE_GROUP if not alerts else group
     row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready) if record else (
@@ -368,7 +372,7 @@ def standalone_row(
     cwd = str(session.get("cwd", ""))
     if not alerts and (status == "ended" or (cwd and not dir_exists(cwd))):
         return None
-    group, since = _group(alerts, False, status)
+    group, since = urgency_group(alerts, False, status)
     return Row(
         kind="standalone",
         glyph=GLYPHS["standalone"],
@@ -388,6 +392,30 @@ def standalone_row(
     )
 
 
+def _inside(cwd: str, folder: str) -> bool:
+    return bool(cwd and folder) and (cwd == folder or cwd.startswith(folder.rstrip("/") + "/"))
+
+
+def worktree_row(worktree: Mapping[str, Any], unlinked_sessions: Sequence[Mapping[str, Any]]) -> Row:
+    """A worktree no record covers, noting any open session working in its folder without a link."""
+    path = str(worktree.get("path", ""))
+    here = [session_name(s) for s in unlinked_sessions
+            if s.get("state") != "ended" and _inside(str(s.get("cwd", "")), path)]
+    note = f"unlinked session{'s' if len(here) > 1 else ''} here: {', '.join(here)}" if here else ""
+    return Row(
+        kind="worktree",
+        glyph=GLYPHS["worktree"],
+        agent="",
+        name=str(worktree.get("branch") or Path(path).name),
+        tags=(),
+        status="none",
+        group=LATE_GROUP,
+        project=str(worktree.get("project", "")),
+        path=path,
+        note=note,
+    )
+
+
 def build_rows(
     host: HostState,
     running: Mapping[str, str],
@@ -396,8 +424,9 @@ def build_rows(
     prs: Mapping[str, Mapping[str, Any]] | None = None,
     projects: Mapping[str, str] | None = None,
     dir_exists: DirExists = is_dir,
+    unlinked_worktrees: Sequence[Mapping[str, Any]] = (),
 ) -> list[Row]:
-    """Entries in M1 urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown."""
+    """Entries in urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown/none."""
     known = {w.id for w in host.workstreams}
     linked: dict[str, list[dict[str, Any]]] = {}
     standalone: list[dict[str, Any]] = []
@@ -418,6 +447,7 @@ def build_rows(
         row = standalone_row(session, running.get(str(session.get("id")), UNKNOWN), now, dir_exists)
         if row is not None:
             rows.append(row)
+    rows.extend(worktree_row(w, standalone) for w in unlinked_worktrees)
     return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))
 
 
