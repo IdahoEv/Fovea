@@ -74,7 +74,8 @@ def _session_items(session: dict[str, Any], now: str) -> values.Items:
     return values.session_items(row, session)
 
 
-def _live_items(args: argparse.Namespace) -> values.Items | None:
+def _live_items(args: argparse.Namespace) -> tuple[values.Items, str] | None:
+    """The entry's items and the folder whose settings name its screen templates."""
     host = query.load_host()
     target = targets.resolve(args.id, host, targets.settings_by_workstream(host), args)
     if target is None:
@@ -87,7 +88,9 @@ def _live_items(args: argparse.Namespace) -> values.Items | None:
         if entry is not None:
             kind, obj = "workstream", entry
     now = utc_now()
-    return _workstream_items(obj, host, now) if kind == "workstream" else _session_items(obj, now)
+    if kind == "workstream":
+        return _workstream_items(obj, host, now), obj.path
+    return _session_items(obj, now), args.dir
 
 
 def _missing(lines: list[Line], items: values.Items) -> list[str]:
@@ -111,12 +114,11 @@ def _missing(lines: list[Line], items: values.Items) -> list[str]:
 
 def handle(args: argparse.Namespace) -> int:
     try:
-        lines, separator = _layout(args.template, runtime.settings_for(args.dir))
-        items = None if args.sample else _live_items(args)
-        if items is None:
-            if not args.sample:
-                print("no workstream or session here; using sample data", file=sys.stderr)
-            items = values.sample_items()
+        live = None if args.sample else _live_items(args)
+        if live is None and not args.sample:
+            print("no workstream or session here; using sample data", file=sys.stderr)
+        items, folder = live or (values.sample_items(), args.dir)
+        lines, separator = _layout(args.template, runtime.settings_for(folder))
         supplied = {key: item.value for key, item in items.items()}
         for line in lines:
             print(templates.render_line(line, supplied, separator=separator, width=args.width))

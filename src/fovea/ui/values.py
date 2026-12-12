@@ -54,8 +54,12 @@ def _pr_items(record: Mapping[str, Any], pr_entry: Mapping[str, Any] | None, now
     pr = tag_rules.latest_pr(dict(record))
     if pr is None:
         return {key: _text("", "no PR yet") for key in ("pr", "pr.number", "pr.state")}
-    github, why_not = current_github(pr_entry, now)
-    state = _unreadable(why_not) if github is None else _text(str(github.get("state", "")), "GitHub gave no state")
+    # The GitHub cache covers only open PRs, so a finished one is read from the record.
+    if pr.get("state") in ("merged", "closed"):
+        state = _text(str(pr["state"]), "")
+    else:
+        github, why_not = current_github(pr_entry, now)
+        state = _unreadable(why_not) if github is None else _text(str(github.get("state", "")), "GitHub gave no state")
     return {"pr": _text(f"#{pr.get('number')}", ""), "pr.number": _text(str(pr.get("number")), ""), "pr.state": state}
 
 
@@ -104,7 +108,7 @@ def workstream_items(
         "title": _text(str(record.get("title", "")), "no title recorded"),
         "summary": _text(
             str(record.get("summary", "")),
-            "none set: only a single ticket with a title that fits gives a default; use `fovea summary`",
+            "none set; a default comes only at creation, from a single ticket whose title fits; use `fovea summary`",
         ),
         "branch": _text(str(record.get("branch", "")), "no branch recorded"),
     }

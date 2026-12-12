@@ -174,3 +174,14 @@ def test_unknown_target_fails(state_root: Path, capsys: pytest.CaptureFixture[st
     rc, out = run(capsys, "summary", "ws-000000000000", "text")
     assert rc == 1
     assert "no workstream or session" in out
+
+
+def test_an_agent_running_the_summary_command_keeps_the_users_text(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws = make_ws(worktree)
+    run(capsys, "summary", ws["id"], "mine")
+    rc, out = run(capsys, "summary", ws["id"], "theirs", "--source", "agent")
+    assert rc == 0, out
+    assert "kept the user's summary" in out
+    assert (record_of(worktree)["summary"], record_of(worktree)["summary_source"]) == ("mine", "user")

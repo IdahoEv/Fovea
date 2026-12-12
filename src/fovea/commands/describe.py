@@ -25,6 +25,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     summary = subparsers.add_parser("summary", help="Set a one-line summary that nothing automatic overwrites")
     summary.add_argument("id", help=ID_HELP)
     summary.add_argument("text")
+    summary.add_argument("--source", default="user", choices=["user", "agent"], help="Who wrote the text")
     runtime.add_session_args(summary)
 
 
@@ -57,11 +58,13 @@ def handle(args: argparse.Namespace) -> int:
         if kind == "session" and obj.get("role") == "lead" and (entry := _workstream_of(host, obj)):
             kind, obj = "workstream", entry
         if kind == "workstream":
-            workstream_lc.set_summary(_writable_path(obj), args.text, source="user", env=env)
-            print(f"summary set: {obj.id}")
+            target_id = obj.id
+            written = workstream_lc.set_summary(_writable_path(obj), args.text, source=args.source, env=env)
         else:
-            session_lc.set_summary(obj["id"], args.text, source="user", env=env)
-            print(f"summary set: {obj['id']}")
+            target_id = obj["id"]
+            written = session_lc.set_summary(target_id, args.text, source=args.source, env=env)
+        outcome = "kept the user's summary" if written is None else "summary set"
+        print(f"{outcome}: {target_id}")
     except (RecordError, ValueError, session_lc.CallingSessionError) as exc:
         return runtime.fail(str(exc))
     return 0

@@ -173,3 +173,28 @@ def test_bad_input_fails(
     rc, out, _ = preview(capsys, *args)
     assert rc == 1
     assert message in out
+
+
+@pytest.mark.parametrize(
+    ("states", "shown"),
+    [(("merged",), "#11 merged"), (("open", "closed"), "#12 closed")],
+    ids=["merged", "open-then-closed"],
+)
+def test_a_finished_pr_shows_its_recorded_state(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], states: tuple[str, ...], shown: str
+) -> None:
+    for number, state in enumerate(states, start=11):
+        pr_lc.record_pr(worktree, number=number, state=state, env=ENV)
+    store.write_cache_pr("acme", "widget", 11, {"read_at": ENV.now(), "pr": {"state": "open"}})
+    rc, line, missing = preview(capsys, "{pr} {pr.state}", ws["id"])
+    assert (line, missing) == (shown, [])
+
+
+def test_a_named_screen_comes_from_the_previewed_entrys_settings(
+    ws: dict[str, Any], worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = worktree / ".fovea" / "config.yaml"
+    config.parent.mkdir(exist_ok=True)
+    config.write_text('ui:\n  templates:\n    simple_list: "theirs {goal}"\n', encoding="utf-8")
+    rc, line, _ = preview(capsys, "simple_list", ws["id"], "--dir", str(tmp_path))
+    assert (rc, line) == (0, "theirs add widget")
