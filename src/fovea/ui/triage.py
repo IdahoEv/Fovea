@@ -107,7 +107,9 @@ def build(
         host, running = host_state(snapshot)
         exists = dir_exists if not local_host or host_id == local_host else _anywhere
         unlinked = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
-        built = build_rows(host, running, settings or {}, now, prs, projects, exists, unlinked)
+        carried = snapshot.get("projects")
+        known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
+        built = build_rows(host, running, settings or {}, now, prs, known, exists, unlinked)
         stale = not is_current(read_at, now)
         rows.extend(_on_host(row, label, stale, read_at) for row in built)
     return sorted(rows, key=lambda r: (r.stale, r.group, r.since or "~", r.name))

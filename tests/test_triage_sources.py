@@ -183,3 +183,12 @@ def test_list_filters_and_groups_cached_hosts_at_a_narrow_width(
 
     assert cli.main(["list", "--no-refresh", "--project", "acme/nothing"]) == 0
     assert capsys.readouterr().out.strip() == "No open workstreams, worktrees or sessions."
+
+
+def test_cached_host_workstream_keeps_the_project_its_snapshot_carries(snapshot: dict[str, Any]) -> None:
+    other = remote(snapshot, NOW)
+    other["sessions"] = []
+    other["projects"] = {"ws-aaaaaaaaaaa2": "acme/remote"}
+    rows = [r for r in build(snapshot, other) if r.workstream_id == "ws-aaaaaaaaaaa2" and r.host == "9b8a7c6d"]
+    assert rows and {r.project for r in rows} == {"acme/remote"}
+    assert triage.filter_rows(rows, project="acme/remote") == rows

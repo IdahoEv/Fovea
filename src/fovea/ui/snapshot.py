@@ -18,6 +18,7 @@ def host_snapshot(
     running: Mapping[str, str],
     readings: Mapping[str, Any] | None = None,
     unlinked_worktrees: list[dict[str, Any]] | None = None,
+    projects: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
@@ -34,4 +35,5 @@ def host_snapshot(
         ],
         "readings": dict(readings or {}),
         "unlinked_worktrees": list(unlinked_worktrees or []),
+        "projects": {k: v for k, v in (projects or {}).items() if v},
     }
