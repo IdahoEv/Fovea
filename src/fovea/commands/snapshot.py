@@ -11,7 +11,7 @@ from typing import Any
 
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
-from fovea.commands import runtime
+from fovea.commands import pr_cache, runtime
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
@@ -52,6 +52,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst = subparsers.add_parser("list", help="Workstreams and sessions on this host, most urgent first")
     lst.add_argument("--json", action="store_true")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
+    lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR state without reading GitHub")
 
     show = subparsers.add_parser("show", help="Details of a workstream or session")
     show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key; default: here")
@@ -156,6 +157,8 @@ def _show(args: argparse.Namespace) -> int:
 
 def _list(args: argparse.Namespace) -> int:
     data = gather()
+    if not args.no_refresh:
+        pr_cache.refresh(pr_cache.targets(data.host), now=data.now)
     rows = view.build_rows(data.host, data.running, data.settings, data.now)
     if args.json:
         print(json.dumps({"read_at": data.now, "entries": [r.to_dict() for r in rows]}, indent=2))
