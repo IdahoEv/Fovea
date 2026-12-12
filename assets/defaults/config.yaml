@@ -118,6 +118,7 @@ ui:
   templates:
     simple_list: "{kind.helper}{attention}{tags} {ticket?} {goal<}"
     rich_title: "{kind.helper}{attention}{tags} {project?} {ticket?} {goal<} {pr?} {git.sync?}"
+    list_row: ["{row}", "{ticket}", "{attention}{tags}", "{status}", "{memory}", "{goal<}", "{last_output.text<}"]
 
 telemetry:
   enabled: true

@@ -1,0 +1,10 @@
+1   Is22  [!][WIP]          working  fix login redirect
+2         [!]               waiting  research Is22-fix-login-redirect
+3                           working  test Is22-fix-login-redirect
+4         [!]               waiting  implement Is20-old-work
+5   Is21  [!][L1✓ G2✓][PR]  ended    add slugify helper
+6   Is23  [L1✓][PR]         idle     rate limiter
+7                           idle     governor widget
+8   Is24  [PLAN]            unknown  docs pass
+9         [TALK]            unknown  talk docs
+10                          gone     ws-aaaaaaaaaaa5

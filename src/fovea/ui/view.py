@@ -13,7 +13,7 @@ from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve_all
 from fovea.ui import tags as tag_rules
-from fovea.ui.names import derive_key
+from fovea.ui.names import derive_key, format_text
 
 GLYPHS = {"workstream": "≋", "standalone": "◇", "helper": "↳", "worktree": "○", "host": "?"}
 URGENT_CAUSES = ("permission", "question")
@@ -75,6 +75,9 @@ class Row:
     note: str = ""
     stale: bool = False
     read_at: str = ""
+    ticket: str = ""
+    goal: str = ""
+    pr: int = 0
     helpers: tuple[Row, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
@@ -248,6 +251,11 @@ def workstream_name(record: Mapping[str, Any], settings_ctx: SettingsContext | N
     return f"{key} {label}".strip()
 
 
+def current_pr_number(record: Mapping[str, Any]) -> int:
+    pr = tag_rules.open_pr(dict(record)) or tag_rules.latest_pr(dict(record))
+    return int(pr.get("number", 0) or 0) if pr else 0
+
+
 def session_name(session: Mapping[str, Any]) -> str:
     if session.get("goal"):
         return str(session["goal"])
@@ -358,6 +366,9 @@ def workstream_row(
         session_id=str(lead.get("id", "")) if lead else "",
         path=entry.path,
         done=done,
+        ticket=workstream_key(record, settings_ctx or SettingsContext(layers=())),
+        goal=format_text(str(record.get("slug", "")), "words") or str(record.get("title", "")),
+        pr=current_pr_number(record),
         helpers=helper_rows,
     )
 
