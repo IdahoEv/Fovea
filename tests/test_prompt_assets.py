@@ -12,6 +12,8 @@ from typing import Any
 import pytest
 import yaml
 
+from fovea.install.assets import M1A_OPENCODE_COMMANDS
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ROOT / "skills"
 PROC_SKILLS = ROOT / "assets" / "skills"
@@ -147,7 +149,7 @@ def is_known_doc(ref: str) -> bool:
 def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
     text = (PROMPTS / "backends" / "opencode.md").read_text(encoding="utf-8")
     assert re.search(r"`<fovea_root>/skills/<name>/SKILL\.md` and follow it", text)
-    assert re.search(r"Never substitute a same-named command", text)
+    assert re.search(r"Never substitute a same-named command, skill, or script from another source", text)
 
 
 def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
@@ -160,6 +162,7 @@ def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
     for name in sorted(named):
         assert name in REGISTRY, f"kickoff names /{name}, which is not a registered command"
         assert "opencode" in REGISTRY[name]["agents"], f"kickoff names /{name}, which OpenCode cannot run"
+        assert name in M1A_OPENCODE_COMMANDS, f"kickoff names /{name}, which fovea install does not ship to OpenCode"
         assert (SKILLS / name / "SKILL.md").is_file(), f"kickoff names /{name}, which has no SKILL.md"
 
 

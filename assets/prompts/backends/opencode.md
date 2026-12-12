@@ -1,6 +1,6 @@
 # OpenCode backend adapter
 
-Fovea's commands are written for Claude Code. On OpenCode, read the command's `SKILL.md` from the path in your wrapper, then apply this table to every Claude construct it uses. `fovea prompt <command>` checks the features the command needs before you start.
+Fovea's commands are written for Claude Code. On OpenCode, read the command's `SKILL.md` from the path in your wrapper (or from step 2's path when a kickoff names it), follow the run protocol below, then apply this table to every Claude construct it uses. `fovea prompt <command>` checks the features the command needs before you start.
 
 ## Run protocol
 
