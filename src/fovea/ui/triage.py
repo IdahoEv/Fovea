@@ -17,6 +17,7 @@ HOST_LABEL_CHARS = 8
 MIN_SUMMARY_CHARS = 12
 LIVE_STATUSES = ("working", "waiting", "idle")
 GROUP_KEYS = ("project", "host")
+GRAY, RESET = "\033[90m", "\033[0m"
 
 
 def host_label(host_id: str) -> str:
@@ -126,10 +127,11 @@ def render_row(row: Row, now: str, *, indent: str = "", width: int = 0) -> str:
     return _clip(join(_status(row, now, brief=True), ""), width)
 
 
-def _lines(rows: list[Row], now: str, show_helpers: bool, width: int) -> list[str]:
+def _lines(rows: list[Row], now: str, show_helpers: bool, width: int, color: bool) -> list[str]:
     lines: list[str] = []
     for row in rows:
-        lines.append(render_row(row, now, width=width))
+        line = render_row(row, now, width=width)
+        lines.append(f"{GRAY}{line}{RESET}" if color and row.done else line)
         lines.extend(
             render_row(h, now, indent="  ", width=width) for h in row.helpers if show_helpers or h.alerts
         )
@@ -142,17 +144,18 @@ def _group_header(name: str, count: int, width: int) -> str:
 
 
 def render_list(
-    rows: list[Row], now: str, *, show_helpers: bool = False, group_by: str = "", width: int = 0
+    rows: list[Row], now: str, *, show_helpers: bool = False, group_by: str = "", width: int = 0, color: bool = False
 ) -> str:
+    """With `color`, merged entries awaiting cleanup print gray."""
     if not rows:
         return "No open workstreams or sessions on this host."
     if group_by not in GROUP_KEYS:
-        return "\n".join(_lines(rows, now, show_helpers, width))
+        return "\n".join(_lines(rows, now, show_helpers, width, color))
     groups: dict[str, list[Row]] = {}
     for row in rows:
         groups.setdefault(getattr(row, group_by) or f"(no {group_by})", []).append(row)
     out: list[str] = []
     for name, members in groups.items():
         out.append(_group_header(name, len(members), width))
-        out.extend(f"  {line}" for line in _lines(members, now, show_helpers, max(0, width - 2) if width else 0))
+        out.extend(f"  {line}" for line in _lines(members, now, show_helpers, max(0, width - 2) if width else 0, color))
     return "\n".join(out)

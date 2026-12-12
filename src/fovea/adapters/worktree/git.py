@@ -81,6 +81,14 @@ def repo_facts(cwd: str | Path) -> RepoFacts | None:
     )
 
 
+def changed_paths(cwd: str | Path) -> list[str] | None:
+    """Uncommitted and untracked paths, or None when git can't say."""
+    res = _git(cwd, "status", "--porcelain", "--untracked-files=all")
+    if res.returncode != 0:
+        return None
+    return [line[3:] for line in res.stdout.splitlines() if len(line) > 3]
+
+
 def head_sha(cwd: str | Path, ref: str = "HEAD") -> str:
     return _git_out(cwd, "rev-parse", ref)
 

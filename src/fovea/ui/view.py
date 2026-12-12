@@ -71,6 +71,7 @@ class Row:
     workstream_id: str = ""
     session_id: str = ""
     path: str = ""
+    done: bool = False
     helpers: tuple[Row, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
@@ -317,8 +318,9 @@ def workstream_row(
     values = resolve_all(settings_ctx) if settings_ctx is not None and entry.status == "ok" else {}
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
     ready = readiness.ready
+    done = entry.status == "ok" and tag_rules.is_done(record)
     group, since = _group(alerts, ready, status)
-    if entry.status != "ok":
+    if entry.status != "ok" or done:
         group = LATE_GROUP if not alerts else group
     row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready) if record else (
         ["!"] if alerts else []
@@ -351,6 +353,7 @@ def workstream_row(
         workstream_id=entry.id,
         session_id=str(lead.get("id", "")) if lead else "",
         path=entry.path,
+        done=done,
         helpers=helper_rows,
     )
 

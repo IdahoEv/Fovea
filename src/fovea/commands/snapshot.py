@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -166,8 +167,8 @@ def _show(args: argparse.Namespace) -> int:
 def _list(args: argparse.Namespace) -> int:
     data = gather()
     prs = pr_cache.targets(data.host)
-    if not args.no_refresh:
-        pr_cache.refresh(prs, now=data.now)
+    if not args.no_refresh and pr_cache.refresh(prs, now=data.now).settled:
+        data = gather()
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=JsonlSink(paths.telemetry_dir()).host_id(), read_at=data.now, running=data.running
     )
@@ -180,7 +181,8 @@ def _list(args: argparse.Namespace) -> int:
         print(json.dumps({"read_at": data.now, "entries": [r.to_dict() for r in rows]}, indent=2))
         return 0
     width = args.width if args.width is not None else (shutil.get_terminal_size().columns if sys.stdout.isatty() else 0)
-    print(triage.render_list(rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width))
+    color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    print(triage.render_list(rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color))
     return 0
 
 
