@@ -182,3 +182,13 @@ def test_render_line_rejects_resolved_screen_mapping() -> None:
     assert isinstance(template, dict)
     with pytest.raises(TypeError, match="template must be a string or a sequence of strings"):
         render_line(template, {})
+
+
+@pytest.mark.parametrize("entries", ["123", '"{unclosed", 123'])
+def test_render_line_rejects_non_string_entries_from_resolved_settings(entries: str) -> None:
+    layer = load_yaml_with_lines(f"ui:\n  templates:\n    list: [{entries}]\n", "config.yaml", "U")
+    context = SettingsContext((layer,))
+
+    assert validate_context(context) == ()
+    with pytest.raises(TypeError, match="template must be a string or a sequence of strings"):
+        render_line(resolve("ui.templates.list", context), {})
