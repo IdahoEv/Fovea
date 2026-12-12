@@ -361,3 +361,14 @@ def test_github_procedure_closes_the_round_when_no_comments_remain() -> None:
     text = (PROC_SKILLS / "github-review-procedure" / "SKILL.md").read_text(encoding="utf-8")
     exit_line = next(line for line in text.splitlines() if line.startswith("- **No unresolved comments**"))
     assert "`fovea phase --review G ok --session <id>`" in exit_line
+
+
+def test_unattended_kickoff_handles_first_review_poll_exits() -> None:
+    text = (PROMPTS / "kickoff" / "unattended.md").read_text(encoding="utf-8")
+    assert "github-review-poll.sh" in text
+    exits = {line.strip().split("**")[1]: line for line in text.splitlines() if line.strip().startswith("- **")}
+    assert "/github-review-comments" in exits["0"]
+    assert "`fovea phase --review G ok --session <id>`" in exits["3"]
+    assert '"reviewer sign-off"' in exits["3"]
+    assert "stop and report" in exits["any other exit"].lower()
+    assert "github-review-repair-agent" not in text
