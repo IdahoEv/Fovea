@@ -40,10 +40,11 @@ ALWAYS_PRESENT = {"fovea prompt <command>", "fovea phase", "fovea:<agent>", "${C
 PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|/Users/|wf-event\.sh")
 # Docs the project or the host supplies, so they are not Fovea assets and cannot be path-checked here.
 PROJECT_DOCS = frozenset({
-    "CLAUDE.md", "AGENTS.md", "governor.md", "project-review.md",
-    ".claude/finalize-notes.md", "workflow/adapters/claude-cloud.md",
+    "CLAUDE.md", "AGENTS.md", "governor.md", "project-review.md", "workflow/adapters/claude-cloud.md",
 })
-FOLLOWED_DOC = re.compile(r"(?i)follow[^\n`]*`([^`\n]+\.md)`")
+PROJECT_DOC_PREFIXES = (".claude/",)
+FOLLOW_VERB = re.compile(r"(?i)\bfollow\w*")
+MD_DOC_REF = re.compile(r"`([^`\n]+\.md)`")
 LINE_LIMITS = {"command": 150, "skill": 200, "agent": 40, "session-rules": 100, "default": 40, "provider": 80}
 
 
@@ -129,14 +130,44 @@ def test_every_referenced_agent_skill_and_plugin_path_exists() -> None:
             assert (PROC_SKILLS / skill / "SKILL.md").is_file(), f"{path.stem}: skill {skill} missing"
 
 
+def followed_docs(text: str) -> list[str]:
+    return [
+        ref
+        for line in text.splitlines()
+        if (verb := FOLLOW_VERB.search(line))
+        for ref in MD_DOC_REF.findall(line[verb.end():])
+    ]
+
+
+def is_known_doc(ref: str) -> bool:
+    target = re.sub(r"^(?:\$\{CLAUDE_PLUGIN_ROOT\}/|\./)+", "", ref)
+    return target in PROJECT_DOCS or target.startswith(PROJECT_DOC_PREFIXES) or (ROOT / target).is_file()
+
+
 def test_followed_markdown_docs_are_shipped_or_project_owned() -> None:
-    problems = []
-    for path in shipped_prompt_files():
-        for ref in FOLLOWED_DOC.findall(path.read_text(encoding="utf-8")):
-            target = ref.removeprefix("${CLAUDE_PLUGIN_ROOT}/").lstrip("./")
-            if target not in PROJECT_DOCS and not (ROOT / target).is_file():
-                problems.append(f"{path.relative_to(ROOT)}: follows {ref}")
+    problems = [
+        f"{path.relative_to(ROOT)}: follows {ref}"
+        for path in shipped_prompt_files()
+        for ref in followed_docs(path.read_text(encoding="utf-8"))
+        if not is_known_doc(ref)
+    ]
     assert problems == [], "\n".join(problems)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Follow `merge.md` in full.", ["merge.md"]),
+    ("follow `merge-run.sh`, then `docs/local/notes.md`.", ["docs/local/notes.md"]),
+    ("Write the catalog to `<repo>/.scratch/audit.md`, following the convention.", []),
+    ("Read `.claude/governor.md` for the tracker.", []),
+])
+def test_followed_docs_names_every_doc_a_follow_line_points_at(text: str, expected: list[str]) -> None:
+    assert followed_docs(text) == expected
+
+
+def test_known_docs_cover_project_owned_paths_and_plugin_assets() -> None:
+    assert is_known_doc(".claude/finalize-notes.md")
+    assert is_known_doc("${CLAUDE_PLUGIN_ROOT}/skills/merge/SKILL.md")
+    assert not is_known_doc("merge.md")
 
 
 def test_command_skills_start_with_fovea_prompt() -> None:
