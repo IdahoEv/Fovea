@@ -336,7 +336,12 @@ def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> 
 
 
 @pytest.mark.parametrize(
-    "path", [SKILLS / "github-review-comments" / "SKILL.md", PROC_SKILLS / "github-review-procedure" / "SKILL.md"]
+    "path",
+    [
+        SKILLS / "github-review-comments" / "SKILL.md",
+        PROC_SKILLS / "github-review-procedure" / "SKILL.md",
+        PROMPTS / "kickoff" / "unattended.md",
+    ],
 )
 def test_github_rounds_start_with_next_before_any_accept(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
@@ -365,10 +370,12 @@ def test_github_procedure_closes_the_round_when_no_comments_remain() -> None:
 
 def test_unattended_kickoff_handles_first_review_poll_exits() -> None:
     text = (PROMPTS / "kickoff" / "unattended.md").read_text(encoding="utf-8")
-    assert "github-review-poll.sh" in text
+    assert "${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.sh" in text
+    assert "unattended stop procedure" in text
     exits = {line.strip().split("**")[1]: line for line in text.splitlines() if line.strip().startswith("- **")}
-    assert "/github-review-comments" in exits["0"]
+    assert "run `/github-review-comments automatically`" in exits["0"]
     assert "`fovea phase --review G ok --session <id>`" in exits["3"]
+    assert "stop" in exits["3"].lower()
     assert '"reviewer sign-off"' in exits["3"]
     assert "stop and report" in exits["any other exit"].lower()
     assert "github-review-repair-agent" not in text
