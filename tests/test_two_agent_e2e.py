@@ -45,8 +45,10 @@ def world(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     return {"repo": repo, "tmp": tmp_path, "gh_state": tmp_path / "gh-state.json"}
 
 
-def fovea(*args: str, cwd: Path) -> tuple[int, str]:
-    res = subprocess.run([*FOVEA, *args], cwd=cwd, capture_output=True, text=True, timeout=180)
+def fovea(*args: str, cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
+    res = subprocess.run(
+        [*FOVEA, *args], cwd=cwd, env={**os.environ, **(env or {})}, capture_output=True, text=True, timeout=180
+    )
     return res.returncode, res.stdout + res.stderr
 
 
@@ -189,9 +191,49 @@ def test_start_and_open_pr_from_claude_and_opencode(world: dict[str, Path]) -> N
     assert "!" not in final[ws_o]["tags"]
 
 
-def test_launcher_none_prints_paths_and_leaves_pending_unclaimed(world: dict[str, Path]) -> None:
-    rc, out = fovea("start", "9", "--launcher", "none", cwd=world["repo"])
+def test_launcher_none_hand_started_sessions_link_as_lead(world: dict[str, Path]) -> None:
+    runs: dict[str, dict[str, str]] = {}
+    for tool, ticket in (("claude", "9"), ("opencode", "10")):
+        rc, out = fovea("start", ticket, "--launcher", "none", cwd=world["repo"])
+        assert rc == 0, out
+        run = kv(out)
+        assert run["launched"] == "no" and "Start an agent in the worktree" in out
+        assert "fovea takeover --here" in out
+        assert linked_session(run["workstream"]) is None
+        runs[tool] = run
+
+    claude = runs["claude"]
+    wt_c = Path(claude["worktree"])
+    native_c = "hand-started-claude"
+    rc = hook.main(["SessionStart"], stdin=io.StringIO(json.dumps(
+        {"session_id": native_c, "cwd": str(wt_c), "source": "startup"})))
+    assert rc == 0
+    caller_c = {"CLAUDE_CODE_SESSION_ID": native_c}
+    rc, out = fovea("prompt", "kickoff", cwd=wt_c, env=caller_c)
     assert rc == 0, out
-    run = kv(out)
-    assert run["launched"] == "no" and "Start an agent in the worktree" in out
-    assert linked_session(run["workstream"]) is None
+    unlinked = query.read_session(f"claude-{native_c}")
+    assert unlinked is not None and not unlinked.get("workstream_id")
+
+    rc, out = fovea("takeover", "--here", cwd=wt_c, env=caller_c)
+    assert rc == 0, out
+    linked = query.read_session(f"claude-{native_c}")
+    assert linked is not None
+    assert (linked["workstream_id"], linked["role"]) == (claude["workstream"], "lead")
+
+    oc = runs["opencode"]
+    wt_o = Path(oc["worktree"])
+    res = subprocess.run(
+        ["opencode", "run", f"Follow {oc['kickoff']}"], cwd=wt_o,
+        env={**os.environ, "PWD": str(wt_o)}, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    state = json.loads(Path(os.environ["FAKE_OC_STATE"]).read_text(encoding="utf-8"))
+    native_o = next(s["id"] for s in state["sessions"] if s["directory"] == os.path.realpath(wt_o))
+    unlinked = query.read_session(f"opencode-{native_o}")
+    assert unlinked is not None and not unlinked.get("workstream_id")
+
+    rc, out = fovea("takeover", "--here", cwd=wt_o, env={"OPENCODE_SESSION_ID": native_o})
+    assert rc == 0, out
+    linked = query.read_session(f"opencode-{native_o}")
+    assert linked is not None
+    assert (linked["workstream_id"], linked["role"]) == (oc["workstream"], "lead")
