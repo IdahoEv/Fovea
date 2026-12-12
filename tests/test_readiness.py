@@ -64,15 +64,10 @@ def test_unavailable_github_never_produces_current_readiness(entry: dict[str, An
         assert result.remaining == (reason,)
 
 
-def test_cached_state_for_an_older_push_is_outdated() -> None:
-    pushed = record(prs=[{"number": 11, "state": "open", "head": "h2", "head_source": "push"}])
-    assert readiness(pushed, cache(head="h1")).remaining == ("GitHub state predates the last push",)
-    assert readiness(pushed, cache(head="h2")).ready
-
-
-def test_cached_state_for_a_different_remote_head_is_outdated() -> None:
-    remote = record(prs=[{"number": 11, "state": "open", "head": "h2", "head_source": "remote"}])
-    assert readiness(remote, cache(head="h1")).remaining == ("GitHub state predates the last push",)
+@pytest.mark.parametrize("source", ["push", "remote"])
+def test_a_push_after_the_pr_opened_does_not_block_readiness(source: str) -> None:
+    opened_at_h1 = record(prs=[{"number": 11, "state": "open", "head": "h1", "head_source": source}])
+    assert readiness(opened_at_h1, cache(head="h2")).ready
 
 
 @pytest.mark.parametrize(("state", "reason"), [("merged", "PR merged on GitHub"), ("closed", "PR closed on GitHub")])

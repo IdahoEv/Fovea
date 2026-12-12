@@ -182,10 +182,11 @@ def _reviews_remaining(record: Mapping[str, Any], values: Mapping[str, Any]) -> 
     return missing
 
 
-def current_github(
-    pr_entry: Mapping[str, Any] | None, open_pr: Mapping[str, Any], now: str
-) -> tuple[Mapping[str, Any] | None, str]:
-    """The cached PR state if it can stand for now, else why not. A failed refresh makes older values history."""
+def current_github(pr_entry: Mapping[str, Any] | None, now: str) -> tuple[Mapping[str, Any] | None, str]:
+    """The cached PR state if it can stand for now, else why not. A failed refresh makes older values history.
+
+    The record's PR head is not compared: it is written only when the PR is opened, and later pushes don't
+    update it, so a mismatch is normal and says nothing about the cache."""
     if not pr_entry:
         return None, "GitHub state not read yet"
     read_at = str(pr_entry.get("read_at", ""))
@@ -198,9 +199,6 @@ def current_github(
         return None, "GitHub state not read yet"
     if old > READINESS_MAX_AGE:
         return None, f"GitHub state {age(read_at, now)} old"
-    pushed = str(open_pr.get("head", ""))
-    if pushed and pushed != str(pr.get("head", "")):
-        return None, "GitHub state predates the last push"
     return pr, ""
 
 
@@ -213,7 +211,7 @@ def merge_readiness(
     if open_pr is None:
         return Readiness(False, ("open a PR",))
     remaining = _reviews_remaining(record, values)
-    github, why_not = current_github(pr_entry, open_pr, now)
+    github, why_not = current_github(pr_entry, now)
     if github is None:
         remaining.append(why_not)
     elif github.get("state") != "open":
