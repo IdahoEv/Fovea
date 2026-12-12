@@ -19,6 +19,7 @@ from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import store
 from fovea.record.query import WorkstreamEntry
 from fovea.ui import detail, triage
 
@@ -105,7 +106,7 @@ def test_a_record_that_cannot_be_read_is_unknown_not_finished(status: str, reaso
     ("tree", "expected"),
     [
         (TreeState(compared_with="origin/x"), "≡ (clean; in sync with origin/x)"),
-        (TreeState(), "≡ (clean; nothing to compare with)"),
+        (TreeState(), "clean; nothing to compare with"),
         (TreeState(changed=1, ahead=2, compared_with="origin/x"), "*↑2 (1 changed; ahead 2, behind 0 of origin/x)"),
         (TreeState(readable=False), "git NA"),
     ],
@@ -212,3 +213,63 @@ def test_show_a_linked_session_names_its_workstream(
     rc, out = run_cli(capsys, "show", sid)
     assert rc == 0, out
     assert f"workstream: {ws['id']} (widget)" in out and "resume: claude --resume c-1" in out and "tree: " in out
+
+
+def test_tree_state_prefers_an_upstream_pushed_past_the_cached_pr_head(repo: Path) -> None:
+    git(repo, "checkout", "-qb", "feature")
+    pr_head = commit(repo, "one")
+    commit(repo, "two")
+    git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    git(repo, "branch", "-q", "--set-upstream-to=origin/feature")
+
+    state = git_adapter.tree_state(repo, pr_head)
+    assert state is not None and (state.ahead, state.behind, state.compared_with) == (0, 0, "origin/feature")
+
+
+def pr_workstream(repo: Path, tmp_path: Path, state: str) -> tuple[Path, str, str]:
+    """A workstream with one PR, whose cached GitHub head is one commit behind the checkout."""
+    git(repo, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+    wt = tmp_path / "Is7-widget"
+    git(repo, "worktree", "add", "-q", "-b", wt.name, str(wt))
+    ws = workstream_lc.create(wt, slug="widget", tickets=[], branch=wt.name, origin="ticket", env=ENV)
+    head = commit(wt, "opened")
+    pr_lc.record_pr(wt, number=9, state=state, merged_at="2099-01-01T00:00:00Z" if state == "merged" else "", env=ENV)
+    store.write_cache_pr("acme", "widget", 9, {"number": 9, "read_at": NOW, "pr": {"state": state, "head": head}})
+    commit(wt, "review-fix")
+    return wt, str(ws["id"]), head
+
+
+@pytest.mark.parametrize("state", ["open", "merged"])
+def test_show_compares_with_the_cached_pr_head(
+    state: str, state_root: Path, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, ws_id, head = pr_workstream(repo, tmp_path, state)
+    rc, out = run_cli(capsys, "show", ws_id)
+    assert rc == 0, out
+    assert f"ahead 1, behind 0 of PR head {head[:7]}" in out and "github: " in out
+
+
+def test_show_a_linked_session_includes_its_workstream_detail(
+    state_root: Path, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt, ws_id, head = pr_workstream(repo, tmp_path, "open")
+    session_lc.prepare_launch(wt, tool="claude", workstream_id=ws_id, role="lead", purpose="implement", env=ENV)
+    facts = AgentSessionFacts(tool="claude", native_id="c-1", cwd=str(wt))
+    sid = session_lc.start_from_pending(facts, env=ENV).record["id"]
+    rc, out = run_cli(capsys, "show", sid)
+    assert rc == 0, out
+    assert out.count(f"ahead 1, behind 0 of PR head {head[:7]}") >= 2
+    assert "PR #9: open" in out and f"session {sid}  (lead, open)" in out
+
+
+def test_an_unreadable_record_supplies_no_alerts() -> None:
+    alert = {"cause": "question", "request": "which?", "since": NOW}
+    entry = WorkstreamEntry("ws-000000000001", "/x", "unreadable", {"attention": [alert]}, "record id does not match")
+    found = detail.workstream_detail(entry, [], {}, None, NOW, resume)
+    assert found["open_alerts"] == [] and "!" not in found["tags"]
+
+
+def test_workstream_group_is_shown() -> None:
+    entry = WorkstreamEntry("ws-000000000001", "/x", "ok", {"slug": "widget", "group": "auth-rework"})
+    found = detail.workstream_detail(entry, [], {}, None, NOW, resume)
+    assert found["group"] == "auth-rework" and "group: auth-rework" in detail.render_workstream_detail(found)

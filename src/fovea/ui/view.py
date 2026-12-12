@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fovea.contracts import NamingContext, TicketFact
+from fovea.contracts import NamingContext, TicketFact, TreeState
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve_all
@@ -260,6 +260,15 @@ def current_pr_number(record: Mapping[str, Any]) -> int:
     return int(pr.get("number", 0) or 0) if pr else 0
 
 
+def sync_glyphs(tree: TreeState) -> str:
+    """Empty when the tree is clean but there was nothing to compare with: `≡` claims it's in sync."""
+    if not tree.readable:
+        return "git NA"
+    glyphs = "*" if tree.changed or tree.untracked else ""
+    glyphs += (f"↓{tree.behind}" if tree.behind else "") + (f"↑{tree.ahead}" if tree.ahead else "")
+    return glyphs or ("≡" if tree.compared_with else "")
+
+
 def session_name(session: Mapping[str, Any]) -> str:
     if session.get("goal"):
         return str(session["goal"])
@@ -338,6 +347,8 @@ def workstream_row(
     group, since = urgency_group(alerts, ready, status)
     if entry.status != "ok" or done:
         group = LATE_GROUP if not alerts else group
+    # An unreadable record may be another workstream's, so it names nothing here.
+    identity = record if entry.status == "ok" else {}
     if record and entry.status == "ok":
         row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready)
     else:
@@ -364,16 +375,17 @@ def workstream_row(
         ready_to_merge=ready,
         remaining=readiness.remaining if tag_rules.open_pr(record) else (),
         waiting_on_teammate=readiness.waiting_on_teammate,
-        summary=str(record.get("summary", "")),
+        summary=str(identity.get("summary", "")),
         status_since=activity_since(lead) if entry.status == "ok" else "",
         project=project or next((str(s["repo"]) for s in linked if s.get("repo")), ""),
         workstream_id=entry.id,
         session_id=str(lead.get("id", "")) if lead else "",
         path=entry.path,
         done=done,
-        ticket=workstream_key(record, settings_ctx or SettingsContext(layers=())),
-        goal=format_text(str(record.get("slug", "")), "words") or str(record.get("title", "")),
-        pr=current_pr_number(record),
+        ticket=workstream_key(identity, settings_ctx or SettingsContext(layers=())),
+        goal=(format_text(str(identity.get("slug", "")), "words") or str(identity.get("title", ""))
+              if entry.status == "ok" else entry.id),
+        pr=current_pr_number(identity),
         helpers=helper_rows,
     )
 

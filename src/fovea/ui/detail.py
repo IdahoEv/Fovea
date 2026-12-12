@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any
 
 from fovea.contracts import TreeState
@@ -17,6 +17,7 @@ from fovea.ui.view import (
     age,
     session_name,
     session_status,
+    sync_glyphs,
     workstream_row,
 )
 
@@ -84,8 +85,9 @@ def workstream_detail(
     host: str = "",
 ) -> dict[str, Any]:
     """An unreadable or missing record supplies nothing: its contents can't be taken as current."""
-    row = workstream_row(entry, linked, running, settings_ctx, now, pr_entry, project)
     readable = entry.status == "ok"
+    trusted = entry if readable else replace(entry, record=None)
+    row = workstream_row(trusted, linked, running, settings_ctx, now, pr_entry, project)
     record = (entry.record or {}) if readable else {}
     return {
         "id": entry.id,
@@ -103,6 +105,7 @@ def workstream_detail(
         "title": record.get("title", ""),
         "summary": record.get("summary", ""),
         "type": record.get("type", ""),
+        "group": record.get("group", ""),
         "branch": record.get("branch", ""),
         "tickets": record.get("tickets", []),
         "tree": asdict(tree) if tree else None,
@@ -179,8 +182,6 @@ def tree_summary(tree: Mapping[str, Any]) -> str:
         return "git NA"
     changed, untracked = tree["changed"], tree["untracked"]
     ahead, behind = tree["ahead"], tree["behind"]
-    glyphs = "*" if changed or untracked else ""
-    glyphs += (f"↓{behind}" if behind else "") + (f"↑{ahead}" if ahead else "")
     counts = [f"{n} {what}" for n, what in ((changed, "changed"), (untracked, "untracked")) if n]
     words = [", ".join(counts) or "clean"]
     if not tree["compared_with"]:
@@ -189,7 +190,8 @@ def tree_summary(tree: Mapping[str, Any]) -> str:
         words.append(f"ahead {ahead}, behind {behind} of {tree['compared_with']}")
     else:
         words.append(f"in sync with {tree['compared_with']}")
-    return f"{glyphs or '≡'} ({'; '.join(words)})"
+    glyphs, said = sync_glyphs(TreeState(**tree)), "; ".join(words)
+    return f"{glyphs} ({said})" if glyphs else said
 
 
 def _timed(value: str, now: str) -> str:
@@ -307,6 +309,7 @@ def render_workstream_detail(detail: Mapping[str, Any]) -> str:
             ("title", detail.get("title")),
             ("summary", detail.get("summary")),
             ("type", detail.get("type")),
+            ("group", detail.get("group")),
             *(
                 ("ticket", " ".join(p for p in (f"{t.get('provider')}#{t.get('id')}", t.get("title"), t.get("url")) if p))
                 for t in detail.get("tickets", [])

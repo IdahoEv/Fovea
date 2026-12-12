@@ -11,9 +11,11 @@ from typing import Any
 
 import pytest
 
+from fovea.contracts import TreeState
+from fovea.record.query import WorkstreamEntry
 from fovea.settings.layers import SettingsContext, load_yaml_with_lines
 from fovea.ui import screens, triage
-from fovea.ui.view import Row, current_pr_number
+from fovea.ui.view import Row, current_pr_number, workstream_row
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -125,3 +127,19 @@ def test_a_template_of_the_wrong_shape_is_rejected(override: str) -> None:
 
 def test_an_empty_list_has_no_rows() -> None:
     assert screens.render_list_rows([], settings()) == ""
+
+
+def test_rich_title_shows_git_sync_for_a_known_tree() -> None:
+    tree = TreeState(changed=1, ahead=2, compared_with="origin/x")
+    title = screens.render_title("rich_title", helper_row(), settings(), tree=tree)
+    assert title == "↳[!][TALK] check redirects *↑2"
+
+
+def test_an_unreadable_record_supplies_no_identity_to_screens() -> None:
+    record = {
+        "slug": "someone-elses-work", "summary": "theirs", "tickets": [{"provider": "github", "id": "9"}],
+        "prs": [{"number": 9, "state": "open"}],
+    }
+    entry = WorkstreamEntry("ws-000000000001", "/x", "unreadable", record, "record id does not match")
+    row = workstream_row(entry, [], {}, None, NOW)
+    assert (row.ticket, row.goal, row.pr, row.summary) == ("", entry.id, 0, "")

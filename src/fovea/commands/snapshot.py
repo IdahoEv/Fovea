@@ -162,6 +162,12 @@ def _tree(path: str, pr_head: str = "") -> TreeState | None:
     return git.tree_state(path, pr_head) if path and Path(path).is_dir() else None
 
 
+def _pr_entry(entry: WorkstreamEntry) -> dict[str, Any] | None:
+    if entry.status != "ok":
+        return None
+    return pr_cache.entry_for(entry, view.current_pr_number(entry.record or {}))
+
+
 def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
     """The current PR's head as GitHub last gave it. The record's head isn't used: later pushes don't update it."""
     number = view.current_pr_number(entry.record or {})
@@ -172,27 +178,31 @@ def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
 
 
 def _workstream_output(entry: WorkstreamEntry, data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
-    pr_entry = pr_cache.entries(pr_cache.targets(HostState(sessions=(), workstreams=(entry,)))).get(entry.id)
+    pr_entry = _pr_entry(entry)
     found = detail.workstream_detail(
         entry, _linked(data.host, entry.id), data.running, data.settings.get(entry.id), data.now, resume_command,
-        pr_entry, tree=_tree(entry.path, _pr_head(entry, pr_entry) if entry.status == "ok" else ""),
+        pr_entry, tree=_tree(entry.path, _pr_head(entry, pr_entry)),
         project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
     )
     return found, detail.render_workstream_detail(found)
 
 
 def _session_output(session: dict[str, Any], data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
-    found = detail.session_detail(
-        session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
-        tree=_tree(str(session.get("cwd", ""))), host=host_id,
-    )
-    text = detail.render_session_detail(found)
     ws_id = str(session.get("workstream_id", ""))
     entry = next((w for w in data.host.workstreams if w.id == ws_id), None)
+    cwd = str(session.get("cwd", ""))
+    in_worktree = (entry is not None and bool(entry.path and cwd)
+                   and Path(cwd).resolve().is_relative_to(Path(entry.path).resolve()))
+    pr_head = _pr_head(entry, _pr_entry(entry)) if entry is not None and in_worktree else ""
+    found = detail.session_detail(
+        session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
+        tree=_tree(cwd, pr_head), host=host_id,
+    )
+    text = detail.render_session_detail(found)
     if entry is not None:
-        slug = (entry.record or {}).get("slug", "") if entry.status == "ok" else ""
-        found["workstream"] = {"id": entry.id, "path": entry.path, "slug": slug}
-        text += f"\n  workstream: {entry.id} ({slug or 'unknown'}) at {entry.path}"
+        found["workstream"], ws_text = _workstream_output(entry, data, host_id)
+        slug = found["workstream"]["slug"]
+        text += f"\n  workstream: {entry.id} ({slug or 'unknown'}) at {entry.path}\n{ws_text}"
     return found, text
 
 

@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from fovea.contracts import TreeState
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve
 from fovea.ui import tags as tag_rules
 from fovea.ui.templates import TemplateValue, render_line
-from fovea.ui.view import Row
+from fovea.ui.view import Row, sync_glyphs
 
 COLUMN_GAP = "  "
 
@@ -30,11 +31,12 @@ def _line_template(screen: str, settings_ctx: SettingsContext, separator: str) -
     raise ScreenTemplateError(f"ui.templates.{screen} must be a string, a list of strings, or one such line in `lines`")
 
 
-def entry_values(row: Row) -> dict[str, TemplateValue]:
+def entry_values(row: Row, tree: TreeState | None = None) -> dict[str, TemplateValue]:
     """Items an entry can supply; any other item hides."""
     texts = {
         "agent": row.agent,
         "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
+        "git.sync": sync_glyphs(tree) if tree else "",
         "goal": row.goal or row.name,
         "host": row.host,
         "kind": row.glyph,
@@ -50,9 +52,9 @@ def entry_values(row: Row) -> dict[str, TemplateValue]:
     return {key: TemplateValue(text) for key, text in texts.items()}
 
 
-def render_title(screen: str, row: Row, settings_ctx: SettingsContext) -> str:
+def render_title(screen: str, row: Row, settings_ctx: SettingsContext, *, tree: TreeState | None = None) -> str:
     template, separator = _line_template(screen, settings_ctx, " ")
-    return render_line(template, entry_values(row), separator=separator)
+    return render_line(template, entry_values(row, tree), separator=separator)
 
 
 def render_list_rows(rows: Sequence[Row], settings_ctx: SettingsContext) -> str:
