@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from itertools import groupby
@@ -76,8 +76,20 @@ class _Group(Enum):
     CLOSE = auto()
 
 
-type _Part = str | _Field | _Group
+@dataclass(frozen=True)
+class _Separator:
+    text: str
+
+
+type _Part = str | _Separator | _Field | _Group
+type _RenderedPart = str | _Separator | None
 type _Measure = Callable[[str], int]
+
+
+def _literal_parts(template: str, start: int, end: int) -> Iterator[str | _Separator]:
+    for match in _LITERAL.finditer(template, start, end):
+        text = match.group()
+        yield _Separator(text) if text.isspace() else text
 
 
 def _parse_entry(template: str, fields: list[_Field]) -> list[_Part]:
@@ -87,7 +99,7 @@ def _parse_entry(template: str, fields: list[_Field]) -> list[_Part]:
     while match := _DELIMITER.search(template, offset):
         start = match.start()
         if start > offset:
-            parts.extend(_LITERAL.findall(template, offset, start))
+            parts.extend(_literal_parts(template, offset, start))
         offset = match.end()
         match match.group():
             case "{":
@@ -116,17 +128,17 @@ def _parse_entry(template: str, fields: list[_Field]) -> list[_Part]:
                 raise TemplateSyntaxError("unexpected closing brace", start)
     if groups:
         raise TemplateSyntaxError("unclosed group", groups[-1])
-    parts.extend(_LITERAL.findall(template, offset))
+    parts.extend(_literal_parts(template, offset, len(template)))
     return parts
 
 
-def _join_parts(parts: Sequence[str | None]) -> str:
+def _join_parts(parts: Sequence[_RenderedPart]) -> str:
     output: list[str] = []
     end = 0
-    for whitespace, segments in groupby(parts, lambda part: part is None or part.isspace()):
+    for whitespace, segments in groupby(parts, lambda part: not isinstance(part, str)):
         run = list(segments)
         end += len(run)
-        text = [part for part in run if part is not None]
+        text = [part.text if isinstance(part, _Separator) else part for part in run if part is not None]
         if whitespace and len(text) < len(run):
             if output and end < len(parts):
                 output.extend(text[:1])
@@ -136,11 +148,11 @@ def _join_parts(parts: Sequence[str | None]) -> str:
 
 
 def _render_entry(parts: Sequence[_Part], texts: Sequence[str], *, grouped: bool) -> str:
-    output: list[str | None] = []
+    output: list[_RenderedPart] = []
     groups: list[tuple[int, int, int]] = []
     seen = visible = 0
     for part in parts:
-        if isinstance(part, str):
+        if isinstance(part, (str, _Separator)):
             output.append(part)
         elif isinstance(part, _Field):
             text = texts[part.index]
@@ -165,8 +177,11 @@ def _shortened(text: str, kept: int, arrow: str) -> str:
     return _ELLIPSIS + text[len(text) - kept:]
 
 
-def _longest_fit(upper: int, fits: Callable[[int], bool]) -> int:
-    lower = 0
+def _longest_fit(lower: int, upper: int, fits: Callable[[int], bool], *, monotonic: bool) -> int | None:
+    if not monotonic:
+        return next((length for length in range(upper, lower - 1, -1) if fits(length)), None)
+    if lower > upper or not fits(lower):
+        return None
     while lower < upper:
         middle = (lower + upper + 1) // 2
         if fits(middle):
@@ -184,6 +199,8 @@ def _shorten_field(
     width: int,
     measure: _Measure,
     current: str,
+    *,
+    monotonic: bool,
 ) -> str:
     original = value.text
     if not original:
@@ -196,18 +213,25 @@ def _shorten_field(
     if measure is len:
         if len(original) == 1:
             return current
-        kept = max(0, len(original) - (len(current) - width) - 1)
-        return render_shortened(kept)
+        target_length = max(0, len(original) - (len(current) - width) - 1)
+        return render_shortened(target_length)
 
-    shortest = render_shortened(0)
-    shortest_width = measure(shortest)
-    if shortest_width <= width:
-        kept = _longest_fit(len(original) - 1, lambda kept: measure(render_shortened(kept)) <= width)
+    best_width = measure(current)
+    best_line, best_text = current, texts[field.index]
+
+    def fits(kept: int) -> bool:
+        nonlocal best_width, best_line, best_text
+        candidate = render_shortened(kept)
+        candidate_width = measure(candidate)
+        if candidate_width < best_width:
+            best_width, best_line, best_text = candidate_width, candidate, texts[field.index]
+        return candidate_width <= width
+
+    kept = _longest_fit(0, len(original) - 1, fits, monotonic=monotonic)
+    if kept is not None:
         return render_shortened(kept)
-    if shortest_width < measure(current):
-        return shortest
-    texts[field.index] = value.decorate(original)
-    return current
+    texts[field.index] = best_text
+    return best_line
 
 
 def render_line(
@@ -217,8 +241,9 @@ def render_line(
     separator: str = " ",
     width: int | None = None,
     measure: _Measure = len,
+    measure_is_monotonic: bool = False,
 ) -> str:
-    """Render item or item.format values. A width measure should grow monotonically."""
+    """Render item or item.format values. Opt into binary fitting for monotonic width measures."""
     if width is not None and width < 0:
         raise ValueError("width must be nonnegative")
     grouped = not isinstance(template, str)
@@ -238,7 +263,10 @@ def render_line(
 
     for field in reversed(fields):
         if field.arrow:
-            line = _shorten_field(field, display_values[field.index], texts, render, width, measure, line)
+            line = _shorten_field(
+                field, display_values[field.index], texts, render, width, measure, line,
+                monotonic=measure_is_monotonic,
+            )
             if measure(line) <= width:
                 return line
     for field in reversed(fields):
@@ -249,5 +277,5 @@ def render_line(
                 return line
     if measure is len:
         return line[:width]
-    end = _longest_fit(len(line) - 1, lambda end: measure(line[:end]) <= width)
-    return line[:end]
+    end = _longest_fit(1, len(line) - 1, lambda end: measure(line[:end]) <= width, monotonic=measure_is_monotonic)
+    return "" if end is None else line[:end]

@@ -38,6 +38,12 @@ def test_template_syntax(template: str, expected: str) -> None:
     assert render_line(template, values) == expected
 
 
+def test_hidden_fields_preserve_visible_whitespace_values() -> None:
+    values = {"indent": TemplateValue("  ")}
+    assert render_line("{indent}{missing}goal", values) == "  goal"
+    assert render_line("{missing}{item|  }", {}) == "  "
+
+
 @pytest.mark.parametrize(
     ("value", "template", "expected"),
     [
@@ -116,6 +122,12 @@ def test_fitting_uses_supplied_measurement() -> None:
     assert render_line("{label<}", values, width=1, measure=measure) == "…"
 
 
+@pytest.mark.parametrize(("template", "expected"), [("{word}", "لا"), ("{word<}", "لا…")])
+def test_fitting_supports_nonmonotonic_measurements(template: str, expected: str) -> None:
+    widths = {"": 0, "ل": 3, "لا": 2, "لاx": 4, "…": 1, "ل…": 3, "لا…": 2}
+    assert render_line(template, {"word": TemplateValue("لاx")}, width=2, measure=widths.__getitem__) == expected
+
+
 @pytest.mark.parametrize(("template", "expected"), [("{goal<}", "界" * 39 + "…"), ("{goal}", "界" * 40)])
 def test_fitting_measures_long_values_with_a_bounded_search(template: str, expected: str) -> None:
     calls = 0
@@ -125,7 +137,9 @@ def test_fitting_measures_long_values_with_a_bounded_search(template: str, expec
         calls += 1
         return sum(2 if char == "界" else 1 for char in text)
 
-    assert render_line(template, {"goal": TemplateValue("界" * 8000)}, width=80, measure=measure) == expected
+    assert render_line(
+        template, {"goal": TemplateValue("界" * 8000)}, width=80, measure=measure, measure_is_monotonic=True
+    ) == expected
     assert calls <= 20
 
 
