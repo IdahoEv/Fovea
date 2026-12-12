@@ -11,7 +11,9 @@ import pytest
 
 from conftest import git
 from fovea import cli
-from fovea.contracts import AgentSessionFacts
+from fovea.adapters.forge import github as forge
+from fovea.commands import pr_cache
+from fovea.contracts import AgentSessionFacts, PrStatus
 from fovea.lifecycle import attention, reviews
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import session as session_lc
@@ -145,9 +147,65 @@ def test_list_clips_long_alert_text_but_show_and_json_keep_it(
     assert question in text
 
 
-def test_urgency_groups_and_ready_to_merge(
-    two_agents: dict[str, Any], state_root: Path, capsys: pytest.CaptureFixture[str]
+def github_open_and_clean(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        pr_cache, "fetch_status",
+        lambda repo, number: PrStatus(number=number, state="open", checks="passing", approval="approved",
+                                      conflicts="clean"),
+    )
+
+
+def accepted_with_pr(wt: Path) -> None:
+    for source in ("local", "github"):
+        reviews.transition(wt, source, "start", env=ENV)
+        reviews.transition(wt, source, "accept", env=ENV)
+    pr_lc.record_pr(wt, number=11, state="open", env=ENV)
+
+
+def test_unavailable_github_cannot_make_a_workstream_ready(
+    two_agents: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    accepted_with_pr(two_agents["wt_a"])
+    ws_id = two_agents["ws_a"]["id"]
+    entry = next(e for e in list_json(capsys) if e["workstream_id"] == ws_id)
+    assert not entry["ready_to_merge"] and "!" not in entry["tags"]
+    assert entry["remaining"] == ["GitHub refresh failed (GitHub is offline in tests); never read"]
+
+    github_open_and_clean(monkeypatch)
+    assert run_cli(capsys, "refresh")[0] == 0
+    assert next(e for e in list_json(capsys) if e["workstream_id"] == ws_id)["ready_to_merge"]
+
+    def offline(repo: str, number: int) -> PrStatus:
+        raise forge.ForgeError("gh pr view failed: offline")
+
+    monkeypatch.setattr(pr_cache, "fetch_status", offline)
+    assert run_cli(capsys, "refresh")[0] == 1
+    entry = next(e for e in list_json(capsys) if e["workstream_id"] == ws_id)
+    assert not entry["ready_to_merge"] and entry["group"] != 3 and "!" not in entry["tags"]
+    assert entry["remaining"][0].startswith("GitHub refresh failed (gh pr view failed: offline); last read ")
+    rc, text = run_cli(capsys, "list", "--no-refresh")
+    assert "remains: GitHub refresh failed" in text
+    rc, text = run_cli(capsys, "show", ws_id)
+    assert "github: refresh failed (gh pr view failed: offline); open, checks passing" in text
+
+
+def test_ready_raises_its_flag_with_no_agent_running(
+    two_agents: dict[str, Any], running: dict[str, str], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    github_open_and_clean(monkeypatch)
+    accepted_with_pr(two_agents["wt_a"])
+    session_lc.end(two_agents["sid_a"], reason="exit", env=ENV, destroy_unlinked=False)
+    running[two_agents["sid_a"]] = "not_running"
+    entry = next(e for e in list_json(capsys) if e["workstream_id"] == two_agents["ws_a"]["id"])
+    assert (entry["agent"], entry["status"]) == ("", "ended")
+    assert entry["ready_to_merge"] and entry["group"] == 3 and entry["tags"][0] == "!"
+
+
+def test_urgency_groups_and_ready_to_merge(
+    two_agents: dict[str, Any], state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    github_open_and_clean(monkeypatch)
     wt_a, wt_b = two_agents["wt_a"], two_agents["wt_b"]
     for source in ("local", "github"):
         reviews.transition(wt_a, source, "start", env=ENV)
@@ -209,6 +267,41 @@ def test_standalone_session_in_a_removed_directory_is_hidden_unless_flagged(
     assert list_json(capsys) == []
     attention.raise_session(sid, cause="question", request="still there?", env=ENV)
     assert [e["session_id"] for e in list_json(capsys)] == [sid]
+
+
+def test_finished_session_keeps_its_row_name_after_changing_directory(
+    two_agents: dict[str, Any], tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = two_agents["sid_a"]
+    session_lc.release_for_close(
+        two_agents["ws_a"]["id"], outcome="finished", running_check=lambda r: "running", env=ENV
+    )
+    shutil.rmtree(two_agents["wt_a"])
+    elsewhere = tmp_path / "subagents"
+    elsewhere.mkdir()
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="c-a", cwd=str(elsewhere)), env=ENV)
+
+    entry = next(e for e in list_json(capsys) if e["session_id"] == sid)
+    assert entry["kind"] == "standalone" and entry["name"] == "implement Is7-add-widget"
+    assert entry["path"] == str(elsewhere)
+
+
+def test_list_filters_groups_and_fits_from_the_local_snapshot(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = run_cli(capsys, "snapshot", "--host-json")
+    host_id = json.loads(out)["host_id"]
+    entries = list_json(capsys)
+    assert {(e["project"], e["host"]) for e in entries} == {("acme/widget", host_id[:8])}
+
+    rc, text = run_cli(capsys, "list", "--project", "acme/widget", "--group-by", "project", "--width", "40")
+    lines = text.splitlines()
+    assert rc == 0 and lines[0] == "acme/widget (2)" and max(len(line) for line in lines) <= 40
+    rc, text = run_cli(capsys, "list", "--host", host_id[:4])
+    assert "Is7 add widget" in text
+    for flag, value in (("--project", "acme/other"), ("--host", "zzzz")):
+        rc, text = run_cli(capsys, "list", flag, value)
+        assert rc == 0 and "No open workstreams" in text
 
 
 def test_helpers_collapse_unless_flagged(

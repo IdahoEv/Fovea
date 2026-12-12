@@ -281,6 +281,9 @@ def seed(
         emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], repo, body))
 
 
+SCAN_IGNORED = ("cache/",)
+
+
 def scan(directory: Path) -> dict[str, int]:
     if not directory.is_dir():
         return {}
@@ -290,8 +293,10 @@ def scan(directory: Path) -> dict[str, int]:
             st = p.stat()
         except FileNotFoundError:
             continue  # Fovea's atomic writes rename temp files away mid-scan.
-        if stat.S_ISREG(st.st_mode):
-            found[p.relative_to(directory).as_posix()] = st.st_mtime_ns
+        name = p.relative_to(directory).as_posix()
+        # `fovea list` refreshes cache/ itself; watching it would log each refresh as a state change.
+        if stat.S_ISREG(st.st_mode) and not name.startswith(SCAN_IGNORED):
+            found[name] = st.st_mtime_ns
     return found
 
 

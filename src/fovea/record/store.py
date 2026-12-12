@@ -23,6 +23,7 @@ def write_cache_host(host_id: str, data: dict[str, Any], root: Path | None = Non
 
 
 def write_cache_pr(owner: str, repo: str, number: int, data: dict[str, Any], root: Path | None = None) -> Path:
+    """Written as given: a failed refresh keeps the last successful `read_at`, so this must not stamp one."""
     path = paths.cache_pr_path(owner, repo, number, root)
-    atomic_write_json(path, {"read_at": utc_now(), **data})
+    atomic_write_json(path, data)
     return path

@@ -5,20 +5,22 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
-from fovea.commands import runtime
+from fovea.commands import pr_cache, runtime
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.settings.layers import SettingsContext
 from fovea.ui import snapshot as ui_snapshot
-from fovea.ui import view
+from fovea.ui import triage, view
 
 WORKSTREAM_ID_RE = re.compile(r"^ws-[0-9a-f]{12}$")
 TICKET_RE = re.compile(r"^(?:(?P<prefix>Is|sc-|#)|(?P<provider>[a-z-]+)#)?(?P<id>[0-9]+)$")
@@ -52,6 +54,11 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst = subparsers.add_parser("list", help="Workstreams and sessions on this host, most urgent first")
     lst.add_argument("--json", action="store_true")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
+    lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR state without reading GitHub")
+    lst.add_argument("--project", default="", help="Only entries of this owner/repo")
+    lst.add_argument("--host", default="", help="Only entries of the host whose ID starts with this")
+    lst.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
+    lst.add_argument("--width", type=int, default=None, help="Fit lines to this width (default: the terminal's)")
 
     show = subparsers.add_parser("show", help="Details of a workstream or session")
     show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key; default: here")
@@ -135,8 +142,10 @@ def _show(args: argparse.Namespace) -> int:
         return runtime.fail(f"no workstream or session found for {what}")
     kind, obj = target
     if kind == "workstream":
+        pr_entry = pr_cache.entries(pr_cache.targets(HostState(sessions=(), workstreams=(obj,)))).get(obj.id)
         detail = view.workstream_detail(
-            obj, _linked(data.host, obj.id), data.running, data.settings.get(obj.id), data.now, resume_command
+            obj, _linked(data.host, obj.id), data.running, data.settings.get(obj.id), data.now, resume_command,
+            pr_entry,
         )
         print(json.dumps(detail, indent=2) if args.json else view.render_workstream_detail(detail))
         return 0
@@ -156,11 +165,22 @@ def _show(args: argparse.Namespace) -> int:
 
 def _list(args: argparse.Namespace) -> int:
     data = gather()
-    rows = view.build_rows(data.host, data.running, data.settings, data.now)
+    prs = pr_cache.targets(data.host)
+    if not args.no_refresh:
+        pr_cache.refresh(prs, now=data.now)
+    snapshot = ui_snapshot.host_snapshot(
+        data.host, host_id=JsonlSink(paths.telemetry_dir()).host_id(), read_at=data.now, running=data.running
+    )
+    projects = {w.id: pr_cache.repo_slug_of(w.path) for w in data.host.workstreams if w.status == "ok"}
+    rows = triage.build(
+        [snapshot], now=data.now, settings=data.settings, prs=pr_cache.entries(prs), projects=projects
+    )
+    rows = triage.filter_rows(rows, project=args.project, host=args.host)
     if args.json:
         print(json.dumps({"read_at": data.now, "entries": [r.to_dict() for r in rows]}, indent=2))
-    else:
-        print(view.render_list(rows, data.now, show_helpers=args.all))
+        return 0
+    width = args.width if args.width is not None else (shutil.get_terminal_size().columns if sys.stdout.isatty() else 0)
+    print(triage.render_list(rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width))
     return 0
 
 
