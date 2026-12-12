@@ -136,8 +136,10 @@ def _show(args: argparse.Namespace) -> int:
         return runtime.fail(f"no workstream or session found for {what}")
     kind, obj = target
     if kind == "workstream":
+        pr_entry = pr_cache.entries(pr_cache.targets(HostState(sessions=(), workstreams=(obj,)))).get(obj.id)
         detail = view.workstream_detail(
-            obj, _linked(data.host, obj.id), data.running, data.settings.get(obj.id), data.now, resume_command
+            obj, _linked(data.host, obj.id), data.running, data.settings.get(obj.id), data.now, resume_command,
+            pr_entry,
         )
         print(json.dumps(detail, indent=2) if args.json else view.render_workstream_detail(detail))
         return 0
@@ -157,9 +159,10 @@ def _show(args: argparse.Namespace) -> int:
 
 def _list(args: argparse.Namespace) -> int:
     data = gather()
+    prs = pr_cache.targets(data.host)
     if not args.no_refresh:
-        pr_cache.refresh(pr_cache.targets(data.host), now=data.now)
-    rows = view.build_rows(data.host, data.running, data.settings, data.now)
+        pr_cache.refresh(prs, now=data.now)
+    rows = view.build_rows(data.host, data.running, data.settings, data.now, pr_cache.entries(prs))
     if args.json:
         print(json.dumps({"read_at": data.now, "entries": [r.to_dict() for r in rows]}, indent=2))
     else:

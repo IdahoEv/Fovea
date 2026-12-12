@@ -52,6 +52,8 @@ class Row:
     last_activity: str = ""
     alerts: tuple[Alert, ...] = ()
     ready_to_merge: bool = False
+    remaining: tuple[str, ...] = ()
+    waiting_on_teammate: bool = False
     workstream_id: str = ""
     session_id: str = ""
     path: str = ""
@@ -122,15 +124,30 @@ def _group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
     return STATUS_GROUPS.get(status, LATE_GROUP), ""
 
 
-def merge_ready(record: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
-    """Every enabled review accepted, required conditions known to pass, and a PR open.
+READINESS_MAX_AGE = 300
+TEAMMATE_APPROVAL = "teammate approval"
+CONDITION_GAPS = {
+    "checks": ("passing", {"failing": "checks failing", "pending": "checks pending", "none": "no checks reported"}),
+    "clean": ("clean", {"conflicting": "merge conflicts"}),
+    "approval": ("approved", {"changes_requested": "changes requested", "review_required": TEAMMATE_APPROVAL,
+                              "none": TEAMMATE_APPROVAL}),
+}
+CONDITION_FIELDS = {"checks": "checks", "clean": "conflicts", "approval": "approval"}
 
-    M1a has no PR check/approval cache, so a required condition is unknown and never counts as passed."""
-    if tag_rules.open_pr(dict(record)) is None:
-        return False
-    for cond in ("checks", "approval", "clean"):
-        if values.get(f"merge.conditions.{cond}.required") is True:
-            return False
+
+@dataclass(frozen=True)
+class Readiness:
+    ready: bool
+    remaining: tuple[str, ...] = ()
+    waiting_on_teammate: bool = False
+
+
+def _seconds_old(since: str, now: str) -> int | None:
+    start, end = _parse(since), _parse(now)
+    return None if start is None or end is None else int((end - start).total_seconds())
+
+
+def _reviews_remaining(record: Mapping[str, Any], values: Mapping[str, Any]) -> list[str]:
     reviews = tag_rules.effective_reviews(dict(record))
     names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
     enabled = [
@@ -139,12 +156,62 @@ def merge_ready(record: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
         if values.get(f"reviews.{n}.enabled", True) is not False
     ]
     if not enabled:
-        return bool(reviews) and all(r.get("status") == "accepted" for r in reviews)
+        if not reviews:
+            return ["a review"]
+        pending = sorted({str(r.get("source", "")) for r in reviews if r.get("status") != "accepted"})
+        return [f"{source} review" for source in pending]
+    missing: list[str] = []
     for source, reviewer in enabled:
         matches = [r for r in reviews if r.get("source") == source and (not reviewer or r.get("reviewer") == reviewer)]
         if not matches or any(r.get("status") != "accepted" for r in matches):
-            return False
-    return True
+            missing.append(f"{source}{'/' + reviewer if reviewer else ''} review")
+    return missing
+
+
+def current_github(
+    pr_entry: Mapping[str, Any] | None, open_pr: Mapping[str, Any], now: str
+) -> tuple[Mapping[str, Any] | None, str]:
+    """The cached PR state if it can stand for now, else why not. A failed refresh makes older values history."""
+    if not pr_entry:
+        return None, "GitHub state not read yet"
+    read_at = str(pr_entry.get("read_at", ""))
+    if pr_entry.get("error"):
+        last = f"last read {age(read_at, now)} ago" if read_at else "never read"
+        return None, f"GitHub refresh failed ({pr_entry['error']}); {last}"
+    pr = pr_entry.get("pr")
+    old = _seconds_old(read_at, now)
+    if not isinstance(pr, dict) or old is None:
+        return None, "GitHub state not read yet"
+    if old > READINESS_MAX_AGE:
+        return None, f"GitHub state {age(read_at, now)} old"
+    pushed = str(open_pr.get("head", "")) if open_pr.get("head_source") == "push" else ""
+    if pushed and pushed != str(pr.get("head", "")):
+        return None, "GitHub state predates the last push"
+    return pr, ""
+
+
+def merge_readiness(
+    record: Mapping[str, Any], values: Mapping[str, Any], pr_entry: Mapping[str, Any] | None, now: str
+) -> Readiness:
+    """Every enabled review accepted, the PR confirmed open on GitHub, and each required condition passed
+    on a current read. An unknown or outdated result never counts as passed."""
+    open_pr = tag_rules.open_pr(dict(record))
+    if open_pr is None:
+        return Readiness(False, ("open a PR",))
+    remaining = _reviews_remaining(record, values)
+    github, why_not = current_github(pr_entry, open_pr, now)
+    if github is None:
+        remaining.append(why_not)
+    elif github.get("state") != "open":
+        remaining.append(f"PR {github.get('state')} on GitHub")
+    else:
+        if github.get("draft"):
+            remaining.append("PR is a draft")
+        for cond, (passing, gaps) in CONDITION_GAPS.items():
+            value = str(github.get(CONDITION_FIELDS[cond], "unknown"))
+            if values.get(f"merge.conditions.{cond}.required") is True and value != passing:
+                remaining.append(gaps.get(value, f"{cond if cond != 'clean' else 'conflicts'} unknown"))
+    return Readiness(not remaining, tuple(remaining), remaining == [TEAMMATE_APPROVAL])
 
 
 def workstream_key(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
@@ -217,6 +284,7 @@ def workstream_row(
     running: Mapping[str, str],
     settings_ctx: SettingsContext | None,
     now: str,
+    pr_entry: Mapping[str, Any] | None = None,
 ) -> Row:
     record = entry.record or {}
     lead = _lead_of(linked)
@@ -231,7 +299,8 @@ def workstream_row(
     for session in linked:
         alerts.extend(_alerts(session, "session", str(session.get("id", ""))))
     values = resolve_all(settings_ctx) if settings_ctx is not None and entry.status == "ok" else {}
-    ready = entry.status == "ok" and merge_ready(record, values)
+    readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
+    ready = readiness.ready
     group, since = _group(alerts, ready, status)
     if entry.status != "ok":
         group = LATE_GROUP if not alerts else group
@@ -258,6 +327,8 @@ def workstream_row(
         last_activity=note,
         alerts=tuple(sorted(alerts, key=lambda a: a.since)),
         ready_to_merge=ready,
+        remaining=readiness.remaining if tag_rules.open_pr(record) else (),
+        waiting_on_teammate=readiness.waiting_on_teammate,
         workstream_id=entry.id,
         session_id=str(lead.get("id", "")) if lead else "",
         path=entry.path,
@@ -295,6 +366,7 @@ def build_rows(
     running: Mapping[str, str],
     settings: Mapping[str, SettingsContext],
     now: str,
+    prs: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[Row]:
     """Entries in M1 urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown."""
     known = {w.id for w in host.workstreams}
@@ -307,7 +379,7 @@ def build_rows(
         else:
             standalone.append(session)
     rows = [
-        workstream_row(entry, linked.get(entry.id, []), running, settings.get(entry.id), now)
+        workstream_row(entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id))
         for entry in host.workstreams
     ]
     for session in standalone:
@@ -338,6 +410,10 @@ def render_row(row: Row, now: str, *, indent: str = "") -> str:
         parts.append("· " + "; ".join(_alert_text(a, now) for a in row.alerts))
     elif row.ready_to_merge:
         parts.append("· ready to merge")
+    elif row.waiting_on_teammate:
+        parts.append("· waiting on teammate approval")
+    elif row.remaining:
+        parts.append("· remains: " + ", ".join(row.remaining))
     hidden = [h for h in row.helpers if not h.alerts]
     if hidden:
         parts.append(f"(+{len(hidden)} helper{'s' if len(hidden) > 1 else ''})")
@@ -390,8 +466,9 @@ def workstream_detail(
     settings_ctx: SettingsContext | None,
     now: str,
     resume_command: ResumeCommand,
+    pr_entry: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    row = workstream_row(entry, linked, running, settings_ctx, now)
+    row = workstream_row(entry, linked, running, settings_ctx, now, pr_entry)
     record = entry.record or {}
     return {
         "id": entry.id,
@@ -408,17 +485,33 @@ def workstream_detail(
         "stage_updated_at": record.get("stage_updated_at", ""),
         "tags": list(row.tags),
         "ready_to_merge": row.ready_to_merge,
+        "remaining": list(row.remaining),
+        "waiting_on_teammate": row.waiting_on_teammate,
+        "github": dict(pr_entry) if pr_entry else None,
         "reviews": tag_rules.effective_reviews(record) if record else [],
         "prs": record.get("prs", []),
         "attention": list(record.get("attention", [])),
         "open_alerts": [asdict(a) for a in row.alerts],
         "created_at": record.get("created_at", ""),
         "updated_at": record.get("updated_at", ""),
+        "read_at": now,
         "sessions": [
             session_detail(s, running.get(str(s.get("id")), UNKNOWN), now, resume_command)
             for s in sorted(linked, key=lambda s: (s.get("role") != "lead", str(s.get("id", ""))))
         ],
     }
+
+
+def github_summary(entry: Mapping[str, Any], now: str) -> str:
+    """The cached GitHub values with their age; after a failed refresh, the error and how old the kept values are."""
+    pr = entry.get("pr") if isinstance(entry.get("pr"), dict) else None
+    read_at = str(entry.get("read_at", ""))
+    values = (
+        f"{pr.get('state')}, checks {pr.get('checks')}, approval {pr.get('approval')}, conflicts {pr.get('conflicts')}"
+        f"{', draft' if pr.get('draft') else ''} (read {age(read_at, now)} ago)"
+        if pr else "no values"
+    )
+    return f"refresh failed ({entry['error']}); {values}" if entry.get("error") else values
 
 
 def render_session_detail(detail: Mapping[str, Any], *, indent: str = "") -> str:
@@ -457,8 +550,15 @@ def render_workstream_detail(detail: Mapping[str, Any]) -> str:
         lines.append(f"  review {who}: {review.get('status')} round {review.get('round')} ({review.get('updated_at')})")
     for pr in detail.get("prs", []):
         lines.append(f"  PR #{pr.get('number')}: {pr.get('state')} {pr.get('url', '')}".rstrip())
+    github = detail.get("github")
+    if github:
+        lines.append(f"  github: {github_summary(github, detail['read_at'])}")
     if detail.get("ready_to_merge"):
         lines.append("  [!] ready to merge")
+    elif detail.get("waiting_on_teammate"):
+        lines.append("  waiting on teammate approval")
+    elif detail.get("remaining"):
+        lines.append("  remains: " + ", ".join(detail["remaining"]))
     for alert in detail.get("attention", []):
         state = f"cleared {alert['cleared_at']}" if alert.get("cleared_at") else "OPEN"
         lines.append(f"  [!] {alert.get('cause')}: {alert.get('request', '')!r} since {alert.get('since')} ({state})")
