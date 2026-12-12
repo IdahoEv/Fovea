@@ -215,6 +215,29 @@ def test_unterminated_block_comment_is_not_parsed(tmp_path: Path) -> None:
     assert oc.read_config(tmp_path) == {}
 
 
+JSONC_TRAILING = """{
+  "experimental": {"subagent_depth": 2,}, // note
+  "agents": {
+    "workflow-manager": {"mode": "all"}, /* block */
+  },
+  "watch": ["src/**/*.ts", "http://example.com/a",],
+  "quote": "comma, } stays",
+}
+"""
+
+
+def test_read_config_drops_trailing_commas_outside_strings(tmp_path: Path) -> None:
+    from fovea.install import opencode as oc
+
+    (tmp_path / "opencode.jsonc").write_text(JSONC_TRAILING, encoding="utf-8")
+    config = oc.read_config(tmp_path)
+    assert config["experimental"] == {"subagent_depth": 2}
+    assert config["agents"] == {"workflow-manager": {"mode": "all"}}
+    assert config["watch"] == ["src/**/*.ts", "http://example.com/a"]
+    assert config["quote"] == "comma, } stays"
+    assert oc.delegation_gaps(config) == []
+
+
 NESTED_EXEC = ("exec ", "subprocess", "os.exec", "os.system")
 
 
