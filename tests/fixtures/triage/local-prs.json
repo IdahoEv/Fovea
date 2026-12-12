@@ -1,0 +1,15 @@
+{
+  "ws-aaaaaaaaaaa1": {
+    "schema_version": 0, "repo": "acme/widget", "number": 31,
+    "attempted_at": "2026-12-11T11:59:00Z", "read_at": "2026-12-11T11:59:00Z",
+    "pr": {"state": "open", "head": "", "checks": "passing", "approval": "none", "conflicts": "clean",
+           "draft": false, "merged_at": "", "url": ""}
+  },
+  "ws-aaaaaaaaaaa3": {
+    "schema_version": 0, "repo": "acme/widget", "number": 33,
+    "attempted_at": "2026-12-11T11:59:30Z", "read_at": "2026-12-11T11:40:00Z",
+    "pr": {"state": "open", "head": "", "checks": "passing", "approval": "none", "conflicts": "clean",
+           "draft": false, "merged_at": "", "url": ""},
+    "error": "gh pr view failed: offline"
+  }
+}
