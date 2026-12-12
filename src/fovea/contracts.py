@@ -48,6 +48,21 @@ class PrFacts:
 
 
 @dataclass(frozen=True)
+class PrStatus:
+    """One read of a PR's merge inputs. `unknown` means GitHub did not say, never that it passed."""
+
+    number: int
+    state: str  # open | merged | closed
+    head: str = ""
+    checks: str = "unknown"  # passing | failing | pending | none | unknown
+    approval: str = "unknown"  # approved | changes_requested | review_required | none | unknown
+    conflicts: str = "unknown"  # clean | conflicting | unknown
+    draft: bool = False
+    merged_at: str = ""
+    url: str = ""
+
+
+@dataclass(frozen=True)
 class AgentSessionFacts:
     tool: str
     native_id: str

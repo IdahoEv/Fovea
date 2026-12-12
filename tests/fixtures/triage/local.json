@@ -1,0 +1,139 @@
+{
+  "schema_version": 0,
+  "host_id": "4f1c2a9e0b7d4c3e8a6f5b2d1c0e9f8a",
+  "read_at": "2026-12-11T12:00:00Z",
+  "sessions": [
+    {
+      "schema_version": 0, "id": "claude-ready-lead", "tool": "claude", "native_id": "ready-lead", "state": "ended",
+      "end_reason": "exit", "started_at": "2026-12-11T09:00:00Z", "updated_at": "2026-12-11T11:00:00Z",
+      "repo": "acme/widget", "cwd": "/work/Is21-add-slugify-helper", "workstream_id": "ws-aaaaaaaaaaa1",
+      "role": "lead", "purpose": "implement", "purpose_source": "launcher",
+      "activity": {"value": "idle", "updated_at": "2026-12-11T11:00:00Z"}
+    },
+    {
+      "schema_version": 0, "id": "opencode-ses_login", "tool": "opencode", "native_id": "ses_login", "state": "open",
+      "started_at": "2026-12-11T10:00:00Z", "updated_at": "2026-12-11T11:57:00Z", "repo": "acme/widget",
+      "cwd": "/work/Is22-fix-login-redirect", "workstream_id": "ws-aaaaaaaaaaa2", "role": "lead",
+      "purpose": "implement", "purpose_source": "launcher",
+      "activity": {"value": "working", "updated_at": "2026-12-11T11:57:00Z"}
+    },
+    {
+      "schema_version": 0, "id": "claude-login-helper", "tool": "claude", "native_id": "login-helper", "state": "open",
+      "started_at": "2026-12-11T11:00:00Z", "updated_at": "2026-12-11T11:50:00Z", "repo": "acme/widget",
+      "cwd": "/work/Is22-fix-login-redirect", "workstream_id": "ws-aaaaaaaaaaa2", "role": "helper",
+      "purpose": "research", "purpose_source": "agent",
+      "activity": {"value": "waiting", "updated_at": "2026-12-11T11:50:00Z"},
+      "attention": [
+        {"wait_id": "w-q1", "cause": "question", "request": "Which redirect URL should logout use?",
+         "since": "2026-12-11T11:50:00Z"}
+      ]
+    },
+    {
+      "schema_version": 0, "id": "opencode-ses_tests", "tool": "opencode", "native_id": "ses_tests", "state": "open",
+      "started_at": "2026-12-11T11:10:00Z", "updated_at": "2026-12-11T11:55:00Z", "repo": "acme/widget",
+      "cwd": "/work/Is22-fix-login-redirect", "workstream_id": "ws-aaaaaaaaaaa2", "role": "helper",
+      "purpose": "test", "purpose_source": "agent",
+      "activity": {"value": "working", "updated_at": "2026-12-11T11:55:00Z"}
+    },
+    {
+      "schema_version": 0, "id": "claude-limiter", "tool": "claude", "native_id": "limiter", "state": "open",
+      "started_at": "2026-12-11T09:30:00Z", "updated_at": "2026-12-11T11:30:00Z", "repo": "acme/widget",
+      "cwd": "/work/Is23-rate-limiter", "workstream_id": "ws-aaaaaaaaaaa3", "role": "lead",
+      "purpose": "implement", "purpose_source": "launcher",
+      "activity": {"value": "idle", "updated_at": "2026-12-11T11:30:00Z"}
+    },
+    {
+      "schema_version": 0, "id": "claude-docs", "tool": "claude", "native_id": "docs", "state": "open",
+      "started_at": "2026-12-11T11:00:00Z", "updated_at": "2026-12-11T11:45:00Z", "repo": "acme/docs",
+      "cwd": "/work/Is24-docs-pass", "workstream_id": "ws-aaaaaaaaaaa4", "role": "lead",
+      "purpose": "implement", "purpose_source": "launcher",
+      "activity": {"value": "idle", "updated_at": "2026-12-11T11:45:00Z"}
+    },
+    {
+      "schema_version": 0, "id": "claude-governor", "tool": "claude", "native_id": "governor", "state": "open",
+      "started_at": "2026-12-11T08:00:00Z", "updated_at": "2026-12-11T11:20:00Z", "repo": "acme/widget",
+      "cwd": "/work/widget", "purpose": "governor", "purpose_source": "user",
+      "summary": "Grooming the M1b backlog", "summary_source": "user",
+      "activity": {"value": "idle", "updated_at": "2026-12-11T11:20:00Z"}
+    },
+    {
+      "schema_version": 0, "id": "opencode-ses_talk", "tool": "opencode", "native_id": "ses_talk", "state": "open",
+      "started_at": "2026-12-11T10:30:00Z", "updated_at": "2026-12-11T11:40:00Z", "repo": "acme/docs",
+      "cwd": "/work/docs", "purpose": "talk", "purpose_source": "user",
+      "activity": {"value": "idle", "updated_at": "2026-12-11T11:40:00Z"}
+    },
+    {
+      "schema_version": 0, "id": "claude-leftover", "tool": "claude", "native_id": "leftover", "state": "open",
+      "started_at": "2026-12-11T07:00:00Z", "updated_at": "2026-12-11T11:58:00Z", "repo": "acme/widget",
+      "cwd": "/work/subagents", "finished_cwd": "/work/Is20-old-work", "purpose": "implement",
+      "purpose_source": "launcher",
+      "activity": {"value": "waiting", "updated_at": "2026-12-11T11:58:00Z"},
+      "attention": [
+        {"wait_id": "w-p1", "cause": "permission", "request": "Allow Bash(rm -rf build)?",
+         "since": "2026-12-11T11:58:00Z"}
+      ]
+    }
+  ],
+  "running_checks": [
+    {"session_id": "claude-ready-lead", "state": "not_running"},
+    {"session_id": "opencode-ses_login", "state": "running"},
+    {"session_id": "claude-login-helper", "state": "running"},
+    {"session_id": "opencode-ses_tests", "state": "running"},
+    {"session_id": "claude-limiter", "state": "running"},
+    {"session_id": "claude-docs", "state": "unknown"},
+    {"session_id": "claude-governor", "state": "running"},
+    {"session_id": "opencode-ses_talk", "state": "unknown"},
+    {"session_id": "claude-leftover", "state": "running"}
+  ],
+  "workstreams": [
+    {
+      "id": "ws-aaaaaaaaaaa1", "path": "/work/Is21-add-slugify-helper", "status": "ok", "reason": "",
+      "record": {
+        "schema_version": 0, "id": "ws-aaaaaaaaaaa1", "slug": "add-slugify-helper", "title": "Add slugify helper",
+        "summary": "Slugify ticket titles for branch and folder names", "summary_source": "ticket",
+        "tickets": [{"provider": "github", "id": "21"}], "branch": "Is21-add-slugify-helper",
+        "prs": [{"number": 31, "state": "open"}], "stage": "review", "stage_updated_at": "2026-12-11T10:30:00Z",
+        "reviews": [
+          {"source": "local", "status": "accepted", "round": 1, "updated_at": "2026-12-11T10:40:00Z"},
+          {"source": "github", "status": "accepted", "round": 2, "updated_at": "2026-12-11T11:00:00Z"}
+        ],
+        "created_at": "2026-12-11T09:00:00Z", "updated_at": "2026-12-11T11:00:00Z"
+      }
+    },
+    {
+      "id": "ws-aaaaaaaaaaa2", "path": "/work/Is22-fix-login-redirect", "status": "ok", "reason": "",
+      "record": {
+        "schema_version": 0, "id": "ws-aaaaaaaaaaa2", "slug": "fix-login-redirect", "title": "Fix login redirect",
+        "summary": "Send users back to the page they were on after login, including deep links with query strings",
+        "summary_source": "agent", "tickets": [{"provider": "github", "id": "22"}], "branch": "Is22-fix-login-redirect",
+        "prs": [], "stage": "wip", "stage_updated_at": "2026-12-11T10:05:00Z", "reviews": [],
+        "created_at": "2026-12-11T10:00:00Z", "updated_at": "2026-12-11T11:50:00Z"
+      }
+    },
+    {
+      "id": "ws-aaaaaaaaaaa3", "path": "/work/Is23-rate-limiter", "status": "ok", "reason": "",
+      "record": {
+        "schema_version": 0, "id": "ws-aaaaaaaaaaa3", "slug": "rate-limiter", "title": "Rate limiter",
+        "tickets": [{"provider": "github", "id": "23"}], "branch": "Is23-rate-limiter",
+        "prs": [{"number": 33, "state": "open"}], "stage": "review", "stage_updated_at": "2026-12-11T11:00:00Z",
+        "reviews": [{"source": "local", "status": "accepted", "round": 1, "updated_at": "2026-12-11T11:10:00Z"}],
+        "created_at": "2026-12-11T09:30:00Z", "updated_at": "2026-12-11T11:30:00Z"
+      }
+    },
+    {
+      "id": "ws-aaaaaaaaaaa4", "path": "/work/Is24-docs-pass", "status": "ok", "reason": "",
+      "record": {
+        "schema_version": 0, "id": "ws-aaaaaaaaaaa4", "slug": "docs-pass", "title": "Docs pass",
+        "tickets": [{"provider": "github", "id": "24"}], "branch": "Is24-docs-pass", "prs": [], "stage": "plan",
+        "stage_updated_at": "2026-12-11T11:00:00Z", "reviews": [],
+        "created_at": "2026-12-11T11:00:00Z", "updated_at": "2026-12-11T11:45:00Z"
+      }
+    },
+    {
+      "id": "ws-aaaaaaaaaaa5", "path": "/work/Is19-removed-by-hand", "status": "gone", "reason": "worktree is missing",
+      "record": null
+    }
+  ],
+  "readings": {},
+  "unlinked_worktrees": []
+}
