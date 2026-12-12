@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from fovea.settings.layers import load_context
+from fovea.settings.layers import SettingsContext, load_context, load_yaml_with_lines
 from fovea.settings.resolve import resolve, validate_context
 from fovea.ui.templates import TemplateSyntaxError, TemplateValue, render_line
 
@@ -167,3 +167,18 @@ def test_render_line_from_resolved_settings(tmp_path: Path) -> None:
         {"goal": TemplateValue("browse issues")},
         width=resolve("ui.width.list", context),
     ) == "brow…"
+
+
+def test_render_line_rejects_resolved_screen_mapping() -> None:
+    layer = load_yaml_with_lines(
+        'ui:\n  templates:\n    statusline: {separator: " | ", lines: [["{goal}"]]}\n',
+        "config.yaml",
+        "U",
+    )
+    context = SettingsContext((layer,))
+
+    assert validate_context(context) == ()
+    template = resolve("ui.templates.statusline", context)
+    assert isinstance(template, dict)
+    with pytest.raises(TypeError, match="template must be a string or a sequence of strings"):
+        render_line(template, {})

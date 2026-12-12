@@ -250,6 +250,8 @@ def render_line(
     """
     if width is not None and width < 0:
         raise ValueError("width must be nonnegative")
+    if not isinstance(template, Sequence):
+        raise TypeError("template must be a string or a sequence of strings")
     grouped = not isinstance(template, str)
     fields: list[_Field] = []
     templates = (template,) if isinstance(template, str) else template
