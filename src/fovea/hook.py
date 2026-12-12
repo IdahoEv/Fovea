@@ -13,7 +13,7 @@ from typing import Any, TextIO
 from fovea.adapters.agent import claude
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention
+from fovea.lifecycle import attention, projects
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
 
@@ -138,6 +138,7 @@ def main(
     try:
         cwd = str(payload.get("cwd") or os.getcwd())
         env = build_env(cwd, sink_factory=lambda tdir, log_dir: JsonlSink(Path(tdir), log_dir))
+        projects.register_quietly(cwd, env)
         output = dispatch(event, payload, env, environ)
     except Exception as exc:  # a hook must never break the agent session
         print(f"fovea-hook {event}: {exc}", file=sys.stderr)

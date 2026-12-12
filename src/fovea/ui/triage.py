@@ -10,13 +10,26 @@ from typing import Any
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
-from fovea.ui.view import Alert, DirExists, Row, age, build_rows, is_dir
+from fovea.ui.snapshot import SCHEMA_VERSION
+from fovea.ui.view import (
+    GLYPHS,
+    LATE_GROUP,
+    Alert,
+    DirExists,
+    Row,
+    age,
+    build_rows,
+    is_dir,
+    seconds_old,
+)
 
 LIST_REQUEST_CHARS = 80
 HOST_LABEL_CHARS = 8
 MIN_SUMMARY_CHARS = 12
 LIVE_STATUSES = ("working", "waiting", "idle")
 GROUP_KEYS = ("project", "host")
+GRAY, RESET = "\033[90m", "\033[0m"
+HOST_FRESH_SECONDS = 120
 
 
 def host_label(host_id: str) -> str:
@@ -40,6 +53,37 @@ def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
     return HostState(sessions=sessions, workstreams=workstreams), running
 
 
+def unreadable(snapshot: Mapping[str, Any]) -> str:
+    """Why a host snapshot can't be interpreted, or "" when it can."""
+    version = snapshot.get("schema_version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        return "snapshot unreadable"
+    if version > SCHEMA_VERSION:
+        return f"snapshot format v{version} is newer than this fovea reads"
+    return ""
+
+
+def is_current(read_at: str, now: str) -> bool:
+    """A host report is substantiated only while recent; until a collector refreshes it, it is its last report."""
+    old = seconds_old(read_at, now)
+    return old is not None and old <= HOST_FRESH_SECONDS
+
+
+def latest_per_host(snapshots: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    latest: dict[str, Mapping[str, Any]] = {}
+    for snapshot in snapshots:
+        host_id = str(snapshot.get("host_id", ""))
+        kept = latest.get(host_id)
+        if kept is None or str(snapshot.get("read_at", "")) > str(kept.get("read_at", "")):
+            latest[host_id] = snapshot
+    return list(latest.values())
+
+
+def _unknown_host(label: str, why: str, read_at: str) -> Row:
+    return Row(kind="host", glyph=GLYPHS["host"], agent="", name=f"host {label}", tags=(), status="unknown",
+               group=LATE_GROUP, last_activity=why, host=label, stale=True, read_at=read_at)
+
+
 def build(
     snapshots: Sequence[Mapping[str, Any]],
     *,
@@ -48,19 +92,38 @@ def build(
     prs: Mapping[str, Mapping[str, Any]] | None = None,
     projects: Mapping[str, str] | None = None,
     dir_exists: DirExists = is_dir,
+    local_host: str = "",
 ) -> list[Row]:
-    """Rows from every snapshot, in urgency order across hosts."""
+    """Rows from the newest snapshot of each host, in urgency order, with unsubstantiated hosts' rows last
+    as the stale section. Directories are checked only on `local_host` (every host when it is unset)."""
     rows: list[Row] = []
-    for snapshot in snapshots:
+    for snapshot in latest_per_host(snapshots):
+        host_id = str(snapshot.get("host_id", ""))
+        label, read_at = host_label(host_id), str(snapshot.get("read_at", ""))
+        why = unreadable(snapshot)
+        if why:
+            rows.append(_unknown_host(label, why, read_at))
+            continue
         host, running = host_state(snapshot)
-        label = host_label(str(snapshot.get("host_id", "")))
-        built = build_rows(host, running, settings or {}, now, prs, projects, dir_exists)
-        rows.extend(_on_host(row, label) for row in built)
-    return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))
+        exists = dir_exists if not local_host or host_id == local_host else _anywhere
+        unlinked = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
+        carried = snapshot.get("projects")
+        known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
+        built = build_rows(host, running, settings or {}, now, prs, known, exists, unlinked)
+        stale = not is_current(read_at, now)
+        rows.extend(_on_host(row, label, stale, read_at) for row in built)
+    return sorted(rows, key=lambda r: (r.stale, r.group, r.since or "~", r.name))
 
 
-def _on_host(row: Row, label: str) -> Row:
-    return replace(row, host=label, helpers=tuple(replace(h, host=label) for h in row.helpers))
+def _anywhere(path: str) -> bool:
+    return True
+
+
+def _on_host(row: Row, label: str, stale: bool, read_at: str) -> Row:
+    """Only a stale entry carries its own read time; a current one was read with the list."""
+    read_at = read_at if stale else ""
+    helpers = tuple(replace(h, host=label, stale=stale, read_at=read_at) for h in row.helpers)
+    return replace(row, host=label, stale=stale, read_at=read_at, helpers=helpers)
 
 
 def filter_rows(rows: list[Row], *, project: str = "", host: str = "") -> list[Row]:
@@ -84,11 +147,12 @@ def _alert_text(alert: Alert, now: str) -> str:
 
 
 def _status(row: Row, now: str, *, brief: bool = False) -> str:
+    read = f" [{row.host}, read {age(row.read_at, now) or '?'} ago]" if row.stale else ""
     if row.status in LIVE_STATUSES and row.status_since:
-        return f"{row.status} {age(row.status_since, now)}"
+        return f"{row.status} {age(row.status_since, now)}{read}"
     if row.last_activity and row.status in ("unknown", "ended") and not brief:
-        return f"{row.status} ({row.last_activity})"
-    return row.status
+        return f"{row.status} ({row.last_activity}){read}"
+    return row.status + read
 
 
 def _outcome(row: Row, now: str) -> str:
@@ -100,6 +164,8 @@ def _outcome(row: Row, now: str) -> str:
         return "· waiting on teammate approval"
     if row.remaining:
         return "· remains: " + ", ".join(row.remaining)
+    if row.note:
+        return f"· {row.note}"
     return ""
 
 
@@ -126,10 +192,11 @@ def render_row(row: Row, now: str, *, indent: str = "", width: int = 0) -> str:
     return _clip(join(_status(row, now, brief=True), ""), width)
 
 
-def _lines(rows: list[Row], now: str, show_helpers: bool, width: int) -> list[str]:
+def _lines(rows: list[Row], now: str, show_helpers: bool, width: int, color: bool) -> list[str]:
     lines: list[str] = []
     for row in rows:
-        lines.append(render_row(row, now, width=width))
+        line = render_row(row, now, width=width)
+        lines.append(f"{GRAY}{line}{RESET}" if color and row.done else line)
         lines.extend(
             render_row(h, now, indent="  ", width=width) for h in row.helpers if show_helpers or h.alerts
         )
@@ -141,18 +208,29 @@ def _group_header(name: str, count: int, width: int) -> str:
     return _clip(name, width - len(suffix)) + suffix if width and len(name + suffix) > width else name + suffix
 
 
-def render_list(
-    rows: list[Row], now: str, *, show_helpers: bool = False, group_by: str = "", width: int = 0
-) -> str:
-    if not rows:
-        return "No open workstreams or sessions on this host."
+def _section(rows: list[Row], now: str, show_helpers: bool, group_by: str, width: int, color: bool) -> list[str]:
     if group_by not in GROUP_KEYS:
-        return "\n".join(_lines(rows, now, show_helpers, width))
+        return _lines(rows, now, show_helpers, width, color)
     groups: dict[str, list[Row]] = {}
     for row in rows:
         groups.setdefault(getattr(row, group_by) or f"(no {group_by})", []).append(row)
     out: list[str] = []
     for name, members in groups.items():
         out.append(_group_header(name, len(members), width))
-        out.extend(f"  {line}" for line in _lines(members, now, show_helpers, max(0, width - 2) if width else 0))
+        out.extend(f"  {line}" for line in _lines(members, now, show_helpers, max(0, width - 2) if width else 0, color))
+    return out
+
+
+def render_list(
+    rows: list[Row], now: str, *, show_helpers: bool = False, group_by: str = "", width: int = 0, color: bool = False
+) -> str:
+    """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale"."""
+    if not rows:
+        return "No open workstreams, worktrees or sessions."
+    current = [r for r in rows if not r.stale]
+    stale = [r for r in rows if r.stale]
+    out = _section(current, now, show_helpers, group_by, width, color)
+    if stale:
+        out.append(_group_header("Stale", len(stale), width))
+        out.extend(f"  {line}" for line in _lines(stale, now, show_helpers, max(0, width - 2) if width else 0, color))
     return "\n".join(out)
