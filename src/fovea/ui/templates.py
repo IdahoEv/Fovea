@@ -37,6 +37,8 @@ class TemplateValue:
     quality: Literal["reported", "estimated", "lower_bound"] = "reported"
     stale: bool = False
     style: str = ""
+    paint: Callable[[str], str] | None = None
+    """Adds markup to the text after width shortening, so a cut never lands inside it."""
 
 
 @dataclass(frozen=True)
@@ -45,8 +47,10 @@ class _DisplayValue:
     prefix: str = ""
     suffix: str = ""
 
+    paint: Callable[[str], str] | None = None
+
     def decorate(self, text: str) -> str:
-        return self.prefix + text + self.suffix
+        return self.prefix + (self.paint(text) if self.paint else text) + self.suffix
 
 
 @dataclass(frozen=True)
@@ -72,7 +76,7 @@ class _Field:
             suffix += " (stale)"
         if value.style:
             prefix, suffix = value.style + prefix, suffix + STYLE_RESET
-        return _DisplayValue(value.text, prefix, suffix)
+        return _DisplayValue(value.text, prefix, suffix, value.paint)
 
 
 class _Group(Enum):

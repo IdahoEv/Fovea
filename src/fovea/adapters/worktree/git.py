@@ -37,14 +37,14 @@ def tree_sync(cwd: str | Path, *, timeout: float = 2.0) -> TreeSync:
         return TreeSync(readable=False)
     if res.returncode != 0:
         return TreeSync(readable=False)
-    dirty, ahead, behind = False, 0, 0
+    dirty, ahead, behind, tracked = False, 0, 0, False
     for line in res.stdout.splitlines():
         if line.startswith("# branch.ab "):
             _, _, plus, minus = line.split()
-            ahead, behind = int(plus), -int(minus)
+            ahead, behind, tracked = int(plus), -int(minus), True
         elif not line.startswith("#"):
             dirty = True
-    return TreeSync(readable=True, dirty=dirty, ahead=ahead, behind=behind)
+    return TreeSync(readable=True, dirty=dirty, ahead=ahead, behind=behind, tracked=tracked)
 
 
 def toplevel(cwd: str | Path) -> str:

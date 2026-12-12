@@ -170,7 +170,7 @@ def test_unrecorded_session_shows_the_worktree_workstream(
 
     line1 = plain(run_statusline(captured(worktree), monkeypatch, capsys)).splitlines()[0]
 
-    assert line1 == "widget | Is7 add widget | [WIP] | ≡"
+    assert line1 == "widget | Is7 add widget | [WIP]"
 
 
 def test_unlinked_session_in_a_workstream_worktree_shows_no_workstream(
@@ -182,7 +182,7 @@ def test_unlinked_session_in_a_workstream_worktree_shows_no_workstream(
 
     line1 = plain(run_statusline(payload, monkeypatch, capsys)).splitlines()[0]
 
-    assert line1 == "widget | naming ideas | [TALK] | ≡"
+    assert line1 == "widget | naming ideas | [TALK]"
 
 
 def test_outside_a_repository_hides_git_items(
@@ -250,6 +250,84 @@ def test_git_sync_glyphs(
     assert out.splitlines()[0].endswith(f"{color}{glyphs}\x1b[0m")
 
 
+@pytest.mark.parametrize(("dirty", "shown"), [(False, ""), (True, " | *")])
+def test_branch_without_an_upstream_is_never_shown_as_in_sync(
+    dirty: bool, shown: str, state_root: Path, repo: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    git(repo, "commit", "-q", "--allow-empty", "-m", "unpushed")
+    if dirty:
+        (repo / "new.txt").write_text("x\n", encoding="utf-8")
+
+    line1 = plain(run_statusline(captured(repo), monkeypatch, capsys)).splitlines()[0]
+
+    assert line1 == f"widget{shown}"
+
+
+@pytest.mark.parametrize("directory", ["subdirectory", "linked worktree"])
+def test_project_without_a_remote_name_is_the_repository(
+    directory: str, state_root: Path, repo: Path, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    if directory == "subdirectory":
+        cwd = repo / "src"
+        cwd.mkdir()
+    else:
+        cwd = tmp_path / "side-branch"
+        git(repo, "worktree", "add", "-q", str(cwd), "-b", "side")
+    payload = captured(cwd, workspace={"current_dir": str(cwd)})
+
+    line1 = plain(run_statusline(payload, monkeypatch, capsys)).splitlines()[0]
+
+    assert line1.split(" | ")[0] == repo.name
+
+
+def test_control_characters_from_input_and_records_never_reach_the_terminal(
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    attack = "\x1b]52;c;ZXZpbA==\x07"
+    workstream_record(state_root, worktree, prs=[{"number": 12, "state": "open", "url": f"u{attack}"}])
+    payload = captured(worktree, model={"display_name": f"Haiku{attack}"})
+
+    out = run_statusline(payload, monkeypatch, capsys)
+
+    assert "\x1b]52" not in out and "Haiku" in out
+
+
+@pytest.mark.parametrize(
+    ("field", "width", "expected"),
+    [("pr", 16, "PR … | Haiku 5.5"), ("tags", 19, "[L2✓][… | Haiku 5.5"), ("context.bar", 18, "███░░… | Haiku 5.5")],
+)
+def test_width_shortens_linked_and_colored_fields_by_their_visible_text(
+    field: str, width: int, expected: str,
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workstream_record(
+        state_root, worktree, stage="review", reviews=[review("local", "accepted", 2)],
+        prs=[{"number": 12, "state": "open", "url": "https://github.com/acme/widget/pull/12"}],
+    )
+    user_config(worktree.parent, f'ui:\n  width: {{claude_statusline: {width}}}\n  templates:\n'
+                                 f'    claude_statusline:\n      lines: [["{{{field}<}}", "{{model}}"]]\n')
+    payload = captured(worktree, context_window={"used_percentage": 36})
+
+    out = run_statusline(payload, monkeypatch, capsys)
+
+    assert plain(out).strip() == expected
+
+
+def test_width_cut_measures_a_link_cut_midway_as_hidden(
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url = "https://github.com/acme/widget/pull/12"
+    workstream_record(state_root, worktree, prs=[{"number": 12, "state": "open", "url": url}])
+    user_config(worktree.parent, 'ui:\n  width: {claude_statusline: 12}\n  templates:\n    claude_statusline:\n'
+                                 '      lines: [["{pr}", "{model}"]]\n')
+
+    out = run_statusline(captured(worktree), monkeypatch, capsys)
+
+    assert plain(out).strip() == "PR #12 | Hai"
+
+
 @pytest.mark.parametrize(("used", "color"), [(69, GREEN), (70, AMBER), (90, RED)])
 def test_context_bar_thresholds(
     used: int, color: str, state_root: Path, tmp_path: Path,
@@ -297,7 +375,7 @@ def test_configured_width_shortens_without_breaking_color_codes(
     out = run_statusline(captured(worktree), monkeypatch, capsys)
 
     line1, line2 = out.splitlines()
-    assert plain(line1) == "widget | Is… | [WIP] | ≡"
+    assert plain(line1) == "widget | Is7 ad… | [WIP]"
     assert len(plain(line2)) <= 24
     assert "\x1b" not in plain(out)
 

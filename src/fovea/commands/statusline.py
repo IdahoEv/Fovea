@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from fovea.adapters.agent import claude
@@ -87,8 +89,19 @@ def _workstream(session: Record | None, status: StatusInput) -> tuple[Record | N
         return None, True
 
 
+def _directory_project(cwd: str, worktree: Path | None) -> str:
+    """Name the repository rather than the subdirectory or linked worktree the agent is in."""
+    gitdir = paths.git_dir(worktree) if worktree is not None else None
+    if gitdir is None:
+        return Path(cwd).name
+    common = paths.common_dir(gitdir)
+    return common.parent.name if common.name.startswith(".") else common.name.removesuffix(".git")
+
+
 def render(status: StatusInput) -> str:
     worktree = paths.find_worktree_root(status.cwd) if status.cwd else None
+    if not status.project:
+        status = replace(status, project=_directory_project(status.cwd, worktree))
     session = _session(status)
     workstream, unreadable = _workstream(session, status)
     settings = settings_for(status.cwd or ".", calling_tool=status.tool, worktree=worktree)

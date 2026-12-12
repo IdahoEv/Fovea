@@ -50,7 +50,7 @@ def _workstream(repo: Path, root: Path) -> None:
     )
 
 
-def p50_ms(argv: list[str], payload: str, env: dict[str, str]) -> float:
+def p50_ms(argv: list[str], payload: str, env: dict[str, str], expect: str = "") -> float:
     samples: list[float] = []
     for _ in range(RUNS):
         start = time.perf_counter()
@@ -60,6 +60,8 @@ def p50_ms(argv: list[str], payload: str, env: dict[str, str]) -> float:
         samples.append((time.perf_counter() - start) * 1000)
         # fovea-hook exits 0 on failure too; stderr is the only sign the timing skipped the real handler.
         assert not done.stderr, f"{' '.join(argv)} failed: {done.stderr.strip()}"
+        # statusline reports failure on stdout, so only the fixture's content shows it rendered.
+        assert expect in done.stdout, f"{' '.join(argv)} did not render: {done.stdout.strip()}"
     return statistics.median(samples)
 
 
@@ -80,12 +82,14 @@ def test_installed_entry_point_meets_p50_budget(
     repo = tmp_path / "repo"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     payload = json.dumps(HOOK_PAYLOAD | {"cwd": str(repo)})
+    expect = ""
     if command[1] == "statusline":
+        expect = "bench"
         _workstream(repo, tmp_path / "state" / "fovea")
         captured = json.loads(STATUSLINE_INPUT.read_text(encoding="utf-8"))
         captured["workspace"]["current_dir"] = captured["cwd"] = str(repo)
         payload = json.dumps(captured)
-    measured = p50_ms([resolved, *command[1:]], payload, env)
+    measured = p50_ms([resolved, *command[1:]], payload, env, expect)
     assert measured <= budget_ms, (
         f"{' '.join(command)}: p50 {measured:.1f} ms > {budget_ms:.0f} ms budget"
     )

@@ -182,7 +182,7 @@ def status_input(payload: Mapping[str, Any]) -> StatusInput:
         tool=TOOL,
         native_id=_text(payload.get("session_id")),
         cwd=cwd,
-        project=_text(_object(workspace.get("repo")).get("name")) or Path(cwd).name,
+        project=_text(_object(workspace.get("repo")).get("name")),
         session_name=_text(payload.get("session_name")),
         model_id=_text(model.get("id")),
         model=_text(model.get("display_name")),

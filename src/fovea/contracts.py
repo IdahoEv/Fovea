@@ -221,9 +221,11 @@ class StatusInput:
 
 @dataclass(frozen=True)
 class TreeSync:
-    """A working tree against its upstream. `readable` is False when git could not say."""
+    """A working tree against its upstream. `readable` is False when git could not say.
+    `tracked` is False when there is no upstream to compare with."""
 
     readable: bool
     dirty: bool = False
     ahead: int = 0
     behind: int = 0
+    tracked: bool = False

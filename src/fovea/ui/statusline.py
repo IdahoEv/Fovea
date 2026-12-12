@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from fovea.contracts import NamingContext, QuotaWindow, StatusInput, TicketFact, TreeSync
@@ -35,6 +35,7 @@ PROJECT_COLORS = {
 _LINK_END = "\x1b]8;;\a"
 _ESCAPE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;[^\a]*\a")
 _CUT_ESCAPE = re.compile(r"\x1b(\[[0-9;]*|\][^\a]*)?$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _NAME_TAGS = re.compile(r"^(\[[^\]]*\]\s*)+")
 
 
@@ -48,7 +49,13 @@ class StatusFacts:
 
 
 def visible_width(text: str) -> int:
-    return len(_ESCAPE.sub("", text))
+    # An escape cut off at the end counts as hidden too, so width never shrinks as a line grows.
+    return len(_ESCAPE.sub("", _CUT_ESCAPE.sub("", text)))
+
+
+def _clean(text: str) -> str:
+    """Records and agent input are untrusted: their control characters would drive the terminal."""
+    return " ".join(_CONTROL.sub(" ", text).split())
 
 
 def _styled(text: str, style: str) -> TemplateValue:
@@ -83,10 +90,13 @@ def _tags(facts: StatusFacts) -> TemplateValue:
         tags = tag_rules.session_tags(dict(facts.session), attention=False)
     else:
         tags = []
-    return _styled(tag_rules.format_tags(tags).replace("✓", f"{GREEN}✓{ORANGE}"), ORANGE)
+    return TemplateValue(
+        tag_rules.format_tags(tags), style=ORANGE,
+        paint=lambda text: text.replace("✓", f"{GREEN}✓{ORANGE}"),
+    )
 
 
-def _pr(facts: StatusFacts) -> str:
+def _pr(facts: StatusFacts) -> TemplateValue:
     number, url, state = facts.status.pr_number, facts.status.pr_url, facts.status.pr_review_state
     if number is None and facts.workstream:
         record = dict(facts.workstream)
@@ -94,9 +104,12 @@ def _pr(facts: StatusFacts) -> str:
         if current:
             number, url = current.get("number"), str(current.get("url", ""))
     if number is None:
-        return ""
+        return TemplateValue("")
     label = " ".join(filter(None, [f"PR #{number}", state.replace("_", " ")]))
-    return f"\x1b]8;;{url}\a{label}{_LINK_END}" if url else label
+    url = _CONTROL.sub("", url)
+    if not url:
+        return TemplateValue(label)
+    return TemplateValue(label, paint=lambda text: f"\x1b]8;;{url}\a{text}{_LINK_END}")
 
 
 def _sync(sync: TreeSync | None) -> TemplateValue:
@@ -107,7 +120,7 @@ def _sync(sync: TreeSync | None) -> TemplateValue:
     arrows = (f"↓{sync.behind}" if sync.behind else "") + (f"↑{sync.ahead}" if sync.ahead else "")
     glyphs = ("*" if sync.dirty else "") + arrows
     if not glyphs:
-        return _styled("≡", GREEN)
+        return _styled("≡", GREEN) if sync.tracked else TemplateValue("")
     return _styled(glyphs, RED if sync.behind else AMBER)
 
 
@@ -129,9 +142,12 @@ def _context_values(status: StatusInput) -> dict[str, TemplateValue]:
     percent = int(used)
     color = RED if percent >= 90 else AMBER if percent >= 70 else GREEN
     filled = max(0, min(10, percent // 10))
-    bar = f"{color}{'█' * filled}{DIM}{'░' * (10 - filled)}{STYLE_RESET}"
+    bar = TemplateValue(
+        "█" * filled + "░" * (10 - filled), style=color,
+        paint=lambda text: text.replace("░", f"{DIM}░", 1),
+    )
     tokens = "" if status.context_tokens is None else f" ({status.context_tokens / 1000:.0f}k)"
-    return {"context.bar": TemplateValue(bar), "context": TemplateValue(f"{percent}%{tokens}")}
+    return {"context.bar": bar, "context": TemplateValue(f"{percent}%{tokens}")}
 
 
 def _quota(window: QuotaWindow | None) -> TemplateValue:
@@ -147,12 +163,12 @@ def status_values(
 ) -> dict[str, TemplateValue]:
     status = facts.status
     cost = None if status.cost_usd is None else f"${status.cost_usd:.2f}"
-    return {
+    values = {
         "attention": _attention(facts),
         "project": _styled(status.project, PROJECT_COLORS.get(project_color, BLUE)),
         "goal": _styled(_goal(facts, settings), GREEN),
         "tags": _tags(facts),
-        "pr": TemplateValue(_pr(facts)),
+        "pr": _pr(facts),
         "git.sync": _sync(facts.sync),
         "reviews.long": TemplateValue(_reviews(facts.workstream)),
         "model": TemplateValue(status.model),
@@ -161,6 +177,10 @@ def status_values(
         "quota_5h": _quota(status.quota_5h),
         "quota_7d": _quota(status.quota_7d),
         **_context_values(status),
+    }
+    return {
+        key: value if value.text is None else replace(value, text=_clean(value.text))
+        for key, value in values.items()
     }
 
 
