@@ -328,6 +328,32 @@ def test_accepted_review_mark_and_unused_context_have_their_own_colors(
     assert f"{GREEN}███{DIM}░░░░░░░" in out
 
 
+def test_the_payload_pr_takes_precedence_over_the_recorded_one(
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workstream_record(
+        state_root, worktree,
+        prs=[{"number": 12, "state": "open", "url": "https://github.com/acme/widget/pull/12"}],
+    )
+    url = "https://github.com/acme/widget/pull/34"
+    payload = captured(worktree, pr={"number": 34, "url": url, "review_state": "changes_requested"})
+
+    out = run_statusline(payload, monkeypatch, capsys)
+
+    assert f"\x1b]8;;{url}\aPR #34 changes requested\x1b]8;;\a" in out
+    assert "PR #12" not in out
+
+
+def test_a_repository_git_cannot_read_shows_git_na(
+    state_root: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".git" / "index").write_text("not an index", encoding="utf-8")
+
+    line1 = plain(run_statusline(captured(repo), monkeypatch, capsys)).splitlines()[0]
+
+    assert line1 == "widget | git NA"
+
+
 def test_control_characters_from_input_and_records_never_reach_the_terminal(
     state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

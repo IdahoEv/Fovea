@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def _workstream(repo: Path, root: Path) -> None:
-    """The statusline's full path: index entry, workstream record and a repository to read."""
+    """The statusline's full path: session record, index entry, workstream record and a repository."""
     now = "2026-12-12T10:00:00Z"
     record = {
         "schema_version": 0, "id": "ws-0123456789ab", "slug": "bench", "branch": "main",
@@ -43,7 +43,14 @@ def _workstream(repo: Path, root: Path) -> None:
         "stage_updated_at": now, "updated_at": now,
     }
     (repo / ".workstream.json").write_text(json.dumps(record), encoding="utf-8")
-    (root / "open").mkdir(parents=True)
+    native_id = json.loads(STATUSLINE_INPUT.read_text(encoding="utf-8"))["session_id"]
+    session = {
+        "schema_version": 0, "id": f"claude-{native_id}", "tool": "claude", "native_id": native_id,
+        "state": "open", "workstream_id": record["id"], "started_at": now, "updated_at": now,
+    }
+    (root / "sessions").mkdir(parents=True)
+    (root / "sessions" / f"claude-{native_id}.json").write_text(json.dumps(session), encoding="utf-8")
+    (root / "open").mkdir()
     (root / "open" / "ws-0123456789ab.json").write_text(
         json.dumps({"schema_version": 0, "id": record["id"], "path": str(repo), "updated_at": now}),
         encoding="utf-8",
