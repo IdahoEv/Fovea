@@ -22,6 +22,9 @@ REMOVED = "removed"
 UNKNOWN = "unknown"
 
 UNLINKING_PURPOSES = ("talk", "governor")
+# An agent left behind by a finished or dropped workstream keeps the name of the folder it worked in,
+# wherever it goes next.
+CLOSE_REASONS = ("finished", "dropped")
 
 END_REASONS_CLEARING_ATTENTION = {"exit": "session_exit", "clear": "session_clear", "removed": "session_removed"}
 
@@ -445,6 +448,7 @@ def link(session_id: str, workstream_id: str, role: str, *, reason: str, env: Li
             raise RecordError(f"no session record {session_id}")
         rec["workstream_id"] = workstream_id
         rec["role"] = role
+        rec.pop("finished_cwd", None)
         return rec
 
     written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)
@@ -465,6 +469,8 @@ def unlink(session_id: str, *, reason: str, env: LifecycleEnv) -> Record | None:
         before.update(rec)
         rec.pop("workstream_id", None)
         rec.pop("role", None)
+        if reason in CLOSE_REASONS and rec.get("cwd"):
+            rec["finished_cwd"] = rec["cwd"]
         return rec
 
     written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)

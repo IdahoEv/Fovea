@@ -211,6 +211,23 @@ def test_standalone_session_in_a_removed_directory_is_hidden_unless_flagged(
     assert [e["session_id"] for e in list_json(capsys)] == [sid]
 
 
+def test_finished_session_keeps_its_row_name_after_changing_directory(
+    two_agents: dict[str, Any], tmp_path: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = two_agents["sid_a"]
+    session_lc.release_for_close(
+        two_agents["ws_a"]["id"], outcome="finished", running_check=lambda r: "running", env=ENV
+    )
+    shutil.rmtree(two_agents["wt_a"])
+    elsewhere = tmp_path / "subagents"
+    elsewhere.mkdir()
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="c-a", cwd=str(elsewhere)), env=ENV)
+
+    entry = next(e for e in list_json(capsys) if e["session_id"] == sid)
+    assert entry["kind"] == "standalone" and entry["name"] == "implement Is7-add-widget"
+    assert entry["path"] == str(elsewhere)
+
+
 def test_helpers_collapse_unless_flagged(
     two_agents: dict[str, Any], running: dict[str, str], capsys: pytest.CaptureFixture[str]
 ) -> None:

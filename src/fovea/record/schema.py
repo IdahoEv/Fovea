@@ -160,6 +160,7 @@ def session_errors(data: dict[str, Any]) -> list[str]:
     chk.time("updated_at", required=True)
     chk.string("repo")
     chk.string("cwd")
+    chk.string("finished_cwd")
     if "workstream_id" in data:
         if not isinstance(data["workstream_id"], str) or not WORKSTREAM_ID_RE.match(data["workstream_id"]):
             chk.errors.append(f"'workstream_id' must match ws-<12 hex>, got {data['workstream_id']!r}")

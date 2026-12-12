@@ -167,9 +167,9 @@ def workstream_name(record: Mapping[str, Any], settings_ctx: SettingsContext | N
 def session_name(session: Mapping[str, Any]) -> str:
     if session.get("goal"):
         return str(session["goal"])
-    cwd = str(session.get("cwd", ""))
+    named_from = str(session.get("finished_cwd") or session.get("cwd", ""))
     purpose = str(session.get("purpose", ""))
-    where = Path(cwd).name if cwd else ""
+    where = Path(named_from).name if named_from else ""
     return " ".join(p for p in (purpose, where) if p) or str(session.get("id", ""))
 
 
