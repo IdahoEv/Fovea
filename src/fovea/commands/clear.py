@@ -1,0 +1,105 @@
+"""`fovea clear-alert <id>` and `fovea clear-stale`: tidy the list without touching the work."""
+
+from __future__ import annotations
+
+import argparse
+from typing import Any
+
+from fovea.commands import pr_cache, runtime, targets
+from fovea.lifecycle import attention
+from fovea.lifecycle import session as session_lc
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import query, store
+from fovea.record.query import HostState, WorkstreamEntry
+from fovea.record.schema import RecordError, utc_now
+from fovea.settings.resolve import resolve_all
+from fovea.ui import tags, triage, view
+
+READY_STAYS = "ready to merge is derived from the PR and its reviews; it can't be cleared by hand"
+
+
+def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    alert = subparsers.add_parser("clear-alert", help="Remove [!] without touching the session or the work")
+    alert.add_argument("id", help="ws-<id>, <tool>-<native_id>, or ticket ID/key")
+    runtime.add_session_args(alert)
+
+    subparsers.add_parser("clear-stale", help="Remove stale entries from other hosts until those hosts report")
+
+
+def _ready_to_merge(entry: WorkstreamEntry) -> bool:
+    if entry.record is None or entry.status != "ok":
+        return False
+    pr_entry = pr_cache.entries(pr_cache.targets(HostState(sessions=(), workstreams=(entry,)))).get(entry.id)
+    values = resolve_all(runtime.settings_for(entry.path))
+    return view.merge_readiness(entry.record, values, pr_entry, utc_now()).ready
+
+
+def _derived(records: list[Any]) -> list[str]:
+    return sorted(
+        {str(a.get("cause")) for r in records for a in tags.open_attention(r)} & set(attention.DERIVED_CAUSES)
+    )
+
+
+def _clear_alert(args: argparse.Namespace) -> int:
+    env = runtime.lifecycle_env(args.dir)
+    host = query.load_host()
+    target = targets.resolve(args.id, host, targets.settings_by_workstream(host), args)
+    if target is None:
+        return runtime.fail(f"no workstream or session found for {args.id}")
+    kind, obj = target
+    entry: WorkstreamEntry | None = obj if kind == "workstream" else None
+    sessions = [obj] if entry is None else [s for s in host.sessions if s.get("workstream_id") == entry.id]
+    cleared = _clear(entry, sessions, env)
+    ready = entry is not None and _ready_to_merge(entry)
+    if cleared:
+        print(f"cleared {cleared} alert(s)")
+        if ready:
+            print(f"still flagged: {READY_STAYS}")
+        return 0
+    derived = _derived(([entry.record] if entry is not None else []) + sessions)
+    if derived:
+        return runtime.fail(f"{', '.join(derived)} can't be cleared by hand; it ends when its cause does")
+    if ready:
+        return runtime.fail(READY_STAYS)
+    if entry is not None and entry.status != "ok":
+        return runtime.fail(f"{entry.id} is {entry.status}: {entry.reason}")
+    return runtime.fail(f"no alert to clear on {args.id}")
+
+
+def _clear(entry: WorkstreamEntry | None, sessions: list[dict[str, Any]], env: LifecycleEnv) -> int:
+    count = 0
+    if entry is not None and entry.status == "ok" and tags.open_attention(entry.record):
+        count += len(
+            attention.clear_workstream(
+                entry.path, cleared_by="clear_alert", env=env, keep=attention.DERIVED_CAUSES
+            )
+        )
+    for session in sessions:
+        if tags.open_attention(session):
+            count += len(
+                attention.clear_session(
+                    str(session["id"]), cleared_by="clear_alert", resolution="unknown", env=env,
+                    keep=attention.DERIVED_CAUSES,
+                )
+            )
+    return count
+
+
+def _clear_stale() -> int:
+    now = utc_now()
+    stale = [(path, snap) for path, snap in query.list_cache_host_files() if triage.is_stale(snap, now)]
+    if not stale:
+        print("no stale entries")
+        return 0
+    for path, _ in stale:
+        store.remove_cache_file(path)
+    hosts = ", ".join(triage.host_label(str(snap.get("host_id", ""))) for _, snap in stale)
+    print(f"cleared {len(stale)} stale host report(s): {hosts}")
+    return 0
+
+
+def handle(args: argparse.Namespace) -> int:
+    try:
+        return _clear_stale() if args.command == "clear-stale" else _clear_alert(args)
+    except (RecordError, OSError, ValueError, session_lc.CallingSessionError) as exc:
+        return runtime.fail(str(exc))

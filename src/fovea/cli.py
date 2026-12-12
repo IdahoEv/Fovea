@@ -6,6 +6,7 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 
+from fovea.commands import clear as cmd_clear
 from fovea.commands import config as cmd_config
 from fovea.commands import describe as cmd_describe
 from fovea.commands import install as cmd_install
@@ -33,6 +34,8 @@ HANDLERS: dict[str, Handler] = {
     "rename": cmd_describe.handle,
     "summary": cmd_describe.handle,
     "template": cmd_template.handle,
+    "clear-alert": cmd_clear.handle,
+    "clear-stale": cmd_clear.handle,
     "list": cmd_snapshot.handle,
     "show": cmd_snapshot.handle,
     "snapshot": cmd_snapshot.handle,
@@ -59,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd_takeover.register_parser(subparsers)
     cmd_describe.register_parser(subparsers)
     cmd_template.register_parser(subparsers)
+    cmd_clear.register_parser(subparsers)
     cmd_snapshot.register_parser(subparsers)
     cmd_pr_cache.register_parser(subparsers)
     cmd_prompt.register_parser(subparsers)

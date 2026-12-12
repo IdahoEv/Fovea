@@ -69,6 +69,11 @@ def is_current(read_at: str, now: str) -> bool:
     return old is not None and old <= HOST_FRESH_SECONDS
 
 
+def is_stale(snapshot: Mapping[str, Any], now: str) -> bool:
+    """Its entries belong in the stale section: unreadable, or too old to stand for now."""
+    return bool(unreadable(snapshot)) or not is_current(str(snapshot.get("read_at", "")), now)
+
+
 def latest_per_host(snapshots: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     latest: dict[str, Mapping[str, Any]] = {}
     for snapshot in snapshots:
@@ -110,7 +115,7 @@ def build(
         carried = snapshot.get("projects")
         known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
         built = build_rows(host, running, settings or {}, now, prs, known, exists, unlinked)
-        stale = not is_current(read_at, now)
+        stale = is_stale(snapshot, now)
         rows.extend(_on_host(row, label, stale, read_at) for row in built)
     return sorted(rows, key=lambda r: (r.stale, r.group, r.since or "~", r.name))
 
