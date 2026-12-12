@@ -118,3 +118,25 @@ def test_repos_named_by_records_are_scanned_and_vanished_repos_skipped(state_roo
 def test_indexed_workstream_worktrees_are_not_unlinked(state_root: Path, repo: Path, worktree: Path) -> None:
     host = HostState(sessions=(), workstreams=(WorkstreamEntry("ws-000000000001", str(worktree), "ok", {}),))
     assert discovery.unlinked_worktrees(host, root=state_root) == []
+
+
+def test_legacy_chain_only_worktrees_are_not_unlinked(state_root: Path, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "repo")
+    wt = tmp_path / "Is5-legacy"
+    git(repo, "worktree", "add", "-q", "-b", "Is5-legacy", str(wt))
+    gitdir = paths.git_dir(wt)
+    assert gitdir is not None
+    (gitdir / "chain").write_text("7\n8\n", encoding="utf-8")
+    host = HostState(sessions=({"id": "claude-1", "cwd": str(repo)},), workstreams=())
+
+    assert discovery.unlinked_worktrees(host, root=state_root) == []
+
+
+def test_an_explicit_dir_target_is_registered_from_outside_its_repo(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert cli.main(["worktree", "list", "--dir", str(repo)]) == 0
+    assert registered(state_root) == {str((repo / ".git").resolve())}

@@ -27,12 +27,14 @@ def lifecycle_env(cwd: str | Path) -> LifecycleEnv:
     return build_env(cwd, sink_factory=lambda tdir, log_dir: JsonlSink(Path(tdir), log_dir))
 
 
-def register_project_here() -> None:
+def register_project_here(target: str | Path | None = None) -> None:
+    env = LifecycleEnv()
     try:
-        cwd = os.getcwd()
+        projects.register_quietly(os.getcwd(), env)
     except OSError:
-        return
-    projects.register_quietly(cwd, LifecycleEnv())
+        pass
+    if target is not None:
+        projects.register_quietly(Path(target).resolve(), env)
 
 
 def settings_for(

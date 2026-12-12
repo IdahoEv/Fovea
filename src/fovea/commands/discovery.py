@@ -22,6 +22,13 @@ def _real(path: str) -> str:
     return str(Path(path).resolve())
 
 
+def _has_record(where: Path) -> bool:
+    try:
+        return query.read_workstream(where) is not None
+    except query.UnreadableRecord:
+        return True
+
+
 def unlinked_worktrees(
     host: HostState,
     *,
@@ -29,7 +36,7 @@ def unlinked_worktrees(
     list_worktrees: ListWorktrees = _list,
     default_branch: Callable[[str], str] = git.default_branch,
 ) -> list[dict[str, Any]]:
-    """One entry per existing worktree with no `.workstream.json`, skipping each repo's main checkout and any
+    """One entry per existing worktree with no workstream record (`.workstream.json` or legacy chain), skipping each repo's main checkout and any
     checkout of its default branch, where deploy clones live."""
     recorded = {_real(w.path) for w in host.workstreams if w.path}
     found: list[dict[str, Any]] = []
@@ -43,7 +50,7 @@ def unlinked_worktrees(
             where = Path(wt.path)
             if wt.is_main or (wt.branch and wt.branch == base) or not where.is_dir():
                 continue
-            if _real(wt.path) in recorded or paths.workstream_path(where).is_file():
+            if _real(wt.path) in recorded or _has_record(where):
                 continue
             found.append({"path": wt.path, "branch": wt.branch, "repo": repo, "project": project})
     return found
