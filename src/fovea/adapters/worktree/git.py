@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 from fovea.adapters import exec as ex
-from fovea.contracts import RepoFacts, WorktreeFacts
+from fovea.contracts import RepoFacts, TreeSync, WorktreeFacts
 
 _REMOTE_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
 
@@ -23,6 +24,27 @@ def _git_out(cwd: str | Path, *args: str) -> str:
 def slug_from_remote_url(url: str) -> str:
     m = _REMOTE_SLUG_RE.search(url.strip())
     return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def tree_sync(cwd: str | Path, *, timeout: float = 2.0) -> TreeSync:
+    """One `git status` call, without taking the index lock other git commands may be waiting for."""
+    try:
+        res = ex.run(
+            ["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch"],
+            cwd=str(cwd), timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return TreeSync(readable=False)
+    if res.returncode != 0:
+        return TreeSync(readable=False)
+    dirty, ahead, behind = False, 0, 0
+    for line in res.stdout.splitlines():
+        if line.startswith("# branch.ab "):
+            _, _, plus, minus = line.split()
+            ahead, behind = int(plus), -int(minus)
+        elif not line.startswith("#"):
+            dirty = True
+    return TreeSync(readable=True, dirty=dirty, ahead=ahead, behind=behind)
 
 
 def toplevel(cwd: str | Path) -> str:

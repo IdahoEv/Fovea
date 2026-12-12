@@ -18,11 +18,36 @@ from fovea.install import shims
 RUNS = 30
 BUDGETS = [
     pytest.param(("fovea-hook", "Notification"), 100.0, id="fovea-hook"),
+    pytest.param(("fovea", "statusline"), 100.0, id="fovea-statusline"),
 ]
+
+STATUSLINE_INPUT = Path(__file__).parent / "fixtures" / "statusline" / "claude-input.json"
+HOOK_PAYLOAD = {
+    "session_id": "bench-session",
+    "hook_event_name": "Notification",
+    "notification_type": "idle_prompt",
+    "message": "Claude is waiting for your input",
+}
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("FOVEA_BENCH") != "1", reason="set FOVEA_BENCH=1 to run the budget gate"
 )
+
+
+def _workstream(repo: Path, root: Path) -> None:
+    """The statusline's full path: index entry, workstream record and a repository to read."""
+    now = "2026-12-12T10:00:00Z"
+    record = {
+        "schema_version": 0, "id": "ws-0123456789ab", "slug": "bench", "branch": "main",
+        "tickets": [], "prs": [], "reviews": [], "stage": "wip",
+        "stage_updated_at": now, "updated_at": now,
+    }
+    (repo / ".workstream.json").write_text(json.dumps(record), encoding="utf-8")
+    (root / "open").mkdir(parents=True)
+    (root / "open" / "ws-0123456789ab.json").write_text(
+        json.dumps({"schema_version": 0, "id": record["id"], "path": str(repo), "updated_at": now}),
+        encoding="utf-8",
+    )
 
 
 def p50_ms(argv: list[str], payload: str, env: dict[str, str]) -> float:
@@ -54,15 +79,12 @@ def test_installed_entry_point_meets_p50_budget(
     }
     repo = tmp_path / "repo"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    payload = json.dumps(
-        {
-            "session_id": "bench-session",
-            "cwd": str(repo),
-            "hook_event_name": "Notification",
-            "notification_type": "idle_prompt",
-            "message": "Claude is waiting for your input",
-        }
-    )
+    payload = json.dumps(HOOK_PAYLOAD | {"cwd": str(repo)})
+    if command[1] == "statusline":
+        _workstream(repo, tmp_path / "state" / "fovea")
+        captured = json.loads(STATUSLINE_INPUT.read_text(encoding="utf-8"))
+        captured["workspace"]["current_dir"] = captured["cwd"] = str(repo)
+        payload = json.dumps(captured)
     measured = p50_ms([resolved, *command[1:]], payload, env)
     assert measured <= budget_ms, (
         f"{' '.join(command)}: p50 {measured:.1f} ms > {budget_ms:.0f} ms budget"

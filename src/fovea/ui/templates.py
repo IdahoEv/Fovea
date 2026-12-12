@@ -17,6 +17,7 @@ _REFERENCE = re.compile(
     re.ASCII,
 )
 _ELLIPSIS = "…"
+STYLE_RESET = "\x1b[0m"
 
 
 class TemplateSyntaxError(ValueError):
@@ -35,6 +36,7 @@ class TemplateValue:
     unavailable: str = ""
     quality: Literal["reported", "estimated", "lower_bound"] = "reported"
     stale: bool = False
+    style: str = ""
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ class _Field:
             prefix, suffix = "≥", " (incomplete)"
         if value.stale:
             suffix += " (stale)"
+        if value.style:
+            prefix, suffix = value.style + prefix, suffix + STYLE_RESET
         return _DisplayValue(value.text, prefix, suffix)
 
 
