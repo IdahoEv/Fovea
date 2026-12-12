@@ -16,16 +16,16 @@
 | Workstream | `<worktree>/.workstream.json`, listed in `.git/info/exclude` | `id` = `ws-` + 12 random hex digits; never changes |
 | Open-workstream index entry | `<state-root>/open/<ws-id>.json` | Workstream `id`, plus absolute `path` |
 
-`<state-root>` is `${XDG_STATE_HOME:-~/.local/state}/fovea/` (B8, A1).
+`<state-root>` is `${FOVEA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/fovea}/` (B8, A1; `FOVEA_STATE_DIR` added 2026-12-12 after B9 spike so isolated Fovea runs do not divert OpenCode's `XDG_STATE_HOME` and hang `opencode` subprocesses).
 
 ### Shape and authority
 
 | Rule | Contract |
 |---|---|
-| **Format, version & `updated_at` (`B10`)** | JSON with UTC timestamps (`schema_version: 0`). Session, workstream, and open-workstream index records all carry `updated_at`, bumped on every write by `record/write.py` (B10). Tools meeting a higher `schema_version` report it and do not write ([schema][schema]). |
+| **Format, version & `updated_at` (`B10`)** | JSON with UTC timestamps (`schema_version: 0`). Session, workstream, and open-workstream index records all carry `updated_at`, bumped on every write by `record/write.py` (B10). Both `record/write.py` and `record/query.py` enforce `schema_version <= SCHEMA_VERSION`: tools meeting a higher `schema_version` report it (`status: "unreadable"`, `schema_version_unsupported` in snapshots) and do not write ([schema][schema]). |
 | **One-way link & role** | Session stores `workstream_id` and `role` (`lead` or `helper`, at most one `lead` created by v0 commands). Workstream stores no session list. Governor and talk sessions are never linked; subagents get no record. |
 | **Stored states** | Session `state`: `open` or `ended` (`end_reason`); destroyed = file deleted; running state is never stored ([0005](0005-running-check-exit-resume-and-attention.md)). Workstream state: **active** only (`finished` and `dropped` are outcomes logged at destruction). |
-| **Provisional fields (`B9`)** | `process: {pid, started_at}` is written when the agent adapter supplies it; `activity: {value, updated_at}` is written in M1a by Claude hooks (`SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`, `Stop`) and by `fovea prompt` / `fovea phase` on OpenCode (with Codex and agy activity signals gated on the M1b `D2` spike); `herdr: {terminal, core_id}` is populated in M1b via the `B9` 3-step join cascade (`HC_TERMINAL_ID` in env/pending-launch file → `hc run --label fovea_launch=<launch_id>` or post-start `hc label <terminal> fovea_session=<id>` → collector child-record/PID+cwd fallback). |
+| **Provisional fields (`B9`)** | `process: {pid, started_at}` is written when the agent adapter supplies it; `activity: {value, updated_at}` is written in M1a by Claude hooks (`SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`, `Stop`) and by `fovea prompt` / `fovea phase` on OpenCode (with Codex and agy activity signals gated on M1b `D2`); `herdr: {terminal, core_id}` requires **both** fields together (core-local terminal ID + permanent core UUID, never a machine alias) and is populated in M1b via the verified `B9` 3-step join cascade (child-captured `HC_TERMINAL_ID` + `core_id`, never `claude` `kind: "bg"` or caller env → `hc run --label fovea_launch=<launch_id>` / collector-owned `fovea_session=<id>` validated against live `foreground` → unambiguous same-host PID match via Claude `<pid>.json` / `attach <jobId>`, Codex `--no-daemon` `thread-writer-locks` `flock` PID, or `agy` `presence` `flock` PID; multi-terminal OpenCode child records rejected). |
 | **Write path & locks** | All reads/writes go through `record/`; session, workstream, index, and `projects.json` writes go through `lifecycle/` into `record/write.py` (validates, bumps `updated_at`, writes atomically; `record/paths.py` resolves `.git` commondir in pure stdlib). Disposable `readings/` and `cache/{hosts,prs}/` files use atomic `record/` store helpers read by `record/query.py` ([0002](0002-code-layout-and-boundaries.md)). Workstream writes hold the per-worktree lock (`with_record_lock`); session read-modify-write holds a per-session lock (A2). |
 | **Authority & surprises** | git and GitHub own their facts; workstream record owns `slug`, `title`, `tickets[]`, and `settings`. Expected changes sync silently; surprises pause, flag, suggest a fix, and wait ([concept][concept-storage]). |
 
@@ -42,7 +42,7 @@ Finish and drop destroy linked session records first, then the workstream record
 
 Convert on write, per the [migration table][schema-migrate]: new code reads both formats, and the first write rewrites as v0, assigns `id` and adds the index entry. `<git-dir>/chain` files load read-only. A companion dotfiles PR teaches the five readers (`workstream.py`, `repo_facts.py`, `repo-facts.sh`, `open-pr.sh`, `github-review-state.sh`) to read v0, and ships with Fovea's first real conversion.
 
-The dotfiles writer (`workstream.py`, behind `agent-phase.sh` and `open-pr.sh`) still saves a v0 record back in legacy shape, dropping `id`, `title` and `reviews[]`. Every Fovea write also saves the record to `<git-dir>/fovea-workstream.json`; reads and writes lay a legacy rewrite over that copy, taking only review progress, PRs and a later stage. Destroy removes it.
+The dotfiles writer (`workstream.py`, behind `agent-phase.sh` and `open-pr.sh`) still saves a v0 record back in legacy shape, dropping `id`, `title` and `reviews[]`. Every Fovea write also saves the record to a last-good backup (`<git-dir>/fovea-workstream.json` in M1a; relocated to `<state-root>/worktrees/<hash>/fovea-workstream.json` in M1b per B9 because Codex and `agy` sandboxes mount `.git/` read-only); reads and writes lay a legacy rewrite over that copy, taking only review progress, PRs and a later stage. Destroy removes it.
 
 ### Generated tags
 
@@ -54,11 +54,11 @@ Tags follow [generated displays][schema-tags]: `PLAN`/`WIP`, review group (`L2�
 - A push after acceptance leaves a review `accepted`; the record stores no reviewed SHA. Post-merge acceptances count as `planned`.
 - No command records rounds per GitHub bot.
 - Hand-deleted worktrees take their record with them, log no outcome, and leave a stale index entry. Nothing repairs this automatically ([tolerated cleanup][lifecycle-cleanup]).
-- `review-report.json` and `pr-draft.json` stay in `<git-dir>` for `ui/documents.py` (map §2).
+- `review-report.json` and `pr-draft.json` move from `<git-dir>` to `<state-root>/worktrees/<hash>/` in M1b (alongside `fovea-pending-launch.json` and `fovea-workstream.json`) so sandboxed Codex and `agy` sessions never write `.git/` (B9; read by `ui/documents.py`).
 
 ## Deferred
 
-- M1b implementation of cross-host collector (`fovea snapshot --host-json` outputting `{schema_version: 0, host_id, read_at, sessions, running_checks, workstreams, readings, unlinked_worktrees}`, B10), auto-registered known-project registry `<state-root>/projects.json` for unlinked worktree (`○`) discovery (`git worktree list` excluding main/deploy checkouts, B12), and on-demand Triage List build in `ui/view.py` (via `record/query.py`) over disposable `<state-root>/cache/hosts/<host_id>.json`, `<state-root>/cache/prs/<owner>__<repo>__<number>.json` (with `read_at`), and `<state-root>/readings/<session-id>.json` (B11).
+- M1b implementation of cross-host collector (`fovea snapshot --host-json` outputting `{schema_version: 0, host_id, herdr_core_id?, read_at, sessions, running_checks, workstreams, readings, unlinked_worktrees}`, B10; collector wraps `hc exec` in an external deadline and binds `(core_id, host_id)`), auto-registered known-project registry `<state-root>/projects.json` for unlinked worktree (`○`) discovery (`git worktree list` excluding main/deploy checkouts, B12), and on-demand Triage List build in `ui/view.py` (via `record/query.py`) over disposable `<state-root>/cache/hosts/<host_id>.json`, `<state-root>/cache/prs/<owner>__<repo>__<number>.json` (with `read_at`), and `<state-root>/readings/<session-id>.json` (B11).
 - General step tracking: not approved ([concept][concept-steps]).
 
 [i272]: https://github.com/IdahoEv/dotfiles/issues/272

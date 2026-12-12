@@ -14,8 +14,8 @@ M1a implements recording only — no general analytics queries, reports, dashboa
 
 | Item | Contract |
 |---|---|
-| **Event log** | `${XDG_STATE_HOME:-~/.local/state}/fovea/telemetry/log/<YYYY-MM>.jsonl` (overridable via `telemetry.log_path` in `U`, `P`). Append-only, one JSON object per line under an exclusive writer lock. |
-| **Host state** | `${XDG_STATE_HOME:-~/.local/state}/fovea/telemetry/host.json`, persisting a random installation `host_id` (never the hostname) and the monotonic integer `seq` incremented under the writer lock. |
+| **Event log** | `${FOVEA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/fovea}/telemetry/log/<YYYY-MM>.jsonl` (overridable via `telemetry.log_path` in `U`, `P`). Append-only, one JSON object per line under an exclusive writer lock. |
+| **Host state** | `${FOVEA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/fovea}/telemetry/host.json`, persisting a random installation `host_id` (never the hostname) and the monotonic integer `seq` incremented under the writer lock. |
 | **Pool** | `telemetry.pool` setting (default `"personal"`, layers `UP`), written to every event's `pool` field. |
 | **Common fields** | `schema_version` (`0`), `event_id` (128-bit random), `type`, `time` (UTC ms), `logged_at`, `pool`, `host_id`, `seq`, `producer`, `producer_version`, `quality`, plus contextual `tool`, `session_id`, `workstream_id`, `repo`, `tickets`. |
 
@@ -38,7 +38,7 @@ M1a implements recording only — no general analytics queries, reports, dashboa
 
 - **Required writes:** `session.destroyed` and `workstream.closed` must succeed before `record/write.py:destroy` deletes the corresponding record. If a required telemetry write fails while `telemetry.enabled: true`, the record is **kept** so a retry can log and destroy it. When `telemetry.enabled: false`, destruction proceeds immediately.
 - **No final-usage gate in M1:** attempting final token-usage capture before record destruction is deferred (`#279`).
-- **Missing transcript path (B8):** on agents without a hook-supplied or discoverable transcript path in M1 (such as OpenCode and agy), `session.destroyed` emits `transcript_gap: "unsupported"` so destruction succeeds cleanly.
+- **Missing transcript path (B8, B9):** `agy` `SessionStart` supplies `transcriptPath` (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`) on both `1.5.18` and `1.5.29`, so hooked `agy` sessions record `transcript_path`. On agents or sessions without a hook-supplied or discoverable transcript path in M1 (such as OpenCode or unhooked `agy` sessions), `session.destroyed` emits `transcript_gap: "unsupported"` so destruction succeeds cleanly.
 
 ### Privacy exclusions and allowlist caps
 
@@ -47,7 +47,7 @@ The writer validates each event against its type allowlist, never stores prompts
 ## Consequences
 
 - Every destroyed session and closed workstream is permanently recorded with its tickets and transcript pointer (or explicit gap reason) from day one of Fovea use.
-- Recording `review.state` in M1a (E7) allows PR body generation (`ui/documents.py`) to read review round and summary events (`fixed`, `dismissed`, `deferred`, `findings_count`) from the telemetry log alongside `<worktree>/.workstream.json` (`reviews[]`) and `<git-dir>/review-report.json`.
+- Recording `review.state` in M1a (E7) allows PR body generation (`ui/documents.py`) to read review round and summary events (`fixed`, `dismissed`, `deferred`, `findings_count`) from the telemetry log alongside `<worktree>/.workstream.json` (`reviews[]`) and `review-report.json` (`<git-dir>/` in M1a; `<state-root>/worktrees/<hash>/` in M1b per B9).
 
 ## Deferred
 

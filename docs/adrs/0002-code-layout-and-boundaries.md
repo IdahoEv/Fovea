@@ -13,8 +13,8 @@ Fovea is one Python 3.13 package with two entry points, `fovea` and `fovea-hook`
 `contracts` · `record` · `lifecycle` · `settings` · `adapters` · `telemetry` · `ui` · `install`
 
 - Runtime dependencies: standard library and PyYAML. Dev tooling: pytest, ruff, mypy strict, import-linter.
-- Local installation onto `PATH` (E9): `uv tool install --editable <clone>` places the `fovea` and `fovea-hook` console scripts (with a Python 3.13 interpreter) into `~/.local/bin`, and `fovea install` writes the `wm` alias/shim.
-- Imports point one way; `record` imports only the standard library. `record/write.py` is importable only from `lifecycle/`. Code adapters accept and return `contracts` dataclasses, never record types, never import another adapter's module, never prompt the user, and never emit telemetry.
+- Local installation onto `PATH` (E9, amended 2026-12-12 by B9 spike): daily multi-repo use installs non-editably (`uv tool install <clone>`) so `agy --sandbox` can import `fovea` from `~/.local/share/uv/tools/fovea/` outside the Fovea repo; `--editable` is for Fovea development only. Both place `fovea` and `fovea-hook` (Python 3.13) into `~/.local/bin`, and `fovea install` writes the `wm` alias/shim.
+- Imports point one way; `record` imports only the standard library. `record/write.py` is importable only from `lifecycle/`. Code adapters accept and return `contracts` dataclasses, never record types, never import another adapter's module, never prompt the user, and never emit telemetry. `adapters/exec.py` strips `HC_TERMINAL_ID` and `HC_SCOPE` when spawning detached non-herdr launchers (`claude --bg`, `opencode run`) so caller terminals never leak into child sessions.
 - import-linter declares one contract per module row plus the write guard; `tests/test_boundaries.py` fails for any `src/fovea/` directory without a contract.
 - No daemon or background record writer. Records are files; a hook or the next command notices changes.
 
@@ -27,7 +27,7 @@ Fovea is one Python 3.13 package with two entry points, `fovea` and `fovea-hook`
 | Adds nothing under `assets/prompts/` beyond kickoff, governor, project-review, backends | Adds `session-rules.md`, `defaults/`, `providers/`; adds `assets/data/commands.yaml` and `assets/data/hooks.yaml` | #289 |
 | `install/` renders assets per backend; release archive; `bootstrap.sh` | `install/` is the pointer script: wrappers, hook pointers, OpenCode delegation config, sandbox allowlisting (`B9`). Claude loads the clone. Cloud archive and `fovea build` deferred | #289, B9 |
 | `find_asset` resolves prose by same name across layers | No cross-layer replacement; reviewers and lenses are discovered additively ([0008](0008-prompt-delivery-and-composition.md)) | #289, B5 |
-| Launcher writes no records; the start hook links by `cwd`; `fovea session check` runs on every start | `lifecycle.session` writes `<git-dir>/fovea-pending-launch.json` **before** `adapters/launcher/<agent>.py` spawns the session (or writes the session record directly when `native_id` is known); never link by `cwd`; no lead check on start ([0004](0004-session-identity-launch-and-linking.md)) | B1, B2, E2 |
+| Launcher writes no records; the start hook links by `cwd`; `fovea session check` runs on every start | `lifecycle.session` writes `<state-root>/worktrees/<hash>/fovea-pending-launch.json` (in `<git-dir>/` during M1a, relocated under `<state-root>` in M1b per B9) **before** `adapters/launcher/<agent>.py` spawns the session (or writes the session record directly when `native_id` is known); never link by `cwd`; no lead check on start ([0004](0004-session-identity-launch-and-linking.md)) | B1, B2, E2, B9 |
 | `fovea statusline` and its shim write no state | Read-only for session and workstream records, but atomically write disposable live session readings to `<state-root>/readings/<session-id>.json` via `record/` ([0003](0003-records-and-state-ownership.md)) | B11 |
 | No store for `projects.json`, `readings/`, or `cache/{hosts,prs}/` | `record/` owns atomic persistence and `record/query.py` reads for `projects.json`, `readings/`, and `cache/{hosts,prs}/`; `record/paths.py` resolves `.git` commondir in pure stdlib (`pathlib`) so `fovea-hook` (`lifecycle/session.py` → `record/write.py`) registers project roots without importing `adapters/worktree` or spawning `git` | B11, B12 |
 | No external session stop orchestration seam | `commands/{drop,session}.py` orchestrates external session stop (`hc` terminal stop via `adapters/ui/herdr.py` → per-agent stop primitive in `adapters/agent/<tool>.py` → interactive manual-stop prompt and recheck in `commands/`) ([0005](0005-running-check-exit-resume-and-attention.md)) | B15 |
@@ -40,7 +40,7 @@ Fovea is one Python 3.13 package with two entry points, `fovea` and `fovea-hook`
 
 B1 says "launchers create the session record". Within these boundaries that means:
 
-1. Before invoking `adapters/launcher/<agent>.py`, the launching command (`/start`, `/discuss`, `fovea takeover`) calls `lifecycle.session.prepare_launch`, which writes `<git-dir>/fovea-pending-launch.json` under `with_record_lock` (or writes `<state-root>/sessions/<tool>-<native_id>.json` immediately if `native_id` is pre-assigned). It is record-layer storage, kept apart from `record/pending.py` (the project-review pending-actions queue).
+1. Before invoking `adapters/launcher/<agent>.py`, the launching command (`/start`, `/discuss`, `fovea takeover`) calls `lifecycle.session.prepare_launch`, which writes `fovea-pending-launch.json` (under `<state-root>/worktrees/<hash>/` in M1b; `<git-dir>/` in M1a) under `with_record_lock` (or writes `<state-root>/sessions/<tool>-<native_id>.json` immediately if `native_id` is pre-assigned). It is record-layer storage, kept apart from `record/pending.py` (the project-review pending-actions queue).
 2. The launcher code adapter (`adapters/launcher/<agent>.py`) starts the session and returns a `contracts` fact carrying `native_id` when it can learn it.
 3. If `native_id` is returned and the pending-launch file was not already consumed by a `SessionStart` hook or step-1 `fovea prompt kickoff` during launch, `lifecycle.session.start` atomically consumes the pending-launch file and writes the session record.
 
@@ -53,7 +53,7 @@ B1 says "launchers create the session record". Within these boundaries that mean
 
 ## Deferred
 
-- Cloud release archive and standalone binary distribution (`uv tool install --editable <clone>` covers local M1 use, E9).
+- Cloud release archive and standalone binary distribution (`uv tool install <clone>` covers local M1 use, E9; `--editable` for Fovea dev only).
 - TUI library for the dashboard (M3).
 - Whether `no-cd-write.py` ever moves into Fovea. It stays standalone in M1.
 
