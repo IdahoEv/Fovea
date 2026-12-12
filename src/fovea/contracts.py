@@ -34,6 +34,19 @@ class RepoFacts:
 
 
 @dataclass(frozen=True)
+class TreeState:
+    """A checkout's local state. `ahead` and `behind` are against `compared_with`, empty when there's nothing to."""
+
+    readable: bool = True
+    branch: str = ""
+    changed: int = 0
+    untracked: int = 0
+    ahead: int = 0
+    behind: int = 0
+    compared_with: str = ""
+
+
+@dataclass(frozen=True)
 class PrFacts:
     number: int
     state: str

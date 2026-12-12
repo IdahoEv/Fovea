@@ -1,0 +1,31 @@
+≋ Add slugify helper  [!][L1✓ G2✓][PR]
+  kind: workstream
+  id: ws-aaaaaaaaaaa1
+  status: ended (idle 1h ago)
+  project: acme/widget
+  host: 4f1c2a9e
+  slug: add-slugify-helper
+  title: Add slugify helper
+  summary: Slugify ticket titles for branch and folder names
+  ticket: github#21
+  branch: Is21-add-slugify-helper
+  path: /work/Is21-add-slugify-helper
+  tree: *↓1↑2 (2 changed, 1 untracked; ahead 2, behind 1 of PR head abc1234)
+  stage: review since 2026-12-11T10:30:00Z (1h ago)
+  created: 2026-12-11T09:00:00Z (3h ago)
+  updated: 2026-12-11T11:00:00Z (1h ago)
+  PR #31: open
+  github: open, checks passing, approval none, conflicts clean (read 1m ago)
+  [!] ready to merge
+  review local: accepted round 1 (2026-12-11T10:40:00Z)
+  review github: accepted round 2 (2026-12-11T11:00:00Z)
+  session claude-ready-lead  (lead, ended)
+    agent: claude
+    status: ended (idle 1h ago)
+    running: not_running
+    purpose: implement
+    end_reason: exit
+    cwd: /work/Is21-add-slugify-helper
+    started: 2026-12-11T09:00:00Z (3h ago)
+    updated: 2026-12-11T11:00:00Z (1h ago)
+    resume: claude --resume ready-lead

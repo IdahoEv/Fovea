@@ -1,0 +1,9 @@
+○ spike
+  kind: worktree
+  status: none (no workstream record)
+  project: acme/widget
+  host: 4f1c2a9e
+  branch: spike
+  path: /work/spike
+  tree: ≡ (clean; nothing to compare with)
+  no linked sessions

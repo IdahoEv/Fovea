@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from fovea.adapters import exec as ex
-from fovea.contracts import RepoFacts, WorktreeFacts
+from fovea.contracts import RepoFacts, TreeState, WorktreeFacts
 
+_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _REMOTE_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
 
 
@@ -87,6 +89,28 @@ def changed_paths(cwd: str | Path) -> list[str] | None:
     if res.returncode != 0:
         return None
     return [line[3:] for line in res.stdout.splitlines() if len(line) > 3]
+
+
+def tree_state(cwd: str | Path, pr_head: str = "") -> TreeState | None:
+    """None outside a git checkout. Compares with the PR head when it's known locally, else the upstream."""
+    if not toplevel(cwd):
+        return None
+    status = _git(cwd, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+    if status.returncode != 0:
+        return TreeState(readable=False)
+    lines = status.stdout.splitlines()
+    untracked = sum(line.startswith("??") for line in lines)
+    state = TreeState(branch=_git_out(cwd, "branch", "--show-current"), changed=len(lines) - untracked,
+                      untracked=untracked)
+    ref, label = "", ""
+    if _SHA_RE.match(pr_head) and _git(cwd, "rev-parse", "--verify", "--quiet", f"{pr_head}^{{commit}}").returncode == 0:
+        ref, label = pr_head, f"PR head {pr_head[:7]}"
+    else:
+        ref = label = _git_out(cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    counts = _git_out(cwd, "rev-list", "--left-right", "--count", f"{ref}...HEAD").split() if ref else []
+    if len(counts) != 2:
+        return state
+    return replace(state, behind=int(counts[0]), ahead=int(counts[1]), compared_with=label)
 
 
 def head_sha(cwd: str | Path, ref: str = "HEAD") -> str:

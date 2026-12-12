@@ -1,4 +1,4 @@
-"""Single-host list and detail views built on demand from local records (M1a `fovea list` / `fovea show`)."""
+"""Single-host list and list rows built on demand from local records."""
 
 from __future__ import annotations
 
@@ -338,9 +338,10 @@ def workstream_row(
     group, since = urgency_group(alerts, ready, status)
     if entry.status != "ok" or done:
         group = LATE_GROUP if not alerts else group
-    row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready) if record else (
-        ["!"] if alerts else []
-    )
+    if record and entry.status == "ok":
+        row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready)
+    else:
+        row_tags = ["!"] if alerts else []
     lead_purpose = tag_rules.PURPOSE_TAGS.get(str(lead.get("purpose", ""))) if lead else None
     if lead_purpose:
         row_tags.append(lead_purpose)
@@ -407,7 +408,7 @@ def standalone_row(
     )
 
 
-def _inside(cwd: str, folder: str) -> bool:
+def inside(cwd: str, folder: str) -> bool:
     return bool(cwd and folder) and (cwd == folder or cwd.startswith(folder.rstrip("/") + "/"))
 
 
@@ -415,7 +416,7 @@ def worktree_row(worktree: Mapping[str, Any], unlinked_sessions: Sequence[Mappin
     """A worktree no record covers, noting any open session working in its folder without a link."""
     path = str(worktree.get("path", ""))
     here = [session_name(s) for s in unlinked_sessions
-            if s.get("state") != "ended" and _inside(str(s.get("cwd", "")), path)]
+            if s.get("state") != "ended" and inside(str(s.get("cwd", "")), path)]
     note = f"unlinked session{'s' if len(here) > 1 else ''} here: {', '.join(here)}" if here else ""
     return Row(
         kind="worktree",
@@ -464,140 +465,3 @@ def build_rows(
             rows.append(row)
     rows.extend(worktree_row(w, standalone) for w in unlinked_worktrees)
     return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))
-
-
-def session_detail(
-    session: Mapping[str, Any], running: str, now: str, resume_command: ResumeCommand
-) -> dict[str, Any]:
-    status, note = session_status(session, running, now)
-    return {
-        "id": session.get("id"),
-        "tool": session.get("tool"),
-        "native_id": session.get("native_id"),
-        "role": session.get("role", ""),
-        "workstream_id": session.get("workstream_id", ""),
-        "purpose": session.get("purpose", ""),
-        "state": session.get("state"),
-        "end_reason": session.get("end_reason", ""),
-        "running": running,
-        "status": status,
-        "last_activity": note,
-        "cwd": session.get("cwd", ""),
-        "repo": session.get("repo", ""),
-        "started_at": session.get("started_at", ""),
-        "updated_at": session.get("updated_at", ""),
-        "transcript_path": session.get("transcript_path", ""),
-        "previous_id": session.get("previous_id", ""),
-        "resume": resume_command(str(session.get("tool", "")), str(session.get("native_id", ""))),
-        "attention": list(session.get("attention", [])),
-    }
-
-
-def workstream_detail(
-    entry: WorkstreamEntry,
-    linked: list[dict[str, Any]],
-    running: Mapping[str, str],
-    settings_ctx: SettingsContext | None,
-    now: str,
-    resume_command: ResumeCommand,
-    pr_entry: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    row = workstream_row(entry, linked, running, settings_ctx, now, pr_entry)
-    record = entry.record or {}
-    return {
-        "id": entry.id,
-        "path": entry.path,
-        "status": entry.status,
-        "reason": entry.reason,
-        "name": row.name,
-        "slug": record.get("slug", ""),
-        "title": record.get("title", ""),
-        "summary": record.get("summary", ""),
-        "branch": record.get("branch", ""),
-        "tickets": record.get("tickets", []),
-        "stage": record.get("stage", ""),
-        "stage_updated_at": record.get("stage_updated_at", ""),
-        "tags": list(row.tags),
-        "ready_to_merge": row.ready_to_merge,
-        "remaining": list(row.remaining),
-        "waiting_on_teammate": row.waiting_on_teammate,
-        "github": dict(pr_entry) if pr_entry else None,
-        "reviews": tag_rules.effective_reviews(record) if record else [],
-        "prs": record.get("prs", []),
-        "attention": list(record.get("attention", [])),
-        "open_alerts": [asdict(a) for a in row.alerts],
-        "created_at": record.get("created_at", ""),
-        "updated_at": record.get("updated_at", ""),
-        "read_at": now,
-        "sessions": [
-            session_detail(s, running.get(str(s.get("id")), UNKNOWN), now, resume_command)
-            for s in sorted(linked, key=lambda s: (s.get("role") != "lead", str(s.get("id", ""))))
-        ],
-    }
-
-
-def github_summary(entry: Mapping[str, Any], now: str) -> str:
-    """The cached GitHub values with their age; after a failed refresh, the error and how old the kept values are."""
-    pr = entry.get("pr") if isinstance(entry.get("pr"), dict) else None
-    read_at = str(entry.get("read_at", ""))
-    values = (
-        f"{pr.get('state')}, checks {pr.get('checks')}, approval {pr.get('approval')}, conflicts {pr.get('conflicts')}"
-        f"{', draft' if pr.get('draft') else ''} (read {age(read_at, now)} ago)"
-        if pr else "no values"
-    )
-    return f"refresh failed ({entry['error']}); {values}" if entry.get("error") else values
-
-
-def render_session_detail(detail: Mapping[str, Any], *, indent: str = "") -> str:
-    lines = [f"{indent}session {detail['id']}  ({detail.get('role') or 'unlinked'}, {detail['state']})"]
-    fields = [
-        ("status", detail["status"] + (f" ({detail['last_activity']})" if detail.get("last_activity") else "")),
-        ("running", detail["running"]),
-        ("purpose", detail.get("purpose", "")),
-        ("end_reason", detail.get("end_reason", "")),
-        ("cwd", detail.get("cwd", "")),
-        ("resume", detail.get("resume", "")),
-        ("transcript", detail.get("transcript_path", "")),
-        ("previous", detail.get("previous_id", "")),
-    ]
-    lines.extend(f"{indent}  {k}: {v}" for k, v in fields if v)
-    for alert in detail.get("attention", []):
-        state = f"cleared {alert['cleared_at']}" if alert.get("cleared_at") else "OPEN"
-        lines.append(f"{indent}  [!] {alert.get('cause')}: {alert.get('request', '')!r} since {alert.get('since')} ({state})")
-    return "\n".join(lines)
-
-
-def render_workstream_detail(detail: Mapping[str, Any]) -> str:
-    lines = [
-        f"≋ {detail['name']}  {tag_rules.format_tags(list(detail['tags']))}",
-        f"  id: {detail['id']}",
-        f"  path: {detail['path']}" + (f"  ({detail['status']}: {detail['reason']})" if detail["status"] != "ok" else ""),
-    ]
-    for key in ("branch", "stage", "summary"):
-        if detail.get(key):
-            lines.append(f"  {key}: {detail[key]}")
-    tickets = ", ".join(f"{t.get('provider')}#{t.get('id')}" for t in detail.get("tickets", []))
-    if tickets:
-        lines.append(f"  tickets: {tickets}")
-    for review in detail.get("reviews", []):
-        who = review.get("source", "") + (f"/{review['reviewer']}" if review.get("reviewer") else "")
-        lines.append(f"  review {who}: {review.get('status')} round {review.get('round')} ({review.get('updated_at')})")
-    for pr in detail.get("prs", []):
-        lines.append(f"  PR #{pr.get('number')}: {pr.get('state')} {pr.get('url', '')}".rstrip())
-    github = detail.get("github")
-    if github:
-        lines.append(f"  github: {github_summary(github, detail['read_at'])}")
-    if detail.get("ready_to_merge"):
-        lines.append("  [!] ready to merge")
-    elif detail.get("waiting_on_teammate"):
-        lines.append("  waiting on teammate approval")
-    elif detail.get("remaining"):
-        lines.append("  remains: " + ", ".join(detail["remaining"]))
-    for alert in detail.get("attention", []):
-        state = f"cleared {alert['cleared_at']}" if alert.get("cleared_at") else "OPEN"
-        lines.append(f"  [!] {alert.get('cause')}: {alert.get('request', '')!r} since {alert.get('since')} ({state})")
-    if not detail.get("sessions"):
-        lines.append("  no linked sessions")
-    for session in detail.get("sessions", []):
-        lines.append(render_session_detail(session, indent="  "))
-    return "\n".join(lines)

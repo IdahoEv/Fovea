@@ -1,0 +1,14 @@
+◇ governor widget
+  kind: standalone
+  id: claude-governor
+  project: acme/widget
+  host: 4f1c2a9e
+  agent: claude
+  status: idle
+  running: running
+  purpose: governor
+  summary: Grooming the M1b backlog
+  cwd: /work/widget
+  started: 2026-12-11T08:00:00Z (4h ago)
+  updated: 2026-12-11T11:20:00Z (40m ago)
+  resume: claude --resume governor
