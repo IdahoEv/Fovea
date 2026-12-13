@@ -55,19 +55,33 @@ def _clear_alert(args: argparse.Namespace) -> int:
     if row is None and sessions[0].get("role") == "lead":
         row = targets.workstream_of(host, sessions[0])
     ready = row is not None and _ready_to_merge(row)
+    held = _workstream_hint(row) if entry is None else ""
     if cleared:
         print(f"cleared {cleared} alert(s)")
+        if held:
+            print(f"still flagged: {held}")
         if ready:
             print(f"still flagged: {READY_STAYS}")
         return 0
     derived = _derived(([entry.record] if entry is not None else []) + sessions)
     if derived:
         return runtime.fail(f"{', '.join(derived)} can't be cleared by hand; it ends when its cause does")
+    if held:
+        return runtime.fail(held)
     if ready:
         return runtime.fail(READY_STAYS)
     if entry is not None and entry.status != "ok":
         return runtime.fail(f"{entry.id} is {entry.status}: {entry.reason}")
     return runtime.fail(f"no alert to clear on {args.id}")
+
+
+def _workstream_hint(row: WorkstreamEntry | None) -> str:
+    """A session ID clears that session only, so name the command for the workstream's own alerts."""
+    if row is None or row.status != "ok":
+        return ""
+    if all(a.get("cause") in attention.DERIVED_CAUSES for a in tags.open_attention(row.record)):
+        return ""
+    return f"the workstream has its own alert: fovea clear-alert {row.id}"
 
 
 def _clear(entry: WorkstreamEntry | None, sessions: list[dict[str, Any]], env: LifecycleEnv) -> int:

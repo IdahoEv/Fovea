@@ -92,6 +92,17 @@ def test_a_session_id_clears_only_that_session(
     assert rc == 0, out
     assert session_alerts(sid)[0]["cleared_at"]
     assert "cleared_at" not in workstream_alerts(worktree)[0]
+    assert f"clear-alert {ws['id']}" in out
+
+
+def test_a_lead_session_id_points_at_the_workstreams_own_alert(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = lead(worktree, ws["id"])
+    attention.raise_workstream(worktree, cause="auth", request="log in", env=ENV)
+    rc, out = run(capsys, "clear-alert", sid)
+    assert rc == 1
+    assert f"clear-alert {ws['id']}" in out
 
 
 def test_a_new_request_raises_again(
