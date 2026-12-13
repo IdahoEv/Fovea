@@ -198,3 +198,17 @@ def test_a_named_screen_comes_from_the_previewed_entrys_settings(
     config.write_text('ui:\n  templates:\n    simple_list: "theirs {goal}"\n', encoding="utf-8")
     rc, line, _ = preview(capsys, "simple_list", ws["id"], "--dir", str(tmp_path))
     assert (rc, line) == (0, "theirs add widget")
+
+
+def test_a_sessions_named_screen_comes_from_its_folders_settings(
+    ws: dict[str, Any], worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.contracts import AgentSessionFacts
+    from fovea.lifecycle import session as session_lc
+
+    config = worktree / ".fovea" / "config.yaml"
+    config.parent.mkdir(exist_ok=True)
+    config.write_text('ui:\n  templates:\n    simple_list: "theirs {kind.long}"\n', encoding="utf-8")
+    sid = session_lc.start(AgentSessionFacts(tool="claude", native_id="s1", cwd=str(worktree)), env=ENV).record["id"]
+    rc, line, _ = preview(capsys, "simple_list", str(sid), "--dir", str(tmp_path))
+    assert (rc, line) == (0, "theirs standalone")

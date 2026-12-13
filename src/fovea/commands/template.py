@@ -90,7 +90,7 @@ def _live_items(args: argparse.Namespace) -> tuple[values.Items, str] | None:
     now = utc_now()
     if kind == "workstream":
         return _workstream_items(obj, host, now), obj.path
-    return _session_items(obj, now), args.dir
+    return _session_items(obj, now), str(obj.get("cwd") or args.dir)
 
 
 def _missing(lines: list[Line], items: values.Items) -> list[str]:
