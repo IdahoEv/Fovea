@@ -79,7 +79,7 @@ def _linked(host: HostState, workstream_id: str) -> list[dict[str, Any]]:
 
 def _ticket_matches(entry: WorkstreamEntry, ident: str) -> bool:
     m = TICKET_RE.match(ident)
-    if m is None or entry.record is None:
+    if m is None or entry.status != "ok" or entry.record is None:
         return False
     provider = {"Is": "github", "sc-": "shortcut", "#": ""}.get(m.group("prefix") or "", "") or (m.group("provider") or "")
     return any(
@@ -90,7 +90,7 @@ def _ticket_matches(entry: WorkstreamEntry, ident: str) -> bool:
 
 
 def _key_matches(entry: WorkstreamEntry, ident: str, settings: SettingsContext | None) -> bool:
-    if entry.record is None:
+    if entry.status != "ok" or entry.record is None:
         return False
     key = view.workstream_key(entry.record, settings)
     return bool(key) and key == ident
