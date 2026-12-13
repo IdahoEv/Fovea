@@ -6,7 +6,9 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 
+from fovea.commands import clear as cmd_clear
 from fovea.commands import config as cmd_config
+from fovea.commands import describe as cmd_describe
 from fovea.commands import install as cmd_install
 from fovea.commands import open_pr as cmd_open_pr
 from fovea.commands import phase as cmd_phase
@@ -17,6 +19,7 @@ from fovea.commands import session as cmd_session
 from fovea.commands import snapshot as cmd_snapshot
 from fovea.commands import start as cmd_start
 from fovea.commands import takeover as cmd_takeover
+from fovea.commands import template as cmd_template
 from fovea.commands import worktree as cmd_worktree
 
 Handler = Callable[[argparse.Namespace], int]
@@ -28,6 +31,11 @@ HANDLERS: dict[str, Handler] = {
     "dismiss": cmd_session.handle_dismiss,
     "finish": cmd_session.handle_finish,
     "takeover": cmd_takeover.handle,
+    "rename": cmd_describe.handle,
+    "summary": cmd_describe.handle,
+    "template": cmd_template.handle,
+    "clear-alert": cmd_clear.handle,
+    "clear-stale": cmd_clear.handle,
     "list": cmd_snapshot.handle,
     "show": cmd_snapshot.handle,
     "snapshot": cmd_snapshot.handle,
@@ -52,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     cmd_phase.register_parser(subparsers)
     cmd_session.register_parser(subparsers)
     cmd_takeover.register_parser(subparsers)
+    cmd_describe.register_parser(subparsers)
+    cmd_template.register_parser(subparsers)
+    cmd_clear.register_parser(subparsers)
     cmd_snapshot.register_parser(subparsers)
     cmd_pr_cache.register_parser(subparsers)
     cmd_prompt.register_parser(subparsers)
