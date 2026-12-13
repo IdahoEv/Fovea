@@ -1,21 +1,17 @@
-"""Launch OpenCode with `opencode run` on its shared server, detached from the calling shell, under a session ID
-chosen here (`--session` creates it) so Fovea links the session without waiting for it."""
+"""Build the OpenCode launch command under a Fovea-chosen session ID; a display target runs it."""
 
 from __future__ import annotations
 
 import secrets
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-from fovea.adapters import exec as ex
-from fovea.contracts import LaunchResult, LaunchSpec
+from fovea.contracts import DISPLAY_TERMINAL, DisplayResult, LaunchResult, LaunchSpec
 
 NAME = "opencode"
 TOOL = "opencode"
 
-Spawner = Callable[..., Any]
+DisplayOpener = Callable[[LaunchSpec, list[str]], DisplayResult]
 
 
 def assign_native_id() -> str:
@@ -23,6 +19,11 @@ def assign_native_id() -> str:
 
 
 def argv(spec: LaunchSpec, kickoff: str) -> list[str]:
+    if spec.display == DISPLAY_TERMINAL:
+        args = ["opencode"]
+        if spec.native_id:
+            args += ["--session", spec.native_id]
+        return [*args, "--prompt", kickoff]
     args = ["opencode", "run"]
     if spec.native_id:
         args += ["--session", spec.native_id]
@@ -31,33 +32,37 @@ def argv(spec: LaunchSpec, kickoff: str) -> list[str]:
     return [*args, kickoff]
 
 
+def approval_rule(spec: LaunchSpec) -> str:
+    if spec.display == DISPLAY_TERMINAL:
+        return (
+            "Approval gates: this session is interactive. Use the `question` tool with the full proposal "
+            "and wait for its answer; a cancelled question is never approval."
+        )
+    return (
+        "Approval gates: this session is headless. Do not use the `question` tool; present what needs approval, "
+        "raise `[!]` with `fovea phase --attn --cause <cause> --request \"<what to approve>\"`, and end your turn. "
+        "Approval arrives as your next message."
+    )
+
+
 def message(spec: LaunchSpec, kickoff: str) -> str:
-    """The kickoff, told its own session ID: several open sessions in one worktree make the ID ambiguous."""
-    if not spec.native_id:
-        return kickoff
-    sid = f"{TOOL}-{spec.native_id}"
-    return f"Your Fovea session ID is `{sid}`: run step 1 as `fovea prompt kickoff --session {sid}`.\n\n{kickoff}"
+    """The kickoff, told its own session ID and whether its approval gates can block interactively."""
+    identity = ""
+    if spec.native_id:
+        sid = f"{TOOL}-{spec.native_id}"
+        identity = f"Your Fovea session ID is `{sid}`: run step 1 as `fovea prompt kickoff --session {sid}`.\n"
+    return f"{identity}{approval_rule(spec)}\n\n{kickoff}"
 
 
-def launch(spec: LaunchSpec, spawn: Spawner = subprocess.Popen) -> LaunchResult:
-    """Start the run and return at once; `commands.launch` links the session by its assigned ID."""
+def launch(spec: LaunchSpec, open_display: DisplayOpener) -> LaunchResult:
+    """Give the command to the selected display target; `commands.launch` links the assigned ID."""
     kickoff = Path(spec.kickoff_path).read_text(encoding="utf-8")
-    log = Path(spec.log_path) if spec.log_path else Path(spec.worktree) / ".fovea-launch.log"
-    try:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("ab") as out:
-            proc = spawn(
-                argv(spec, message(spec, kickoff)),
-                cwd=spec.worktree,
-                env=ex.env_at(spec.worktree),
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-    except OSError as exc:
-        return LaunchResult(tool=TOOL, launched=False, launcher_name=NAME, native_id=spec.native_id, message=str(exc))
+    shown = open_display(spec, argv(spec, message(spec, kickoff)))
     return LaunchResult(
-        tool=TOOL, launched=True, launcher_name=NAME, native_id=spec.native_id, pid=getattr(proc, "pid", None),
-        message=f"log: {log}",
+        tool=TOOL,
+        launched=shown.launched,
+        launcher_name=NAME,
+        native_id=spec.native_id,
+        pid=shown.pid,
+        message=shown.message,
     )

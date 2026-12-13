@@ -36,7 +36,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     start = subparsers.add_parser("start", help="Start a ticket (or a comma chain) in its own worktree and session")
     start.add_argument("tickets", help="Ticket id, or a comma-separated chain (12,13)")
     start.add_argument("--slug", default="", help="Workstream slug (default: distilled from the head ticket title)")
-    start.add_argument("--launcher", default="", help="bg (claude), opencode, or none (default: the caller's tool)")
+    start.add_argument(
+        "--launcher", default="",
+        help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
+    )
     start.add_argument("--permission-mode", default="plan", help="Claude launch permission mode (default: plan)")
     start.add_argument("--force", action="store_true", help="Launch even when the memory guard blocks")
     start.add_argument("--relaunch", action="store_true", help="Launch even if the workstream already has a lead")
@@ -89,7 +92,7 @@ def _print_launch(outcome: launch.LaunchOutcome, kickoff: Path, worktree: Path) 
     print(f"launched={'yes' if outcome.result.launched else 'no'}")
     if outcome.session_id:
         print(f"session={outcome.session_id}")
-    if outcome.result.launched and outcome.result.tool == opencode.TOOL and outcome.result.native_id:
+    if outcome.result.tool == opencode.TOOL and outcome.result.native_id:
         print(f"open=cd {shlex.quote(str(worktree))} && {opencode.resume_command(outcome.result.native_id)}")
     if outcome.result.message:
         print(outcome.result.message)

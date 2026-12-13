@@ -19,7 +19,7 @@ from fovea.settings.resolve import resolve
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("takeover", help="Replace this worktree's lead session")
     p.add_argument("--here", action="store_true", help="Make the calling session the lead instead of launching")
-    p.add_argument("--launcher", default="", help="bg (claude), opencode, or none")
+    p.add_argument("--launcher", default="", help="bg, opencode, opencode-terminal, opencode-headless, or none")
     p.add_argument("--yes", action="store_true", help="Replace a lead that is running or can't be checked")
     runtime.add_session_args(p)
 

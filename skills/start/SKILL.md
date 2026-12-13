@@ -39,4 +39,4 @@ One line per group: ticket(s), worktree, branch, workstream ID, session ID or ho
 ## Failures
 
 - A failed fetch, worktree creation or launch stops that group; report it and continue with the next group only if the failure was specific to that ticket.
-- On OpenCode, a launch runs `opencode run` in the background on the shared server; the new session links itself when its kickoff runs `fovea prompt kickoff`. Check with `fovea list`.
+- On OpenCode, `opencode` opens a TUI tab when the caller has a macOS GUI terminal and runs headless elsewhere. `opencode-terminal` forces a tab; `opencode-headless` forces detached `opencode run`. Fovea links its chosen session ID as soon as the target opens. Check with `fovea list`.

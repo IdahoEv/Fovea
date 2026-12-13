@@ -14,9 +14,16 @@ from fovea import cli
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.launcher import claude as claude_launcher
+from fovea.adapters.launcher import display
 from fovea.adapters.launcher import opencode as opencode_launcher
 from fovea.commands import launch
-from fovea.contracts import AgentSessionFacts, LaunchResult, LaunchSpec
+from fovea.contracts import (
+    DISPLAY_HEADLESS,
+    DISPLAY_TERMINAL,
+    AgentSessionFacts,
+    LaunchResult,
+    LaunchSpec,
+)
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -108,6 +115,28 @@ def test_launcher_argv(tmp_path: Path) -> None:
     ]
     oc = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", label="Is7", native_id="ses_x")
     assert opencode_launcher.argv(oc, "go") == ["opencode", "run", "--session", "ses_x", "--title", "Is7", "go"]
+    headless_message = opencode_launcher.message(oc, "go")
+    assert "headless" in headless_message and "[!]" in headless_message and "end your turn" in headless_message
+
+    interactive = LaunchSpec(
+        tool="opencode", worktree=str(tmp_path), kickoff_path="k", label="Is7", native_id="ses_x",
+        display=DISPLAY_TERMINAL,
+    )
+    assert opencode_launcher.argv(interactive, "go") == [
+        "opencode", "--session", "ses_x", "--prompt", "go",
+    ]
+    interactive_message = opencode_launcher.message(interactive, "go")
+    assert "interactive" in interactive_message and "`question` tool" in interactive_message
+    assert "end your turn" not in interactive_message
+
+
+def test_display_target_selection() -> None:
+    gui = {"TERM_PROGRAM": "iTerm.app"}
+    assert display.target_for("opencode-headless", env=gui, platform="darwin") == DISPLAY_HEADLESS
+    assert display.target_for("opencode-terminal", env={}, platform="linux") == DISPLAY_TERMINAL
+    assert display.target_for("opencode", env=gui, platform="darwin") == DISPLAY_TERMINAL
+    assert display.target_for("opencode", env={}, platform="darwin") == DISPLAY_HEADLESS
+    assert display.target_for("opencode", env=gui, platform="linux") == DISPLAY_HEADLESS
 
 
 def test_opencode_launch_sets_pwd_and_tells_the_session_its_id(tmp_path: Path) -> None:
@@ -121,7 +150,7 @@ def test_opencode_launch_sets_pwd_and_tells_the_session_its_id(tmp_path: Path) -
 
     spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path=str(kickoff), label="Is7",
                       native_id="ses_foveaabc", log_path=str(tmp_path / "launch.log"))
-    result = opencode_launcher.launch(spec, spawn=spawn)
+    result = opencode_launcher.launch(spec, lambda s, argv: display.open(s, argv, spawn=spawn))
     assert result.launched and result.native_id == "ses_foveaabc"
     assert seen["cwd"] == str(tmp_path) and seen["env"]["PWD"] == str(tmp_path)
     assert seen["argv"][:4] == ["opencode", "run", "--session", "ses_foveaabc"]
@@ -129,6 +158,38 @@ def test_opencode_launch_sets_pwd_and_tells_the_session_its_id(tmp_path: Path) -
     assert "fovea prompt kickoff --session opencode-ses_foveaabc" in seen["argv"][-1]
     assert seen["argv"][-1].endswith("Run `fovea prompt kickoff`.")
     assert opencode_launcher.assign_native_id().startswith("ses_fovea")
+
+
+@pytest.mark.parametrize("term_program", ["iTerm.app", "ghostty"])
+def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path, term_program: str) -> None:
+    seen: dict[str, Any] = {}
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        seen.update(argv=argv, **kwargs)
+        return CommandResult(0, "", "")
+
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode", "--session", "ses_x", "--prompt", "line 1\nline 2"],
+        run=run, env={"TERM_PROGRAM": term_program},
+    )
+
+    assert result.launched
+    script = seen["argv"][2]
+    assert seen["argv"][:2] == ["osascript", "-e"] and seen["env"]["PWD"] == str(tmp_path)
+    assert str(tmp_path) in script and "--session ses_x" in script and "line 1\\nline 2" in script
+    if term_program == "iTerm.app":
+        assert 'tell application "iTerm"' in script and "create tab with default profile" in script
+    else:
+        assert 'tell application "Terminal"' in script and 'keystroke "t" using command down' in script
+
+
+def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode"], run=runner({"osascript": CommandResult(1, "", "tab denied")}), env={},
+    )
+    assert not result.launched and result.message == "could not open Terminal tab: tab denied"
 
 
 @pytest.fixture
@@ -179,7 +240,7 @@ def test_opencode_launch_links_its_assigned_session_at_once(
     kickoff.write_text("x", encoding="utf-8")
     monkeypatch.setattr(
         opencode_launcher, "launch",
-        lambda spec: LaunchResult(tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id),
+        lambda spec, _open_display: LaunchResult(tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id),
     )
     outcome = launch.launch_session(
         launcher="opencode", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
@@ -195,7 +256,7 @@ def test_failed_launch_discards_pending_file(ws: dict[str, Any], worktree: Path,
     kickoff.write_text("x", encoding="utf-8")
     monkeypatch.setattr(
         opencode_launcher, "launch",
-        lambda spec: LaunchResult(tool="opencode", launched=False, launcher_name="opencode", message="no opencode"),
+        lambda spec, _open_display: LaunchResult(tool="opencode", launched=False, launcher_name="opencode", message="no opencode"),
     )
     outcome = launch.launch_session(
         launcher="opencode", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
@@ -204,6 +265,7 @@ def test_failed_launch_discards_pending_file(ws: dict[str, Any], worktree: Path,
     assert not outcome.result.launched
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
+    assert query.list_sessions() == []
 
 
 def test_takeover_here_makes_caller_lead_and_demotes_old(

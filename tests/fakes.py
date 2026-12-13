@@ -98,9 +98,18 @@ sys.exit(f"fake opencode: unsupported {args}")
 '''
 
 
+OSASCRIPT = r'''#!{py}
+import os, sys
+open(os.environ["FAKE_OSASCRIPT_LOG"], "a").write("\n".join(sys.argv[1:]) + "\n")
+if os.environ.get("FAKE_OSASCRIPT_FAIL"):
+    print("tab denied", file=sys.stderr)
+    sys.exit(1)
+'''
+
+
 def install_fakes(bin_dir: Path) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
-    for name, body in (("gh", GH), ("claude", CLAUDE), ("opencode", OPENCODE)):
+    for name, body in (("gh", GH), ("claude", CLAUDE), ("opencode", OPENCODE), ("osascript", OSASCRIPT)):
         path = bin_dir / name
         path.write_text(body.replace("{py}", PY), encoding="utf-8")
         path.chmod(0o755)

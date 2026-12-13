@@ -20,6 +20,20 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 | Launcher lacks `native_id` before spawn | **Before** `adapters/launcher/<agent>.py` spawns the child process, `lifecycle.session.prepare_launch` writes `fovea-pending-launch.json` (`<state-root>/worktrees/<hash>/fovea-pending-launch.json` in M1b; `<git-dir>/fovea-pending-launch.json` in M1a; `{tool, workstream_id, role, purpose, purpose_source: "launcher", created_at, launch_id?, herdr?}`, 60 s TTL, E2, B9) under `with_record_lock`. `prepare_launch` **never** captures ambient `os.environ["HC_TERMINAL_ID"]` (which belongs to the launching/governor terminal, not the spawned child); `herdr: {terminal, core_id}` is populated only when a herdr launcher explicitly supplies the new terminal's address or when the spawned child's own `SessionStart` hook / `fovea prompt` captures `HC_TERMINAL_ID` + `core_id` (excluding `claude` `kind: "bg"` warm spares, which inherit stale terminal IDs). The first `SessionStart` hook (`fovea-hook`) or step-1 `fovea prompt kickoff` (or `fovea prompt <command>`) in that worktree for that `tool` within 60 s atomically consumes (reads and deletes) the file and creates the linked session record; expired files are deleted without linking. |
 | Hand-started session in any directory (including a worktree) | When no pending-launch file applies, its start hook or first `fovea prompt` creates an unlinked record (`workstream_id` and `role` unset). It stays standalone until told otherwise. `fovea start --launcher none` prints `fovea takeover --here` as the final instruction; running it in the hand-started session links that session as lead without extending the 60 s pending-launch TTL. |
 
+### OpenCode display targets
+
+The agent adapter builds the launch command; a display target runs it. `adapters/launcher/opencode.py` chooses between the TUI and headless CLI arguments, while `adapters/launcher/display.py` owns detached execution and terminal-tab opening. The same target seam can serve the Claude launcher and future herdr panes or tmux windows without changing agent command construction.
+
+| `launch.launcher` / `--launcher` | Display target |
+|---|---|
+| `opencode` | Auto: a terminal tab when the caller has a macOS GUI terminal (`TERM_PROGRAM`), otherwise headless. Once herdr and tmux targets exist, detection of `HC_TERMINAL_ID` and `TMUX` precedes this plain-terminal fallback. |
+| `opencode-terminal` | Explicit terminal tab. On macOS, an iTerm tab when `TERM_PROGRAM=iTerm.app`, otherwise a Terminal.app tab. Failure to open the tab is a failed launch. |
+| `opencode-headless` | Explicit detached `opencode run`, with the launch log; this remains the CI and e2e target. |
+
+The terminal target runs `opencode --session <fovea-chosen-id> --prompt <kickoff>` after `cd` to the worktree; the headless target keeps `opencode run --session <id> --title <label> <kickoff>`. OpenCode v2.3.2 was verified on 2026-12-13 to create a previously unknown session ID when the TUI is opened with `--prompt`; no headless-seeding fallback is needed. Opening the TUI without `--prompt` did not create the session before input, so the prompt is part of the launch contract.
+
+Fovea assigns `native_id` before opening the target and links the session immediately after the target reports success. If tab opening fails, it discards the pending declaration, writes no session record, and prints `launched=no` plus `open=cd <worktree> && opencode --session <id>`. The launch message tells the kickoff which approval rule applies: an interactive session uses the `question` tool; a headless session raises `[!]` with `fovea phase --attn` and ends its turn.
+
 ### Calling-session ID resolution and propagation in CLI commands (E1)
 
 | Priority | Resolution source (`fovea prompt`, `fovea phase`, etc. with no hook stdin) |
