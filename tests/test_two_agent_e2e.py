@@ -32,6 +32,9 @@ def world(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         monkeypatch.setenv(var, str(tmp_path / f"{name}-state.json"))
     monkeypatch.setenv("FAKE_OC_LOG", str(tmp_path / "oc.log"))
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "opencode-config"))
+    monkeypatch.setenv("MEM_GUARD_HOST_FIXTURE", "level=normal free_pct=80")
+    monkeypatch.setenv("MEM_GUARD_PS_FIXTURE", str(tmp_path / "no-ps"))
+    monkeypatch.delenv("MEM_GUARD_OVERRIDE", raising=False)
     origin = tmp_path / "remote" / "widget.git"
     origin.parent.mkdir()
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
