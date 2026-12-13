@@ -4,7 +4,7 @@
 - **Milestone:** M1a
 - **Map items:** §1 prompts row, §3 reconciliation, B6, B7
 - **Sources:** [#288][i288] / PR #291 ([prompts][prompts]), reconciled with [#289][i289] / PR #293 ([agents §Effects][agents-effects], [roadmap §Prompts and agents][roadmap-pa]), B6, B7
-- **Related:** [0001](0001-m1-scope-and-decision-sources.md), [0006](0006-settings-layers-and-required-checks.md), [0008](0008-prompt-delivery-and-composition.md), [0009](0009-agent-capability-contract.md)
+- **Related:** [0001](0001-m1-scope-and-decision-sources.md), [0006](0006-settings-layers-and-required-checks.md), [0008](0008-prompt-delivery-and-composition.md), [0009](0009-agent-capability-contract.md), [0011](0011-dotfiles-helper-script-dispositions.md)
 
 ## Decision
 
