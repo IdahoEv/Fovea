@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from typing import Any
 
 from fovea.contracts import TreeState
@@ -85,9 +85,8 @@ def workstream_detail(
     host: str = "",
 ) -> dict[str, Any]:
     """An unreadable or missing record supplies nothing: its contents can't be taken as current."""
+    row = workstream_row(entry, linked, running, settings_ctx, now, pr_entry, project)
     readable = entry.status == "ok"
-    trusted = entry if readable else replace(entry, record=None)
-    row = workstream_row(trusted, linked, running, settings_ctx, now, pr_entry, project)
     record = (entry.record or {}) if readable else {}
     return {
         "id": entry.id,
@@ -239,13 +238,16 @@ def _session_lines(detail: Mapping[str, Any], indent: str) -> list[str]:
     return lines + [_alert_line(a, indent) for a in detail.get("attention", [])]
 
 
-def _linked_lines(sessions: Sequence[Mapping[str, Any]], indent: str) -> list[str]:
+def _linked_lines(sessions: Sequence[Mapping[str, Any]], indent: str, shown: str = "") -> list[str]:
     if not sessions:
         return [f"{indent}no linked sessions"]
     lines: list[str] = []
     for session in sessions:
-        lines.append(f"{indent}session {session['id']}  ({session.get('role') or 'unlinked'}, {session['state']})")
-        lines.extend(_session_lines(session, indent + "  "))
+        heading = f"{indent}session {session['id']}  ({session.get('role') or 'unlinked'}, {session['state']})"
+        if session["id"] == shown:
+            lines.append(f"{heading}: shown above")
+        else:
+            lines.extend([heading, *_session_lines(session, indent + "  ")])
     return lines
 
 
@@ -291,7 +293,8 @@ def _workstream_status(detail: Mapping[str, Any]) -> str:
     return f"{detail['agent_status']}{note}"
 
 
-def render_workstream_detail(detail: Mapping[str, Any]) -> str:
+def render_workstream_detail(detail: Mapping[str, Any], *, shown: str = "") -> str:
+    """`shown` is a linked session already printed in full, which is only named here."""
     now = str(detail["read_at"])
     stage = detail.get("stage")
     if stage and detail.get("stage_updated_at"):
@@ -341,4 +344,4 @@ def render_workstream_detail(detail: Mapping[str, Any]) -> str:
         who = review.get("source", "") + (f"/{review['reviewer']}" if review.get("reviewer") else "")
         lines.append(f"  review {who}: {review.get('status')} round {review.get('round')} ({review.get('updated_at')})")
     lines += [_alert_line(a, "  ") for a in detail.get("attention", [])]
-    return "\n".join(lines + _linked_lines(detail.get("sessions", []), "  "))
+    return "\n".join(lines + _linked_lines(detail.get("sessions", []), "  ", shown))

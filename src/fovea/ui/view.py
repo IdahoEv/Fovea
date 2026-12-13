@@ -328,7 +328,8 @@ def workstream_row(
     pr_entry: Mapping[str, Any] | None = None,
     project: str = "",
 ) -> Row:
-    record = entry.record or {}
+    # An unreadable record may be another workstream's, so it supplies nothing.
+    record = (entry.record or {}) if entry.status == "ok" else {}
     lead = _lead_of(linked)
     lead_running = running.get(str(lead.get("id")), UNKNOWN) if lead else ""
     if entry.status != "ok":
@@ -347,9 +348,7 @@ def workstream_row(
     group, since = urgency_group(alerts, ready, status)
     if entry.status != "ok" or done:
         group = LATE_GROUP if not alerts else group
-    # An unreadable record may be another workstream's, so it names nothing here.
-    identity = record if entry.status == "ok" else {}
-    if record and entry.status == "ok":
+    if record:
         row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready)
     else:
         row_tags = ["!"] if alerts else []
@@ -375,17 +374,17 @@ def workstream_row(
         ready_to_merge=ready,
         remaining=readiness.remaining if tag_rules.open_pr(record) else (),
         waiting_on_teammate=readiness.waiting_on_teammate,
-        summary=str(identity.get("summary", "")),
+        summary=str(record.get("summary", "")),
         status_since=activity_since(lead) if entry.status == "ok" else "",
         project=project or next((str(s["repo"]) for s in linked if s.get("repo")), ""),
         workstream_id=entry.id,
         session_id=str(lead.get("id", "")) if lead else "",
         path=entry.path,
         done=done,
-        ticket=workstream_key(identity, settings_ctx or SettingsContext(layers=())),
-        goal=(format_text(str(identity.get("slug", "")), "words") or str(identity.get("title", ""))
+        ticket=workstream_key(record, settings_ctx or SettingsContext(layers=())),
+        goal=(format_text(str(record.get("slug", "")), "words") or str(record.get("title", ""))
               if entry.status == "ok" else entry.id),
-        pr=current_pr_number(identity),
+        pr=current_pr_number(record),
         helpers=helper_rows,
     )
 

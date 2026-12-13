@@ -139,7 +139,9 @@ def test_an_unreadable_record_supplies_no_identity_to_screens() -> None:
     record = {
         "slug": "someone-elses-work", "summary": "theirs", "tickets": [{"provider": "github", "id": "9"}],
         "prs": [{"number": 9, "state": "open"}],
+        "attention": [{"cause": "question", "request": "which?", "since": NOW}],
     }
     entry = WorkstreamEntry("ws-000000000001", "/x", "unreadable", record, "record id does not match")
     row = workstream_row(entry, [], {}, None, NOW)
     assert (row.ticket, row.goal, row.pr, row.summary) == ("", entry.id, 0, "")
+    assert (row.name, row.alerts, row.tags) == (entry.id, (), ())

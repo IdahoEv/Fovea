@@ -177,14 +177,16 @@ def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
     return ""
 
 
-def _workstream_output(entry: WorkstreamEntry, data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
+def _workstream_output(
+    entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = ""
+) -> tuple[dict[str, Any], str]:
     pr_entry = _pr_entry(entry)
     found = detail.workstream_detail(
         entry, _linked(data.host, entry.id), data.running, data.settings.get(entry.id), data.now, resume_command,
         pr_entry, tree=_tree(entry.path, _pr_head(entry, pr_entry)),
         project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
     )
-    return found, detail.render_workstream_detail(found)
+    return found, detail.render_workstream_detail(found, shown=shown)
 
 
 def _session_output(session: dict[str, Any], data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
@@ -200,7 +202,7 @@ def _session_output(session: dict[str, Any], data: Gathered, host_id: str) -> tu
     )
     text = detail.render_session_detail(found)
     if entry is not None:
-        found["workstream"], ws_text = _workstream_output(entry, data, host_id)
+        found["workstream"], ws_text = _workstream_output(entry, data, host_id, str(session.get("id", "")))
         slug = found["workstream"]["slug"]
         text += f"\n  workstream: {entry.id} ({slug or 'unknown'}) at {entry.path}\n{ws_text}"
     return found, text

@@ -91,13 +91,11 @@ def changed_paths(cwd: str | Path) -> list[str] | None:
     return [line[3:] for line in res.stdout.splitlines() if len(line) > 3]
 
 
-def _pushed_past(cwd: str | Path, sha: str, upstream: str, branch: str) -> bool:
-    """Whether this branch's own remote already holds commits after `sha`, which makes `sha` out of date."""
+def _outdated_by(cwd: str | Path, sha: str, upstream: str, branch: str) -> bool:
+    """Whether this branch's own remote has moved past `sha`, by new commits or a rewrite."""
     if not branch or not upstream.endswith(f"/{branch}"):
         return False
-    if _git(cwd, "merge-base", "--is-ancestor", sha, upstream).returncode != 0:
-        return False
-    return _git_out(cwd, "rev-list", "--count", f"{sha}..{upstream}") not in ("", "0")
+    return _git(cwd, "merge-base", "--is-ancestor", upstream, sha).returncode != 0
 
 
 def tree_state(cwd: str | Path, pr_head: str = "") -> TreeState | None:
@@ -114,7 +112,7 @@ def tree_state(cwd: str | Path, pr_head: str = "") -> TreeState | None:
     upstream = _git_out(cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
     known = bool(_SHA_RE.match(pr_head)) and _git(
         cwd, "rev-parse", "--verify", "--quiet", f"{pr_head}^{{commit}}").returncode == 0
-    if known and not _pushed_past(cwd, pr_head, upstream, state.branch):
+    if known and not _outdated_by(cwd, pr_head, upstream, state.branch):
         ref, label = pr_head, f"PR head {pr_head[:7]}"
     else:
         ref = label = upstream

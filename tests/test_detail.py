@@ -226,6 +226,41 @@ def test_tree_state_prefers_an_upstream_pushed_past_the_cached_pr_head(repo: Pat
     assert state is not None and (state.ahead, state.behind, state.compared_with) == (0, 0, "origin/feature")
 
 
+def test_tree_state_prefers_an_upstream_rewritten_after_the_cached_pr_head(repo: Path) -> None:
+    git(repo, "checkout", "-qb", "feature")
+    pr_head = commit(repo, "one")
+    git(repo, "commit", "-q", "--amend", "-m", "rewritten")
+    git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    git(repo, "branch", "-q", "--set-upstream-to=origin/feature")
+
+    state = git_adapter.tree_state(repo, pr_head)
+    assert state is not None and (state.ahead, state.behind, state.compared_with) == (0, 0, "origin/feature")
+
+
+def test_tree_state_keeps_the_pr_head_when_the_upstream_is_another_branch(repo: Path) -> None:
+    git(repo, "checkout", "-qb", "feature")
+    pr_head = commit(repo, "one")
+    commit(repo, "two")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "branch", "-q", "--set-upstream-to=origin/main")
+
+    state = git_adapter.tree_state(repo, pr_head)
+    assert state is not None and (state.ahead, state.compared_with) == (1, f"PR head {pr_head[:7]}")
+
+
+def test_show_a_session_outside_the_worktree_ignores_the_pr_head(
+    state_root: Path, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt, ws_id, _ = pr_workstream(repo, tmp_path, "open")
+    session_lc.prepare_launch(wt, tool="claude", workstream_id=ws_id, role="helper", purpose="implement", env=ENV)
+    facts = AgentSessionFacts(tool="claude", native_id="c-2", cwd=str(wt))
+    record = session_lc.start_from_pending(facts, env=ENV).record
+    (state_root / "sessions" / f"{record['id']}.json").write_text(json.dumps({**record, "cwd": str(repo)}), encoding="utf-8")
+    rc, out = run_cli(capsys, "show", record["id"])
+    assert rc == 0, out
+    assert "PR head" not in out.split("  workstream: ")[0]
+
+
 def pr_workstream(repo: Path, tmp_path: Path, state: str) -> tuple[Path, str, str]:
     """A workstream with one PR, whose cached GitHub head is one commit behind the checkout."""
     git(repo, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
@@ -259,7 +294,8 @@ def test_show_a_linked_session_includes_its_workstream_detail(
     rc, out = run_cli(capsys, "show", sid)
     assert rc == 0, out
     assert out.count(f"ahead 1, behind 0 of PR head {head[:7]}") >= 2
-    assert "PR #9: open" in out and f"session {sid}  (lead, open)" in out
+    assert "PR #9: open" in out and f"session {sid}  (lead, open): shown above" in out
+    assert out.count("resume: claude --resume c-1") == 1
 
 
 def test_an_unreadable_record_supplies_no_alerts() -> None:
