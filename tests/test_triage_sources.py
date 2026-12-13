@@ -94,7 +94,7 @@ def test_an_old_host_report_moves_to_the_stale_section_with_its_read_time(snapsh
     assert {r.host for r in stale} == {"9b8a7c6d"}
     assert {r.read_at for r in stale} == {"2026-12-11T11:50:00Z"}
     assert rows[-len(stale):] == stale
-    login = next(r for r in stale if r.name == "Fix login redirect")
+    login = next(r for r in stale if r.name == "fix login redirect")
     assert login.alerts and "!" in login.tags
 
     text = triage.render_list(rows, NOW)
@@ -105,7 +105,7 @@ def test_an_old_host_report_moves_to_the_stale_section_with_its_read_time(snapsh
 def test_a_recent_host_report_stays_in_the_main_list(snapshot: dict[str, Any]) -> None:
     rows = build(snapshot, remote(snapshot, "2026-12-11T11:59:30Z"))
     assert not any(r.stale for r in rows)
-    assert {r.host for r in rows if r.name == "Fix login redirect"} == {"4f1c2a9e", "9b8a7c6d"}
+    assert {r.host for r in rows if r.name == "fix login redirect"} == {"4f1c2a9e", "9b8a7c6d"}
 
 
 @pytest.mark.parametrize(

@@ -13,7 +13,9 @@ Handler = Callable[[argparse.Namespace], int]
 
 def build_parser() -> argparse.ArgumentParser:
     from fovea.commands import (
+        clear,
         config,
+        describe,
         install,
         open_pr,
         phase,
@@ -24,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
         start,
         statusline,
         takeover,
+        template,
         worktree,
     )
 
@@ -33,8 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
     for module in (
-        config, phase, session, takeover, snapshot, pr_cache, prompt, install, start, open_pr,
-        worktree, statusline,
+        config, phase, session, takeover, describe, template, clear, snapshot, pr_cache, prompt,
+        install, start, open_pr, worktree, statusline,
     ):
         module.register_parser(subparsers)
     return parser
@@ -42,7 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def handlers() -> dict[str, Handler]:
     from fovea.commands import (
+        clear,
         config,
+        describe,
         install,
         open_pr,
         phase,
@@ -53,6 +58,7 @@ def handlers() -> dict[str, Handler]:
         start,
         statusline,
         takeover,
+        template,
         worktree,
     )
 
@@ -63,6 +69,11 @@ def handlers() -> dict[str, Handler]:
         "dismiss": session.handle_dismiss,
         "finish": session.handle_finish,
         "takeover": takeover.handle,
+        "rename": describe.handle,
+        "summary": describe.handle,
+        "template": template.handle,
+        "clear-alert": clear.handle,
+        "clear-stale": clear.handle,
         "list": snapshot.handle,
         "show": snapshot.handle,
         "snapshot": snapshot.handle,

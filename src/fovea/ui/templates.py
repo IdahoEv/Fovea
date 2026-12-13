@@ -242,6 +242,23 @@ def _shorten_field(
     return best_line
 
 
+@dataclass(frozen=True)
+class FieldReference:
+    key: str
+    fallback: str | None
+
+
+def template_fields(template: str | Sequence[str]) -> list[FieldReference]:
+    """Each item a template refers to, once, in order of first appearance."""
+    fields: list[_Field] = []
+    for entry in (template,) if isinstance(template, str) else template:
+        _parse_entry(entry, fields)
+    first: dict[str, FieldReference] = {}
+    for field in fields:
+        first.setdefault(field.key, FieldReference(field.key, field.fallback))
+    return list(first.values())
+
+
 def render_line(
     template: str | Sequence[str],
     values: Mapping[str, TemplateValue],

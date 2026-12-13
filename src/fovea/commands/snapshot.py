@@ -5,26 +5,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
-from fovea.commands import discovery, pr_cache, runtime
+from fovea.commands import discovery, pr_cache, runtime, targets
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
-from fovea.record.query import HostState, WorkstreamEntry
+from fovea.record.query import HostState
 from fovea.record.schema import utc_now
 from fovea.settings.layers import SettingsContext
 from fovea.ui import snapshot as ui_snapshot
 from fovea.ui import triage, view
-
-WORKSTREAM_ID_RE = re.compile(r"^ws-[0-9a-f]{12}$")
-TICKET_RE = re.compile(r"^(?:(?P<prefix>Is|sc-|#)|(?P<provider>[a-z-]+)#)?(?P<id>[0-9]+)$")
 
 
 @dataclass(frozen=True)
@@ -47,8 +42,7 @@ def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
     running = {str(s.get("id")): "unknown" if s.get("state") == "ended" else check(s) for s in host.sessions}
-    settings = {w.id: runtime.settings_for(w.path) for w in host.workstreams if w.status == "ok"}
-    return Gathered(host, running, settings, utc_now())
+    return Gathered(host, running, targets.settings_by_workstream(host), utc_now())
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -74,68 +68,11 @@ def _linked(host: HostState, workstream_id: str) -> list[dict[str, Any]]:
     return [s for s in host.sessions if s.get("workstream_id") == workstream_id]
 
 
-def _ticket_matches(entry: WorkstreamEntry, ident: str) -> bool:
-    m = TICKET_RE.match(ident)
-    if m is None or entry.record is None:
-        return False
-    provider = {"Is": "github", "sc-": "shortcut", "#": ""}.get(m.group("prefix") or "", "") or (m.group("provider") or "")
-    return any(
-        str(t.get("id")) == m.group("id") and (not provider or t.get("provider") == provider)
-        for t in entry.record.get("tickets", [])
-        if isinstance(t, dict)
-    )
-
-
-def _key_matches(entry: WorkstreamEntry, ident: str, settings: SettingsContext | None) -> bool:
-    if entry.record is None:
-        return False
-    key = view.workstream_key(entry.record, settings)
-    return bool(key) and key == ident
-
-
-def _resolve_target(ident: str, data: Gathered, args: argparse.Namespace) -> tuple[str, Any] | None:
-    host = data.host
-    if WORKSTREAM_ID_RE.match(ident):
-        entry = next((w for w in host.workstreams if w.id == ident), None)
-        return ("workstream", entry) if entry else None
-    session = next((s for s in host.sessions if s.get("id") == ident), None)
-    if session is not None:
-        return "session", session
-    if ident:
-        matches = [
-            w for w in host.workstreams
-            if _ticket_matches(w, ident) or _key_matches(w, ident, data.settings.get(w.id))
-        ]
-        if len(matches) == 1:
-            return "workstream", matches[0]
-        if len(matches) > 1:
-            raise ValueError(f"{ident} matches several workstreams: " + ", ".join(w.id for w in matches))
-        return None
-    worktree = paths.find_worktree_root(Path(args.dir).resolve())
-    if worktree is not None:
-        here = str(worktree.resolve())
-        entry = next((w for w in host.workstreams if str(Path(w.path).resolve()) == here), None)
-        if entry is not None:
-            return "workstream", entry
-        try:
-            read = query.read_workstream(worktree)
-        except query.UnreadableRecord as exc:
-            raise ValueError(f"unreadable workstream record in {here}: {exc.reason}") from exc
-        if read is not None:
-            unindexed = WorkstreamEntry(read.record.get("id", "") or "(unconverted)", here, "ok", read.record)
-            return "workstream", unindexed
-    if args.session or runtime.calling_tool(args):
-        env = runtime.lifecycle_env(args.dir)
-        record = runtime.resolve_session(args, env).record
-        return "session", record
-    return None
-
-
 def _show(args: argparse.Namespace) -> int:
     caller = args.session or ""
     data = gather(caller)
     try:
-        target = _resolve_target(args.id, data, args)
+        target = targets.resolve(args.id, data.host, data.settings, args)
     except (ValueError, session_lc.CallingSessionError) as exc:
         return runtime.fail(str(exc))
     if target is None:
