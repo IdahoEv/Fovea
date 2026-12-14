@@ -35,7 +35,13 @@ AGY_CONFIG = "gemini/config"
 WATCH_LOG = "watch.log"
 INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
 CANARY_MAX = 120
-AGENT_SESSION_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "OPENCODE_SESSION_ID", "HC_TERMINAL_ID")
+AGENT_SESSION_VARS = (
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "OPENCODE",
+    "OPENCODE_SESSION_ID",
+    "HC_TERMINAL_ID",
+)
 
 Template = tuple[str, str]
 IssueRunner = Callable[[list[str], Path, str], str]
@@ -162,19 +168,38 @@ def _git(repo: Path, *args: str) -> str:
 
 def _default_branch(repo: Path) -> str:
     res = subprocess.run(
-        ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=repo, capture_output=True, text=True
+        ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
     )
     if res.returncode == 0 and "/" in res.stdout:
         return res.stdout.strip().split("/", 1)[1]
+    bare = next((entry.path for entry in _worktree_entries(repo) if entry.bare), None)
+    if bare is not None:
+        res = subprocess.run(
+            ["git", "symbolic-ref", "--short", "HEAD"], cwd=bare, capture_output=True, text=True
+        )
+        if res.returncode == 0:
+            return res.stdout.strip()
     for name in ("main", "master"):
-        if subprocess.run(["git", "rev-parse", "--verify", "-q", name], cwd=repo, capture_output=True).returncode == 0:
+        if (
+            subprocess.run(
+                ["git", "rev-parse", "--verify", "-q", name], cwd=repo, capture_output=True
+            ).returncode
+            == 0
+        ):
             return name
     raise SmokeError(f"cannot tell the default branch of {repo}")
 
 
 def _worktrees(repo: Path) -> list[Path]:
     lines = _git(repo, "worktree", "list", "--porcelain").splitlines()
-    return [Path(line.removeprefix("worktree ")).resolve() for line in lines if line.startswith("worktree ")]
+    return [
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in lines
+        if line.startswith("worktree ")
+    ]
 
 
 @dataclass(frozen=True)
@@ -223,12 +248,18 @@ def resolve_layout(repo: Path) -> Layout:
     default = _default_branch(repo)
     main = next((e.path for e in entries if not e.bare and e.branch == default), None)
     if main is None:
-        raise SmokeError(f"refusing scratch repo {repo}: its bare repository has no {default} checkout")
+        raise SmokeError(
+            f"refusing scratch repo {repo}: its bare repository has no {default} checkout"
+        )
     expected = bare[0].path / default
     if main != expected:
-        raise SmokeError(f"refusing scratch repo {repo}: its {default} checkout must be at {expected}")
+        raise SmokeError(
+            f"refusing scratch repo {repo}: its {default} checkout must be at {expected}"
+        )
     if repo.resolve() not in {bare[0].path, main}:
-        raise SmokeError(f"refusing scratch repo {repo}: point FOVEA_SMOKE_REPO at {bare[0].path} or {main}")
+        raise SmokeError(
+            f"refusing scratch repo {repo}: point FOVEA_SMOKE_REPO at {bare[0].path} or {main}"
+        )
     return Layout("bare", repo, main)
 
 
@@ -267,7 +298,9 @@ def refuse_inherited_instructions(repo: Path) -> None:
     found = inherited_instructions(repo)
     if found:
         listed = ", ".join(str(p) for p in found)
-        raise SmokeError(f"refusing scratch repo {repo}: agents there would load {listed}; move it outside $HOME")
+        raise SmokeError(
+            f"refusing scratch repo {repo}: agents there would load {listed}; move it outside $HOME"
+        )
 
 
 def clean_scratch(repo: Path) -> list[str]:
@@ -297,7 +330,9 @@ class DaemonState:
 
 
 def _daemon_cli(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
-    res = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    res = subprocess.run(
+        argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60
+    )
     return res.returncode, res.stdout + res.stderr
 
 
@@ -316,7 +351,9 @@ def daemon_state(env: dict[str, str], run: DaemonRunner | None = None) -> Daemon
     )
 
 
-def stop_claude_daemon(cfg: Config, environ: Mapping[str, str], run: DaemonRunner | None = None) -> None:
+def stop_claude_daemon(
+    cfg: Config, environ: Mapping[str, str], run: DaemonRunner | None = None
+) -> None:
     """Stop only the smoke profile's daemon; its background sessions go with it. Runs before anything is wiped."""
     env = apply_env(cfg, environ)
     try:
@@ -335,7 +372,9 @@ def stop_claude_daemon(cfg: Config, environ: Mapping[str, str], run: DaemonRunne
         print("stopped smoke Claude daemon")
 
 
-def stale_daemon(cfg: Config, environ: Mapping[str, str], run: DaemonRunner | None = None) -> DaemonState | None:
+def stale_daemon(
+    cfg: Config, environ: Mapping[str, str], run: DaemonRunner | None = None
+) -> DaemonState | None:
     """A smoke daemon running from before the last reset: alive, but the config reset wiped is still gone."""
     env = apply_env(cfg, environ)
     try:
@@ -359,14 +398,22 @@ def reset(cfg: Config) -> None:
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
     res = subprocess.run(
-        [str(fovea), "install", "--yes", "--bin-dir", str(cfg.root / BIN), "--agy-dir", str(cfg.root / AGY_CONFIG)],
+        [
+            str(fovea),
+            "install",
+            "--yes",
+            "--bin-dir",
+            str(cfg.root / BIN),
+            "--agy-dir",
+            str(cfg.root / AGY_CONFIG),
+        ],
         env=env,
     )
     if res.returncode != 0:
         raise SmokeError(f"fovea install exited {res.returncode}")
     for name in clean_scratch(repo):
         print(f"removed {name}")
-    print(f"reset {cfg.root}; open new shells with: eval \"$(scripts/smoke env)\"")
+    print(f'reset {cfg.root}; open new shells with: eval "$(scripts/smoke env)"')
 
 
 def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
@@ -462,7 +509,12 @@ def watch(cfg: Config, interval: float) -> None:
             before = after
             if files:
                 res = subprocess.run(["fovea", "list"], env=env, capture_output=True, text=True)
-                append_entry(log, datetime.now().isoformat(timespec="seconds"), files, res.stdout + res.stderr)
+                append_entry(
+                    log,
+                    datetime.now().isoformat(timespec="seconds"),
+                    files,
+                    res.stdout + res.stderr,
+                )
     except KeyboardInterrupt:
         pass
 
@@ -489,7 +541,13 @@ def verdict(output: str) -> bool | None:
 def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
     try:
         res = subprocess.run(
-            argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
     except subprocess.TimeoutExpired:
         return 1, ""
@@ -511,7 +569,10 @@ def check(
         "Without using any tools, answer from your system prompt and instructions only: "
         f"do they contain this exact text? {line!r} Reply YES or NO only."
     )
-    probes = {"claude": ["claude", "-p", question, "--model", "haiku"], "opencode": ["opencode", "run", question]}
+    probes = {
+        "claude": ["claude", "-p", question, "--model", "haiku"],
+        "opencode": ["opencode", "run", question],
+    }
     results: dict[str, bool | None] = {}
     for agent, argv in probes.items():
         code, output = run(argv, cwd, env)
@@ -524,7 +585,9 @@ def run_check(cfg: Config) -> int:
     stale = stale_daemon(cfg, os.environ)
     if stale is not None:
         pid = f" PID {stale.pid}" if stale.pid is not None else ""
-        print(f"smoke Claude daemon{pid} is running from before the last reset; run scripts/smoke reset")
+        print(
+            f"smoke Claude daemon{pid} is running from before the last reset; run scripts/smoke reset"
+        )
         return 1
     line = canary(Path.home() / ".claude" / "CLAUDE.md")
     if line is None:
@@ -545,7 +608,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("env", help='Print exports for eval "$(scripts/smoke env)"')
     s = sub.add_parser("seed", help="Open N scratch issues from templates")
     s.add_argument("n", type=int)
-    sub.add_parser("check", help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md (one model turn each)")
+    sub.add_parser(
+        "check",
+        help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md (one model turn each)",
+    )
     w = sub.add_parser("watch", help="Log and print `fovea list` on every state change")
     w.add_argument("--interval", type=float, default=1.0)
     return p
