@@ -1,8 +1,8 @@
 # Fovea Architecture Decision Records (M1a Batch)
 
-Provenance: drafted from [`fovea-m1-decision-map.md`](file:///Users/evan/Documents/Development/dotfiles/main/docs/local/fovea-m1-decision-map.md), [`fovea-roadmap.md`](file:///Users/evan/Documents/Development/dotfiles/main/docs/fovea-roadmap.md), and cited `IdahoEv/dotfiles` design documents at commit `a736ee7961512c83a9877c306e8294895c90701b` (2026-11-29).
+Provenance: drafted from [`fovea-m1-decision-map.md`](file:///Users/evan/Documents/Development/dotfiles/main/docs/local/fovea-m1-decision-map.md), [`fovea-roadmap.md`](../fovea-roadmap.md), and cited `IdahoEv/dotfiles` design documents at commit `a736ee7961512c83a9877c306e8294895c90701b` (2026-11-29).
 
-**Summary:** ADRs `0001`–`0010` specify the **M1a two-agent slice (`claude` + `opencode` on one host)**, incorporating settled blockers `B1`–`B8`, added requirements `A1`–`A2`, source conflict resolutions `C1`–`C3`, and slice decisions `E1`–`E12`. For **M1b** (4 agents, 2 hosts, Triage List, herdr panel, statuslines, merge-readiness refresh), `B9`–`B15` are decided (`B9` verified across Mac and `tower` on 2026-12-12; see [`b9-spike-report.md`](../local/b9-spike-report.md)).
+**Summary:** ADRs `0001`–`0011` specify the **M1a two-agent slice (`claude` + `opencode` on one host)**, incorporating settled blockers `B1`–`B8`, added requirements `A1`–`A2`, source conflict resolutions `C1`–`C3`, and slice decisions `E1`–`E12`. For **M1b** (4 agents, 2 hosts, Triage List, herdr panel, statuslines, merge-readiness refresh), `B9`–`B15` are decided (`B9` verified across Mac and `tower` on 2026-12-12; see [`b9-spike-report.md`](../local/b9-spike-report.md)).
 
 ## ADR Index (M1a Slice Batch)
 
@@ -18,6 +18,7 @@ Provenance: drafted from [`fovea-m1-decision-map.md`](file:///Users/evan/Documen
 | [ADR-0008](0008-prompt-delivery-and-composition.md) | Prompt delivery, runtime composition, and reviewer discovery | `B3`, `B4`, `B5`, `B6` | `#289`/PR `#293` (`workstream-agents.md`), `#280`, `#282`, `#288` |
 | [ADR-0009](0009-agent-capability-contract.md) | Agent capability contract, fallbacks, and subagent question routing | `B1`–`B5`, `B7` | `#289`/PR `#293`, `workflow/adapters/opencode-local.md` |
 | [ADR-0010](0010-telemetry-recording-subset.md) | M1 telemetry recording subset and record-destruction gate | `B8` | `#279`/PR `#285` (`docs/fovea/telemetry-design.md`), `#274` |
+| [ADR-0011](0011-dotfiles-helper-script-dispositions.md) | Dotfiles helper script dispositions | `B9`, `B14` | `Fovea#41`, M1a exit audit |
 
 ## Shared Terminology
 

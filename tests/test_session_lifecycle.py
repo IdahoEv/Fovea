@@ -234,6 +234,29 @@ def test_release_destroys_stopped_and_unlinks_running_or_unknown(
     assert all(e["reason"] == "finished" for e in by_type["session.unlinked"])
 
 
+def test_release_keeps_the_finished_cwd_until_the_session_links_again(
+    env: LifecycleEnv, worktree: Path, ws: dict[str, Any], tmp_path: Path
+) -> None:
+    sid = _linked(env, worktree, ws, "claude", "stays", "lead")
+    session_lc.release_for_close(ws["id"], outcome="finished", running_check=lambda r: session_lc.RUNNING, env=env)
+    elsewhere = tmp_path / "subagents"
+    elsewhere.mkdir()
+    session_lc.start(facts("claude", "stays", elsewhere), env=env)
+    rec = query.read_session(sid)
+    assert rec is not None and rec["cwd"] == str(elsewhere) and rec["finished_cwd"] == str(worktree)
+
+    session_lc.link(sid, ws["id"], "lead", reason="takeover", env=env)
+    relinked = query.read_session(sid)
+    assert relinked is not None and "finished_cwd" not in relinked
+
+
+def test_unlink_for_purpose_keeps_following_the_cwd(env: LifecycleEnv, worktree: Path, ws: dict[str, Any]) -> None:
+    sid = _linked(env, worktree, ws, "claude", "talker", "helper")
+    session_lc.set_purpose(sid, "talk", source="user", env=env)
+    rec = query.read_session(sid)
+    assert rec is not None and "workstream_id" not in rec and "finished_cwd" not in rec
+
+
 def test_unlinked_session_with_open_alert_survives_end(env: LifecycleEnv, worktree: Path) -> None:
     session_lc.start(facts("claude", "asker", worktree), env=env)
     attention.raise_session("claude-asker", cause="question", request="Which DB?", env=env)

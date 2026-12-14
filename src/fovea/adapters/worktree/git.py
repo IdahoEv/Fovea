@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import re
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 from fovea.adapters import exec as ex
-from fovea.contracts import RepoFacts, WorktreeFacts
+from fovea.contracts import RepoFacts, TreeState, TreeSync, WorktreeFacts
 
+_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _REMOTE_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
 
 
@@ -23,6 +26,27 @@ def _git_out(cwd: str | Path, *args: str) -> str:
 def slug_from_remote_url(url: str) -> str:
     m = _REMOTE_SLUG_RE.search(url.strip())
     return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def tree_sync(cwd: str | Path, *, timeout: float = 2.0) -> TreeSync:
+    """One `git status` call, without taking the index lock other git commands may be waiting for."""
+    try:
+        res = ex.run(
+            ["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch"],
+            cwd=str(cwd), timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return TreeSync(readable=False)
+    if res.returncode != 0:
+        return TreeSync(readable=False)
+    dirty, ahead, behind, tracked = False, 0, 0, False
+    for line in res.stdout.splitlines():
+        if line.startswith("# branch.ab "):
+            _, _, plus, minus = line.split()
+            ahead, behind, tracked = int(plus), -int(minus), True
+        elif not line.startswith("#"):
+            dirty = True
+    return TreeSync(readable=True, dirty=dirty, ahead=ahead, behind=behind, tracked=tracked)
 
 
 def toplevel(cwd: str | Path) -> str:
@@ -81,6 +105,45 @@ def repo_facts(cwd: str | Path) -> RepoFacts | None:
     )
 
 
+def changed_paths(cwd: str | Path) -> list[str] | None:
+    """Uncommitted and untracked paths, or None when git can't say."""
+    res = _git(cwd, "status", "--porcelain", "--untracked-files=all")
+    if res.returncode != 0:
+        return None
+    return [line[3:] for line in res.stdout.splitlines() if len(line) > 3]
+
+
+def _outdated_by(cwd: str | Path, sha: str, upstream: str, branch: str) -> bool:
+    """Whether this branch's own remote has moved past `sha`, by new commits or a rewrite."""
+    if not branch or not upstream.endswith(f"/{branch}"):
+        return False
+    return _git(cwd, "merge-base", "--is-ancestor", upstream, sha).returncode != 0
+
+
+def tree_state(cwd: str | Path, pr_head: str = "") -> TreeState | None:
+    """None outside a git checkout. Compares with the PR head when it's known locally, else the upstream."""
+    if not toplevel(cwd):
+        return None
+    status = _git(cwd, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+    if status.returncode != 0:
+        return TreeState(readable=False)
+    lines = status.stdout.splitlines()
+    untracked = sum(line.startswith("??") for line in lines)
+    state = TreeState(branch=_git_out(cwd, "branch", "--show-current"), changed=len(lines) - untracked,
+                      untracked=untracked)
+    upstream = _git_out(cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    known = bool(_SHA_RE.match(pr_head)) and _git(
+        cwd, "rev-parse", "--verify", "--quiet", f"{pr_head}^{{commit}}").returncode == 0
+    if known and not _outdated_by(cwd, pr_head, upstream, state.branch):
+        ref, label = pr_head, f"PR head {pr_head[:7]}"
+    else:
+        ref = label = upstream
+    counts = _git_out(cwd, "rev-list", "--left-right", "--count", f"{ref}...HEAD").split() if ref else []
+    if len(counts) != 2:
+        return state
+    return replace(state, behind=int(counts[0]), ahead=int(counts[1]), compared_with=label)
+
+
 def head_sha(cwd: str | Path, ref: str = "HEAD") -> str:
     return _git_out(cwd, "rev-parse", ref)
 
@@ -116,8 +179,9 @@ def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path) -> int | Non
     return checkouts[0]
 
 
-def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
-    """Checkouts only: a bare repository's own entry is not a worktree anyone works in."""
+def list_worktrees(cwd: str | Path, *, git_dirs: bool = True) -> tuple[WorktreeFacts, ...]:
+    """Checkouts only: a bare repository's own entry is not a worktree anyone works in. Without `git_dirs`
+    each entry's `git_dir` is left empty, saving one `git` call per worktree."""
     common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     entries = _worktree_entries(cwd)
     primary = _primary(entries, cwd)
@@ -125,7 +189,7 @@ def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
     for index, (path, branch, bare) in enumerate(entries):
         if bare:
             continue
-        git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if Path(path).is_dir() else ""
+        git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if git_dirs and Path(path).is_dir() else ""
         facts.append(
             WorktreeFacts(path=path, branch=branch, git_dir=git_dir, common_dir=common, is_main=index == primary)
         )

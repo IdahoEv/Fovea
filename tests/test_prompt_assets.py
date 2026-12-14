@@ -39,6 +39,40 @@ CLAUDE_CONSTRUCTS = (
 ALWAYS_PRESENT = {"fovea prompt <command>", "fovea phase", "fovea:<agent>", "${CLAUDE_PLUGIN_ROOT}"}
 PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|/Users/|wf-event\.sh")
 LINE_LIMITS = {"command": 150, "skill": 200, "agent": 40, "session-rules": 100, "default": 40, "provider": 80}
+SCRIPT_SUFFIXES = (".sh", ".bash", ".zsh", ".py")
+SCRIPT_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_${}<>./~-])"
+    r"("
+    r"(?:\$\{[A-Za-z0-9_]+\}/|\$[A-Za-z0-9_]+/|<[A-Za-z0-9_-]+>/|~/|\.\.?/|/)?"
+    r"(?:[A-Za-z0-9_.-]+/)*"
+    r"[A-Za-z0-9_.-]+\.(?:sh|bash|zsh|py)"
+    r")"
+    r"(?!(?:\.[A-Za-z0-9_-]|[A-Za-z0-9_-]))"
+)
+# Transitional outside dotfiles helpers (ADR-0011). Shrinks to empty across #81 and N1-N8.
+EXTERNAL_HELPER_ALLOWLIST = frozenset({
+    "finalize-check.sh",
+    "finalize-run.sh",
+    "mem-guard.sh",
+    "merge-run.sh",
+    "migrate-use-when.sh",
+    "pending-actions.sh",
+    "pr-body.sh",
+    "project-config.sh",
+    "project-review-apply.sh",
+    "project-review-config.sh",
+    "prune-worktrees.sh",
+    "repo-facts.sh",
+    "request-review.sh",
+    "review-unattended.sh",
+    "session-label.sh",
+    "sync-gate.sh",
+    "sync-run.sh",
+    "tracker.sh",
+    "wf-event.sh",
+})
+# Generic documentation placeholders in lint-command examples; never real scripts, so checked by exact token.
+GENERIC_PLACEHOLDER_REFS = frozenset({"path/to/file.py", "path/to/file.ts", "path/to/other.ts"})
 
 
 def frontmatter(path: Path) -> dict[str, Any]:
@@ -361,3 +395,147 @@ def test_github_procedure_closes_the_round_when_no_comments_remain() -> None:
     text = (PROC_SKILLS / "github-review-procedure" / "SKILL.md").read_text(encoding="utf-8")
     exit_line = next(line for line in text.splitlines() if line.startswith("- **No unresolved comments**"))
     assert "`fovea phase --review G ok --session <id>`" in exit_line
+
+
+def _shipped_scripts(root: Path) -> tuple[set[str], set[str]]:
+    files: list[Path] = []
+    for folder in (root / "assets", root / "hooks"):
+        if folder.is_dir():
+            files += [p for p in folder.rglob("*") if p.is_file() and p.suffix in SCRIPT_SUFFIXES]
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        for entry in skills_dir.iterdir():
+            if entry.is_dir() and not entry.is_symlink():
+                files += [p for p in entry.rglob("*") if p.is_file() and p.suffix in SCRIPT_SUFFIXES]
+    rel_paths = {p.relative_to(root).as_posix() for p in files}
+    basenames = {p.name for p in files}
+    return rel_paths, basenames
+
+
+def _shipped_text_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        for entry in sorted(skills_dir.iterdir()):
+            if entry.is_dir() and not entry.is_symlink():
+                files += sorted(p for p in entry.rglob("*") if p.is_file())
+    for folder in (root / "assets", root / "agents", root / "hooks"):
+        if folder.is_dir():
+            files += sorted(p for p in folder.rglob("*") if p.is_file())
+    return files
+
+
+def audit_shipped_script_references(
+    root: Path = ROOT,
+    allowlist: frozenset[str] = EXTERNAL_HELPER_ALLOWLIST,
+) -> tuple[list[str], set[str]]:
+    """Return (unshipped_offenders, stale_allowlist_entries) across all shipped prompts, skills, and scripts."""
+    shipped_rel_paths, shipped_basenames = _shipped_scripts(root)
+    offenders: list[str] = []
+    used_allowlist: set[str] = set()
+
+    for path in _shipped_text_files(root):
+        rel_file = path.relative_to(root).as_posix()
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for match in SCRIPT_REF_RE.finditer(line):
+                token = match.group(1)
+                if token in GENERIC_PLACEHOLDER_REFS:
+                    continue
+                if "/" in token:
+                    normalized = token
+                    for prefix in ("${CLAUDE_PLUGIN_ROOT}/", "<fovea_root>/"):
+                        if normalized.startswith(prefix):
+                            normalized = normalized.removeprefix(prefix)
+                            break
+                    if normalized in shipped_rel_paths:
+                        continue
+                    offenders.append(f"{rel_file}:{lineno}: {token}")
+                elif token in shipped_basenames:
+                    continue
+                elif token in allowlist:
+                    used_allowlist.add(token)
+                else:
+                    offenders.append(f"{rel_file}:{lineno}: {token}")
+
+    stale = set(allowlist) - used_allowlist
+    return offenders, stale
+
+
+def test_shipped_prompts_and_skills_name_only_shipped_or_allowlisted_scripts() -> None:
+    _, shipped_basenames = _shipped_scripts(ROOT)
+    overlap = set(EXTERNAL_HELPER_ALLOWLIST) & shipped_basenames
+    assert not overlap, f"shipped scripts must leave EXTERNAL_HELPER_ALLOWLIST: {sorted(overlap)}"
+    offenders, stale = audit_shipped_script_references(ROOT, EXTERNAL_HELPER_ALLOWLIST)
+    assert not offenders, "Unshipped scripts outside EXTERNAL_HELPER_ALLOWLIST:\n" + "\n".join(offenders)
+    assert not stale, f"Unused EXTERNAL_HELPER_ALLOWLIST entries (shrink the allowlist): {sorted(stale)}"
+
+
+def test_helper_allowlist_entries_have_dispositions_in_adr_0011() -> None:
+    adr = (ROOT / "docs" / "adrs" / "0011-dotfiles-helper-script-dispositions.md").read_text(encoding="utf-8")
+    section = adr.split("## Helper dispositions", 1)[1].split("### Already-shipped scripts", 1)[0]
+    rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in section.splitlines()
+        if line.startswith("| `")
+    ]
+    valid_dispositions = {"`fovea` subcommand", "`assets/` script", "Dropped"}
+    adr_helpers: set[str] = set()
+    for row in rows:
+        assert len(row) == 5, row
+        helper, _callers, disposition, _replacement, ticket = row
+        name = helper.strip("`")
+        assert disposition in valid_dispositions, f"{name}: invalid disposition {disposition!r}"
+        assert ticket, f"{name}: missing M1b ticket"
+        adr_helpers.add(name)
+    assert len(adr_helpers) == 19
+    undocumented = set(EXTERNAL_HELPER_ALLOWLIST) - adr_helpers
+    assert not undocumented, f"Allowlisted helpers missing from ADR-0011: {sorted(undocumented)}"
+
+
+def test_script_audit_catches_unshipped_scripts_and_stale_allowlist(tmp_path: Path) -> None:
+    shipped = tmp_path / "assets" / "skills" / "demo" / "shipped-helper.sh"
+    shipped.parent.mkdir(parents=True)
+    shipped.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+
+    cmd = tmp_path / "skills" / "demo" / "SKILL.md"
+    cmd.parent.mkdir(parents=True)
+    cmd.write_text(
+        "Run `shipped-helper.sh`, `${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/shipped-helper.sh`, "
+        "`<fovea_root>/assets/skills/demo/shipped-helper.sh`, and `legacy-ok.sh`.\n"
+        "Example lint: `ruff check path/to/file.py`.\n",
+        encoding="utf-8",
+    )
+
+    offenders, stale = audit_shipped_script_references(tmp_path, frozenset({"legacy-ok.sh"}))
+    assert offenders == []
+    assert stale == set()
+
+    # Stale allowlist entries fail so follow-up tickets shrink the allowlist.
+    offenders, stale = audit_shipped_script_references(tmp_path, frozenset({"legacy-ok.sh", "retired.sh"}))
+    assert offenders == []
+    assert stale == {"retired.sh"}
+
+    # Unshipped bare names (including sentence-end punctuation), broken plugin paths, and outside paths fail.
+    cmd.write_text(
+        "Do not call unshipped-tool.sh.\n"
+        "Also avoid `extra-script.py`, `path/to/legacy-helper.sh`, "
+        "`${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/missing.sh`, and `~/.local/bin/legacy-ok.sh`.\n",
+        encoding="utf-8",
+    )
+    offenders, _ = audit_shipped_script_references(tmp_path, frozenset({"legacy-ok.sh"}))
+    assert offenders == [
+        "skills/demo/SKILL.md:1: unshipped-tool.sh",
+        "skills/demo/SKILL.md:2: extra-script.py",
+        "skills/demo/SKILL.md:2: path/to/legacy-helper.sh",
+        "skills/demo/SKILL.md:2: ${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/missing.sh",
+        "skills/demo/SKILL.md:2: ~/.local/bin/legacy-ok.sh",
+    ]
+
+
+def test_script_audit_scans_every_shipped_asset_folder(tmp_path: Path) -> None:
+    registry = tmp_path / "assets" / "data" / "commands.yaml"
+    registry.parent.mkdir(parents=True)
+    registry.write_text("demo:\n  source: assets/prompts/demo.md\n  runs: data-helper.sh\n", encoding="utf-8")
+
+    offenders, _ = audit_shipped_script_references(tmp_path, frozenset())
+    assert offenders == ["assets/data/commands.yaml:3: data-helper.sh"]

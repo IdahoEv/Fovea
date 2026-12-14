@@ -60,4 +60,4 @@ The writer validates each event against its type allowlist, never stores prompts
 [telemetry]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea/telemetry-design.md
 [telemetry-mig]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workflow-telemetry-migration.md
 [lifecycle-destroy]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-lifecycle.md#before-a-record-is-destroyed
-[roadmap-tel]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#telemetry
+[roadmap-tel]: ../fovea-roadmap.md#telemetry

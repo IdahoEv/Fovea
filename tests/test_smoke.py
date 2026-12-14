@@ -270,6 +270,14 @@ def test_changed_files_reports_new_modified_and_removed(tmp_path: Path) -> None:
     assert smoke.changed_files(before, smoke.scan(tmp_path)) == ["a", "sub/b"]
 
 
+def test_scan_ignores_the_disposable_cache_that_fovea_list_writes(tmp_path: Path) -> None:
+    (tmp_path / "cache" / "prs").mkdir(parents=True)
+    (tmp_path / "cache" / "prs" / "acme__widget__11.json").write_text("{}")
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions" / "claude-x.json").write_text("{}")
+    assert list(smoke.scan(tmp_path)) == ["sessions/claude-x.json"]
+
+
 def test_scan_of_a_missing_dir_is_empty(tmp_path: Path) -> None:
     assert smoke.scan(tmp_path / "nope") == {}
 
