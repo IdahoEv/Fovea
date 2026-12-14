@@ -31,10 +31,11 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 ### `reset`
 
 1. Refuses, before deleting anything, if the scratch repo holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above it.
-2. Deletes and recreates `state/`, `config/`, `data/`, `claude/` and `bin/` under the root. `watch.log` survives.
-3. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
-4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode wrappers, config and the `wm` shim all land under the root.
-5. Removes every worktree of the scratch repo except the main one, switches it to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
+2. Stops the smoke profile's Claude daemon with `claude daemon stop --any` under the smoke env, which also terminates its background sessions, and reports the daemon PID and session count, or that nothing was running. Only the smoke profile is affected: your own daemon and sessions keep running. A missing `claude` binary or a daemon that isn't running is fine; any other stop failure aborts `reset` before anything is deleted.
+3. Deletes and recreates `state/`, `config/`, `data/`, `claude/` and `bin/` under the root. `watch.log` survives.
+4. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
+5. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode wrappers, config and the `wm` shim all land under the root.
+6. Removes every worktree of the scratch repo except the main one, switches it to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
 
 ### `env`
 
@@ -70,6 +71,8 @@ Polls `$FOVEA_SMOKE_ROOT/state/fovea` every second, or every `--interval` second
 Stop it with Ctrl-C.
 
 ### `check`
+
+Fails first, with a hint to run `reset`, if a Claude daemon for the smoke profile is still running from before the last `reset`: it answers `claude daemon status` under the smoke env, but the `daemon.json` that `reset` wiped is still gone. Such a daemon holds the wiped login, so anything launched through it fails with `EAUTH`.
 
 Takes the longest line of your real `~/.claude/CLAUDE.md` as a canary. It then asks `claude -p --model haiku` and `opencode run`, in the scratch repo under the smoke env, whether that text is in their instructions. Each agent's result prints as one of:
 
@@ -108,6 +111,7 @@ When you're done, close the seeded issues on GitHub if you like. The next `reset
 | `refusing scratch repo …: it holds this checkout` | `FOVEA_SMOKE_REPO` points at the Fovea repo; point it at the scratch repo |
 | `fovea install exited 1` with `clash:` lines | A file under the smoke root wasn't written by Fovea. Delete it and rerun `reset` |
 | Claude says `Not logged in` or `Login expired` | Run `claude auth login` in a smoke shell |
+| `fovea start` fails with `EAUTH` from `claude --bg`, even after `claude auth login` | A Claude daemon from before the last `reset` still holds the wiped login. Run `scripts/smoke reset` to stop it, then `claude auth login` again |
 | `claude: command not found` after `reset`, outside smoke shells | An auto-update from a smoke shell moved `claude` into the wiped `data/`. Repoint it: `ln -sfn ~/.local/share/claude/versions/<ver> ~/.local/bin/claude` |
 | gh asks you to log in | `GH_CONFIG_DIR` is wrong. Run `scripts/smoke env` in a non-smoke shell and check it |
 | Your own `/commands` appear in OpenCode | Run `scripts/smoke check` and confirm the shell ran `eval "$(scripts/smoke env)"` |

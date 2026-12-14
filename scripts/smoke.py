@@ -37,6 +37,7 @@ AGENT_SESSION_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "OPENC
 Template = tuple[str, str]
 IssueRunner = Callable[[list[str], Path, str], str]
 ProbeRunner = Callable[[list[str], Path, dict[str, str]], tuple[int, str]]
+DaemonRunner = Callable[[list[str], dict[str, str]], tuple[int, str]]
 
 
 class SmokeError(Exception):
@@ -225,11 +226,71 @@ def clean_scratch(repo: Path) -> list[str]:
     return removed
 
 
+@dataclass(frozen=True)
+class DaemonState:
+    pid: int | None
+    sessions: int
+    config: Path | None
+
+
+def _daemon_cli(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+    res = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return res.returncode, res.stdout + res.stderr
+
+
+def daemon_state(env: dict[str, str], run: DaemonRunner | None = None) -> DaemonState | None:
+    """The running daemon for the env's CLAUDE_CONFIG_DIR, or None; `status` exits 1 when there is none."""
+    code, out = (run or _daemon_cli)(["claude", "daemon", "status"], env)
+    if code != 0:
+        return None
+    pid = re.search(r"^pid:\s*(\d+)", out, re.MULTILINE)
+    workers = re.search(r"^\s*bg workers:\s*(\d+) running", out, re.MULTILINE)
+    config = re.search(r"^config:\s*(\S+)", out, re.MULTILINE)
+    return DaemonState(
+        pid=int(pid.group(1)) if pid else None,
+        sessions=int(workers.group(1)) if workers else 0,
+        config=Path(config.group(1)) if config else None,
+    )
+
+
+def stop_claude_daemon(cfg: Config, environ: Mapping[str, str], run: DaemonRunner | None = None) -> None:
+    """Stop only the smoke profile's daemon; its background sessions go with it. Runs before anything is wiped."""
+    env = apply_env(cfg, environ)
+    try:
+        state = daemon_state(env, run)
+        code, out = (run or _daemon_cli)(["claude", "daemon", "stop", "--any"], env)
+    except FileNotFoundError:
+        print("claude not on PATH; no smoke daemon to stop")
+        return
+    if code != 0:
+        raise SmokeError(f"claude daemon stop --any failed: {out.strip()}")
+    if "no daemon running" in out:
+        print("no smoke Claude daemon running")
+    elif state is not None and state.pid is not None:
+        print(f"stopped smoke Claude daemon PID {state.pid} ({state.sessions} background sessions)")
+    else:
+        print("stopped smoke Claude daemon")
+
+
+def stale_daemon(cfg: Config, environ: Mapping[str, str], run: DaemonRunner | None = None) -> DaemonState | None:
+    """A smoke daemon running from before the last reset: alive, but the config reset wiped is still gone."""
+    env = apply_env(cfg, environ)
+    try:
+        state = daemon_state(env, run)
+    except FileNotFoundError:
+        return None
+    if state is None:
+        return None
+    config = state.config or cfg.root / "claude" / "daemon.json"
+    return None if config.exists() else state
+
+
 def reset(cfg: Config) -> None:
     repo = cfg.require_repo()
     refuse_checkout_repo(repo, cfg.checkout)
     refuse_repo_in_wipe_targets(cfg, repo)
     refuse_inherited_instructions(repo)
+    stop_claude_daemon(cfg, os.environ)
     wipe_state(cfg)
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
@@ -386,6 +447,11 @@ def check(
 
 def run_check(cfg: Config) -> int:
     refuse_inherited_instructions(cfg.require_repo())
+    stale = stale_daemon(cfg, os.environ)
+    if stale is not None:
+        pid = f" PID {stale.pid}" if stale.pid is not None else ""
+        print(f"smoke Claude daemon{pid} is running from before the last reset; run scripts/smoke reset")
+        return 1
     line = canary(Path.home() / ".claude" / "CLAUDE.md")
     if line is None:
         print("no ~/.claude/CLAUDE.md to leak; nothing to probe")
