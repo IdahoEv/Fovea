@@ -25,15 +25,15 @@ Act on the exit code:
   already in progress, bad `git.sync_method`): relay stderr and stop.
 - **3** — `handoff=<reason>`, with `files=`, `base=`, `method=`, `next=`:
   - `conflict` — the merge (or rebase) is left in place. Go to step 2.
-  - `push-failed` — the sync is not pushed (usually the remote branch has commits this
-    one lacks; a rebase stops before rewriting in that case). Report `detail=`; do not
-    force-push. Once the user reconciles the remote:
-    - a rebase stopped before rewriting (`origin/<base>` not yet in HEAD) — run plain
-      `fovea sync`; `--finish` refuses.
-    - a failed push after the local sync — `fovea sync --finish` (`next=`) retries the
-      push, even if another writer has since integrated the base. Plain `fovea sync`
-      also pushes local-only work (or creates a new remote branch) when `origin/<base>`
-      is already in HEAD, and hands off if the remote branch has commits this one lacks.
+  - `push-failed` — the sync is not pushed; `files=` lists the remote-only changed
+    paths when the remote branch diverged. Report `detail=`; do not force-push. Run the
+    `next=` command:
+    - remote branch has commits this branch lacks — `next=` pulls that branch with the
+      configured sync method, then runs `fovea sync`; `--finish` alone cannot reconcile
+      the divergence.
+    - failed push after the local sync with no divergence — `next=` is
+      `fovea sync --finish`, which retries the push, even if another writer has since
+      integrated the base.
   - `unresolved` — paths still conflicted after `--finish`, including the next commit of a
     multi-commit rebase; `files=` lists them. Return to step 2.
 

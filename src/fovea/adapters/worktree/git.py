@@ -468,6 +468,27 @@ def unseen_remote_commits(cwd: str | Path, branch: str, remote: str = "origin") 
     return out != "0"
 
 
+def remote_only_changed_paths(
+    cwd: str | Path, branch: str, remote: str = "origin", *, ignore_cherry_picks: bool = False
+) -> list[str]:
+    """Paths changed by commits on `origin/<branch>` that HEAD lacks.
+
+    With `ignore_cherry_picks`, commits patch-equivalent to HEAD's own commits are skipped,
+    matching `unseen_remote_commits`.
+    """
+    remote_ref = f"refs/remotes/{remote}/{branch}"
+    if not rev_verify(cwd, remote_ref):
+        return []
+    args = ["log", "--format=", "--name-only", "--no-renames"]
+    if ignore_cherry_picks:
+        args += ["--cherry-pick", "--left-only"]
+        rev = f"{remote}/{branch}...HEAD"
+    else:
+        rev = f"HEAD..{remote}/{branch}"
+    out = _git_out(cwd, *args, rev)
+    return sorted({line for line in out.splitlines() if line})
+
+
 def merge_ref(cwd: str | Path, ref: str) -> ex.CommandResult:
     return _git(cwd, "merge", "--no-edit", ref)
 
