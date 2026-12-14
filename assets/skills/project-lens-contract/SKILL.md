@@ -50,6 +50,6 @@ Same locations and name rule as `/local-review-cycle` (`local-review-cycle-proce
 Then:
 
 - Keep only files that declare `Lens: collect` or `Lens: triage`. Ordinary agents never launch as lenses.
-- Run every remaining lens unless its `name` is in the `Skip:` line of `project-review.md` § Lenses (`project-config.sh find project-review.md`).
+- Run every remaining lens unless its `name` is in the `Skip:` line of `project-review.md` § Lenses (`fovea project-config find project-review.md`).
 - No `use_when:` matching: there is no diff to match against.
 - Tier 2 files are not registered agent types. Launch one as a `general-purpose` agent whose prompt is the file body, honoring its `model` frontmatter, prefixed with the inputs above and an instruction to follow this contract. `tools` frontmatter is not enforced there; the read-only rule is the guard.

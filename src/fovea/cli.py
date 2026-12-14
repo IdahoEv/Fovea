@@ -20,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
         open_pr,
         phase,
         pr_cache,
+        project_config,
         prompt,
         session,
         snapshot,
@@ -36,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
     for module in (
-        config, phase, session, takeover, describe, template, clear, snapshot, pr_cache, prompt,
+        config, phase, session, takeover, describe, template, clear, snapshot, pr_cache, project_config, prompt,
         install, start, open_pr, worktree, statusline,
     ):
         module.register_parser(subparsers)
@@ -52,6 +53,7 @@ def handlers() -> dict[str, Handler]:
         open_pr,
         phase,
         pr_cache,
+        project_config,
         prompt,
         session,
         snapshot,
@@ -84,6 +86,7 @@ def handlers() -> dict[str, Handler]:
         "start": start.handle_start,
         "discuss": start.handle_discuss,
         "open-pr": open_pr.handle,
+        "project-config": project_config.handle,
         "worktree": worktree.handle,
         "statusline": statusline.handle,
     }

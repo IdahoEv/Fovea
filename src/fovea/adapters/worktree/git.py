@@ -12,6 +12,7 @@ from fovea.contracts import RepoFacts, TreeState, TreeSync, WorktreeFacts
 
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _REMOTE_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
+_REPO_KEY_RE = re.compile(r"[^/]+(?:/[^/]+)+")
 
 
 def _git(cwd: str | Path, *args: str) -> ex.CommandResult:
@@ -51,6 +52,25 @@ def tree_sync(cwd: str | Path, *, timeout: float = 2.0) -> TreeSync:
 
 def toplevel(cwd: str | Path) -> str:
     return _git_out(cwd, "rev-parse", "--show-toplevel")
+
+
+def origin_url(cwd: str | Path, remote: str = "origin") -> str:
+    return _git_out(cwd, "remote", "get-url", remote)
+
+
+def repo_key(url: str) -> str:
+    """`owner/repo` (including nested groups) from a remote URL, or "" when unparseable or unsafe."""
+    value = url.strip().removesuffix("/").removesuffix(".git")
+    if "://" in value:
+        path = value.split("://", 1)[1]
+        path = path.split("/", 1)[1] if "/" in path else path
+    elif ":" in value:
+        path = value.split(":", 1)[1]
+    else:
+        return ""
+    if not _REPO_KEY_RE.fullmatch(path) or "." in path.split("/") or ".." in path.split("/"):
+        return ""
+    return path
 
 
 def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
