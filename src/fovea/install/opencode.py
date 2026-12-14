@@ -64,6 +64,31 @@ def strip_jsonc(text: str) -> str | None:
     return "".join(out)
 
 
+def strip_trailing_commas(text: str) -> str:
+    """Drop commas outside strings whose next non-whitespace character closes a container."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i : j + 1])
+            i = j + 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j].isspace():
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def read_config(directory: Path) -> dict[str, Any]:
     path = config_file(directory)
     if not path.is_file():
@@ -72,7 +97,7 @@ def read_config(directory: Path) -> dict[str, Any]:
     if text is None:
         return {}
     try:
-        data = json.loads(text) if text.strip() else {}
+        data = json.loads(strip_trailing_commas(text)) if text.strip() else {}
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
