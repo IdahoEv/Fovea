@@ -105,8 +105,15 @@ open(os.environ["FAKE_OSASCRIPT_LOG"], "a").write(script + "\n")
 if os.environ.get("FAKE_OSASCRIPT_FAIL"):
     print("tab denied", file=sys.stderr)
     sys.exit(1)
-# Stand in for the tab's shell starting the TUI: register the session the typed command names.
-match = re.search(r"--session (\S+)", script)
+# Stand in for the tab's shell starting the TUI: register the session the launch command names.
+# The command rides in a script file now, so search the script text and any .sh file it execs.
+candidates = [script]
+for token in re.findall(r"(/[^\s\"']+\.sh)", script):
+    try:
+        candidates.append(open(token).read())
+    except OSError:
+        pass
+match = next((m for text in candidates if (m := re.search(r"--session (\S+)", text))), None)
 if match:
     state_path = os.environ["FAKE_OC_STATE"]
     state = json.load(open(state_path)) if os.path.exists(state_path) else {"sessions": []}

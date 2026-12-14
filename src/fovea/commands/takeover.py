@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import shlex
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +20,10 @@ from fovea.settings.resolve import resolve
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("takeover", help="Replace this worktree's lead session")
     p.add_argument("--here", action="store_true", help="Make the calling session the lead instead of launching")
-    p.add_argument("--launcher", default="", help="bg, opencode, opencode-terminal, opencode-headless, or none")
+    p.add_argument(
+        "--launcher", default="", choices=["", "bg", "opencode", "opencode-terminal", "opencode-headless", "none"],
+        help="bg, opencode, opencode-terminal, opencode-headless, or none",
+    )
     p.add_argument("--yes", action="store_true", help="Replace a lead that is running or can't be checked")
     runtime.add_session_args(p)
 
@@ -109,7 +111,7 @@ def handle(args: argparse.Namespace) -> int:
     if not outcome.result.launched:
         print(outcome.result.message)
         if outcome.result.tool == opencode.TOOL and outcome.result.native_id:
-            print(f"open=cd {shlex.quote(str(worktree))} && {opencode.resume_command(outcome.result.native_id)}")
+            print(launch.resume_line(worktree, outcome.result.native_id))
         print(f"kickoff: {kickoff}")
         return 0 if launcher == "none" else 1
     print(f"launched: {outcome.result.launcher_name}" + (f" {outcome.session_id}" if outcome.session_id else ""))

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -174,6 +177,12 @@ def _bin_with_fake_opencode(tmp_path: Path) -> Path:
     return bin_dir
 
 
+def _tab_script_path(osascript_text: str) -> Path:
+    match = re.search(r"(/[^\s\"']*fovea-tab-[^\s\"']+\.sh)", osascript_text)
+    assert match is not None, osascript_text
+    return Path(match.group(1))
+
+
 def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> None:
     seen: dict[str, Any] = {}
 
@@ -191,12 +200,54 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> No
     assert result.launched
     script = seen["argv"][2]
     assert seen["argv"][:2] == ["osascript", "-e"] and seen["env"]["PWD"] == str(tmp_path)
-    assert str(tmp_path) in script and "--session ses_x" in script and "line 1\\nline 2" in script
+    # The launch command is delivered as a script file; only its path is typed into the tab shell.
+    tab_script = _tab_script_path(script)
+    assert str(tmp_path) in script and str(tab_script) in script
+    body = tab_script.read_text(encoding="utf-8")
+    assert "--session ses_x" in body and "line 1\nline 2" in body
     # The tab shell's PATH can differ from the caller's, so the script carries the resolved absolute path.
-    assert str(fake_oc) in script
-    assert 'tell application "Terminal"' in script and 'keystroke "t" using command down' in script
-    assert "count of tabs of frontWindow" in script and "in last tab of frontWindow" in script
-    assert "delay 0.2" not in script
+    assert str(fake_oc) in body
+    assert 'tell application "Terminal"' in script
+    assert "make new tab at end of tabs of front window" in script and "in newTab" in script
+    assert "in last tab" not in script and "delay 0.2" not in script
+
+
+def test_terminal_tab_delivers_untrusted_prompt_via_script_file_not_typed_text(tmp_path: Path) -> None:
+    # A fish login shell reads \' and \\ as escapes inside single quotes, so shlex-quoted kickoff
+    # text typed into the tab can land a $(...) payload in double quotes and execute it. The typed
+    # line must carry only file paths; the script file runs under /bin/sh whatever the login shell.
+    seen: dict[str, Any] = {}
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        seen.update(argv=argv, **kwargs)
+        return CommandResult(0, "", "")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    args_out = tmp_path / "args.json"
+    fake_oc = bin_dir / "opencode"
+    fake_oc.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\njson.dump(sys.argv[1:], open(os.environ['FAKE_ARGS_OUT'], 'w'))\n",
+        encoding="utf-8",
+    )
+    fake_oc.chmod(0o755)
+    pwned = tmp_path / "pwned"
+    payload = "\\'$(touch " + str(pwned) + ")'\\'"
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode", "--prompt", payload],
+        run=run, env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(bin_dir)},
+    )
+    assert result.launched
+    osascript_text = seen["argv"][2]
+    assert payload not in osascript_text and "$(touch" not in osascript_text
+
+    tab_script = _tab_script_path(osascript_text)
+    subprocess.run(
+        [str(tab_script)], check=True, env={"FAKE_ARGS_OUT": str(args_out), "PATH": "/usr/bin:/bin"}
+    )
+    assert json.loads(args_out.read_text(encoding="utf-8")) == ["--prompt", payload]
+    assert not pwned.exists()
 
 
 def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:
@@ -241,9 +292,13 @@ def test_terminal_command_strips_line_editor_control_characters(tmp_path: Path) 
     assert result.launched
     script = seen["argv"][2]
     # DEL/Ctrl-U/ESC/tab would be read by the interactive line editor (delete, kill-line,
-    # escape, completion) before the shell parser sees the quoting.
+    # escape, completion) before the shell parser sees the quoting. The typed line carries only
+    # paths now; the payload rides in the script file, read by /bin/sh instead of a line editor.
     for char in ("\x7f", "\x15", "\x1b", "\t"):
         assert char not in script
+    body = _tab_script_path(script).read_text(encoding="utf-8")
+    for char in ("\x7f", "\x15", "\x1b", "\t", ";touch /tmp/pwned;"):
+        assert char in body
 
 
 def test_unknown_display_target_fails_clean(tmp_path: Path) -> None:
@@ -332,6 +387,75 @@ def test_failed_launch_discards_pending_file(ws: dict[str, Any], worktree: Path,
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
     assert query.list_sessions() == []
+
+
+def test_opencode_session_list_timeout_is_unknown_not_an_escape(tmp_path: Path) -> None:
+    def hanging(argv: list[str], **_: Any) -> CommandResult:
+        raise subprocess.TimeoutExpired(argv[0], 30)
+
+    assert opencode.listed_native_ids(str(tmp_path), hanging) is None
+    assert opencode.session_exists("ses_x", hanging) is None
+    assert opencode.running_state("ses_x", str(tmp_path), run=hanging) == "unknown"
+
+
+def test_terminal_launch_polling_retries_until_session_visible(
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kickoff = worktree / "kickoff.md"
+    kickoff.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(opencode_launcher, "assign_native_id", lambda: "ses_poll")
+    monkeypatch.setattr(
+        opencode_launcher, "launch",
+        lambda spec, _open_display: LaunchResult(tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id),
+    )
+    polls = iter([[], [], ["ses_poll"]])
+    monkeypatch.setattr(opencode, "listed_native_ids", lambda cwd, run=None: next(polls))
+    monkeypatch.setattr(launch.time, "sleep", lambda *_args: None)
+    outcome = launch.launch_session(
+        launcher="opencode-terminal", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
+        workstream_id=ws["id"], role="lead", purpose="implement",
+    )
+    assert outcome.result.launched and outcome.linked
+    assert outcome.session_id == "opencode-ses_poll"
+
+
+def test_terminal_launch_linked_before_confirmation_counts_as_launched(
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kickoff = worktree / "kickoff.md"
+    kickoff.write_text("x", encoding="utf-8")
+    env = LifecycleEnv()
+
+    def fake_launch(spec: LaunchSpec, _open_display: Any) -> LaunchResult:
+        session_lc.start_from_pending(
+            AgentSessionFacts(tool="opencode", native_id=spec.native_id, cwd=str(worktree)), env=env
+        )
+        return LaunchResult(tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id)
+
+    monkeypatch.setattr(opencode_launcher, "launch", fake_launch)
+    monkeypatch.setattr(launch, "_session_visible", lambda *_args: False)
+    outcome = launch.launch_session(
+        launcher="opencode-terminal", worktree=worktree, kickoff_path=kickoff, label="Is7", env=env,
+        workstream_id=ws["id"], role="lead", purpose="implement",
+    )
+    assert outcome.result.launched and outcome.linked and outcome.session_id.startswith("opencode-ses_fovea")
+    rec = query.read_session(outcome.session_id)
+    assert rec is not None and rec["role"] == "lead" and rec["workstream_id"] == ws["id"]
+
+
+def test_unknown_launcher_fails_without_a_pending_launch(
+    ws: dict[str, Any], worktree: Path
+) -> None:
+    kickoff = worktree / "kickoff.md"
+    kickoff.write_text("x", encoding="utf-8")
+    outcome = launch.launch_session(
+        launcher="opencode-termanal", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
+        workstream_id=ws["id"], role="lead", purpose="implement",
+    )
+    assert not outcome.result.launched and "unknown launcher" in outcome.result.message
+    assert query.list_sessions() == []
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
 
 
 def test_terminal_launch_without_a_started_session_leaves_no_record(

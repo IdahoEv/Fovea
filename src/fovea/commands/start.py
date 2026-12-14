@@ -4,7 +4,6 @@ record, kickoff, pending launch, and the agent session."""
 from __future__ import annotations
 
 import argparse
-import shlex
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -37,7 +36,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     start.add_argument("tickets", help="Ticket id, or a comma-separated chain (12,13)")
     start.add_argument("--slug", default="", help="Workstream slug (default: distilled from the head ticket title)")
     start.add_argument(
-        "--launcher", default="",
+        "--launcher", default="", choices=["", "bg", "opencode", "opencode-terminal", "opencode-headless", "none"],
         help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
     )
     start.add_argument("--permission-mode", default="plan", help="Claude launch permission mode (default: plan)")
@@ -48,7 +47,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     discuss = subparsers.add_parser("discuss", help="Open a non-ticket discussion session in this repository")
     discuss.add_argument("topic")
     discuss.add_argument("about", nargs="?", default="", help="Short description")
-    discuss.add_argument("--launcher", default="")
+    discuss.add_argument(
+        "--launcher", default="", choices=["", "bg", "opencode", "opencode-terminal", "opencode-headless", "none"],
+        help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
+    )
     discuss.add_argument("--force", action="store_true")
     runtime.add_session_args(discuss)
 
@@ -93,7 +95,7 @@ def _print_launch(outcome: launch.LaunchOutcome, kickoff: Path, worktree: Path) 
     if outcome.session_id:
         print(f"session={outcome.session_id}")
     if outcome.result.tool == opencode.TOOL and outcome.result.native_id:
-        print(f"open=cd {shlex.quote(str(worktree))} && {opencode.resume_command(outcome.result.native_id)}")
+        print(launch.resume_line(worktree, outcome.result.native_id))
     if outcome.result.message:
         print(outcome.result.message)
     if not outcome.result.launched:

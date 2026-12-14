@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import shlex
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -14,7 +15,7 @@ from fovea.adapters.launcher import opencode as opencode_launcher
 from fovea.contracts import DISPLAY_TERMINAL, AgentSessionFacts, LaunchResult, LaunchSpec
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import paths
+from fovea.record import paths, query
 
 LAUNCHER_TOOLS = {
     "bg": "claude",
@@ -36,6 +37,10 @@ TAB_SESSION_WAIT_SECONDS = 20.0
 
 def tool_for_launcher(launcher: str) -> str:
     return LAUNCHER_TOOLS.get(launcher, "")
+
+
+def resume_line(worktree: Path, native_id: str) -> str:
+    return f"open=cd {shlex.quote(str(worktree))} && {opencode_agent.resume_command(native_id)}"
 
 
 def _session_visible(worktree: Path, native_id: str) -> bool:
@@ -77,6 +82,14 @@ def launch_session(
     """Write `<git-dir>/fovea-pending-launch.json` before spawning, so whichever of the session's own
     start hook / first `fovea prompt` or this function sees the native ID first links the session."""
     tool = tool_for_launcher(launcher)
+    if not tool and launcher not in ("", "none"):
+        unknown = LaunchResult(
+            tool="",
+            launched=False,
+            launcher_name=launcher,
+            message=f"unknown launcher {launcher!r}; use bg, opencode, opencode-terminal, opencode-headless, or none",
+        )
+        return LaunchOutcome(unknown)
     if not tool:
         none = LaunchResult(
             tool="",
@@ -111,6 +124,13 @@ def launch_session(
         if tool == "claude"
         else _confirmed(spec, opencode_launcher.launch(spec, display_target.open))
     )
+    if not result.launched and result.native_id:
+        # The session may have linked itself via the pending launch while confirmation was
+        # waiting on a session list that stayed unreadable; that is a launched session.
+        linked_rec = query.read_session(f"{tool}-{result.native_id}")
+        if linked_rec is not None and linked_rec.get("workstream_id"):
+            confirmed = replace(result, launched=True, message="session linked itself before confirmation timed out")
+            return LaunchOutcome(confirmed, linked_rec["id"], True)
     if not result.launched:
         session_lc.discard_pending_launch(worktree, tool=tool, env=env)
         return LaunchOutcome(result)

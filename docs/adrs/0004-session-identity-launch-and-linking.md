@@ -22,12 +22,12 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 
 ### OpenCode display targets
 
-The agent adapter builds the launch command; a display target runs it. `adapters/launcher/opencode.py` chooses between the TUI and headless CLI arguments, while `adapters/launcher/display.py` owns detached execution and terminal-tab opening. The same target seam can serve the Claude launcher and future herdr panes or tmux windows without changing agent command construction.
+The agent adapter builds the launch command; a display target runs it. `adapters/launcher/opencode.py` chooses between the TUI and headless CLI arguments, while `adapters/launcher/display.py` owns detached execution and terminal-tab opening. The construction/display split can serve the Claude launcher and future herdr panes or tmux windows; agent-specific confirmation (currently OpenCode's session-list check) stays with the launching command in `commands/launch.py`, the one layer allowed to import both adapter domains.
 
 | `launch.launcher` / `--launcher` | Display target |
 |---|---|
 | `opencode` | Auto: a Terminal.app tab when `TERM_PROGRAM` is `Apple_Terminal` or `iTerm.app`, otherwise headless. Once herdr and tmux targets exist, detection of `HC_TERMINAL_ID` and `TMUX` precedes this plain-terminal fallback. |
-| `opencode-terminal` | Explicit tab in Terminal.app, the one macOS terminal with a stable AppleScript tab API. iTerm and other GUI terminals use the headless target until a display target exists for them. Failure to open the tab, or a tab whose session never appears, is a failed launch. |
+| `opencode-terminal` | Explicit tab in Terminal.app, the one macOS terminal with a stable AppleScript tab API; the tab always opens there whatever terminal called Fovea. Failure to open the tab, or a tab whose session never appears, is a failed launch. |
 | `opencode-headless` | Explicit detached `opencode run`, with the launch log; this remains the CI and e2e target. |
 
 The terminal target runs `opencode --session <fovea-chosen-id> --prompt <kickoff>` after `cd` to the worktree; the headless target keeps `opencode run --session <id> --title <label> <kickoff>`. OpenCode v2.3.2 was verified on 2026-12-13 to create a previously unknown session ID when the TUI is opened with `--prompt`; no headless-seeding fallback is needed. Opening the TUI without `--prompt` did not create the session before input, so the prompt is part of the launch contract.

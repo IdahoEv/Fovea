@@ -34,9 +34,9 @@ Read each ticket back (tracker module: "Fetch a ticket"). If it is not in progre
 
 ### 4. Report
 
-One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). When `fovea start` printed `open=`, give that command: it is how the owner reaches a session that has no terminal. Do not move into the new worktree yourself; the launched session does the work.
+One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). When `launcher=none`, also tell the owner the hand-started session must run `fovea takeover --here` in the worktree to link as the workstream lead. When `fovea start` printed `open=`, give that command: it is how the owner reaches a session that has no terminal. Do not move into the new worktree yourself; the launched session does the work.
 
 ## Failures
 
 - A failed fetch, worktree creation or launch stops that group; report it and continue with the next group only if the failure was specific to that ticket.
-- On OpenCode, `opencode` opens a TUI tab when the caller has a macOS GUI terminal and runs headless elsewhere. `opencode-terminal` forces a tab; `opencode-headless` forces detached `opencode run`. Fovea links its chosen session ID as soon as the target opens. Check with `fovea list`.
+- On OpenCode, `opencode` opens a TUI tab in Terminal.app when the caller runs in Apple_Terminal or iTerm.app on macOS, and runs headless elsewhere (including tmux and VS Code terminals). `opencode-terminal` forces a Terminal.app tab; `opencode-headless` forces detached `opencode run`. Fovea links its chosen session ID as soon as the target opens. Check with `fovea list`.

@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -26,8 +27,8 @@ def target_for(launcher: str, *, env: Mapping[str, str] | None = None, platform:
     if launcher == "opencode-terminal":
         return DISPLAY_TERMINAL
     source = os.environ if env is None else env
-    # Only the terminals the tab script drives count as plain GUI terminals; tmux/vscode set
-    # TERM_PROGRAM too and must not auto-open a Terminal.app tab.
+    # The tab always opens in Terminal.app; Apple_Terminal/iTerm.app callers signal a plain
+    # macOS GUI terminal, while tmux/vscode set TERM_PROGRAM too and must not auto-open a tab.
     if launcher == "opencode" and platform == "darwin" and source.get("TERM_PROGRAM") in (
         "Apple_Terminal",
         "iTerm.app",
@@ -86,7 +87,12 @@ def _terminal_tab(
         return DisplayResult(
             launched=False, message=f"could not open Terminal tab: {argv[0] if argv else ''} not found on PATH"
         )
-    command = _typed_safe(f"cd {shlex.quote(spec.worktree)} && exec {shlex.join([resolved, *argv[1:]])}")
+    # The argv (which carries untrusted kickoff text) rides in a script file run by /bin/sh; only
+    # file paths are typed into the tab's login shell, whose quoting rules are not POSIX sh's.
+    script_path = _write_tab_script(spec, [resolved, *argv[1:]])
+    if script_path is None:
+        return DisplayResult(launched=False, message="could not open Terminal tab: could not write the launch script")
+    command = _typed_safe(f"cd {shlex.quote(spec.worktree)} && exec {shlex.quote(str(script_path))}")
     try:
         res = run(["osascript", "-e", _terminal_script(command)], cwd=spec.worktree, env=env, timeout=30)
     except (OSError, TimeoutError, subprocess.TimeoutExpired) as exc:
@@ -95,6 +101,19 @@ def _terminal_tab(
         detail = res.stderr.strip() or res.stdout.strip() or f"osascript exited {res.returncode}"
         return DisplayResult(launched=False, message=f"could not open Terminal tab: {detail}")
     return DisplayResult(launched=True, message="opened Terminal tab")
+
+
+def _write_tab_script(spec: LaunchSpec, argv: list[str]) -> Path | None:
+    directory = Path(spec.log_path).parent if spec.log_path else Path(spec.worktree)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(dir=directory, prefix="fovea-tab-", suffix=".sh")
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(f"#!/bin/sh\nexec {shlex.join(argv)}\n")
+        os.chmod(name, 0o755)
+    except OSError:
+        return None
+    return Path(name)
 
 
 # The command is typed into an interactive shell, whose line editor acts on control
@@ -119,18 +138,7 @@ def _terminal_script(command: str) -> str:
     if (count of windows) is 0 then
         do script {quoted}
     else
-        set frontWindow to front window
-        set tabCount to count of tabs of frontWindow
-        tell application "System Events" to keystroke "t" using command down
-        set created to false
-        repeat 30 times
-            if (count of tabs of frontWindow) > tabCount then
-                set created to true
-                exit repeat
-            end if
-            delay 0.1
-        end repeat
-        if not created then error "Terminal did not create a new tab"
-        do script {quoted} in last tab of frontWindow
+        set newTab to make new tab at end of tabs of front window
+        do script {quoted} in newTab
     end if
 end tell"""
