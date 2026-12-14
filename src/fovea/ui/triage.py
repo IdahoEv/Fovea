@@ -124,7 +124,9 @@ def build(
         known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
         built = build_rows(
             host, running, settings or {}, now, prs, known, exists, unlinked,
-            readings=host.readings, settings_fallback=settings_fallback,
+            readings=host.readings,
+            # A threshold resolved from this checkout or cwd says nothing about another host's agents.
+            settings_fallback=settings_fallback if not local_host or host_id == local_host else None,
         )
         stale = is_stale(snapshot, now)
         rows.extend(_on_host(row, label, stale, read_at) for row in built)

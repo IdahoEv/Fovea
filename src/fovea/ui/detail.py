@@ -18,6 +18,7 @@ from fovea.ui.view import (
     Row,
     age,
     session_name,
+    session_quota_alert,
     session_status,
     sync_glyphs,
     usage_fields,
@@ -42,14 +43,19 @@ def session_detail(
     tree: TreeState | None = None,
     host: str = "",
     reading: Mapping[str, Any] | None = None,
+    ctx: SettingsContext | None = None,
 ) -> dict[str, Any]:
     status, note = session_status(session, running, now)
     usage = usage_fields(reading, now)
+    alert = session_quota_alert(session, running, reading, ctx, now)
+    attention = list(session.get("attention", []))
     return {
         "id": session.get("id"),
         "kind": session_kind(session),
         "name": session_name(session),
-        "tags": tag_rules.session_tags(dict(session)),
+        "tags": tag_rules.session_tags(
+            dict(session), attention=(alert is not None or bool(tag_rules.open_attention(dict(session))))
+        ),
         "tool": session.get("tool"),
         "native_id": session.get("native_id"),
         "role": session.get("role", ""),
@@ -71,7 +77,9 @@ def session_detail(
         "transcript_path": session.get("transcript_path", ""),
         "previous_id": session.get("previous_id", ""),
         "resume": resume_command(str(session.get("tool", "")), str(session.get("native_id", ""))),
-        "attention": list(session.get("attention", [])),
+        "attention": attention,
+        "quota_alert": asdict(alert) if alert is not None else None,
+        "quota_warning": alert is not None,
         "ticket": "",
         "pr_number": 0,
         "pr_url": "",
@@ -147,10 +155,7 @@ def workstream_detail(
         "pr_url": row.pr_url,
         "ticket_url": row.ticket_url,
         "open_alerts": [asdict(a) for a in row.alerts],
-        "has_reading": readings is not None and (
-            row.quota_read_at or row.quota_5h_pct is not None or row.quota_7d_pct is not None
-            or row.model or row.context_percent is not None or row.cost_usd is not None
-        ),
+        "has_reading": readings is not None,
         "quota_warning": any(a.cause == "quota" for a in row.alerts),
         "model": row.model,
         "effort": row.effort,
@@ -167,6 +172,7 @@ def workstream_detail(
             session_detail(
                 s, running.get(str(s.get("id")), UNKNOWN), now, resume_command, host=host,
                 reading=(readings or {}).get(str(s.get("id", "")), {}) if readings is not None else None,
+                ctx=settings_ctx or settings_fallback,
             )
             for s in sorted(linked, key=lambda s: (s.get("role") != "lead", str(s.get("id", ""))))
         ],
@@ -183,6 +189,7 @@ def worktree_detail(
     tree: TreeState | None = None,
     host: str = "",
     readings: Mapping[str, Any] | None = None,
+    ctx: SettingsContext | None = None,
 ) -> dict[str, Any]:
     """A worktree no record covers, with any unlinked session working in its folder."""
     return {
@@ -201,6 +208,7 @@ def worktree_detail(
             session_detail(
                 s, running.get(str(s.get("id")), UNKNOWN), now, resume_command, host=host,
                 reading=(readings or {}).get(str(s.get("id", "")), {}) if readings is not None else None,
+                ctx=ctx,
             )
             for s in sessions
         ],
@@ -309,6 +317,11 @@ def _pct_text(pct: Any, stale: bool = False) -> str:
     return f"{int(float(pct))}%" + (" (stale)" if stale else "")
 
 
+def _quota_line(alert: Mapping[str, Any], stale: bool, indent: str) -> str:
+    note = " (stale reading)" if stale else ""
+    return f"{indent}[!] quota: {alert.get('request', '')}{note}"
+
+
 def _usage_lines(detail: Mapping[str, Any]) -> list[tuple[str, str]]:
     if not detail.get("has_reading"):
         return []
@@ -346,6 +359,9 @@ def _session_lines(detail: Mapping[str, Any], indent: str) -> list[str]:
         ],
         indent,
     )
+    alert = detail.get("quota_alert")
+    if alert:
+        lines.append(_quota_line(alert, bool(detail.get("quota_stale")), indent))
     return lines + [_alert_line(a, indent) for a in detail.get("attention", [])]
 
 
@@ -449,8 +465,7 @@ def render_workstream_detail(
         lines.append("  github: not read")
     quota_alerts = [a for a in detail.get("open_alerts", []) if a.get("cause") == "quota"]
     if quota_alerts:
-        stale_note = " (stale reading)" if detail.get("quota_stale") else ""
-        lines.append(f"  [!] quota: {quota_alerts[0].get('request', '')}{stale_note}")
+        lines.append(_quota_line(quota_alerts[0], bool(detail.get("quota_stale")), "  "))
     elif detail.get("has_reading"):
         stale_note = " (stale)" if detail.get("quota_stale") else ""
         lines.append(

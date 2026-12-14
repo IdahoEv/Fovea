@@ -235,18 +235,21 @@ def _stopped(session: Mapping[str, Any] | None, running: str) -> bool:
     return session is None or session.get("state") == "ended" or running in STOPPED
 
 
-def _with_quota(
-    alerts: list[Alert],
-    session: Mapping[str, Any],
+def session_quota_alert(
+    session: Mapping[str, Any] | None,
     running: str,
     reading: Mapping[str, Any] | None,
-    threshold: float | None,
+    ctx: SettingsContext | None,
     now: str,
-) -> list[Alert]:
-    if _stopped(session, running):
-        return alerts
-    alert = quota_alert(reading, threshold, str(session.get("id", "")), now)
-    return [*alerts, alert] if alert else alerts
+) -> Alert | None:
+    """A session's own quota [!]: its agent's threshold, with a stopped session exempt.
+
+    The agent comes from the reading's `tool` when it has one, because a reading knows
+    which agent wrote it even when the session record names another."""
+    if session is None or _stopped(session, running):
+        return None
+    agent = str((reading or {}).get("tool") or session.get("tool", ""))
+    return quota_alert(reading, quota_threshold(ctx, agent), str(session.get("id", "")), now)
 
 
 def urgency_group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
@@ -427,11 +430,13 @@ def helper_row(
     now: str,
     *,
     reading: Mapping[str, Any] | None = None,
-    threshold: float | None = None,
+    ctx: SettingsContext | None = None,
 ) -> Row:
     status, note = session_status(session, running, now)
-    alerts = _with_quota(_alerts(session, "session", str(session.get("id", ""))), session, running,
-                         reading, threshold, now)
+    alerts = _alerts(session, "session", str(session.get("id", "")))
+    alert = session_quota_alert(session, running, reading, ctx, now)
+    if alert is not None:
+        alerts.append(alert)
     group, since = urgency_group(alerts, False, status)
     usage = usage_fields(reading, now)
     return Row(
@@ -491,9 +496,9 @@ def workstream_row(
         alerts.extend(_alerts(session, "session", str(session.get("id", ""))))
     ctx = settings_ctx or settings_fallback
     lead_reading = (readings or {}).get(str(lead.get("id", ""))) if lead else None
-    lead_agent = str((lead_reading or {}).get("tool") or (lead.get("tool", "") if lead else ""))
-    if lead is not None:
-        alerts = _with_quota(alerts, lead, lead_running, lead_reading, quota_threshold(ctx, lead_agent), now)
+    lead_alert = session_quota_alert(lead, lead_running, lead_reading, ctx, now)
+    if lead_alert is not None:
+        alerts.append(lead_alert)
     usage = usage_fields(lead_reading, now)
     values = resolve_all(settings_ctx) if settings_ctx is not None and entry.status == "ok" else {}
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
@@ -513,10 +518,7 @@ def workstream_row(
     helper_rows = tuple(
         helper_row(
             h, running.get(str(h.get("id")), UNKNOWN), now,
-            reading=(readings or {}).get(str(h.get("id", ""))),
-            threshold=quota_threshold(
-                ctx, str(((readings or {}).get(str(h.get("id", ""))) or {}).get("tool") or h.get("tool", ""))
-            ),
+            reading=(readings or {}).get(str(h.get("id", ""))), ctx=ctx,
         )
         for h in sorted(helpers, key=lambda s: str(s.get("id", "")))
     )
@@ -559,12 +561,14 @@ def standalone_row(
     dir_exists: DirExists = is_dir,
     *,
     reading: Mapping[str, Any] | None = None,
-    threshold: float | None = None,
+    ctx: SettingsContext | None = None,
 ) -> Row | None:
     """A session outside any workstream shows while it may be running or holds an open alert,
     unless its directory is gone: once a worktree is removed its sessions have nothing left to do."""
-    alerts = _with_quota(_alerts(session, "session", str(session.get("id", ""))), session, running,
-                         reading, threshold, now)
+    alerts = _alerts(session, "session", str(session.get("id", "")))
+    alert = session_quota_alert(session, running, reading, ctx, now)
+    if alert is not None:
+        alerts.append(alert)
     status, note = session_status(session, running, now)
     cwd = str(session.get("cwd", ""))
     if not alerts and (status == "ended" or (cwd and not dir_exists(cwd))):
@@ -653,10 +657,9 @@ def build_rows(
     for session in standalone:
         sid = str(session.get("id", ""))
         reading = readings_map.get(sid) if isinstance(readings_map, Mapping) else None
-        agent = str((reading or {}).get("tool") or session.get("tool", ""))
         row = standalone_row(
             session, running.get(sid, UNKNOWN), now, dir_exists,
-            reading=reading, threshold=quota_threshold(settings_fallback, agent),
+            reading=reading, ctx=settings_fallback,
         )
         if row is not None:
             rows.append(row)

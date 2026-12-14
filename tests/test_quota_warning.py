@@ -119,7 +119,7 @@ def test_an_ended_session_gets_no_quota_warning() -> None:
 def test_standalone_session_warns_in_group_4() -> None:
     session = {**lead(), "workstream_id": ""}
     row = standalone_row(session, "running", NOW, lambda p: True,
-                         reading=reading(99), threshold=80)
+                         reading=reading(99), ctx=ctx(CLAUDE_CTX))
     assert row is not None and row.group == 4 and "!" in row.tags and quota_alerts(row)
 
 
@@ -173,3 +173,77 @@ def test_triage_list_shows_the_quota_outcome_after_a_reading_snapshot() -> None:
 @pytest.mark.parametrize("pct,over", [(80, False), (81, True)])
 def test_the_threshold_is_strictly_over(pct: int, over: bool) -> None:
     assert bool(quota_alerts(ws_row(reading(pct)))) is over
+
+
+def snapshot_for(host_id: str, sessions: list[dict], workstreams: list[dict] | None = None) -> dict:
+    return {
+        "schema_version": 0, "host_id": host_id, "read_at": NOW,
+        "sessions": sessions,
+        "running_checks": [{"session_id": s["id"], "state": "running"} for s in sessions],
+        "workstreams": workstreams or [],
+        "readings": {s["id"]: reading(96, tool=s["tool"]) for s in sessions},
+    }
+
+
+def test_a_helper_session_warns_through_its_workstreams_settings() -> None:
+    helper = {**lead(), "id": "claude-2", "role": "helper"}
+    row = workstream_row(
+        entry(), [lead(), helper], {"claude-1": "running", "claude-2": "running"}, ctx(CLAUDE_CTX), NOW,
+        readings={"claude-1": reading(10), "claude-2": reading(99)},
+    )
+    [helper_row] = row.helpers
+    assert helper_row.group == 4 and quota_alerts(helper_row) and "!" in helper_row.tags
+    assert row.group != 4 and quota_alerts(row) == []
+
+
+def test_show_details_the_warning_on_an_over_threshold_session() -> None:
+    found = detail.session_detail(
+        {**lead(), "workstream_id": ""}, "running", NOW, lambda t, n: "",
+        reading=reading(96), ctx=ctx(CLAUDE_CTX),
+    )
+    text = detail.render_session_detail(found)
+    assert "[!] quota:" in text and "96%" in text and "80%" in text
+    assert "!" in found["tags"] and found["quota_warning"]
+
+
+def test_a_workstream_detail_without_readings_shows_na_quota() -> None:
+    found = detail.workstream_detail(
+        entry(), [lead()], {"claude-1": "running"}, ctx(CLAUDE_CTX), NOW,
+        lambda tool, native: "", readings={},
+    )
+    assert found["has_reading"] and not found["quota_warning"]
+    assert "quota: 5h NA, 7d NA" in detail.render_workstream_detail(found)
+
+
+def test_template_preview_session_carries_the_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fovea.commands import template
+
+    monkeypatch.setattr(template.runtime, "running_check", lambda *a: (lambda record: "running"))
+    items = template._session_items(
+        {**lead(), "workstream_id": ""}, NOW, reading(96), ctx(CLAUDE_CTX)
+    )
+    assert items["attention"].value.text == "[!]"
+
+
+def test_a_remote_hosts_rows_do_not_borrow_the_local_threshold() -> None:
+    local, remote = "h" * 32, "r" * 32
+    ws = {"id": "ws-1", "path": "/work/x", "status": "ok", "reason": "", "record": entry().record}
+    remote_rows = triage.build(
+        [snapshot_for(remote, [lead()], [ws])], now=NOW, settings={}, dir_exists=lambda p: True,
+        local_host=local, settings_fallback=ctx(CLAUDE_CTX),
+    )
+    assert quota_alerts(remote_rows[0]) == [] and remote_rows[0].group != 4
+    local_rows = triage.build(
+        [snapshot_for(local, [lead()], [ws])], now=NOW, settings={}, dir_exists=lambda p: True,
+        local_host=local, settings_fallback=ctx(CLAUDE_CTX),
+    )
+    assert quota_alerts(local_rows[0])
+
+
+def test_a_local_standalone_session_warns_from_the_local_threshold() -> None:
+    standalone = {**lead(), "workstream_id": ""}
+    rows = triage.build(
+        [snapshot_for("h" * 32, [standalone])], now=NOW, settings={}, dir_exists=lambda p: True,
+        local_host="h" * 32, settings_fallback=ctx(CLAUDE_CTX),
+    )
+    assert quota_alerts(rows[0]) and rows[0].group == 4

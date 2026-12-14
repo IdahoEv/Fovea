@@ -68,8 +68,11 @@ def _workstream_items(entry: WorkstreamEntry, host: HostState, now: str) -> valu
     return values.workstream_items(row, entry.record, ctx, pr_entry, now)
 
 
-def _session_items(session: dict[str, Any], now: str, reading: dict[str, Any] | None = None) -> values.Items:
-    row = view.helper_row(session, runtime.running_check()(session), now, reading=reading)
+def _session_items(
+    session: dict[str, Any], now: str, reading: dict[str, Any] | None = None,
+    ctx: SettingsContext | None = None,
+) -> values.Items:
+    row = view.helper_row(session, runtime.running_check()(session), now, reading=reading, ctx=ctx)
     if session.get("role") != "helper":
         row = replace(row, kind="standalone", glyph=view.GLYPHS["standalone"])
     return values.session_items(row, session)
@@ -91,7 +94,11 @@ def _live_items(args: argparse.Namespace) -> tuple[values.Items, str] | None:
     now = utc_now()
     if kind == "workstream":
         return _workstream_items(obj, host, now), obj.path
-    return _session_items(obj, now, host.readings.get(str(obj.get("id", "")))), str(obj.get("cwd") or args.dir)
+    folder = str(obj.get("cwd") or args.dir)
+    return (
+        _session_items(obj, now, host.readings.get(str(obj.get("id", ""))), runtime.settings_for(folder)),
+        folder,
+    )
 
 
 def _missing(lines: list[Line], items: values.Items) -> list[str]:

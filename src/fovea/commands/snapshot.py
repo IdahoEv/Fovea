@@ -169,13 +169,14 @@ def _session_output(
                    and Path(cwd).resolve().is_relative_to(Path(entry.path).resolve()))
     pr_head = _pr_head(entry, _pr_entry(entry)) if entry is not None and in_worktree else ""
     tree = _tree(cwd, pr_head)
+    ctx = data.settings.get(entry.id) if entry is not None else _safe_settings(cwd)
     found = detail.session_detail(
         session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
         tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", "")), {}),
+        ctx=ctx,
     )
-    ctx = data.settings.get(entry.id) if entry is not None else None
     warned: set[str] = set()
-    header = _title_header(found, ctx or _safe_settings(cwd), tree, titled=titled, warned=warned)
+    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
     text = detail.render_session_detail(found, header=header)
     if entry is not None:
         found["workstream"], ws_text = _workstream_output(
@@ -194,7 +195,7 @@ def _worktree_output(
     tree = _tree(path)
     found = detail.worktree_detail(
         worktree, here, data.running, data.now, resume_command, tree=tree, host=host_id,
-        readings=data.host.readings,
+        readings=data.host.readings, ctx=_safe_settings(path),
     )
     header = _title_header(found, _safe_settings(path), tree, titled=titled)
     return found, detail.render_worktree_detail(found, header=header)
