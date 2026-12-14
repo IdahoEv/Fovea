@@ -11,7 +11,7 @@ from fovea.contracts import NamingContext, QuotaWindow, StatusInput, TicketFact,
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
 from fovea.ui.names import surface_name
-from fovea.ui.templates import STYLE_RESET, TemplateValue, render_line
+from fovea.ui.templates import STYLE_RESET, TemplateValue, closed_line, render_line, visible_width
 
 SCREEN = "claude_statusline"
 
@@ -33,8 +33,6 @@ PROJECT_COLORS = {
 }
 
 _LINK_END = "\x1b]8;;\a"
-_ESCAPE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;[^\a]*\a")
-_CUT_ESCAPE = re.compile(r"\x1b(\[[0-9;]*|\][^\a]*)?$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _NAME_TAGS = re.compile(r"^(\[[^\]]*\]\s*)+")
 
@@ -46,11 +44,6 @@ class StatusFacts:
     workstream: Mapping[str, Any] | None = None
     workstream_unreadable: bool = False
     sync: TreeSync | None = None
-
-
-def visible_width(text: str) -> int:
-    # An escape cut off at the end counts as hidden too, so width never shrinks as a line grows.
-    return len(_ESCAPE.sub("", _CUT_ESCAPE.sub("", text)))
 
 
 def _clean(text: str) -> str:
@@ -184,13 +177,6 @@ def status_values(
     }
 
 
-def _closed(line: str) -> str:
-    """A width cut can land inside an escape sequence or leave a color or link open."""
-    whole = _CUT_ESCAPE.sub("", line)
-    open_link = whole.count("\x1b]8;;") % 2
-    return whole + (_LINK_END if open_link else "") + (STYLE_RESET if "\x1b" in whole else "")
-
-
 def render_statusline(
     values: Mapping[str, TemplateValue], spec: Any, *, width: int | None = None
 ) -> str:
@@ -206,5 +192,5 @@ def render_statusline(
         for line in spec["lines"]
     ]
     if width is not None:
-        lines = [_closed(line) for line in lines]
+        lines = [closed_line(line) for line in lines]
     return "\n".join(lines)

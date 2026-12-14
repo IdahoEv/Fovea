@@ -7,6 +7,12 @@
   agent: claude
   status: idle
   running: running
+  model: NA
+  effort: NA
+  context: NA
+  cost: $NA
+  quota 5h: NA
+  quota 7d: NA
   purpose: governor
   summary: Grooming the M1b backlog
   cwd: /work/widget

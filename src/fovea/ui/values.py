@@ -74,11 +74,32 @@ def _review_items(record: Mapping[str, Any]) -> Items:
     }
 
 
+def _usage_items(row: Row) -> Items:
+    """Reading-backed usage values; agents without a reading keep the `NA` forms from `_uncollected`."""
+    stale = row.quota_stale
+    out: Items = {}
+    if row.model:
+        out["model"] = Item(TemplateValue(row.model), "")
+    if row.effort:
+        out["effort"] = Item(TemplateValue(row.effort), "")
+    if row.context_percent is not None:
+        out["context"] = Item(TemplateValue(f"{int(row.context_percent)}%", stale=stale), "")
+        out["context.bar"] = Item(TemplateValue(None, unavailable="NA"), "no bar for a stored reading")
+    if row.cost_usd is not None:
+        out["cost"] = Item(TemplateValue(f"${row.cost_usd:.2f}", stale=stale), "")
+    if row.quota_5h_pct is not None:
+        out["quota_5h"] = Item(TemplateValue(f"{int(row.quota_5h_pct)}%", stale=stale), "")
+    if row.quota_7d_pct is not None:
+        out["quota_7d"] = Item(TemplateValue(f"{int(row.quota_7d_pct)}%", stale=stale), "")
+    return out
+
+
 def _common_items(row: Row) -> Items:
     flagged = bool(row.alerts) or row.ready_to_merge
     helper = row.kind == "helper"
     return {
         **_uncollected(),
+        **_usage_items(row),
         "kind": _text(row.glyph, ""),
         "kind.long": _text(row.kind, ""),
         "kind.helper": _text(GLYPHS["helper"] if helper else "", "shown only for helpers"),

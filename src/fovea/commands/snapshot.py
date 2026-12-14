@@ -22,7 +22,7 @@ from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.settings.layers import SettingsContext
-from fovea.ui import detail, triage, view
+from fovea.ui import detail, screens, templates, triage, view
 from fovea.ui import snapshot as ui_snapshot
 
 SESSION_ID_RE = re.compile(r"^(?:claude|opencode|codex|agy)-[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
@@ -116,43 +116,101 @@ def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
     return ""
 
 
+def _safe_settings(folder: str) -> SettingsContext | None:
+    try:
+        return runtime.settings_for(folder or ".")
+    except Exception:
+        return None
+
+
+def _title_header(
+    found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, titled: bool,
+    warned: set[str] | None = None,
+) -> str | None:
+    if not titled or ctx is None:
+        return None
+    rich = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    width = shutil.get_terminal_size().columns if rich else 0
+
+    def render(budget: int | None) -> str:
+        return screens.render_title(
+            "rich_title" if rich else "simple_list", detail.header_row(found), ctx,
+            tree=tree, rich=rich, width=budget,
+        )
+
+    try:
+        header = render(width or None)
+        glyph = detail.title_glyph(str(found.get("kind", "session")))
+        if rich and width and not header.startswith(glyph):
+            # `_titled` adds the glyph after rendering; reserve its room so the title stays within the terminal.
+            header = render(max(1, width - len(glyph) - 1))
+        return header
+    except (screens.ScreenTemplateError, templates.TemplateSyntaxError) as exc:
+        if warned is None or str(exc) not in warned:
+            print(f"warning: {exc}; using the default heading", file=sys.stderr)
+            if warned is not None:
+                warned.add(str(exc))
+        return None
+
+
 def _workstream_output(
-    entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = ""
+    entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = "", *, titled: bool = True,
+    warned: set[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
     pr_entry = _pr_entry(entry)
+    tree = _tree(entry.path, _pr_head(entry, pr_entry))
+    ctx = data.settings.get(entry.id) or (_safe_settings(entry.path) if entry.path else None)
     found = detail.workstream_detail(
-        entry, _linked(data.host, entry.id), data.running, data.settings.get(entry.id), data.now, resume_command,
-        pr_entry, tree=_tree(entry.path, _pr_head(entry, pr_entry)),
+        entry, _linked(data.host, entry.id), data.running, ctx, data.now, resume_command,
+        pr_entry, tree=tree,
         project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
+        readings=data.host.readings, settings_fallback=ctx,
     )
-    return found, detail.render_workstream_detail(found, shown=shown)
+    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
+    return found, detail.render_workstream_detail(found, shown=shown, header=header)
 
 
-def _session_output(session: dict[str, Any], data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
+def _session_output(
+    session: dict[str, Any], data: Gathered, host_id: str, *, titled: bool = True
+) -> tuple[dict[str, Any], str]:
     entry = targets.workstream_of(data.host, session)
     cwd = str(session.get("cwd", ""))
     in_worktree = (entry is not None and bool(entry.path and cwd)
                    and Path(cwd).resolve().is_relative_to(Path(entry.path).resolve()))
     pr_head = _pr_head(entry, _pr_entry(entry)) if entry is not None and in_worktree else ""
+    tree = _tree(cwd, pr_head)
+    folder = entry.path if entry is not None and entry.path else cwd
+    ctx = (data.settings.get(entry.id) if entry is not None else None) or _safe_settings(folder)
     found = detail.session_detail(
         session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
-        tree=_tree(cwd, pr_head), host=host_id,
+        tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", ""))),
+        ctx=ctx,
     )
-    text = detail.render_session_detail(found)
+    warned: set[str] = set()
+    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
+    text = detail.render_session_detail(found, header=header)
     if entry is not None:
-        found["workstream"], ws_text = _workstream_output(entry, data, host_id, str(session.get("id", "")))
+        found["workstream"], ws_text = _workstream_output(
+            entry, data, host_id, str(session.get("id", "")), titled=titled, warned=warned
+        )
         slug = found["workstream"]["slug"]
         text += f"\n  workstream: {entry.id} ({slug or 'unknown'}) at {entry.path}\n{ws_text}"
     return found, text
 
 
-def _worktree_output(worktree: dict[str, Any], data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
+def _worktree_output(
+    worktree: dict[str, Any], data: Gathered, host_id: str, *, titled: bool = True
+) -> tuple[dict[str, Any], str]:
     path = str(worktree["path"])
     here = view.open_sessions_in(path, view.unlinked_sessions(data.host))
+    tree = _tree(path)
+    ctx = _safe_settings(path)
     found = detail.worktree_detail(
-        worktree, here, data.running, data.now, resume_command, tree=_tree(path), host=host_id,
+        worktree, here, data.running, data.now, resume_command, tree=tree, host=host_id,
+        readings=data.host.readings, ctx=ctx,
     )
-    return found, detail.render_worktree_detail(found)
+    header = _title_header(found, ctx, tree, titled=titled)
+    return found, detail.render_worktree_detail(found, header=header)
 
 
 def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], str] | None:
@@ -161,17 +219,17 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
     if not args.id and not args.session:
         worktree = _unlinked_worktree(data.host, "", args.dir)
         if worktree:
-            return _worktree_output(worktree, data, host_id)
+            return _worktree_output(worktree, data, host_id, titled=not args.json)
     target = targets.resolve(args.id, data.host, data.settings, args)
     if target is not None:
         kind, obj = target
         render = _workstream_output if kind == "workstream" else _session_output
-        return render(obj, data, host_id)
+        return render(obj, data, host_id, titled=not args.json)
     unreadable = _unreadable_session(args.id)
     if unreadable is not None:
         return unreadable, detail.render_unreadable_session(unreadable)
     worktree = _unlinked_worktree(data.host, args.id, args.dir) if args.id else None
-    return _worktree_output(worktree, data, host_id) if worktree else None
+    return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None
 
 
 def _show(args: argparse.Namespace) -> int:
@@ -201,11 +259,13 @@ def _list(args: argparse.Namespace) -> int:
     projects = _projects(data.host)
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,
+        readings=data.host.readings,
         unlinked_worktrees=discovery.unlinked_worktrees(data.host), projects=projects,
     )
+    default_settings = _safe_settings(".")
     rows = triage.build(
         [snapshot, *query.list_cache_hosts()], now=data.now, settings=data.settings, prs=pr_cache.entries(prs),
-        projects=projects, local_host=host_id,
+        projects=projects, local_host=host_id, settings_fallback=default_settings, settings_for=_safe_settings,
     )
     rows = triage.filter_rows(rows, project=args.project, host=args.host)
     if args.json:
@@ -213,7 +273,15 @@ def _list(args: argparse.Namespace) -> int:
         return 0
     width = args.width if args.width is not None else (shutil.get_terminal_size().columns if sys.stdout.isatty() else 0)
     color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-    print(triage.render_list(rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color))
+    errors: list[str] = []
+    text = triage.render_list(
+        rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
+        settings=data.settings, default_settings=default_settings, template_errors=errors,
+        settings_for=_safe_settings, local_host=host_id,
+    )
+    for error in errors:
+        print(f"warning: {error}; that section uses the default row", file=sys.stderr)
+    print(text)
     return 0
 
 

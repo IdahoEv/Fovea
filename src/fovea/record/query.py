@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -197,6 +197,7 @@ class WorkstreamEntry:
 class HostState:
     sessions: tuple[dict[str, Any], ...]
     workstreams: tuple[WorkstreamEntry, ...]
+    readings: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _read_workstream_retrying(path: str) -> WorkstreamRead | None:
@@ -242,4 +243,6 @@ def load_host(root: Path | None = None) -> HostState:
             continue
         if data is not None:
             workstreams.append(load_workstream_entry(data))
-    return HostState(sessions=tuple(list_sessions(root)), workstreams=tuple(workstreams))
+    return HostState(
+        sessions=tuple(list_sessions(root)), workstreams=tuple(workstreams), readings=list_readings(root)
+    )

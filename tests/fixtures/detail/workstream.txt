@@ -23,6 +23,12 @@
     agent: claude
     status: ended (idle 1h ago)
     running: not_running
+    model: NA
+    effort: NA
+    context: NA
+    cost: $NA
+    quota 5h: NA
+    quota 7d: NA
     purpose: implement
     end_reason: exit
     cwd: /work/Is21-add-slugify-helper
