@@ -297,7 +297,9 @@ def uninstall(manifest_path: Path) -> Outcome:
             try:
                 path.rmdir()
             except OSError:
-                keep.append(entry)
+                # Keep retrying only while a file Fovea left inside may still be removed later.
+                if any(Path(kept["path"]).is_relative_to(path) for kept in keep):
+                    keep.append(entry)
                 continue
             outcome.written.append(str(path))
         elif entry["kind"] == "config":

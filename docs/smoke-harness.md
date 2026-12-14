@@ -22,7 +22,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 | Command | Does | Touches |
 | --- | --- | --- |
-| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/` and `bin/` under the root; worktrees and local branches of the scratch repo |
+| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/`, `codex/` and `bin/` under the root; worktrees and local branches of the scratch repo |
 | `env` | Prints `export` lines for `eval "$(scripts/smoke env)"` | Nothing |
 | `seed N` | Opens N issues in the scratch repo | GitHub issues on the scratch repo |
 | `watch [--interval S]` | Logs and prints `fovea list` each time Fovea state changes | `$FOVEA_SMOKE_ROOT/watch.log` |

@@ -459,17 +459,31 @@ def test_uninstall_removes_the_empty_skill_tree_install_created(
     assert not dirs["codex"].exists()
 
 
-def test_uninstall_retries_a_skill_dir_it_could_not_remove(
+def test_uninstall_retries_a_skill_dir_holding_a_kept_file(
     dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert install(capsys, dirs, "--yes")[0] == 0
-    keep = dirs["codex"] / "skills" / "start" / "notes.md"
-    keep.write_text("mine\n", encoding="utf-8")
+    wrapper = dirs["codex"] / "skills" / "start" / "SKILL.md"
+    installed = wrapper.read_text(encoding="utf-8")
+    wrapper.write_text("mine\n", encoding="utf-8")
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and "changed since install" in out
+    assert wrapper.read_text(encoding="utf-8") == "mine\n"
+    wrapper.write_text(installed, encoding="utf-8")
     assert run(capsys, "uninstall")[0] == 0
-    assert keep.read_text(encoding="utf-8") == "mine\n"
-    keep.unlink()
+    assert not (dirs["codex"] / "skills" / "start").exists()
+    assert not (dirs["state"] / "install-manifest.json").exists()
+
+
+def test_uninstall_drops_a_recorded_dir_that_is_already_gone(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    for wrapper in (dirs["codex"] / "skills").glob("*/SKILL.md"):
+        wrapper.unlink()
+    (dirs["codex"] / "skills" / "start").rmdir()
     assert run(capsys, "uninstall")[0] == 0
-    assert not dirs["codex"].exists()
+    assert not (dirs["state"] / "install-manifest.json").exists()
 
 
 def test_reinstall_keeps_generated_wrappers_owned_for_a_clean_uninstall(
