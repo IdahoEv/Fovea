@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -194,7 +195,11 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> No
     spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
     result = display.open(
         spec, ["opencode", "--session", "ses_x", "--prompt", "line 1\nline 2"],
-        run=run, env={"TERM_PROGRAM": "iTerm.app", "PATH": str(fake_oc.parent)},
+        run=run,
+        env={
+            "TERM_PROGRAM": "iTerm.app", "PATH": str(fake_oc.parent),
+            "XDG_STATE_HOME": str(tmp_path / "state"), "HC_TERMINAL_ID": "caller-terminal",
+        },
     )
 
     assert result.launched
@@ -207,6 +212,10 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> No
     assert "--session ses_x" in body and "line 1\nline 2" in body
     # The tab shell's PATH can differ from the caller's, so the script carries the resolved absolute path.
     assert str(fake_oc) in body
+    # State and config roots follow the caller, not the tab shell's rc environment.
+    assert shlex.quote(str(fake_oc.parent)) in body
+    assert f"export XDG_STATE_HOME={shlex.quote(str(tmp_path / 'state'))}" in body
+    assert "HC_TERMINAL_ID" not in body
     assert 'tell application "Terminal"' in script
     assert "make new tab at end of tabs of front window" in script and "in newTab" in script
     assert "in last tab" not in script and "delay 0.2" not in script

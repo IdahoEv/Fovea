@@ -91,7 +91,7 @@ def _terminal_tab(
     # /bin/sh; only the script path is typed into the tab's login shell, whose quoting rules are
     # not POSIX sh's. A path containing ' or \ (or controls) cannot be quoted safely for every
     # login shell, so fail cleanly instead of typing it.
-    script_path = _write_tab_script(spec, [resolved, *argv[1:]])
+    script_path = _write_tab_script(spec, [resolved, *argv[1:]], env)
     if script_path is None:
         return DisplayResult(launched=False, message="could not open Terminal tab: could not write the launch script")
     if any(char in str(script_path) for char in "'\\") or any(
@@ -115,14 +115,32 @@ def _terminal_tab(
     return DisplayResult(launched=True, message="opened Terminal tab")
 
 
-def _write_tab_script(spec: LaunchSpec, argv: list[str]) -> Path | None:
+TAB_ENV_KEYS = ("PATH", "HOME")
+TAB_ENV_PREFIXES = ("XDG_", "OPENCODE_", "FOVEA_", "CLAUDE_CONFIG_DIR")
+
+
+def _tab_env_exports(env: Mapping[str, str]) -> str:
+    """The tab shell's rc environment differs from the caller's; carry the vars that pick the
+    agent's state, config and executable so the TUI and `fovea prompt` use the same roots."""
+    keys = sorted(
+        key
+        for key in env
+        if key in TAB_ENV_KEYS or any(key.startswith(prefix) for prefix in TAB_ENV_PREFIXES)
+    )
+    return "".join(f"export {key}={shlex.quote(env[key])}\n" for key in keys if "\0" not in env[key])
+
+
+def _write_tab_script(spec: LaunchSpec, argv: list[str], env: Mapping[str, str]) -> Path | None:
     directory = Path(spec.log_path).parent if spec.log_path else Path(spec.worktree)
     try:
         directory.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(dir=directory, prefix="fovea-tab-", suffix=".sh")
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             # The script deletes itself before exec; the shell holds it open on its fd.
-            out.write(f"#!/bin/sh\n/bin/rm -f -- \"$0\"\ncd {shlex.quote(spec.worktree)} || exit 126\nexec {shlex.join(argv)}\n")
+            out.write(
+                f"#!/bin/sh\n/bin/rm -f -- \"$0\"\n{_tab_env_exports(env)}"
+                f"cd {shlex.quote(spec.worktree)} || exit 126\nexec {shlex.join(argv)}\n"
+            )
         os.chmod(name, 0o755)
     except OSError:
         return None
