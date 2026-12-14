@@ -110,6 +110,15 @@ def test_governor_prompt_sets_purpose_and_keeps_a_user_set_one(
     rec = query.read_session(user_linked_sid)
     assert rec is not None and rec["purpose"] == "implement" and rec["workstream_id"] == ws["id"]
 
+    stale_sid = session(tool, f"{native}-linked-gov", worktree, ws["id"], "lead")
+    session_lc.set_purpose(stale_sid, "governor", source="agent", env=ENV)
+    rc, out, err = prompt(capsys, "governor", "--session", stale_sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert out.splitlines()[1] == "role: unlinked"
+    rec = query.read_session(stale_sid)
+    assert rec is not None and rec["purpose"] == "governor"
+    assert "workstream_id" not in rec and "role" not in rec
+
 
 def test_governor_prompt_leaves_state_alone_when_settings_fail(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
