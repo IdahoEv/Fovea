@@ -151,7 +151,9 @@ def test_unattended_stop_accepts_only_sign_off_and_no_valid_fixes() -> None:
     stop = next(line for line in text.splitlines() if line.startswith("**Stop procedure"))
     accept_clause = stop.split("Only acceptance stops")[1].split("Any other stop")[0]
     assert "`--review G ok --session <id>`" in accept_clause
+    assert "`fovea phase`" in accept_clause
     assert '"reviewer sign-off"' in accept_clause and '"no valid fixes"' in accept_clause
+    assert "unless" in accept_clause and "already accepted" in accept_clause
     reject_clause = stop.split("Any other stop")[1].split("Then run")[0]
     for reason in ("round cap", "failed commit or push", "no PR", "poll timeout", "reviewer unavailable"):
         assert reason in reject_clause, reason
@@ -160,6 +162,9 @@ def test_unattended_stop_accepts_only_sign_off_and_no_valid_fixes() -> None:
     assert len(exits) == 2, exits
     for line in exits:
         assert "records the round accepted" in line
+        assert "instead" in line
+    round_cap = next(line for line in text.splitlines() if "last=1" in line and "once the actions are posted" in line)
+    assert "files were pushed" in round_cap, round_cap
 
 
 def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
