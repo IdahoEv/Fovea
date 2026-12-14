@@ -37,4 +37,4 @@ Prompts are authored once in Claude-format Markdown with YAML frontmatter. Nothi
 [i288]: https://github.com/IdahoEv/dotfiles/issues/288
 [i289]: https://github.com/IdahoEv/dotfiles/issues/289
 [agents]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md
-[roadmap-pa]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#prompts-and-agents
+[roadmap-pa]: ../fovea-roadmap.md#prompts-and-agents

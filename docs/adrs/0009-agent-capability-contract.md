@@ -66,5 +66,5 @@ Subagents on Claude Code and OpenCode cannot prompt the user directly. When a su
 [agents-feat]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#missing-features
 [agents-inv]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#feature-inventory
 [oc-local]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/workflow/adapters/opencode-local.md
-[roadmap-cmd]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#commands
-[roadmap-m2]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#milestone-2
+[roadmap-cmd]: ../fovea-roadmap.md#commands
+[roadmap-m2]: ../fovea-roadmap.md#milestone-2

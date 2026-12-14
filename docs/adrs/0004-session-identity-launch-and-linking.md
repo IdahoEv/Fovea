@@ -83,4 +83,4 @@ Starting a session never runs `lifecycle.lead.check` (B2). The lead check runs w
 [i281]: https://github.com/IdahoEv/dotfiles/issues/281
 [lifecycle]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-lifecycle.md
 [ui-id]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#identity
-[roadmap-m2]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#milestone-2
+[roadmap-m2]: ../fovea-roadmap.md#milestone-2

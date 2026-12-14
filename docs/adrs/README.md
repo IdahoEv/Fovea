@@ -1,8 +1,8 @@
 # Fovea Architecture Decision Records (M1a Batch)
 
-Provenance: drafted from [`fovea-m1-decision-map.md`](file:///Users/evan/Documents/Development/dotfiles/main/docs/local/fovea-m1-decision-map.md), [`fovea-roadmap.md`](file:///Users/evan/Documents/Development/dotfiles/main/docs/fovea-roadmap.md), and cited `IdahoEv/dotfiles` design documents at commit `a736ee7961512c83a9877c306e8294895c90701b` (2026-11-29).
+Provenance: drafted from [`fovea-m1-decision-map.md`](file:///Users/evan/Documents/Development/dotfiles/main/docs/local/fovea-m1-decision-map.md), [`fovea-roadmap.md`](../fovea-roadmap.md), and cited `IdahoEv/dotfiles` design documents at commit `a736ee7961512c83a9877c306e8294895c90701b` (2026-11-29).
 
-**Summary:** ADRs `0001`–`0010` specify the **M1a two-agent slice (`claude` + `opencode` on one host)**, incorporating settled blockers `B1`–`B8`, added requirements `A1`–`A2`, source conflict resolutions `C1`–`C3`, and slice decisions `E1`–`E12`. For **M1b** (4 agents, 2 hosts, Triage List, herdr panel, statuslines, merge-readiness refresh), `B9`–`B15` are decided (`B9` verified across Mac and `tower` on 2026-12-12; see [`b9-spike-report.md`](../local/b9-spike-report.md)).
+**Summary:** ADRs `0001`–`0011` specify the **M1a two-agent slice (`claude` + `opencode` on one host)**, incorporating settled blockers `B1`–`B8`, added requirements `A1`–`A2`, source conflict resolutions `C1`–`C3`, and slice decisions `E1`–`E12`. For **M1b** (4 agents, 2 hosts, Triage List, herdr panel, statuslines, merge-readiness refresh), `B9`–`B15` are decided (`B9` verified across Mac and `tower` on 2026-12-12; see [`b9-spike-report.md`](../local/b9-spike-report.md)).
 
 ## ADR Index (M1a Slice Batch)
 

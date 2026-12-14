@@ -49,4 +49,4 @@ Fovea classifies every dotfiles prompt file or mixed-file section by `#288`'s fi
 [i289]: https://github.com/IdahoEv/dotfiles/issues/289
 [prompts]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-prompts.md
 [agents-effects]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#effects-on-other-issues
-[roadmap-pa]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#prompts-and-agents
+[roadmap-pa]: ../fovea-roadmap.md#prompts-and-agents
