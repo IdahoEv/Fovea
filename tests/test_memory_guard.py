@@ -552,8 +552,8 @@ def test_launch_warns_with_per_session_estimate_from_a_process_snapshot(
     rc, out, err = run_cli("discuss", "architecture", "--launcher", "bg", "--dir", str(launch_repo))
     assert rc == 0, err
     assert "WARNING (fovea discuss)" in err
-    assert "claude pid 2147483646" in err
-    assert "largest sessions (estimates)" in err
+    assert "claude pid 2147483646 [?] uses ~4.8 GB (> 4096 MB per-session warning)" in err
+    assert "largest sessions (estimates): claude pid 2147483646 [?] ~4.8 GB" in err
     assert "launched=yes" in out
 
 
