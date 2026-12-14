@@ -111,6 +111,8 @@ def build(
     """Rows from the newest snapshot of each host, in urgency order, with unsubstantiated hosts' rows last
     as the stale section. Directories are checked only on `local_host` (every host when it is unset).
     `settings_for` resolves a local folder's settings; other hosts' folders resolve nothing."""
+    if (settings_fallback is not None or settings_for is not None) and not local_host:
+        raise ValueError("build needs local_host when given local settings")
     rows: list[Row] = []
     for snapshot in latest_per_host(snapshots):
         host_id = str(snapshot.get("host_id", ""))

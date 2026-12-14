@@ -285,6 +285,12 @@ def test_render_list_rejects_folder_settings_without_local_host() -> None:
         triage.render_list([], NOW, settings_for=lambda path: ctx(CLAUDE_CTX))
 
 
+def test_build_rejects_local_settings_without_local_host() -> None:
+    for kwargs in ({"settings_fallback": ctx(CLAUDE_CTX)}, {"settings_for": lambda path: ctx(CLAUDE_CTX)}):
+        with pytest.raises(ValueError, match="local_host"):
+            triage.build([snapshot_for("h" * 32, [lead()])], now=NOW, settings={}, **kwargs)
+
+
 def test_render_list_only_uses_folder_settings_for_local_hosts() -> None:
     local, remote = "l" * 32, "r" * 32
     session = {**lead(), "workstream_id": "", "cwd": "/repos/B"}
