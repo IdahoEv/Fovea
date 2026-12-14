@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import secrets
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from fovea.adapters.agent import opencode as opencode_agent
 from fovea.adapters.launcher import claude as claude_launcher
 from fovea.adapters.launcher import display as display_target
 from fovea.adapters.launcher import opencode as opencode_launcher
-from fovea.contracts import AgentSessionFacts, LaunchResult, LaunchSpec
+from fovea.contracts import DISPLAY_TERMINAL, AgentSessionFacts, LaunchResult, LaunchSpec
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths
@@ -29,8 +31,35 @@ class LaunchOutcome:
     linked: bool = False
 
 
+TAB_SESSION_WAIT_SECONDS = 20.0
+
+
 def tool_for_launcher(launcher: str) -> str:
     return LAUNCHER_TOOLS.get(launcher, "")
+
+
+def _session_visible(worktree: Path, native_id: str) -> bool:
+    """Whether OpenCode listed the session within the wait: a tab that never starts its TUI must not link."""
+    deadline = time.monotonic() + TAB_SESSION_WAIT_SECONDS
+    while True:
+        listed = opencode_agent.listed_native_ids(str(worktree)) or []
+        if native_id in listed:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+
+
+def _confirmed(spec: LaunchSpec, result: LaunchResult) -> LaunchResult:
+    if spec.display != DISPLAY_TERMINAL or not result.launched or not result.native_id:
+        return result
+    if _session_visible(Path(spec.worktree), result.native_id):
+        return result
+    return replace(
+        result,
+        launched=False,
+        message="the terminal tab opened but the session did not start; rerun the open= command",
+    )
 
 
 def launch_session(
@@ -80,7 +109,7 @@ def launch_session(
     result = (
         claude_launcher.launch(spec)
         if tool == "claude"
-        else opencode_launcher.launch(spec, display_target.open)
+        else _confirmed(spec, opencode_launcher.launch(spec, display_target.open))
     )
     if not result.launched:
         session_lc.discard_pending_launch(worktree, tool=tool, env=env)

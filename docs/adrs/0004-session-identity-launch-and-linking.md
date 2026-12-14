@@ -26,13 +26,13 @@ The agent adapter builds the launch command; a display target runs it. `adapters
 
 | `launch.launcher` / `--launcher` | Display target |
 |---|---|
-| `opencode` | Auto: a terminal tab when the caller has a macOS GUI terminal (`TERM_PROGRAM`), otherwise headless. Once herdr and tmux targets exist, detection of `HC_TERMINAL_ID` and `TMUX` precedes this plain-terminal fallback. |
-| `opencode-terminal` | Explicit terminal tab. On macOS, an iTerm tab when `TERM_PROGRAM=iTerm.app`, otherwise a Terminal.app tab. Failure to open the tab is a failed launch. |
+| `opencode` | Auto: a Terminal.app tab when `TERM_PROGRAM` is `Apple_Terminal` or `iTerm.app`, otherwise headless. Once herdr and tmux targets exist, detection of `HC_TERMINAL_ID` and `TMUX` precedes this plain-terminal fallback. |
+| `opencode-terminal` | Explicit tab in Terminal.app, the one macOS terminal with a stable AppleScript tab API. iTerm and other GUI terminals use the headless target until a display target exists for them. Failure to open the tab, or a tab whose session never appears, is a failed launch. |
 | `opencode-headless` | Explicit detached `opencode run`, with the launch log; this remains the CI and e2e target. |
 
 The terminal target runs `opencode --session <fovea-chosen-id> --prompt <kickoff>` after `cd` to the worktree; the headless target keeps `opencode run --session <id> --title <label> <kickoff>`. OpenCode v2.3.2 was verified on 2026-12-13 to create a previously unknown session ID when the TUI is opened with `--prompt`; no headless-seeding fallback is needed. Opening the TUI without `--prompt` did not create the session before input, so the prompt is part of the launch contract.
 
-Fovea assigns `native_id` before opening the target and links the session immediately after the target reports success. If tab opening fails, it discards the pending declaration, writes no session record, and prints `launched=no` plus `open=cd <worktree> && opencode --session <id>`. The launch message tells the kickoff which approval rule applies: an interactive session uses the `question` tool; a headless session raises `[!]` with `fovea phase --attn` and ends its turn.
+Fovea assigns `native_id` before opening the target. After a tab opens it confirms the session appears in `opencode session list` for the worktree (up to 20 s) before linking, so a tab that never starts its TUI cannot leave a half-linked record. If tab opening or confirmation fails, it discards the pending declaration, writes no session record, and prints `launched=no` plus `open=cd <worktree> && opencode --session <id>`. The launch message tells the kickoff which approval rule applies: an interactive session uses the `question` tool; a headless session raises `[!]` with `fovea phase --attn` and ends its turn.
 
 ### Calling-session ID resolution and propagation in CLI commands (E1)
 

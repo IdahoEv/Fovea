@@ -174,8 +174,7 @@ def _bin_with_fake_opencode(tmp_path: Path) -> Path:
     return bin_dir
 
 
-@pytest.mark.parametrize("term_program", ["iTerm.app", "ghostty"])
-def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path, term_program: str) -> None:
+def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> None:
     seen: dict[str, Any] = {}
 
     def run(argv: list[str], **kwargs: Any) -> CommandResult:
@@ -186,7 +185,7 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path, term_
     spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
     result = display.open(
         spec, ["opencode", "--session", "ses_x", "--prompt", "line 1\nline 2"],
-        run=run, env={"TERM_PROGRAM": term_program, "PATH": str(fake_oc.parent)},
+        run=run, env={"TERM_PROGRAM": "iTerm.app", "PATH": str(fake_oc.parent)},
     )
 
     assert result.launched
@@ -195,12 +194,9 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path, term_
     assert str(tmp_path) in script and "--session ses_x" in script and "line 1\\nline 2" in script
     # The tab shell's PATH can differ from the caller's, so the script carries the resolved absolute path.
     assert str(fake_oc) in script
-    if term_program == "iTerm.app":
-        assert 'tell application "iTerm"' in script and "create tab with default profile" in script
-    else:
-        assert 'tell application "Terminal"' in script and 'keystroke "t" using command down' in script
-        assert "count of tabs of frontWindow" in script and "in last tab of frontWindow" in script
-        assert "delay 0.2" not in script
+    assert 'tell application "Terminal"' in script and 'keystroke "t" using command down' in script
+    assert "count of tabs of frontWindow" in script and "in last tab of frontWindow" in script
+    assert "delay 0.2" not in script
 
 
 def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:
@@ -313,7 +309,7 @@ def test_opencode_launch_links_its_assigned_session_at_once(
         lambda spec, _open_display: LaunchResult(tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id),
     )
     outcome = launch.launch_session(
-        launcher="opencode", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
+        launcher="opencode-headless", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
         workstream_id=ws["id"], role="lead", purpose="implement",
     )
     assert outcome.linked and outcome.session_id.startswith("opencode-ses_fovea")
@@ -329,13 +325,36 @@ def test_failed_launch_discards_pending_file(ws: dict[str, Any], worktree: Path,
         lambda spec, _open_display: LaunchResult(tool="opencode", launched=False, launcher_name="opencode", message="no opencode"),
     )
     outcome = launch.launch_session(
-        launcher="opencode", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
+        launcher="opencode-headless", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
         workstream_id=ws["id"], role="lead",
     )
     assert not outcome.result.launched
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
     assert query.list_sessions() == []
+
+
+def test_terminal_launch_without_a_started_session_leaves_no_record(
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kickoff = worktree / "kickoff.md"
+    kickoff.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(
+        opencode_launcher, "launch",
+        lambda spec, _open_display: LaunchResult(
+            tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id,
+        ),
+    )
+    monkeypatch.setattr(launch, "_session_visible", lambda *_args: False)
+    outcome = launch.launch_session(
+        launcher="opencode-terminal", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
+        workstream_id=ws["id"], role="lead", purpose="implement",
+    )
+    assert not outcome.result.launched and outcome.result.native_id.startswith("ses_fovea")
+    assert "tab opened" in outcome.result.message
+    assert query.list_sessions() == []
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
 
 
 def test_takeover_here_makes_caller_lead_and_demotes_old(

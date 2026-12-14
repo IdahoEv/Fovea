@@ -99,11 +99,21 @@ sys.exit(f"fake opencode: unsupported {args}")
 
 
 OSASCRIPT = r'''#!{py}
-import os, sys
-open(os.environ["FAKE_OSASCRIPT_LOG"], "a").write("\n".join(sys.argv[1:]) + "\n")
+import json, os, re, sys, time
+script = "\n".join(sys.argv[1:])
+open(os.environ["FAKE_OSASCRIPT_LOG"], "a").write(script + "\n")
 if os.environ.get("FAKE_OSASCRIPT_FAIL"):
     print("tab denied", file=sys.stderr)
     sys.exit(1)
+# Stand in for the tab's shell starting the TUI: register the session the typed command names.
+match = re.search(r"--session (\S+)", script)
+if match:
+    state_path = os.environ["FAKE_OC_STATE"]
+    state = json.load(open(state_path)) if os.path.exists(state_path) else {"sessions": []}
+    now = int(time.time() * 1000)
+    state["sessions"].append({"id": match.group(1), "directory": os.path.realpath(os.environ["PWD"]),
+                              "created": now, "updated": now})
+    json.dump(state, open(state_path, "w"))
 '''
 
 

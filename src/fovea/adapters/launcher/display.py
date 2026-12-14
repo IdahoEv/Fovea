@@ -26,9 +26,12 @@ def target_for(launcher: str, *, env: Mapping[str, str] | None = None, platform:
     if launcher == "opencode-terminal":
         return DISPLAY_TERMINAL
     source = os.environ if env is None else env
-    # Only the terminals the tab scripts drive count as plain GUI terminals; tmux/vscode set
+    # Only the terminals the tab script drives count as plain GUI terminals; tmux/vscode set
     # TERM_PROGRAM too and must not auto-open a Terminal.app tab.
-    if launcher == "opencode" and platform == "darwin" and source.get("TERM_PROGRAM") in ("Apple_Terminal", "iTerm.app"):
+    if launcher == "opencode" and platform == "darwin" and source.get("TERM_PROGRAM") in (
+        "Apple_Terminal",
+        "iTerm.app",
+    ):
         return DISPLAY_TERMINAL
     return DISPLAY_HEADLESS
 
@@ -46,7 +49,7 @@ def open(
     source = os.environ if env is None else env
     child_env = ex.env_at(spec.worktree) if env is None else {**source, "PWD": spec.worktree}
     if spec.display == DISPLAY_TERMINAL:
-        return _terminal_tab(spec, argv, run=run, env=child_env, term_program=source.get("TERM_PROGRAM", ""))
+        return _terminal_tab(spec, argv, run=run, env=child_env)
     return _headless(spec, argv, spawn=spawn, env=child_env)
 
 
@@ -75,24 +78,23 @@ def _terminal_tab(
     *,
     run: Runner,
     env: dict[str, str],
-    term_program: str,
 ) -> DisplayResult:
-    app = "iTerm" if term_program == "iTerm.app" else "Terminal"
     # The new tab shell starts from its rc PATH, which can lack the caller's binary; resolve
     # argv[0] against the caller's PATH (and fail before opening a tab if it is absent there).
     resolved = shutil.which(argv[0], path=env.get("PATH")) if argv else None
     if resolved is None:
-        return DisplayResult(launched=False, message=f"could not open {app} tab: {argv[0] if argv else ''} not found on PATH")
+        return DisplayResult(
+            launched=False, message=f"could not open Terminal tab: {argv[0] if argv else ''} not found on PATH"
+        )
     command = _typed_safe(f"cd {shlex.quote(spec.worktree)} && exec {shlex.join([resolved, *argv[1:]])}")
-    script = _iterm_script(command) if app == "iTerm" else _terminal_script(command)
     try:
-        res = run(["osascript", "-e", script], cwd=spec.worktree, env=env, timeout=30)
+        res = run(["osascript", "-e", _terminal_script(command)], cwd=spec.worktree, env=env, timeout=30)
     except (OSError, TimeoutError, subprocess.TimeoutExpired) as exc:
-        return DisplayResult(launched=False, message=f"could not open {app} tab: {exc}")
+        return DisplayResult(launched=False, message=f"could not open Terminal tab: {exc}")
     if res.returncode != 0:
         detail = res.stderr.strip() or res.stdout.strip() or f"osascript exited {res.returncode}"
-        return DisplayResult(launched=False, message=f"could not open {app} tab: {detail}")
-    return DisplayResult(launched=True, message=f"opened {app} tab")
+        return DisplayResult(launched=False, message=f"could not open Terminal tab: {detail}")
+    return DisplayResult(launched=True, message="opened Terminal tab")
 
 
 # The command is typed into an interactive shell, whose line editor acts on control
@@ -130,21 +132,5 @@ def _terminal_script(command: str) -> str:
         end repeat
         if not created then error "Terminal did not create a new tab"
         do script {quoted} in last tab of frontWindow
-    end if
-end tell"""
-
-
-def _iterm_script(command: str) -> str:
-    quoted = _quoted(command)
-    return f"""tell application "iTerm"
-    activate
-    if (count of windows) is 0 then
-        create window with default profile
-        tell current session of current window to write text {quoted}
-    else
-        tell current window
-            create tab with default profile
-            tell current session to write text {quoted}
-        end tell
     end if
 end tell"""
