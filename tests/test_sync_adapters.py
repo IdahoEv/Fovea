@@ -89,3 +89,48 @@ def test_operation_kind_sees_a_merge_in_progress(tmp_path: Path) -> None:
 
     assert merged.returncode != 0
     assert git.operation_kind(repo) == "merge"
+
+
+def _fake_run(responses: list[ex.CommandResult], calls: list[list[str]]) -> object:
+    def run(argv: list[str], **_: object) -> ex.CommandResult:
+        calls.append(argv)
+        return responses.pop(0) if responses else ex.CommandResult(1, "", "")
+
+    return run
+
+
+def test_fetch_branch_reports_ok_absent_and_error(tmp_path: Path, monkeypatch) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(git.ex, "run", _fake_run([ex.CommandResult(0, "", "")], calls))
+    assert git.fetch_branch(tmp_path, "feat") == "ok"
+
+    calls = []
+    monkeypatch.setattr(
+        git.ex, "run",
+        _fake_run([ex.CommandResult(1, "", "fatal: couldn't find remote ref"),
+                   ex.CommandResult(2, "", "")], calls),
+    )
+    assert git.fetch_branch(tmp_path, "feat") == "absent"
+
+    calls = []
+    monkeypatch.setattr(
+        git.ex, "run",
+        _fake_run([ex.CommandResult(128, "", "fatal: unable to access"),
+                   ex.CommandResult(128, "", "fatal: unable to access")], calls),
+    )
+    assert git.fetch_branch(tmp_path, "feat") == "error"
+
+
+def test_unseen_remote_commits_is_false_without_a_remote_ref(tmp_path: Path, monkeypatch) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(git.ex, "run", _fake_run([ex.CommandResult(1, "", "")], calls))
+    assert git.unseen_remote_commits(tmp_path, "feat") is False
+
+
+def test_unseen_remote_commits_fails_closed_when_the_count_is_unreadable(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    responses = [ex.CommandResult(0, "deadbeef\n", ""), ex.CommandResult(1, "", "fatal: bad revision")]
+    monkeypatch.setattr(git.ex, "run", _fake_run(responses, []))
+    assert git.unseen_remote_commits(tmp_path, "feat") is True
+

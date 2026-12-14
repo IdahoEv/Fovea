@@ -419,6 +419,53 @@ def test_rebase_guard_sees_a_push_since_the_last_fetch(sync_world: SimpleNamespa
     assert remote_head(sync_world, "feat") == before_remote
 
 
+def test_rebase_rewrites_a_pushed_branch_whose_commit_was_amended(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("rebase")
+    git(wt, "commit", "-q", "--amend", "-m", "feat work amended")
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 1
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_rebase_pushes_an_unpublished_branch(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world, pushed=False)
+    set_sync_method("rebase")
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_rebase_ignores_a_stale_tracking_ref_when_the_remote_branch_is_gone(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("rebase")
+    git(sync_world.origin, "update-ref", "-d", "refs/heads/feat")
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_rebase_stops_when_the_branch_fetch_fails(
+    sync_world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("rebase")
+    advance_main(sync_world)
+    before = git(wt, "rev-parse", "HEAD")
+    monkeypatch.setattr(
+        "fovea.adapters.worktree.git.fetch_branch", lambda *a, **k: "error",
+    )
+    args = SimpleNamespace(dir=str(wt), finish=False, session="", tool="")
+    assert sync_handle(args) == 1
+    assert git(wt, "rev-parse", "HEAD") == before
+
+
 def test_rebase_finish_reports_files_when_the_next_commit_conflicts(sync_world: SimpleNamespace) -> None:
     wt = worktree(sync_world, pushed=False)
     set_sync_method("rebase")

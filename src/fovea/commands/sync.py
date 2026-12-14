@@ -2,7 +2,8 @@
 
 Exit 0   up to date (one line, nothing changed) or synced and pushed (one line).
 Exit 3   hand back: `handoff=<conflict|unresolved|push-failed>`, `detail=`, `files=`,
-         `base=`, `method=`, `next=fovea sync --finish`.
+         `base=`, `method=`, `next=` — the command that resolves that handoff
+         (`fovea sync --finish`, or plain `fovea sync` when the remote branch diverged).
 Exit 1   precondition error: not a repo, detached HEAD, on the base branch, dirty
          tree or a merge/rebase already in progress, invalid `git.sync_method`.
 
@@ -179,8 +180,13 @@ def handle(args: argparse.Namespace) -> int:
         result = git.merge_ref(worktree, base_ref)
     else:
         # The tracking ref can lag the remote, so fetch it before deciding a rebase is safe.
-        git.fetch_branch(worktree, branch)
-        if git.unseen_remote_commits(worktree, branch):
+        fetched = git.fetch_branch(worktree, branch)
+        if fetched == "error":
+            return _usage_error(f"git fetch origin {branch} failed")
+        if fetched == "absent":
+            # A tracking ref for a branch the remote no longer has would make the lease fail.
+            git.forget_remote_branch(worktree, branch)
+        if fetched == "ok" and git.unseen_remote_commits(worktree, branch):
             return _handoff(
                 "push-failed",
                 f"origin/{branch} has commits this branch lacks; rebasing would overwrite them",

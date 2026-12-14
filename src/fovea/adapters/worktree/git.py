@@ -336,21 +336,35 @@ def fetch_base(cwd: str | Path, base: str, remote: str = "origin") -> bool:
     return _git(cwd, "fetch", "-q", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}").returncode == 0
 
 
-def fetch_branch(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
-    """Fetch `branch`'s own remote ref, so a divergence check sees commits pushed since the last fetch."""
-    return _git(cwd, "fetch", "-q", remote, f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}").returncode == 0
+def fetch_branch(cwd: str | Path, branch: str, remote: str = "origin") -> str:
+    """Fetch `branch`'s own remote ref, so a divergence check sees commits pushed since the last fetch.
+
+    Returns "ok", "absent" when the remote has no such branch (a stale local tracking ref is ignored),
+    or "error" when the fetch failed for any other reason.
+    """
+    ref = f"refs/heads/{branch}"
+    if _git(cwd, "fetch", "-q", remote, f"+{ref}:refs/remotes/{remote}/{branch}").returncode == 0:
+        return "ok"
+    probe = _git(cwd, "ls-remote", "--exit-code", "--heads", remote, ref)
+    return "absent" if probe.returncode == 2 else "error"
+
+
+def forget_remote_branch(cwd: str | Path, branch: str, remote: str = "origin") -> None:
+    """Drop a stale local tracking ref once the remote branch is confirmed gone."""
+    _git(cwd, "update-ref", "-d", f"refs/remotes/{remote}/{branch}")
 
 
 def unseen_remote_commits(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
     """Commits on `origin/<branch>` that HEAD lacks, ignoring a rewrite of this branch's own commits.
 
     Patch-equivalence is what separates a rebase of work already pushed from someone else's work.
+    An unreadable count counts as unseen so a rewrite never runs on unknown remote state.
     """
     remote_ref = f"refs/remotes/{remote}/{branch}"
     if not rev_verify(cwd, remote_ref):
         return False
     out = _git_out(cwd, "rev-list", "--cherry-pick", "--left-only", "--count", f"{remote}/{branch}...HEAD")
-    return out.isdigit() and int(out) > 0
+    return out != "0"
 
 
 def merge_ref(cwd: str | Path, ref: str) -> ex.CommandResult:
