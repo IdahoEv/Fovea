@@ -142,10 +142,14 @@ def test_usage_values_reach_screens_values_and_detail() -> None:
     assert "[!] quota:" in text and "96%" in text and "stale" in text
 
 
-def test_detail_shows_na_quota_for_an_agent_without_a_reading() -> None:
-    found = detail.session_detail(lead("opencode"), "running", NOW, lambda t, n: "", reading={})
+@pytest.mark.parametrize("reading_value", [None, {}])
+def test_detail_shows_na_usage_for_an_agent_without_a_reading(reading_value: dict | None) -> None:
+    found = detail.session_detail(
+        lead("opencode"), "running", NOW, lambda t, n: "", reading=reading_value,
+    )
     text = detail.render_session_detail(found)
-    assert "quota 5h: NA" in text and "quota 7d: NA" in text
+    for line in ("model: NA", "effort: NA", "context: NA", "cost: $NA", "quota 5h: NA", "quota 7d: NA"):
+        assert line in text
 
 
 def test_quota_warning_sorts_after_ready_and_before_waiting() -> None:
