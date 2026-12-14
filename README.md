@@ -61,7 +61,7 @@ hosts:
     timeout: 8                                       # seconds
 ```
 
-A host that can't be read shows its last data as stale. Its herdr core ID and Fovea host ID are bound on first read in `<state-root>/host-bindings.json`; after reinstalling a host, remove its entry there.
+Each host needs at least one of these keys to be read. A host that can't be read shows its last data as stale. Its herdr core ID and Fovea host ID are bound on first read in `<state-root>/host-bindings.json`; after reinstalling a host, remove its entry there.
 
 ### Available Commands
 

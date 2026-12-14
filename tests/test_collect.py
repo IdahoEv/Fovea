@@ -226,6 +226,51 @@ def test_an_older_attempt_that_finishes_late_does_not_overwrite_a_newer_one(hc: 
     assert "collect_error" not in cached() and cached()["read_at"] == T1
 
 
+def test_an_older_attempt_that_cannot_list_machines_does_not_overwrite_a_newer_read(
+    hc: FakeHc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(T1)
+    monkeypatch.setattr(herdr, "_run", lambda argv, **_: CommandResult(1, "", "boom"))
+
+    run(T0)
+
+    assert "collect_error" not in cached() and cached()["attempted_at"] == T1
+
+
+def test_a_deadline_beyond_the_hc_limit_is_capped(hc: FakeHc) -> None:
+    run(hosts=[collect.HostConfig("tower", timeout=900)])
+
+    argv, deadline = hc.calls[-1]
+    assert (argv[argv.index("--timeout") + 1], deadline) == ("600", 601)
+
+
+def test_control_characters_are_removed_from_a_received_snapshot(hc: FakeHc) -> None:
+    hostile = "a\x1b]52;c;eA==\x07b\rc\x9bd\ne\tf"
+    hc.reply = payload(extra={hostile: [hostile]})
+
+    run()
+
+    clean = "a]52;c;eA==bcd\ne\tf"
+    assert cached()["extra"] == {clean: [clean]}
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        CommandResult(1, "", "\x1b]52;x\x07boom"),
+        CommandResult(1, "", json.dumps({"error": {"message": "\x1b]52;x\x07boom"}})),
+        payload(herdr_core_id="\x1b]52;x\x07boom"),
+    ],
+)
+def test_control_characters_are_removed_from_the_reported_failure(hc: FakeHc, reply: Any) -> None:
+    hc.reply = reply
+
+    why = run().failed[0][1]
+
+    assert "boom" in why and "\x1b" not in why and "\x07" not in why
+    assert collect.errors([TOWER]) == [("tower", why)]
+
+
 def _configure(tmp_path: Path) -> None:
     user = tmp_path / "xdg-config" / "fovea" / "config.yaml"
     user.parent.mkdir(parents=True)

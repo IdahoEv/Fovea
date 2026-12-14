@@ -78,7 +78,7 @@ def _due(machine: str, now: str, root: Path | None) -> bool:
 def _fetch(host: HostConfig, machine: HerdrMachine) -> dict[str, Any]:
     out = herdr.exec_on(machine.name, [host.command, "snapshot", "--host-json"], timeout=host.timeout, path=host.path)
     try:
-        data = json.loads(out)
+        data = herdr.printable(json.loads(out))
     except ValueError as exc:
         raise CollectError("no snapshot in the reply") from exc
     version = data.get("schema_version") if isinstance(data, dict) else None
@@ -190,7 +190,8 @@ def collect(
     for host in due:
         if unavailable:
             with store.host_cache_lock(root):
-                _mark_failed(host.machine, unavailable, now, root)
+                if not _superseded(host.machine, now, root):
+                    _mark_failed(host.machine, unavailable, now, root)
             failure = unavailable
         else:
             failure = _collect_one(host, known, now, local_host_id, root)
