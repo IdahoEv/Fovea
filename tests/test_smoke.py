@@ -169,6 +169,33 @@ def test_reset_refuses_a_non_default_bare_worktree_before_wiping(tmp_path: Path,
     assert (project / "Is1-a").exists() and main.exists()
 
 
+def test_reset_refuses_a_default_checkout_outside_the_bare_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(project / ".git", "worktree", "remove", "--force", str(main))
+    outside = tmp_path / "outside" / "main"
+    outside.parent.mkdir()
+    git(project / ".git", "worktree", "add", "-q", str(outside), "main")
+    monkeypatch.setenv("SMOKE_RECORD", str(tmp_path / "record"))
+    calls: list[list[str]] = []
+
+    def daemon(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+        calls.append(argv)
+        return _no_daemon(argv, env)
+
+    monkeypatch.setattr(smoke, "_daemon_cli", daemon)
+    c = smoke.Config(root=tmp_path / "smoke", repo=project, checkout=_fake_checkout(tmp_path))
+    sentinel = c.root / "state" / "keep"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("x", encoding="utf-8")
+    with pytest.raises(smoke.SmokeError, match="checkout must be at"):
+        smoke.reset(c)
+    assert sentinel.exists()
+    assert outside.exists()
+    assert calls == []
+
+
 @pytest.mark.parametrize("from_root", [True, False])
 def test_reset_cleans_a_bare_layout_and_trusts_its_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_root: bool
@@ -389,8 +416,8 @@ def test_reset_aborts_before_deleting_when_the_daemon_stop_fails(
 
 
 def test_daemon_state_reads_pid_sessions_and_config() -> None:
-    state = smoke.daemon_state({}, run=lambda argv, env: (0, DAEMON_RUNNING.format(config="/cfg/daemon.json")))
-    assert state == smoke.DaemonState(pid=77133, sessions=2, config=Path("/cfg/daemon.json"))
+    state = smoke.daemon_state({}, run=lambda argv, env: (0, DAEMON_RUNNING.format(config="/cfg root/daemon.json")))
+    assert state == smoke.DaemonState(pid=77133, sessions=2, config=Path("/cfg root/daemon.json"))
     assert smoke.daemon_state({}, run=lambda argv, env: (1, "not running")) is None
 
 
@@ -408,7 +435,7 @@ def test_check_fails_when_a_pre_reset_daemon_is_still_running(
 
 def test_check_ignores_a_daemon_started_after_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    c = smoke.Config(root=tmp_path / "smoke root", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
     config = c.root / "claude" / "daemon.json"
     config.parent.mkdir(parents=True)
     config.write_text("{}", encoding="utf-8")
@@ -485,11 +512,28 @@ def test_bundled_templates_scope_module_and_test_paths_to_the_run() -> None:
 
 def test_issue_specs_substitute_the_run_stamp_into_paths() -> None:
     specs = smoke.issue_specs(1, [("T", "`smoke/slug_{run}.py` and `tests/test_slug_{run}.py`")], stamp="143000")
-    assert specs[0][1] == "`smoke/slug_143000.py` and `tests/test_slug_143000.py`"
+    assert specs[0][1] == "`smoke/slug_143000_1.py` and `tests/test_slug_143000_1.py`"
 
 
 def _paths(body: str) -> list[str]:
     return re.findall(r"`((?:smoke|tests)/[^`]+\.py)`", body)
+
+
+def test_issue_specs_give_every_ticket_distinct_paths() -> None:
+    specs = smoke.issue_specs(5, smoke.load_templates(), stamp="143000")
+    paths = [path for _, body in specs for path in _paths(body)]
+    assert len(paths) == len(set(paths))
+
+
+def test_seed_uses_a_unique_stamp_for_each_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke.time, "strftime", lambda fmt: "143000")
+    repo = make_repo(tmp_path / "scratch")
+    bodies: list[str] = []
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    for _ in range(2):
+        smoke.seed(c, 1, run=lambda argv, cwd, body: bodies.append(body) or "url", emit=lambda url: None)
+    first, second = (_paths(body) for body in bodies)
+    assert first and set(first).isdisjoint(second)
 
 
 def test_a_fresh_ticket_needs_code_earlier_runs_merges_cannot_supply(tmp_path: Path) -> None:

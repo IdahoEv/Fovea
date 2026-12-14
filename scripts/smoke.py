@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -223,6 +224,9 @@ def resolve_layout(repo: Path) -> Layout:
     main = next((e.path for e in entries if not e.bare and e.branch == default), None)
     if main is None:
         raise SmokeError(f"refusing scratch repo {repo}: its bare repository has no {default} checkout")
+    expected = bare[0].path / default
+    if main != expected:
+        raise SmokeError(f"refusing scratch repo {repo}: its {default} checkout must be at {expected}")
     if repo.resolve() not in {bare[0].path, main}:
         raise SmokeError(f"refusing scratch repo {repo}: point FOVEA_SMOKE_REPO at {bare[0].path} or {main}")
     return Layout("bare", repo, main)
@@ -304,11 +308,11 @@ def daemon_state(env: dict[str, str], run: DaemonRunner | None = None) -> Daemon
         return None
     pid = re.search(r"^pid:\s*(\d+)", out, re.MULTILINE)
     workers = re.search(r"^\s*bg workers:\s*(\d+) running", out, re.MULTILINE)
-    config = re.search(r"^config:\s*(\S+)", out, re.MULTILINE)
+    config = re.search(r"^config:\s*(.+)$", out, re.MULTILINE)
     return DaemonState(
         pid=int(pid.group(1)) if pid else None,
         sessions=int(workers.group(1)) if workers else 0,
-        config=Path(config.group(1)) if config else None,
+        config=Path(config.group(1).strip()) if config else None,
     )
 
 
@@ -375,7 +379,7 @@ def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
 
 
 def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Template]:
-    """`{run}` in a path becomes the run's stamp, so earlier runs' merged files never satisfy a new ticket."""
+    """`{run}` becomes the run stamp and issue ordinal, so no earlier or sibling ticket can supply the code."""
     if n < 1:
         raise SmokeError(f"issue count must be positive, got {n}")
     if not templates:
@@ -383,7 +387,7 @@ def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Templ
     return [
         (
             f"{templates[i % len(templates)][0]} [smoke {stamp}.{i + 1}]",
-            templates[i % len(templates)][1].replace("{run}", stamp),
+            templates[i % len(templates)][1].replace("{run}", f"{stamp}_{i + 1}"),
         )
         for i in range(n)
     ]
@@ -407,7 +411,8 @@ def seed(
     """Emit each URL as soon as its issue exists, so a mid-run failure still shows what was created."""
     repo = cfg.require_repo()
     cwd = resolve_layout(repo).work_dir
-    specs = issue_specs(n, load_templates() if templates is None else templates, stamp or time.strftime("%H%M%S"))
+    run_stamp = stamp or f"{time.strftime('%H%M%S')}-{uuid.uuid4().hex}"
+    specs = issue_specs(n, load_templates() if templates is None else templates, run_stamp)
     for title, body in specs:
         emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], cwd, body))
 

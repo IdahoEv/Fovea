@@ -67,9 +67,9 @@ agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_
 
 ### `seed N`
 
-Opens N issues through `gh issue create`, cycling through `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke HHMMSS.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file, its requirements listed under `## Acceptance criteria`. The criteria require a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
+Opens N issues through `gh issue create`, cycling through `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke <stamp>.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file, its requirements listed under `## Acceptance criteria`. The criteria require a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
 
-Every run substitutes its `HHMMSS` stamp for the `{run}` placeholder in the templates' paths, so a run stamped `143000` asks for `smoke/slug_143000.py` and `tests/test_slug_143000.py`. Earlier runs' merges stay on the default branch, but their files can never satisfy a freshly seeded ticket: each one needs new code, however many runs came before. That is why the harness never rewinds the default branch, and never force-pushes the scratch repo. Keep `{run}` in the module and test paths of any template you add.
+Every run generates a unique `HHMMSS`-and-UUID stamp. Each issue substitutes that stamp plus its 1-based ordinal for `{run}` in the templates' paths, so stamp `143000` gives the first issue `smoke/slug_143000_1.py` and `tests/test_slug_143000_1.py`. Earlier runs' merges stay on the default branch, but neither their files nor a sibling ticket's files can satisfy a freshly seeded ticket: each one needs new code. That is why the harness never rewinds the default branch, and never force-pushes the scratch repo. Keep `{run}` in the module and test paths of any template you add.
 
 ### `watch`
 
