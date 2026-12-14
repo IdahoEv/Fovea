@@ -417,14 +417,9 @@ def _shipped_text_files(root: Path) -> list[Path]:
         for entry in sorted(skills_dir.iterdir()):
             if entry.is_dir() and not entry.is_symlink():
                 files += sorted(p for p in entry.rglob("*") if p.is_file())
-    for folder in (root / "assets" / "skills", root / "assets" / "prompts", root / "agents", root / "hooks"):
+    for folder in (root / "assets", root / "agents", root / "hooks"):
         if folder.is_dir():
             files += sorted(p for p in folder.rglob("*") if p.is_file())
-    assets_dir = root / "assets"
-    if assets_dir.is_dir():
-        extra_scripts = [p for p in assets_dir.rglob("*") if p.is_file() and p.suffix in SCRIPT_SUFFIXES]
-        seen = set(files)
-        files += sorted(p for p in extra_scripts if p not in seen)
     return files
 
 
@@ -532,3 +527,12 @@ def test_script_audit_catches_unshipped_scripts_and_stale_allowlist(tmp_path: Pa
         "skills/demo/SKILL.md:2: ${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/missing.sh",
         "skills/demo/SKILL.md:2: ~/.local/bin/legacy-ok.sh",
     ]
+
+
+def test_script_audit_scans_every_shipped_asset_folder(tmp_path: Path) -> None:
+    registry = tmp_path / "assets" / "data" / "commands.yaml"
+    registry.parent.mkdir(parents=True)
+    registry.write_text("demo:\n  source: assets/prompts/demo.md\n  runs: data-helper.sh\n", encoding="utf-8")
+
+    offenders, _ = audit_shipped_script_references(tmp_path, frozenset())
+    assert offenders == ["assets/data/commands.yaml:3: data-helper.sh"]

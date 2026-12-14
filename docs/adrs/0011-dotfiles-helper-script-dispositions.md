@@ -12,7 +12,7 @@ Fovea eliminates all 19 outside dotfiles helper scripts still referenced by M1a 
 ## Why
 
 - **Self-contained runtime and settings:** Outside `PATH` helpers couple Fovea to an undeclared dotfiles checkout and read legacy files (`~/.config/local-review-only`, `~/.config/github-review-unattended`, `.start-ticket.conf`, `<git-dir>/*`) instead of layered settings ([0006](0006-settings-layers-and-required-checks.md)), record locks ([0003](0003-records-and-state-ownership.md)), and `<state-root>/worktrees/<hash>/` sandbox write paths (`B9`).
-- **One Python CLI, not a parallel shell layer:** Most remaining helpers (`merge-run.sh`, `finalize-run.sh`, `sync-run.sh`, `pending-actions.sh`, `prune-worktrees.sh`) already wrap Python modules and share Fovea adapters, required-check evaluation, or record stores ([0002](0002-code-layout-and-boundaries.md)).
+- **One Python CLI, not a parallel shell layer:** Several remaining helpers (`merge-run.sh`, `finalize-run.sh`, `sync-run.sh`, `pending-actions.sh`, `prune-worktrees.sh`) already wrap dotfiles Python modules behind a thin shell entry point, so porting one moves its behavior onto Fovea's adapters, required-check evaluation and record stores ([0002](0002-code-layout-and-boundaries.md)) rather than rewriting shell logic.
 
 ## Helper dispositions
 
@@ -57,8 +57,10 @@ Every helper from the M1a exit audit's "Dotfiles helpers still required on PATH"
 
 ## Consequences
 
-- `tests/test_prompt_assets.py` fails whenever any shipped prompt, skill, command, agent, hook, or `assets/skills/` script names a script Fovea does not ship outside `EXTERNAL_HELPER_ALLOWLIST`, and fails whenever an allowlist entry is no longer referenced so each delivery PR shrinks the set.
-- [`N8`][i41-plan] (depends on `N1`–`N7` and [`#81`][i81]) asserts an empty allowlist, removes the `Transitional tools (M1a)` section from `assets/prompts/session-rules.md`, and verifies Claude and OpenCode workflows with dotfiles `tools/` off `PATH`.
+- `tests/test_prompt_assets.py` fails whenever any shipped prompt, skill, command, agent, hook or `assets/` script names a script Fovea does not ship outside `EXTERNAL_HELPER_ALLOWLIST`, and fails whenever an allowlist entry is no longer named in that corpus. Each of [`N1`–`N7`][i41-plan] therefore drops its names from the prompts that call them and from the `Transitional tools (M1a)` block in `assets/prompts/session-rules.md`, so the set shrinks helper by helper.
+- The audit reads shipped prompt and script text only, so a runtime call site is out of its reach: [`#81`][i81] deletes `MEM_GUARD` from `commands/start.py` in the same change that drops `mem-guard.sh` from the allowlist.
+- Known limits, accepted while the allowlist is non-empty: a reference written as `>x.sh`, `${VAR:-default}/x.sh` or `{a.sh,b.sh}` is missed, a bare `.py` filename counts as a script reference, and any path prefix other than `${CLAUDE_PLUGIN_ROOT}/` or `<fovea_root>/` (for example `./`) is compared literally. No shipped file uses those shapes today; tighten the pattern if one appears.
+- [`N8`][i41-plan] (depends on `N1`–`N7` and [`#81`][i81]) asserts an empty allowlist, extends the audit to script names in `src/fovea/` so a runtime call site cannot outlive its prompt mention, removes the `Transitional tools (M1a)` section from `assets/prompts/session-rules.md`, and verifies Claude and OpenCode workflows with dotfiles `tools/` off `PATH`.
 
 [i41]: https://github.com/IdahoEv/Fovea/issues/41
 [i41-plan]: https://github.com/IdahoEv/Fovea/issues/41#issuecomment-7646104931
