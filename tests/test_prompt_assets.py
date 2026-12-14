@@ -146,6 +146,20 @@ def is_known_doc(ref: str) -> bool:
     return target in PROJECT_DOCS or target.startswith(PROJECT_DOC_PREFIXES) or (ROOT / target).is_file()
 
 
+def test_start_never_creates_a_missing_in_progress_label() -> None:
+    tracker = (PROMPTS / "providers" / "tracker" / "github.md").read_text(encoding="utf-8")
+    section = tracker.split("## Mark in progress", 1)[1].split("\n## ", 1)[0]
+    assert "start comment is enough" in section
+    assert "never create the label" in section and "`gh label create`" in section
+    skill = (SKILLS / "start" / "SKILL.md").read_text(encoding="utf-8")
+    step = next(line for line in skill.splitlines() if "Mark in progress" in line and "Fetch a ticket" in line)
+    assert "start comment is enough" in step and "never create the label" in step
+    for path in shipped_prompt_files():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if "label create" in line:
+                assert "never" in line.lower(), f"{path.relative_to(ROOT)}: tells the agent to create a label"
+
+
 def test_unattended_stop_accepts_only_sign_off_and_no_valid_fixes() -> None:
     text = (SKILLS / "github-review-comments" / "SKILL.md").read_text(encoding="utf-8")
     stop = next(line for line in text.splitlines() if line.startswith("**Stop procedure"))
