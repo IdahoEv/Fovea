@@ -210,6 +210,15 @@ def test_show_details_the_warning_on_an_over_threshold_session() -> None:
     assert "!" in found["tags"] and found["quota_warning"]
 
 
+def test_a_workstream_uses_folder_settings_for_identity() -> None:
+    ws = {"id": "ws-1", "path": "/work/x", "status": "ok", "reason": "", "record": entry().record}
+    rows = triage.build(
+        [snapshot_for("h" * 32, [lead()], [ws])], now=NOW, settings={}, dir_exists=lambda p: True,
+        local_host="h" * 32, settings_for=lambda path: ctx(),
+    )
+    assert (rows[0].ticket, rows[0].name) == ("Is7", "Is7 add widget")
+
+
 def test_a_workstream_detail_without_readings_shows_na_quota() -> None:
     found = detail.workstream_detail(
         entry(), [lead()], {"claude-1": "running"}, ctx(CLAUDE_CTX), NOW,

@@ -171,7 +171,7 @@ def workstream_detail(
         "sessions": [
             session_detail(
                 s, running.get(str(s.get("id")), UNKNOWN), now, resume_command, host=host,
-                reading=(readings or {}).get(str(s.get("id", "")), {}) if readings is not None else None,
+                reading=(readings or {}).get(str(s.get("id", ""))) if readings is not None else None,
                 ctx=settings_ctx or settings_fallback,
             )
             for s in sorted(linked, key=lambda s: (s.get("role") != "lead", str(s.get("id", ""))))
@@ -207,7 +207,7 @@ def worktree_detail(
         "sessions": [
             session_detail(
                 s, running.get(str(s.get("id")), UNKNOWN), now, resume_command, host=host,
-                reading=(readings or {}).get(str(s.get("id", "")), {}) if readings is not None else None,
+                reading=(readings or {}).get(str(s.get("id", ""))) if readings is not None else None,
                 ctx=ctx,
             )
             for s in sessions

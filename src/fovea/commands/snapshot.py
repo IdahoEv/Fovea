@@ -183,7 +183,7 @@ def _session_output(
     ctx = (data.settings.get(entry.id) if entry is not None else None) or _safe_settings(folder)
     found = detail.session_detail(
         session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
-        tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", "")), {}),
+        tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", ""))),
         ctx=ctx,
     )
     warned: set[str] = set()

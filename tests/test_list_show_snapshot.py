@@ -395,7 +395,7 @@ def test_show_resolves_workstream_session_ticket_and_current_worktree(
     assert rc == 0 and detail["id"] == ws_a["id"] and detail["name"] == "Is7 add widget"
     [lead] = detail["sessions"]
     assert lead["id"] == two_agents["sid_a"] and lead["role"] == "lead"
-    assert lead["resume"] == "claude --resume c-a"
+    assert lead["resume"] == "claude --resume c-a" and lead["has_reading"] is False
 
     for ident in ("7", "Is7", "github#7"):
         rc, out = run_cli(capsys, "show", ident, "--json")
@@ -404,7 +404,7 @@ def test_show_resolves_workstream_session_ticket_and_current_worktree(
     rc, out = run_cli(capsys, "show", two_agents["sid_b"], "--json")
     session = json.loads(out)
     assert session["id"] == two_agents["sid_b"] and session["resume"] == "opencode --session ses_b"
-    assert session["workstream"]["id"] == two_agents["ws_b"]["id"]
+    assert session["has_reading"] is False and session["workstream"]["id"] == two_agents["ws_b"]["id"]
 
     rc, out = run_cli(capsys, "show", "--dir", str(two_agents["wt_b"]))
     assert rc == 0 and "≋ [PLAN] Is8 fix login" in out and "opencode --session ses_b" in out

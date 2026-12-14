@@ -500,7 +500,7 @@ def workstream_row(
     if lead_alert is not None:
         alerts.append(lead_alert)
     usage = usage_fields(lead_reading, now)
-    values = resolve_all(settings_ctx) if settings_ctx is not None and entry.status == "ok" else {}
+    values = resolve_all(ctx) if ctx is not None and entry.status == "ok" else {}
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
     ready = readiness.ready
     done = entry.status == "ok" and tag_rules.is_done(record)
@@ -526,7 +526,7 @@ def workstream_row(
         kind="workstream",
         glyph=GLYPHS["workstream"],
         agent=_agent(lead, lead_running) if lead else "",
-        name=workstream_name(record, settings_ctx) if record else entry.id,
+        name=workstream_name(record, ctx) if record else entry.id,
         tags=tuple(row_tags),
         status=status,
         group=group,
@@ -543,7 +543,7 @@ def workstream_row(
         session_id=str(lead.get("id", "")) if lead else "",
         path=entry.path,
         done=done,
-        ticket=workstream_key(record, settings_ctx or SettingsContext(layers=())),
+        ticket=workstream_key(record, ctx or SettingsContext(layers=())),
         goal=(format_text(str(record.get("slug", "")), "words") or str(record.get("title", ""))
               if entry.status == "ok" else entry.id),
         pr=current_pr_number(record),
@@ -660,9 +660,9 @@ def build_rows(
 
     rows = [
         workstream_row(
-            entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id),
+            entry, linked.get(entry.id, []), running, entry_ctx(entry), now, (prs or {}).get(entry.id),
             (projects or {}).get(entry.id, ""),
-            readings=readings_map, settings_fallback=entry_ctx(entry),
+            readings=readings_map,
         )
         for entry in host.workstreams
     ]
