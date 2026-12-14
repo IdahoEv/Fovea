@@ -1,6 +1,6 @@
 # agy backend adapter (M1b)
 
-Fovea's commands are written for Claude Code. On agy, read the command's `SKILL.md` from the path in your wrapper skill and apply this table. agy wrappers are installed in M1b.
+Fovea's commands are written for Claude Code. On agy, your wrapper skill (`skills/<name>/SKILL.md` under agy's config directory, written by `fovea install`) points at the command's `SKILL.md`; read that and apply this table.
 
 ## Construct map
 
@@ -17,4 +17,4 @@ Fovea's commands are written for Claude Code. On agy, read the command's `SKILL.
 
 ## Sandbox writes
 
-Fovea writes records under `${XDG_STATE_HOME:-~/.local/state}/fovea/` and in the worktree's git dir. If a `fovea` command fails with `EPERM`, `EROFS`, "Operation not permitted" or "Read-only file system", rerun that exact command with the sandbox bypass your harness offers, once, and report it. Never skip the record write.
+Fovea writes records under `${XDG_STATE_HOME:-~/.local/state}/fovea/` and in the worktree's git dir. If a `fovea` command fails with `EPERM`, `EROFS`, `ENOENT`, `FileNotFoundError`, "Operation not permitted", "Read-only file system" or "No such file or directory" for a path under `${XDG_STATE_HOME:-~/.local/state}/fovea/`, rerun that exact command with the sandbox bypass your harness offers, once, and report it. Never skip the record write.
