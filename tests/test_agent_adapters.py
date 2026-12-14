@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from fakes import tab_script_path
 from fovea import cli
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.exec import CommandResult
@@ -178,11 +178,9 @@ def _bin_with_fake_opencode(tmp_path: Path) -> Path:
 
 
 def _tab_script_path(osascript_text: str) -> Path:
-    match = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", osascript_text) or re.search(
-        r"(/[^\s\"']*fovea-tab-[^\s\"']+\.sh)", osascript_text
-    )
-    assert match is not None, osascript_text
-    return Path(match.group(1))
+    path = tab_script_path(osascript_text)
+    assert path is not None, osascript_text
+    return path
 
 
 def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> None:
@@ -247,7 +245,7 @@ def test_terminal_tab_delivers_untrusted_prompt_via_script_file_not_typed_text(t
 
     tab_script = _tab_script_path(osascript_text)
     subprocess.run(
-        [str(tab_script)], check=True, env={"FAKE_ARGS_OUT": str(args_out), "PATH": "/usr/bin:/bin"}
+        [str(tab_script)], check=True, env={"FAKE_ARGS_OUT": str(args_out), "PATH": "/nonexistent"}
     )
     recorded = json.loads(args_out.read_text(encoding="utf-8"))
     assert recorded["argv"] == ["--prompt", payload]
@@ -308,6 +306,43 @@ def test_resume_line_never_shell_quotes_a_path_with_a_quote_or_backslash() -> No
     )
     unsafe = launch.resume_line(Path("/tmp/a'b\\$(x)"), "ses_x")
     assert unsafe.startswith("open=opencode --session ses_x") and "cd '" not in unsafe
+    c1 = launch.resume_line(Path("/tmp/a\x85b"), "ses_x")
+    assert c1.startswith("open=opencode --session ses_x") and "cd " not in c1
+
+
+def test_terminal_display_refuses_a_script_path_with_a_c1_control(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        calls.append(argv)
+        return CommandResult(0, "", "")
+
+    worktree = tmp_path / "a\x85b"
+    worktree.mkdir()
+    spec = LaunchSpec(tool="opencode", worktree=str(worktree), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode", "--session", "ses_x"], run=run,
+        env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(_bin_with_fake_opencode(tmp_path))},
+    )
+    assert not result.launched and not calls
+    assert not list(worktree.glob("fovea-tab-*.sh"))
+
+
+def test_terminal_display_handles_a_worktree_path_with_a_double_quote(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        seen.update(argv=argv, **kwargs)
+        return CommandResult(0, "", "")
+
+    worktree = tmp_path / 'a"b'
+    worktree.mkdir()
+    spec = LaunchSpec(tool="opencode", worktree=str(worktree), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode", "--session", "ses_x"], run=run,
+        env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(_bin_with_fake_opencode(tmp_path))},
+    )
+    assert result.launched and _tab_script_path(seen["argv"][2]).exists()
 
 
 def test_terminal_display_missing_binary_fails_without_opening_a_tab(tmp_path: Path) -> None:

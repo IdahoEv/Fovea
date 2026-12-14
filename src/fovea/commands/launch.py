@@ -43,10 +43,10 @@ def tool_for_launcher(launcher: str) -> str:
 def resume_line(worktree: Path, native_id: str) -> str:
     resume = opencode_agent.resume_command(native_id)
     target = str(worktree)
-    if any(char in target for char in "'\\") or any(ord(char) < 0x20 or ord(char) == 0x7F for char in target):
+    if any(char in target for char in "'\\") or any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in target):
         # The line is pasted into the owner's shell, whose quoting rules may not be POSIX sh's;
         # print the resume command without a quoted cd for paths no shell quotes the same way.
-        note = "" if any(ord(char) < 0x20 or ord(char) == 0x7F for char in target) else f"  # in {target}"
+        note = "" if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in target) else f"  # in {target}"
         return f"open={resume}{note}"
     return f"open=cd {shlex.quote(target)} && {resume}"
 

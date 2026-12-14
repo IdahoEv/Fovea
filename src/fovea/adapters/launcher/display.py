@@ -95,7 +95,7 @@ def _terminal_tab(
     if script_path is None:
         return DisplayResult(launched=False, message="could not open Terminal tab: could not write the launch script")
     if any(char in str(script_path) for char in "'\\") or any(
-        ord(char) < 0x20 or ord(char) == 0x7F for char in str(script_path)
+        ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in str(script_path)
     ):
         script_path.unlink(missing_ok=True)
         return DisplayResult(
@@ -122,7 +122,7 @@ def _write_tab_script(spec: LaunchSpec, argv: list[str]) -> Path | None:
         fd, name = tempfile.mkstemp(dir=directory, prefix="fovea-tab-", suffix=".sh")
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             # The script deletes itself before exec; the shell holds it open on its fd.
-            out.write(f"#!/bin/sh\nrm -f -- \"$0\"\ncd {shlex.quote(spec.worktree)} || exit 126\nexec {shlex.join(argv)}\n")
+            out.write(f"#!/bin/sh\n/bin/rm -f -- \"$0\"\ncd {shlex.quote(spec.worktree)} || exit 126\nexec {shlex.join(argv)}\n")
         os.chmod(name, 0o755)
     except OSError:
         return None

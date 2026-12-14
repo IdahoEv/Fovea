@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -107,9 +109,18 @@ if os.environ.get("FAKE_OSASCRIPT_FAIL"):
     sys.exit(1)
 # Stand in for the tab's shell starting the TUI: register the session the launch command names.
 # The command rides in a script file now, so search the script text and any .sh file it execs.
+# The do-script string is JSON-quoted; decode it first so paths with " or spaces extract whole.
 candidates = [script]
-quoted = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", script)
-tokens = [quoted.group(1)] if quoted else re.findall(r"(/[^\s\"']+\.sh)", script)
+decoded = script
+found = re.search(r'do script ("(?:\\.|[^"\\])*")', script)
+if found:
+    try:
+        decoded = json.loads(found.group(1))
+        candidates.append(decoded)
+    except ValueError:
+        pass
+quoted = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", decoded)
+tokens = [quoted.group(1)] if quoted else re.findall(r"(/[^\s\"']+\.sh)", decoded)
 for token in tokens:
     try:
         candidates.append(open(token).read())
@@ -124,6 +135,21 @@ if match:
                               "created": now, "updated": now})
     json.dump(state, open(state_path, "w"))
 '''
+
+
+def tab_script_path(osascript_text: str) -> Path | None:
+    """The launch script a Terminal AppleScript execs, decoded from its JSON-quoted do-script string."""
+    match = re.search(r'do script ("(?:\\.|[^"\\])*")', osascript_text)
+    decoded = osascript_text
+    if match:
+        try:
+            decoded = json.loads(match.group(1))
+        except ValueError:
+            pass
+    found = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", decoded) or re.search(
+        r"(/[^\s\"']*fovea-tab-[^\s\"']+\.sh)", decoded
+    )
+    return Path(found.group(1)) if found else None
 
 
 def install_fakes(bin_dir: Path) -> None:

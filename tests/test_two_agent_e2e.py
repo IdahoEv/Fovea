@@ -7,7 +7,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -17,7 +16,7 @@ from typing import Any
 import pytest
 
 from conftest import git, make_repo
-from fakes import install_fakes
+from fakes import install_fakes, tab_script_path
 from fovea import cli, hook
 from fovea.record import paths, query
 
@@ -203,11 +202,9 @@ def test_opencode_terminal_launch_and_failed_tab(world: dict[str, Path]) -> None
     native = session["native_id"]
     assert run["open"] == f"cd {run['worktree']} && opencode --session {native}"
     script = Path(os.environ["FAKE_OSASCRIPT_LOG"]).read_text(encoding="utf-8")
-    tab_script = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", script) or re.search(
-        r"(/[^\s\"']*fovea-tab-[^\s\"']+\.sh)", script
-    )
+    tab_script = tab_script_path(script)
     assert tab_script is not None
-    body = Path(tab_script.group(1)).read_text(encoding="utf-8")
+    body = tab_script.read_text(encoding="utf-8")
     assert str(run["worktree"]) in body and f"--session {native}" in body and "--prompt" in body
 
     rc, out = fovea(
