@@ -68,11 +68,18 @@ def _session_visible(worktree: Path, native_id: str) -> bool:
         time.sleep(0.2)
 
 
+def _drop_artifacts(result: LaunchResult) -> None:
+    for path in result.artifacts:
+        Path(path).unlink(missing_ok=True)
+
+
 def _confirmed(spec: LaunchSpec, result: LaunchResult) -> LaunchResult:
     if spec.display != DISPLAY_TERMINAL or not result.launched or not result.native_id:
+        _drop_artifacts(result)
         return result
     if _session_visible(Path(spec.worktree), result.native_id):
         return result
+    _drop_artifacts(result)
     return replace(
         result,
         launched=False,

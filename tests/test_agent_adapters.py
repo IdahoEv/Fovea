@@ -199,16 +199,18 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> No
         env={
             "TERM_PROGRAM": "iTerm.app", "PATH": str(fake_oc.parent),
             "XDG_STATE_HOME": str(tmp_path / "state"), "HC_TERMINAL_ID": "caller-terminal",
+            "OPENCODE_API_KEY": "sk-secret", "FOVEA_TOKEN": "secret",
         },
     )
 
-    assert result.launched
+    assert result.launched and result.artifacts == (str(_tab_script_path(seen["argv"][2])),)
     script = seen["argv"][2]
     assert seen["argv"][:2] == ["osascript", "-e"] and seen["env"]["PWD"] == str(tmp_path)
     # The launch command is delivered as a script file; only its path is typed into the tab shell.
     tab_script = _tab_script_path(script)
-    assert str(tmp_path) in script and str(tab_script) in script
+    assert str(tab_script) in script and str(tmp_path) not in script
     body = tab_script.read_text(encoding="utf-8")
+    assert str(tmp_path) in body
     assert "--session ses_x" in body and "line 1\nline 2" in body
     # The tab shell's PATH can differ from the caller's, so the script carries the resolved absolute path.
     assert str(fake_oc) in body
@@ -216,6 +218,10 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> No
     assert shlex.quote(str(fake_oc.parent)) in body
     assert f"export XDG_STATE_HOME={shlex.quote(str(tmp_path / 'state'))}" in body
     assert "HC_TERMINAL_ID" not in body
+    # Only path-valued keys are exported; credential-shaped variables stay off disk.
+    assert "sk-secret" not in body and "FOVEA_TOKEN" not in body and "OPENCODE_API_KEY" not in body
+    assert tab_script.parent != tmp_path  # a private temp file, not left in the worktree
+    assert tab_script.stat().st_mode & 0o077 == 0
     assert 'tell application "Terminal"' in script
     assert "make new tab at end of tabs of front window" in script and "in newTab" in script
     assert "in last tab" not in script and "delay 0.2" not in script
@@ -273,11 +279,11 @@ def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("fovea-tab-*.sh"))  # the launch script is cleaned up on failure
 
 
-def test_terminal_display_refuses_a_script_path_a_tab_shell_cannot_quote(tmp_path: Path) -> None:
-    calls: list[list[str]] = []
+def test_terminal_display_keeps_a_quoted_worktree_path_out_of_the_typed_text(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
 
     def run(argv: list[str], **kwargs: Any) -> CommandResult:
-        calls.append(argv)
+        seen.update(argv=argv, **kwargs)
         return CommandResult(0, "", "")
 
     worktree = tmp_path / "a'b"
@@ -287,8 +293,9 @@ def test_terminal_display_refuses_a_script_path_a_tab_shell_cannot_quote(tmp_pat
         spec, ["opencode", "--session", "ses_x"], run=run,
         env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(_bin_with_fake_opencode(tmp_path))},
     )
-    assert not result.launched and "quote" in result.message and not calls
-    assert not list(worktree.glob("fovea-tab-*.sh"))
+    assert result.launched
+    assert str(worktree) not in seen["argv"][2]  # only the /bin/sh script path is typed
+    assert f"cd {shlex.quote(str(worktree))}" in _tab_script_path(seen["argv"][2]).read_text(encoding="utf-8")
 
 
 def test_terminal_display_handles_a_worktree_path_with_a_space(tmp_path: Path) -> None:
@@ -319,11 +326,11 @@ def test_resume_line_never_shell_quotes_a_path_with_a_quote_or_backslash() -> No
     assert c1.startswith("open=opencode --session ses_x") and "cd " not in c1
 
 
-def test_terminal_display_refuses_a_script_path_with_a_c1_control(tmp_path: Path) -> None:
-    calls: list[list[str]] = []
+def test_terminal_display_keeps_a_c1_worktree_path_out_of_the_typed_text(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
 
     def run(argv: list[str], **kwargs: Any) -> CommandResult:
-        calls.append(argv)
+        seen.update(argv=argv, **kwargs)
         return CommandResult(0, "", "")
 
     worktree = tmp_path / "a\x85b"
@@ -333,8 +340,9 @@ def test_terminal_display_refuses_a_script_path_with_a_c1_control(tmp_path: Path
         spec, ["opencode", "--session", "ses_x"], run=run,
         env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(_bin_with_fake_opencode(tmp_path))},
     )
-    assert not result.launched and not calls
-    assert not list(worktree.glob("fovea-tab-*.sh"))
+    assert result.launched
+    assert "\x85" not in seen["argv"][2]  # the control character stays in the file body
+    assert "a\x85b" in _tab_script_path(seen["argv"][2]).read_text(encoding="utf-8")
 
 
 def test_terminal_display_handles_a_worktree_path_with_a_double_quote(tmp_path: Path) -> None:
@@ -612,10 +620,13 @@ def test_terminal_launch_without_a_started_session_leaves_no_record(
 ) -> None:
     kickoff = worktree / "kickoff.md"
     kickoff.write_text("x", encoding="utf-8")
+    script = worktree / "fovea-tab-unconfirmed.sh"
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
     monkeypatch.setattr(
         opencode_launcher, "launch",
         lambda spec, _open_display: LaunchResult(
             tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id,
+            artifacts=(str(script),),
         ),
     )
     monkeypatch.setattr(launch, "_session_visible", lambda *_args: False)
@@ -625,6 +636,7 @@ def test_terminal_launch_without_a_started_session_leaves_no_record(
     )
     assert not outcome.result.launched and outcome.result.native_id.startswith("ses_fovea")
     assert "tab opened" in outcome.result.message
+    assert not script.exists()  # an unconfirmed launch removes its launch script
     assert query.list_sessions() == []
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()

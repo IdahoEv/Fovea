@@ -105,6 +105,7 @@ class DisplayResult:
     launched: bool
     pid: int | None = None
     message: str = ""
+    artifacts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,7 @@ class LaunchResult:
     pid: int | None = None
     process_started_at: str = ""
     message: str = ""
+    artifacts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

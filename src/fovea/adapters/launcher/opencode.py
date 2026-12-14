@@ -65,4 +65,5 @@ def launch(spec: LaunchSpec, open_display: DisplayOpener) -> LaunchResult:
         native_id=spec.native_id,
         pid=shown.pid,
         message=shown.message,
+        artifacts=shown.artifacts,
     )

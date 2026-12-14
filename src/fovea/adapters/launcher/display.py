@@ -112,36 +112,45 @@ def _terminal_tab(
         script_path.unlink(missing_ok=True)
         detail = res.stderr.strip() or res.stdout.strip() or f"osascript exited {res.returncode}"
         return DisplayResult(launched=False, message=f"could not open Terminal tab: {detail}")
-    return DisplayResult(launched=True, message="opened Terminal tab")
+    return DisplayResult(launched=True, message="opened Terminal tab", artifacts=(str(script_path),))
 
 
-TAB_ENV_KEYS = ("PATH", "HOME")
-TAB_ENV_PREFIXES = ("XDG_", "OPENCODE_", "FOVEA_", "CLAUDE_CONFIG_DIR")
+# Only paths and directory roots: the tab must share the caller's state and config, but any
+# variable that could hold a credential stays out of the file on disk.
+TAB_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "OPENCODE_CONFIG_DIR",
+    "FOVEA_STATE_DIR",
+    "CLAUDE_CONFIG_DIR",
+)
 
 
 def _tab_env_exports(env: Mapping[str, str]) -> str:
     """The tab shell's rc environment differs from the caller's; carry the vars that pick the
     agent's state, config and executable so the TUI and `fovea prompt` use the same roots."""
-    keys = sorted(
-        key
-        for key in env
-        if key in TAB_ENV_KEYS or any(key.startswith(prefix) for prefix in TAB_ENV_PREFIXES)
+    return "".join(
+        f"export {key}={shlex.quote(env[key])}\n"
+        for key in TAB_ENV_KEYS
+        if key in env and "\0" not in env[key]
     )
-    return "".join(f"export {key}={shlex.quote(env[key])}\n" for key in keys if "\0" not in env[key])
 
 
 def _write_tab_script(spec: LaunchSpec, argv: list[str], env: Mapping[str, str]) -> Path | None:
-    directory = Path(spec.log_path).parent if spec.log_path else Path(spec.worktree)
     try:
-        directory.mkdir(parents=True, exist_ok=True)
-        fd, name = tempfile.mkstemp(dir=directory, prefix="fovea-tab-", suffix=".sh")
+        # Owner-only temp file; the script deletes itself before exec, and the launcher deletes
+        # it when the launch fails, so exported values never sit in the worktree.
+        fd, name = tempfile.mkstemp(prefix="fovea-tab-", suffix=".sh")
         with os.fdopen(fd, "w", encoding="utf-8") as out:
-            # The script deletes itself before exec; the shell holds it open on its fd.
             out.write(
                 f"#!/bin/sh\n/bin/rm -f -- \"$0\"\n{_tab_env_exports(env)}"
                 f"cd {shlex.quote(spec.worktree)} || exit 126\nexec {shlex.join(argv)}\n"
             )
-        os.chmod(name, 0o755)
+        os.chmod(name, 0o700)
     except OSError:
         return None
     return Path(name)
