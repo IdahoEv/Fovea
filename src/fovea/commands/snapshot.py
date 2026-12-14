@@ -5,21 +5,27 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
+from fovea.adapters.worktree import git
 from fovea.commands import discovery, pr_cache, runtime, targets
+from fovea.contracts import TreeState
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
-from fovea.record.query import HostState
+from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.settings.layers import SettingsContext
+from fovea.ui import detail, triage, view
 from fovea.ui import snapshot as ui_snapshot
-from fovea.ui import triage, view
+
+SESSION_ID_RE = re.compile(r"^(?:claude|opencode|codex|agy)-[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
 
 
 @dataclass(frozen=True)
@@ -55,8 +61,8 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
     lst.add_argument("--width", type=int, default=None, help="Fit lines to this width (default: the terminal's)")
 
-    show = subparsers.add_parser("show", help="Details of a workstream or session")
-    show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key; default: here")
+    show = subparsers.add_parser("show", help="Details of a workstream, session or worktree")
+    show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key, worktree branch; default: here")
     show.add_argument("--json", action="store_true")
     runtime.add_session_args(show)
 
@@ -68,36 +74,117 @@ def _linked(host: HostState, workstream_id: str) -> list[dict[str, Any]]:
     return [s for s in host.sessions if s.get("workstream_id") == workstream_id]
 
 
-def _show(args: argparse.Namespace) -> int:
-    caller = args.session or ""
-    data = gather(caller)
+def _unlinked_worktree(host: HostState, ident: str, directory: str) -> dict[str, Any] | None:
+    """The unrecorded worktree named `ident` (branch or folder), or else the one `directory` is in."""
+    found = discovery.unlinked_worktrees(host)
+    if ident:
+        matches = [w for w in found if ident in (w["branch"], Path(w["path"]).name)]
+        if len(matches) > 1:
+            raise ValueError(f"{ident} matches several worktrees: " + ", ".join(w["path"] for w in matches))
+    else:
+        here = paths.find_worktree_root(Path(directory).resolve())
+        matches = [w for w in found if here and Path(w["path"]).resolve() == here.resolve()]
+    return matches[0] if matches else None
+
+
+def _unreadable_session(ident: str) -> dict[str, Any] | None:
+    if not SESSION_ID_RE.match(ident):
+        return None
     try:
-        target = targets.resolve(args.id, data.host, data.settings, args)
+        query.read_session(ident)
+    except query.UnreadableRecord as exc:
+        return detail.unreadable_session_detail(ident, exc.reason)
+    return None
+
+
+def _tree(path: str, pr_head: str = "") -> TreeState | None:
+    return git.tree_state(path, pr_head) if path and Path(path).is_dir() else None
+
+
+def _pr_entry(entry: WorkstreamEntry) -> dict[str, Any] | None:
+    if entry.status != "ok":
+        return None
+    return pr_cache.entry_for(entry, view.current_pr_number(entry.record or {}))
+
+
+def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
+    """The current PR's head as GitHub last gave it. The record's head isn't used: later pushes don't update it."""
+    number = view.current_pr_number(entry.record or {})
+    cached = (pr_entry or {}).get("pr")
+    if number and pr_entry and pr_entry.get("number") == number and isinstance(cached, dict) and cached.get("head"):
+        return str(cached["head"])
+    return ""
+
+
+def _workstream_output(
+    entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = ""
+) -> tuple[dict[str, Any], str]:
+    pr_entry = _pr_entry(entry)
+    found = detail.workstream_detail(
+        entry, _linked(data.host, entry.id), data.running, data.settings.get(entry.id), data.now, resume_command,
+        pr_entry, tree=_tree(entry.path, _pr_head(entry, pr_entry)),
+        project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
+    )
+    return found, detail.render_workstream_detail(found, shown=shown)
+
+
+def _session_output(session: dict[str, Any], data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
+    entry = targets.workstream_of(data.host, session)
+    cwd = str(session.get("cwd", ""))
+    in_worktree = (entry is not None and bool(entry.path and cwd)
+                   and Path(cwd).resolve().is_relative_to(Path(entry.path).resolve()))
+    pr_head = _pr_head(entry, _pr_entry(entry)) if entry is not None and in_worktree else ""
+    found = detail.session_detail(
+        session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
+        tree=_tree(cwd, pr_head), host=host_id,
+    )
+    text = detail.render_session_detail(found)
+    if entry is not None:
+        found["workstream"], ws_text = _workstream_output(entry, data, host_id, str(session.get("id", "")))
+        slug = found["workstream"]["slug"]
+        text += f"\n  workstream: {entry.id} ({slug or 'unknown'}) at {entry.path}\n{ws_text}"
+    return found, text
+
+
+def _worktree_output(worktree: dict[str, Any], data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
+    path = str(worktree["path"])
+    here = view.open_sessions_in(path, view.unlinked_sessions(data.host))
+    found = detail.worktree_detail(
+        worktree, here, data.running, data.now, resume_command, tree=_tree(path), host=host_id,
+    )
+    return found, detail.render_worktree_detail(found)
+
+
+def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], str] | None:
+    host_id = triage.host_label(JsonlSink(paths.telemetry_dir()).host_id())
+    # With no id, an unrecorded folder outranks the calling agent; an explicit --session still names a session.
+    if not args.id and not args.session:
+        worktree = _unlinked_worktree(data.host, "", args.dir)
+        if worktree:
+            return _worktree_output(worktree, data, host_id)
+    target = targets.resolve(args.id, data.host, data.settings, args)
+    if target is not None:
+        kind, obj = target
+        render = _workstream_output if kind == "workstream" else _session_output
+        return render(obj, data, host_id)
+    unreadable = _unreadable_session(args.id)
+    if unreadable is not None:
+        return unreadable, detail.render_unreadable_session(unreadable)
+    worktree = _unlinked_worktree(data.host, args.id, args.dir) if args.id else None
+    return _worktree_output(worktree, data, host_id) if worktree else None
+
+
+def _show(args: argparse.Namespace) -> int:
+    data = gather(args.session or "")
+    try:
+        output = _output(args, data)
     except (ValueError, session_lc.CallingSessionError) as exc:
         return runtime.fail(str(exc))
-    if target is None:
+    if output is None:
         what = args.id or "this directory"
         return runtime.fail(f"no workstream or session found for {what}")
-    kind, obj = target
-    if kind == "workstream":
-        pr_entry = pr_cache.entries(pr_cache.targets(HostState(sessions=(), workstreams=(obj,)))).get(obj.id)
-        detail = view.workstream_detail(
-            obj, _linked(data.host, obj.id), data.running, data.settings.get(obj.id), data.now, resume_command,
-            pr_entry,
-        )
-        print(json.dumps(detail, indent=2) if args.json else view.render_workstream_detail(detail))
-        return 0
-    detail = view.session_detail(obj, data.running.get(str(obj.get("id")), "unknown"), data.now, resume_command)
-    ws_id = str(obj.get("workstream_id", ""))
-    entry = next((w for w in data.host.workstreams if w.id == ws_id), None)
-    if entry is not None:
-        detail["workstream"] = {"id": entry.id, "path": entry.path, "slug": (entry.record or {}).get("slug", "")}
-    if args.json:
-        print(json.dumps(detail, indent=2))
-    else:
-        print(view.render_session_detail(detail))
-        if entry is not None:
-            print(f"  workstream: {entry.id} ({detail['workstream']['slug']}) at {entry.path}")
+    found, text = output
+    print(json.dumps(found, indent=2) if args.json else text)
     return 0
 
 

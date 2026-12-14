@@ -15,7 +15,7 @@ from fovea.commands import runtime
 from fovea.contracts import PrStatus
 from fovea.lifecycle import pr as pr_lc
 from fovea.record import paths, query, store
-from fovea.record.query import HostState
+from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import RecordError, utc_now
 
 FRESH_FOR = 60
@@ -178,6 +178,12 @@ def entries(found: list[Target], root: Path | None = None) -> dict[str, dict[str
         if entry is not None:
             out[target.workstream_id] = entry
     return out
+
+
+def entry_for(workstream: WorkstreamEntry, number: int, root: Path | None = None) -> dict[str, Any] | None:
+    """The cache entry for one of a workstream's PRs, open or not; `targets` lists only open ones."""
+    slug = repo_slug_of(workstream.path) if number else ""
+    return Target(workstream.id, slug, number).read(root) if slug.count("/") == 1 else None
 
 
 def _age(start: str, now: str) -> str:
