@@ -583,15 +583,33 @@ def test_codex_config_dir_follows_codex_home(
     assert codex.config_dir({"CODEX_HOME": "/opt/codex"}) == Path("/opt/codex")
     assert codex.config_dir({"CODEX_HOME": "relative"}) == (tmp_path / "relative").resolve()
     assert codex.config_dir({"CODEX_HOME": "~/.codex-alt"}) == (Path.home() / ".codex-alt").resolve()
-    assert codex.config_dir({}) == Path.home() / ".codex"
+    assert codex.config_dir({}) == (Path.home() / ".codex").resolve()
+
+
+def test_config_dir_matches_default_when_override_is_a_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fovea.install import agy, codex
+
+    home = tmp_path / "home"
+    home.mkdir()
+    target = tmp_path / "dotfiles-codex"
+    target.mkdir()
+    (home / ".codex").symlink_to(target, target_is_directory=True)
+    monkeypatch.setenv("HOME", str(home))
+    assert codex.config_dir({"CODEX_HOME": str(home / ".codex")}) == codex.config_dir({})
+    (home / ".gemini").mkdir()
+    (home / ".gemini" / "config").symlink_to(target, target_is_directory=True)
+    assert agy.config_dir(str(home / ".gemini" / "config")) == agy.config_dir()
 
 
 def test_agy_config_dir_defaults_to_gemini_config_with_an_override(tmp_path: Path) -> None:
     from fovea.install import agy
 
-    assert agy.config_dir() == Path.home() / ".gemini" / "config"
-    assert agy.config_dir(str(tmp_path / "x")) == tmp_path / "x"
-    assert agy.config_dir("") == Path.home() / ".gemini" / "config"
+    default = (Path.home() / ".gemini" / "config").resolve()
+    assert agy.config_dir() == default
+    assert agy.config_dir(str(tmp_path / "x")) == (tmp_path / "x").resolve()
+    assert agy.config_dir("") == default
 
 
 def test_relative_agy_dir_uninstalls_from_any_directory(
