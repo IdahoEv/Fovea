@@ -27,6 +27,7 @@ ISOLATED = (
     ("XDG_CONFIG_HOME", "config"),
     ("XDG_DATA_HOME", "data"),
     ("CLAUDE_CONFIG_DIR", "claude"),
+    ("CODEX_HOME", "codex"),
 )
 BIN = "bin"
 WATCH_LOG = "watch.log"

@@ -52,6 +52,7 @@ def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     assert env["XDG_DATA_HOME"] == str(cfg.root / "data")
     assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
+    assert env["CODEX_HOME"] == str(cfg.root / "codex")
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
     assert env["FOVEA_CHECKOUT"] == str(ROOT)
     assert env["CLAUDE_CODE_PLUGIN_DIRS"] == str(ROOT)

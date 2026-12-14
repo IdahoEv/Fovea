@@ -6,12 +6,15 @@ import copy
 import hashlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fovea.install import assets, shims
+import yaml
+
+from fovea.install import assets, codex, shims
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
@@ -42,14 +45,34 @@ def sha256(text: str) -> str:
 
 
 def _description(name: str, spec: dict[str, Any], clone: Path) -> str:
-    skill = clone / "skills" / name / "SKILL.md"
-    for line in skill.read_text(encoding="utf-8").splitlines()[1:8]:
-        if line.startswith("description:"):
-            return line.split(":", 1)[1].strip()
+    text = (clone / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    match = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if match:
+        frontmatter = yaml.safe_load(match.group(1))
+        if isinstance(frontmatter, dict):
+            description = frontmatter.get("description")
+            if isinstance(description, str):
+                return description
     return str(spec.get("description", name))
 
 
-def plan(*, clone: Path, opencode_dir: Path, bin_dir: Path, interpreter: str) -> list[Action]:
+def _codex_wrappers(registry: dict[str, dict[str, Any]], skills_root: Path, clone: Path) -> list[Action]:
+    names = sorted(n for n in registry if n != "kickoff" and "codex" in registry[n].get("agents_m1b", []))
+    return [
+        Action("file", str(skills_root / name / "SKILL.md"),
+               content=codex.wrapper_text(name, clone, _description(name, registry[name], clone)))
+        for name in names
+    ]
+
+
+def plan(
+    *,
+    clone: Path,
+    opencode_dir: Path,
+    codex_dir: Path,
+    bin_dir: Path,
+    interpreter: str,
+) -> list[Action]:
     actions: list[Action] = []
     registry = assets.commands()
     for name in assets.M1A_OPENCODE_COMMANDS:
@@ -63,6 +86,7 @@ def plan(*, clone: Path, opencode_dir: Path, bin_dir: Path, interpreter: str) ->
     for skill_dir in sorted((clone / "assets" / "skills").iterdir()):
         if (skill_dir / "SKILL.md").is_file():
             actions.append(Action("symlink", str(opencode_dir / "skills" / skill_dir.name), target=str(skill_dir)))
+    actions += _codex_wrappers(registry, codex.skills_dir(codex_dir), clone)
     actions.append(Action("file", str(bin_dir / "wm"), content=shims.wm_text(interpreter), mode=0o755))
     config_path = oc.config_file(opencode_dir)
     current = oc.read_config(opencode_dir) if config_path.is_file() else {}
@@ -127,6 +151,10 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
         if action.kind == "config":
             continue
         entry = owned.get(action.path)
+        blocked = _blocked_ancestor(path)
+        if blocked is not None:
+            found.append(f"{blocked} is not a directory; cannot write {action.path}")
+            continue
         if action.kind == "symlink":
             if path.is_symlink() and os.readlink(path) == action.target:
                 continue
@@ -134,6 +162,9 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
                 continue
             if path.exists() or path.is_symlink():
                 found.append(f"{action.path} exists and was not written by Fovea")
+            continue
+        if path.is_dir():
+            found.append(f"{action.path} is a directory, not a file Fovea wrote")
             continue
         if not path.exists():
             continue
@@ -143,6 +174,25 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     return found
 
 
+def _blocked_ancestor(path: Path) -> Path | None:
+    """The nearest existing ancestor that is not a directory."""
+    for parent in path.parents:
+        if parent.exists() or parent.is_symlink():
+            return None if parent.is_dir() else parent
+    return None
+
+
+def _missing_dirs(paths: list[Path]) -> list[str]:
+    """Ancestors that do not exist yet, shallow first so uninstall removes them deepest first."""
+    missing: set[Path] = set()
+    for path in paths:
+        for parent in path.parents:
+            if parent.exists():
+                break
+            missing.add(parent)
+    return [str(p) for p in sorted(missing, key=lambda p: len(p.parts))]
+
+
 def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -> Outcome:
     manifest = load_manifest(manifest_path)
     outcome = Outcome(clashes=clashes(actions, manifest))
@@ -150,6 +200,11 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
         return outcome
     owned = _owned(manifest)
     entries: list[dict[str, Any]] = list(manifest["entries"])
+    for directory in _missing_dirs([Path(a.path) for a in actions if a.kind in ("file", "symlink")]):
+        if directory not in owned:
+            entry: dict[str, Any] = {"kind": "dir", "path": directory}
+            entries.append(entry)
+            owned[directory] = entry
     config_actions = [a for a in actions if a.kind == "config"]
     config_data: dict[str, Any] | None = None
     if config_actions and approve_config:
@@ -234,6 +289,12 @@ def uninstall(manifest_path: Path) -> Outcome:
             if path.is_symlink() and os.readlink(path) == entry.get("target"):
                 path.unlink()
                 outcome.written.append(str(path))
+        elif entry["kind"] == "dir":
+            try:
+                path.rmdir()
+            except OSError:
+                continue
+            outcome.written.append(str(path))
         elif entry["kind"] == "config":
             if not path.is_file():
                 continue

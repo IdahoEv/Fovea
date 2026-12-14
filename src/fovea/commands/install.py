@@ -1,5 +1,6 @@
-"""`fovea install` / `fovea uninstall`: OpenCode wrappers and delegation config, the `wm` shim,
-Claude plugin and sandbox guidance — never overwriting a file Fovea didn't write."""
+"""`fovea install` / `fovea uninstall`: OpenCode wrappers and delegation config, Codex skill
+pointers, the `wm` shim, Claude plugin and sandbox guidance — never overwriting a file Fovea
+didn't write."""
 
 from __future__ import annotations
 
@@ -9,14 +10,14 @@ import sys
 from pathlib import Path
 
 from fovea.commands import runtime
-from fovea.install import assets, shims
+from fovea.install import assets, codex, shims
 from fovea.install import opencode as oc
 from fovea.install import plan as install_plan
 from fovea.record import paths
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    inst = subparsers.add_parser("install", help="Point OpenCode at this clone and write the wm shim")
+    inst = subparsers.add_parser("install", help="Write agent wrappers and delegation config, and the wm shim")
     inst.add_argument("--yes", action="store_true", help="Apply OpenCode delegation config changes without asking")
     inst.add_argument("--bin-dir", default=str(Path.home() / ".local" / "bin"), help="Where to write the wm shim")
     inst.add_argument("--dry-run", action="store_true", help="Show what would be written")
@@ -64,7 +65,11 @@ def handle_install(args: argparse.Namespace) -> int:
     _warn([fallback_warning] if fallback_warning else [])
     opencode_dir = oc.config_dir()
     actions = install_plan.plan(
-        clone=clone, opencode_dir=opencode_dir, bin_dir=Path(args.bin_dir).expanduser(), interpreter=interpreter
+        clone=clone,
+        opencode_dir=opencode_dir,
+        codex_dir=codex.config_dir(),
+        bin_dir=Path(args.bin_dir).expanduser(),
+        interpreter=interpreter,
     )
     if args.dry_run:
         for action in actions:
