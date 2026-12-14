@@ -20,21 +20,21 @@ from fovea.contracts import AgentSessionFacts
 from fovea.record import query
 
 PS = """\
-  1     0   1000 /sbin/launchd
- 100    1   5000 /usr/bin/login
- 200  100  20000 -zsh
- 300  200 300000 /Users/e/.local/bin/claude
- 301  300 100000 /usr/local/bin/node
- 302  301  50000 /usr/bin/python3
- 303  300 200000 /Users/e/.local/bin/claude
- 400    1  80000 /opt/homebrew/bin/agy
- 401  400  40000 /bin/bash
- 500    1 900000 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
- 600    1  10000 /usr/local/bin/codex
- 700  200  90000 /opt/homebrew/bin/opencode
- 701  700  30000 /usr/bin/git
- 800    1 500000 /Users/e/.opencode/bin/opencode
- 801  800 110000 /usr/local/bin/node
+   1     0   1000 Wed Dec 10 14:00:01 2026 /sbin/launchd
+ 100     1   5000 Wed Dec 10 14:00:02 2026 /usr/bin/login
+ 200   100  20000 Wed Dec 10 14:00:09 2026 -zsh
+ 300   200 300000 Wed Dec 10 14:23:01 2026 /Users/e/.local/bin/claude
+ 301   300 100000 Wed Dec 10 14:23:02 2026 /usr/local/bin/node
+ 302   301  50000 Wed Dec 10 14:23:03 2026 /usr/bin/python3
+ 303   300 200000 Wed Dec 10 14:23:04 2026 /Users/e/.local/bin/claude
+ 400     1  80000 Wed Dec 10 15:00:00 2026 /opt/homebrew/bin/agy
+ 401   400  40000 Wed Dec 10 15:00:01 2026 /bin/bash
+ 500     1 900000 Wed Dec 10 09:00:00 2026 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+ 600     1  10000 Wed Dec 10 16:00:00 2026 /usr/local/bin/codex
+ 700   200  90000 Wed Dec 10 17:00:00 2026 /opt/homebrew/bin/opencode
+ 701   700  30000 Wed Dec 10 17:00:01 2026 /usr/bin/git
+ 800     1 500000 Wed Dec 10 18:00:00 2026 /Users/e/.opencode/bin/opencode
+ 801   800 110000 Wed Dec 10 18:00:01 2026 /usr/local/bin/node
 """
 
 TOP_OUT = """\
@@ -104,12 +104,20 @@ def test_ps_command_reads_comm_only_never_argv() -> None:
 def test_parse_ps_keeps_spaces_and_skips_malformed() -> None:
     procs = mg.parse_ps(PS)
     assert procs[300].rss_kb == 300000
+    assert procs[300].started_at == "Wed Dec 10 14:23:01 2026"
     assert procs[500].name == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     assert procs[800].name == "/Users/e/.opencode/bin/opencode"
 
-    malformed = mg.parse_ps("garbage\n 1 x 3 foo\n 2 1 -10 bar\n\n")
+    malformed = mg.parse_ps(
+        "garbage\n"
+        " 1 x 3 Wed Dec 10 14:00:01 2026 foo\n"
+        " 2 1 -10 Wed Dec 10 14:00:02 2026 bar\n"
+        " 3 1 400 /no/start/column\n"
+        "\n"
+    )
     assert list(malformed) == [2]
     assert malformed[2].rss_kb == 0
+    assert malformed[2].name == "bar"
 
 
 def test_parse_top_mem_and_sample_footprint_darwin_only() -> None:
@@ -235,11 +243,11 @@ def test_explicit_shared_server_pid_carved_out_from_parent_client_and_stopped_pi
     # OpenCode TUI 700 spawned shared server 800 as a child (ppid=700), and an ended session still
     # carries reused PID 400.
     ps_with_child_server = """\
- 400    1  80000 /opt/homebrew/bin/agy
- 700    1  90000 /opt/homebrew/bin/opencode
- 701  700  30000 /usr/bin/git
- 800  700 500000 /opt/homebrew/bin/opencode
- 801  800 100000 /usr/local/bin/node
+  400     1  80000 Wed Dec 10 15:00:00 2026 /opt/homebrew/bin/agy
+  700     1  90000 Wed Dec 10 17:00:00 2026 /opt/homebrew/bin/opencode
+  701   700  30000 Wed Dec 10 17:00:01 2026 /usr/bin/git
+  800   700 500000 Wed Dec 10 18:00:00 2026 /opt/homebrew/bin/opencode
+  801   800 100000 Wed Dec 10 18:00:01 2026 /usr/local/bin/node
 """
     sessions = [
         AgentSessionFacts(tool="opencode", native_id="tui", pid=700, running_state="running"),
@@ -269,6 +277,39 @@ def test_explicit_shared_server_pid_carved_out_from_parent_client_and_stopped_pi
     assert mg.session_memory(sample, "agy-ended_reused") == "NA"
     # Total agent memory still includes 400, 700+701, and 800+801 once each.
     assert sample.total_agent_rss_mb == (80000 + 120000 + 600000) // 1024
+
+
+def test_sample_memory_refuses_a_pid_whose_start_time_disagrees_with_the_record() -> None:
+    # Session `c1` recorded PID 300 started at 06:12; the live PID 300 started at 14:23, so the
+    # tree belongs to a reused PID. `c2` recorded no start time, so PID-only attribution stands.
+    sessions = [
+        AgentSessionFacts(
+            tool="claude",
+            native_id="c1",
+            pid=300,
+            process_started_at="Wed Dec 10 06:12:44 2026",
+            running_state="unknown",
+        ),
+        AgentSessionFacts(tool="claude", native_id="c2", pid=400, running_state="unknown"),
+    ]
+
+    def runner(argv: list[str], **_: Any) -> ex.CommandResult:
+        if argv[0] == "ps":
+            return ok_res(PS)
+        return ok_res("", returncode=1)
+
+    sample = mg.sample_memory(
+        sessions,
+        run=runner,
+        platform="darwin",
+        env={"MEM_GUARD_HOST_FIXTURE": "level=normal free_pct=60"},
+    )
+
+    assert sample.per_session_rss_mb["claude-c1"] is None
+    assert mg.session_memory(sample, "claude-c1") == "NA"
+    assert sample.per_session_rss_mb["claude-c2"] == 120000 // 1024
+    # The reused PID's tree still counts once toward the host total, as an unmanaged tree.
+    assert sample.total_agent_rss_mb == (650000 + 120000 + 10000 + 120000 + 610000) // 1024
 
 
 def test_sample_memory_degrades_when_ps_fails() -> None:
@@ -544,7 +585,7 @@ def test_launch_warns_with_per_session_estimate_from_a_process_snapshot(
     launch_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ps_fixture = tmp_path / "ps-fixture"
-    ps_fixture.write_text("2147483646 1 5000000 /usr/local/bin/claude\n")
+    ps_fixture.write_text("2147483646 1 5000000 Wed Dec 10 14:23:01 2026 /usr/local/bin/claude\n")
     monkeypatch.setenv("MEM_GUARD_PS_FIXTURE", str(ps_fixture))
     monkeypatch.setenv("MEM_GUARD_HOST_FIXTURE", "level=normal free_pct=70")
     monkeypatch.delenv("MEM_GUARD_OVERRIDE", raising=False)

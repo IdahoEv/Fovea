@@ -17,7 +17,7 @@ from fovea.contracts import AgentSessionFacts, MemorySample
 EXIT_BLOCKED = 3
 LEVELS = ("ok", "warn", "block")
 DEFAULT_AGENT_NAMES: tuple[str, ...] = ("claude", "agy", "codex", "opencode")
-PS_CMD = ["ps", "-axo", "pid=,ppid=,rss=,comm="]
+PS_CMD = ["ps", "-axo", "pid=,ppid=,rss=,lstart=,comm="]
 TOP_CMD = ["top", "-l", "1", "-stats", "pid,mem"]
 STOPPED_STATES = ("not_running", "removed")
 
@@ -51,6 +51,7 @@ class Proc:
     ppid: int
     rss_kb: int
     name: str  # executable path from `ps comm=` (never argv)
+    started_at: str = ""  # `ps lstart=` under UTC: identifies the process across PID reuse
 
 
 @dataclass(frozen=True)
@@ -119,17 +120,19 @@ def _exec_stdout(
 
 
 def parse_ps(text: str) -> dict[int, Proc]:
-    """Parse `ps -axo pid=,ppid=,rss=,comm=`; malformed lines are skipped."""
+    """Parse `ps -axo pid=,ppid=,rss=,lstart=,comm=`; malformed lines are skipped."""
     procs: dict[int, Proc] = {}
     for line in text.splitlines():
-        parts = line.split(None, 3)
-        if len(parts) < 4:
+        # lstart is five fixed tokens, so comm (a path, possibly with spaces) is whatever follows.
+        parts = line.split(None, 8)
+        if len(parts) < 9:
             continue
         try:
             pid, ppid, rss = int(parts[0]), int(parts[1]), int(parts[2])
         except ValueError:
             continue
-        procs[pid] = Proc(pid, ppid, max(0, rss), parts[3].strip())
+        started_at = " ".join(parts[3:8])
+        procs[pid] = Proc(pid, ppid, max(0, rss), parts[8].strip(), started_at)
     return procs
 
 
@@ -146,7 +149,8 @@ def sample_processes(
             return parse_ps(Path(fixture).read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return None
-    out = _exec_stdout(PS_CMD, run=run, env=source_env)
+    # Sessions record their start time from `ps -o lstart=` under UTC; render this one the same way.
+    out = _exec_stdout(PS_CMD, run=run, env={**source_env, "TZ": "UTC"})
     if out is None:
         return None
     procs = parse_ps(out)
@@ -525,6 +529,22 @@ def _session_id(session: AgentSessionFacts) -> str:
     return f"{session.tool}-{session.native_id}"
 
 
+def _live_pid(session: AgentSessionFacts, procs: Mapping[int, Proc]) -> int | None:
+    """`session.pid` when the snapshot holds that same process for this session.
+
+    A stopped session never claims its PID, and a recorded start time that disagrees with the
+    snapshot means the PID was reused, so the tree under it belongs to some other process.
+    """
+    pid = session.pid
+    if pid is None or session.running_state in STOPPED_STATES or pid not in procs:
+        return None
+    recorded = " ".join(session.process_started_at.split())
+    actual = procs[pid].started_at
+    if recorded and actual and recorded != actual:
+        return None
+    return pid
+
+
 def sample_memory(
     sessions: Sequence[AgentSessionFacts] = (),
     *,
@@ -536,9 +556,10 @@ def sample_memory(
 ) -> MemorySample:
     """Attribute memory per distinct session process tree and sample host pressure.
 
-    Sessions without a live distinct client/worker PID (or sharing a server/daemon PID whose RSS
-    cannot be split) receive `None` in `per_session_rss_mb` (rendered as `'NA'`), while shared
-    servers and untracked agent trees still count once in `total_agent_rss_mb`.
+    Sessions without a live distinct client/worker PID here (or sharing a server/daemon PID whose
+    RSS cannot be split, or whose recorded start time shows the PID was reused) receive `None` in
+    `per_session_rss_mb` (rendered as `'NA'`), while shared servers and untracked agent trees still
+    count once in `total_agent_rss_mb`.
     """
     source_env = os.environ if env is None else env
     host = read_host(run=run, platform=platform, env=source_env)
@@ -558,8 +579,9 @@ def sample_memory(
 
     pid_counts: dict[int, int] = {}
     for s in sessions:
-        if s.running_state not in STOPPED_STATES and s.pid is not None and s.pid in procs:
-            pid_counts[s.pid] = pid_counts.get(s.pid, 0) + 1
+        pid = _live_pid(s, procs)
+        if pid is not None:
+            pid_counts[pid] = pid_counts.get(pid, 0) + 1
 
     unsplit_pids = {pid for pid in shared_pids if pid in procs} | {
         pid for pid, count in pid_counts.items() if count > 1
@@ -568,13 +590,9 @@ def sample_memory(
     roots: list[Root] = []
     for s in sessions:
         sid = _session_id(s)
-        if (
-            s.running_state not in STOPPED_STATES
-            and s.pid is not None
-            and s.pid in procs
-            and s.pid not in unsplit_pids
-        ):
-            roots.append(Root(pid=s.pid, label=sid, source="session", key=sid))
+        pid = _live_pid(s, procs)
+        if pid is not None and pid not in unsplit_pids:
+            roots.append(Root(pid=pid, label=sid, source="session", key=sid))
 
     for pid in sorted(unsplit_pids):
         roots.append(Root(pid=pid, label=f"shared pid {pid}", source="shared"))
