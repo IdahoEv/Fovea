@@ -45,7 +45,7 @@ def _nearest_host(claude_pid: str, lineage: list[tuple[int, str]]) -> str:
         if str(pid) == claude_pid or name == "claude":
             return "claude"
         # Shells run under `opencode-pty`, a daemon that can outlive the server that started it.
-        if name in ("opencode", "opencode-pty"):
+        if name in ("opencode", ".opencode", "opencode-pty"):
             return "opencode"
     return ""
 

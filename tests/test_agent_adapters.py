@@ -186,6 +186,7 @@ BOTH_HOSTS = {
         # Claude's process can be named after its version, so CLAUDE_PID identifies it.
         ([(300, "/bin/zsh"), (200, "2.1.346"), (100, "opencode")], "claude"),
         ([(300, "/bin/zsh"), (250, "/cache/opencode/bin/opencode-pty"), (1, "launchd")], "opencode"),
+        ([(300, "/bin/zsh"), (250, "/lib/opencode-ai/bin/.opencode"), (200, "claude")], "opencode"),
         ([(300, "/bin/zsh"), (1, "launchd")], ""),
         ([], ""),
     ],
