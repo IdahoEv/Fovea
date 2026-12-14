@@ -154,7 +154,21 @@ def info_exclude_path(gitdir: Path) -> Path:
     return common_dir(gitdir) / "info" / "exclude"
 
 
-_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
+_REPO_KEY_RE = re.compile(r"[^/]+(?:/[^/]+)+")
+
+
+def _repo_key(url: str) -> str:
+    value = url.strip().removesuffix("/").removesuffix(".git")
+    if "://" in value:
+        path = value.split("://", 1)[1]
+        path = path.split("/", 1)[1] if "/" in path else path
+    elif ":" in value:
+        path = value.split(":", 1)[1]
+    else:
+        return ""
+    if not _REPO_KEY_RE.fullmatch(path) or "." in path.split("/") or ".." in path.split("/"):
+        return ""
+    return path
 
 
 def repo_slug(gitdir: Path, remote: str = "origin") -> str:
@@ -170,8 +184,8 @@ def repo_slug(gitdir: Path, remote: str = "origin") -> str:
         if line.startswith("["):
             in_remote = line == f'[remote "{remote}"]'
         elif in_remote and line.startswith("url") and "=" in line:
-            m = _SLUG_RE.search(line.split("=", 1)[1].strip())
-            if m:
-                return f"{m.group(1)}/{m.group(2)}"
+            key = _repo_key(line.split("=", 1)[1].strip())
+            if key:
+                return key
     parent = common.parent if common.name in (".git", ".bare") else common
     return parent.name.removesuffix(".git")

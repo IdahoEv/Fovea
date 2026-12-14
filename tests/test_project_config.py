@@ -11,6 +11,8 @@ from conftest import git, make_repo
 from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
 from fovea.install import assets
+from fovea.record import paths
+from fovea.settings.layers import load_context
 
 
 def overlay(repo_slug: str = "acme/widget") -> Path:
@@ -40,6 +42,28 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
 )
 def test_repo_key_parses_remote_urls_and_rejects_unsafe_segments(url: str, key: str) -> None:
     assert git_adapter.repo_key(url) == key
+
+
+def test_project_key_matches_slug_and_settings_overlay(
+    state_root: Path, tmp_path: Path
+) -> None:
+    url = "git@gitlab.com:group/sub/widget.git"
+    assert git_adapter.repo_key(url) == "group/sub/widget"
+    assert git_adapter.slug_from_remote_url(url) == "group/sub/widget"
+    repo = make_repo(tmp_path / "nested", slug="group/sub/widget")
+    gitdir = paths.git_dir(repo)
+    assert gitdir is not None
+    assert paths.repo_slug(gitdir) == "group/sub/widget"
+    ov = overlay("group/sub/widget")
+    ov.mkdir(parents=True)
+    (ov / "config.yaml").write_text("telemetry:\n  pool: work\n", encoding="utf-8")
+    ctx = load_context(
+        worktree=repo,
+        repo_slug=paths.repo_slug(gitdir),
+        xdg_config_home=os.environ["XDG_CONFIG_HOME"],
+    )
+    p_layers = [layer for layer in ctx.layers if layer.code == "P"]
+    assert [layer.file for layer in p_layers] == [str(ov / "config.yaml")]
 
 
 def test_find_prefers_repo_file_then_overlay(
@@ -142,6 +166,24 @@ def test_init_scaffolds_templates_without_overwriting_or_touching_checkout(
     assert rc == 0
     assert (ov / "governor.md").read_text(encoding="utf-8") == "mine\n"
     assert f"exists   {ov / 'governor.md'}" in out
+
+
+def test_init_respects_legacy_claude_overlay_template(
+    state_root: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ov = overlay()
+    legacy = ov / "claude" / "governor.md"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("legacy context\n", encoding="utf-8")
+
+    rc, out, err = run(capsys, "project-config", "init", "--dir", str(repo))
+    assert rc == 0 and err == ""
+    assert not (ov / "governor.md").exists()
+    assert f"exists   {legacy}" in out
+    assert (ov / "project-review.md").is_file()
+
+    rc, out, _ = run(capsys, "project-config", "find", "governor.md", "--dir", str(repo))
+    assert rc == 0 and out == f"{legacy}\toverlay\n"
 
 
 def test_init_refuses_missing_origin_and_overlay_inside_checkout(

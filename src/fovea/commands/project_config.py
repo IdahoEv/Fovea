@@ -121,8 +121,16 @@ def init_overlay(directory: Path) -> list[tuple[str, Path]]:
             if not template.is_file():
                 continue
             dest = overlay / template.name
-            if dest.exists() or dest.is_symlink():
-                results.append(("exists", dest))
+            existing = next(
+                (
+                    base / template.name
+                    for base in _bases(overlay)
+                    if (base / template.name).exists() or (base / template.name).is_symlink()
+                ),
+                None,
+            )
+            if existing is not None:
+                results.append(("exists", existing))
             else:
                 shutil.copy2(template, dest)
                 results.append(("created", dest))

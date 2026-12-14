@@ -11,7 +11,6 @@ from fovea.adapters import exec as ex
 from fovea.contracts import RepoFacts, TreeState, TreeSync, WorktreeFacts
 
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
-_REMOTE_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
 _REPO_KEY_RE = re.compile(r"[^/]+(?:/[^/]+)+")
 
 
@@ -25,8 +24,7 @@ def _git_out(cwd: str | Path, *args: str) -> str:
 
 
 def slug_from_remote_url(url: str) -> str:
-    m = _REMOTE_SLUG_RE.search(url.strip())
-    return f"{m.group(1)}/{m.group(2)}" if m else ""
+    return repo_key(url)
 
 
 def tree_sync(cwd: str | Path, *, timeout: float = 2.0) -> TreeSync:
