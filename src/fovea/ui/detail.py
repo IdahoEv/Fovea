@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from fovea.contracts import TreeState
@@ -14,6 +15,7 @@ from fovea.ui.view import (
     GLYPHS,
     UNKNOWN,
     ResumeCommand,
+    Row,
     age,
     session_name,
     session_status,
@@ -67,6 +69,10 @@ def session_detail(
         "previous_id": session.get("previous_id", ""),
         "resume": resume_command(str(session.get("tool", "")), str(session.get("native_id", ""))),
         "attention": list(session.get("attention", [])),
+        "ticket": "",
+        "pr_number": 0,
+        "pr_url": "",
+        "ticket_url": "",
         "read_at": now,
     }
 
@@ -118,6 +124,11 @@ def workstream_detail(
         "reviews": tag_rules.effective_reviews(record) if record else [],
         "prs": record.get("prs", []),
         "attention": list(record.get("attention", [])),
+        "ticket": row.ticket,
+        "goal": row.goal,
+        "pr_number": row.pr,
+        "pr_url": row.pr_url,
+        "ticket_url": row.ticket_url,
         "open_alerts": [asdict(a) for a in row.alerts],
         "created_at": record.get("created_at", ""),
         "updated_at": record.get("updated_at", ""),
@@ -146,6 +157,9 @@ def worktree_detail(
         "branch": worktree.get("branch", ""),
         "project": worktree.get("project", ""),
         "host": host,
+        "goal": str(worktree.get("branch") or Path(worktree.get("path", "")).name),
+        "ticket": "",
+        "pr_number": 0,
         "status": "none",
         "tree": asdict(tree) if tree else None,
         "read_at": now,
@@ -215,6 +229,35 @@ def _header(kind: str, name: str, tags: Sequence[str]) -> str:
     return f"{GLYPHS.get(kind, GLYPHS['standalone'])} {name}  {tag_rules.format_tags(list(tags))}".rstrip()
 
 
+def header_row(detail: Mapping[str, Any]) -> Row:
+    """The entry behind a detail's title line, for the title screen templates."""
+    kind = str(detail.get("kind", "session"))
+    return Row(
+        kind=kind,
+        glyph=GLYPHS.get(kind, GLYPHS["standalone"]),
+        agent=str(detail.get("agent") or detail.get("tool") or ""),
+        name=str(detail.get("name") or detail.get("branch") or detail.get("path", "")),
+        tags=tuple(detail.get("tags", []) or ()),
+        status=str(detail.get("agent_status") or detail.get("status") or UNKNOWN),
+        group=8,
+        summary=str(detail.get("summary", "") or ""),
+        project=str(detail.get("project") or detail.get("repo") or ""),
+        host=str(detail.get("host", "") or ""),
+        ticket=str(detail.get("ticket", "") or ""),
+        goal=str(detail.get("goal", "") or ""),
+        pr=int(detail.get("pr_number") or 0),
+        pr_url=str(detail.get("pr_url", "") or ""),
+        ticket_url=str(detail.get("ticket_url", "") or ""),
+    )
+
+
+def _titled(header: str | None, kind: str, legacy: str) -> str:
+    if not header or not header.strip():
+        return legacy
+    glyph = GLYPHS.get(kind, GLYPHS["standalone"])
+    return header if header.startswith(glyph) else f"{glyph} {header}".rstrip()
+
+
 def _session_lines(detail: Mapping[str, Any], indent: str) -> list[str]:
     now = str(detail.get("read_at", ""))
     note = f" ({detail['last_activity']})" if detail.get("last_activity") else ""
@@ -251,8 +294,8 @@ def _linked_lines(sessions: Sequence[Mapping[str, Any]], indent: str, shown: str
     return lines
 
 
-def render_session_detail(detail: Mapping[str, Any]) -> str:
-    lines = [_header(detail["kind"], detail["name"], detail["tags"])]
+def render_session_detail(detail: Mapping[str, Any], *, header: str | None = None) -> str:
+    lines = [_titled(header, str(detail["kind"]), _header(detail["kind"], detail["name"], detail["tags"]))]
     lines += _items(
         [
             ("kind", detail["kind"]),
@@ -267,8 +310,8 @@ def render_session_detail(detail: Mapping[str, Any]) -> str:
     return "\n".join(lines + _session_lines(detail, "  "))
 
 
-def render_worktree_detail(detail: Mapping[str, Any]) -> str:
-    lines = [_header("worktree", str(detail.get("branch") or detail["path"]), [])]
+def render_worktree_detail(detail: Mapping[str, Any], *, header: str | None = None) -> str:
+    lines = [_titled(header, "worktree", _header("worktree", str(detail.get("branch") or detail["path"]), []))]
     lines += _items(
         [
             ("kind", "worktree"),
@@ -293,13 +336,15 @@ def _workstream_status(detail: Mapping[str, Any]) -> str:
     return f"{detail['agent_status']}{note}"
 
 
-def render_workstream_detail(detail: Mapping[str, Any], *, shown: str = "") -> str:
+def render_workstream_detail(
+    detail: Mapping[str, Any], *, shown: str = "", header: str | None = None
+) -> str:
     """`shown` is a linked session already printed in full, which is only named here."""
     now = str(detail["read_at"])
     stage = detail.get("stage")
     if stage and detail.get("stage_updated_at"):
         stage = f"{stage} since {_timed(detail['stage_updated_at'], now)}"
-    lines = [_header("workstream", detail["name"], detail["tags"])]
+    lines = [_titled(header, "workstream", _header("workstream", detail["name"], detail["tags"]))]
     lines += _items(
         [
             ("kind", "workstream"),

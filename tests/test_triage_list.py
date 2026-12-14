@@ -12,10 +12,20 @@ from typing import Any
 
 import pytest
 
+from fovea.settings.layers import SettingsContext, load_yaml_with_lines
 from fovea.ui import triage
 
 FIXTURES = Path(__file__).parent / "fixtures" / "triage"
+ROOT = Path(__file__).resolve().parent.parent
 NOW = "2026-12-11T12:00:00Z"
+
+
+def screen_settings(user: str = "") -> SettingsContext:
+    defaults = (ROOT / "assets" / "defaults" / "config.yaml").read_text(encoding="utf-8")
+    layers = [load_yaml_with_lines(defaults, "defaults", "D")]
+    if user:
+        layers.append(load_yaml_with_lines(user, "user", "U"))
+    return SettingsContext(layers=tuple(layers))
 
 
 def load(name: str) -> Any:
@@ -201,3 +211,50 @@ def test_helpers_stay_collapsed_unless_they_need_you_or_are_expanded(
 
 def test_an_empty_list_says_so() -> None:
     assert triage.render_list([], NOW) == "No open workstreams, worktrees or sessions."
+
+
+def test_list_row_template_keeps_alerts_helpers_readiness_and_width(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    rows = rows_of(snapshot, prs=prs)
+    text = triage.render_list(rows, NOW, show_helpers=True, settings={}, default_settings=screen_settings())
+    assert 'question "Which redirect URL' in text  # alert outcome follows the template columns
+    assert "ready to merge" in text
+    assert "Slugify ticket titles" in text  # summary follows too
+    assert sum("↳" in line for line in text.splitlines()) == 2  # helper rows keep their glyph
+
+    narrow = triage.render_list(
+        rows, NOW, show_helpers=True, width=72, settings={}, default_settings=screen_settings()
+    )
+    assert max(len(line) for line in narrow.splitlines()) <= 72
+    assert "[!]" in narrow.splitlines()[0]
+
+
+def test_list_row_template_keeps_grouping_and_stale_section(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    rows = rows_of(*every_source(snapshot), prs=prs)
+    text = triage.render_list(
+        rows, NOW, group_by="host", width=100, settings={}, default_settings=screen_settings()
+    )
+    assert "Stale (" in text
+    assert "4f1c2a9e (" in text
+    assert "forgotten" in text
+
+
+def test_user_list_row_template_changes_the_list(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
+    ctx = screen_settings('ui:\n  templates:\n    list_row: ["{ticket}|{goal}"]\n')
+    text = triage.render_list(rows_of(snapshot, prs=prs), NOW, settings={}, default_settings=ctx)
+    assert "Is22|fix login redirect" in text
+
+
+def test_an_invalid_list_row_template_falls_back_and_is_reported(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    ctx = screen_settings("ui:\n  templates:\n    list_row: {}\n")
+    errors: list[str] = []
+    text = triage.render_list(
+        rows_of(snapshot, prs=prs), NOW, settings={}, default_settings=ctx, template_errors=errors
+    )
+    assert errors and "ui.templates.list_row" in errors[0]
+    assert "fix login redirect" in text and "≋" in text  # legacy row, screen not broken

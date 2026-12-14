@@ -135,6 +135,32 @@ def test_rich_title_shows_git_sync_for_a_known_tree() -> None:
     assert title == "↳[!][TALK] check redirects *↑2"
 
 
+def test_rich_title_shows_color_and_links_only_when_rich() -> None:
+    row = helper_row(
+        kind="workstream", tags=("!", "PR"), project="acme/widget", ticket="Is7", pr=12,
+        pr_url="https://example.test/pr/12", ticket_url="https://example.test/issues/7",
+    )
+    rich = screens.render_title("rich_title", row, settings(), rich=True)
+    plain = screens.render_title("rich_title", row, settings())
+    assert "\x1b[" in rich and "\x1b]8;;https://example.test/pr/12\a" in rich
+    assert "\x1b]8;;https://example.test/issues/7\a" in rich
+    assert "\x1b" not in plain and "https://" not in plain
+
+
+def test_title_fits_a_width_by_shortening_the_goal() -> None:
+    ctx = settings('ui:\n  templates:\n    simple_list: "{goal<}"\n')
+    title = screens.render_title("simple_list", helper_row(goal="a very long goal here"), ctx, width=10)
+    assert len(title) <= 10 and title.endswith("…")
+
+
+def test_a_malformed_title_template_is_rejected() -> None:
+    from fovea.ui.templates import TemplateSyntaxError
+
+    ctx = settings('ui:\n  templates:\n    simple_list: "{goal"\n')
+    with pytest.raises(TemplateSyntaxError):
+        screens.render_title("simple_list", helper_row(), ctx)
+
+
 def test_an_unreadable_record_supplies_no_identity_to_screens() -> None:
     record = {
         "slug": "someone-elses-work", "summary": "theirs", "tickets": [{"provider": "github", "id": "9"}],

@@ -64,7 +64,8 @@ def test_rename_changes_the_displayed_name_not_the_branch_or_folder(
     assert git(worktree, "branch", "--show-current") == worktree.name
     assert worktree.is_dir()
     rc, out = run(capsys, "list", "--no-refresh")
-    assert "Is7 outside workflow research" in out
+    line = next(line for line in out.splitlines() if "outside workflow research" in line)
+    assert "Is7" in line  # ticket column and renamed goal on the same list row
 
 
 @pytest.mark.parametrize("slug", ["", "   "])

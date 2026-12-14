@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from fovea.contracts import TreeState
@@ -13,6 +14,16 @@ from fovea.ui.templates import TemplateValue, render_line
 from fovea.ui.view import Row, sync_glyphs
 
 COLUMN_GAP = "  "
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+_BOLD = "\x1b[1m"
+_DIM = "\x1b[38;2;140;140;140m"
+_GREEN = "\x1b[38;2;55;133;4m"
+_AMBER = "\x1b[38;2;169;116;0m"
+_RED = "\x1b[38;2;200;50;50m"
+_BLUE = "\x1b[38;2;0;135;175m"
+_ORANGE = "\x1b[38;2;215;95;0m"
+_LINK_END = "\x1b]8;;\a"
 
 
 class ScreenTemplateError(ValueError):
@@ -31,8 +42,27 @@ def _line_template(screen: str, settings_ctx: SettingsContext, separator: str) -
     raise ScreenTemplateError(f"ui.templates.{screen} must be a string, a list of strings, or one such line in `lines`")
 
 
-def entry_values(row: Row, tree: TreeState | None = None) -> dict[str, TemplateValue]:
-    """Items an entry can supply; any other item hides."""
+def _link(url: str) -> Callable[[str], str] | None:
+    url = _CONTROL.sub("", url)
+    if not url:
+        return None
+    return lambda text: f"\x1b]8;;{url}\a{text}{_LINK_END}"
+
+
+def _sync_style(glyphs: str) -> str:
+    if glyphs == "git NA":
+        return _DIM
+    if "↓" in glyphs:
+        return _RED
+    if glyphs == "≡":
+        return _GREEN
+    return _AMBER if glyphs else ""
+
+
+def entry_values(
+    row: Row, tree: TreeState | None = None, *, rich: bool = False
+) -> dict[str, TemplateValue]:
+    """Items an entry can supply; any other item hides. `rich` adds the color and links a supporting screen can show."""
     texts = {
         "agent": row.agent,
         "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
@@ -49,22 +79,62 @@ def entry_values(row: Row, tree: TreeState | None = None) -> dict[str, TemplateV
         "tags": tag_rules.format_tags([t for t in row.tags if t != "!"]),
         "ticket": row.ticket,
     }
-    return {key: TemplateValue(text) for key, text in texts.items()}
+    values = {key: TemplateValue(text) for key, text in texts.items()}
+    if not rich:
+        return values
+    tags_text = texts["tags"]
+    values["attention"] = TemplateValue(texts["attention"], style=_BOLD + _RED)
+    values["tags"] = TemplateValue(
+        tags_text, style=_ORANGE, paint=lambda text: text.replace("✓", f"{_GREEN}✓{_ORANGE}")
+    )
+    values["project"] = TemplateValue(texts["project"], style=_BLUE)
+    values["goal"] = TemplateValue(texts["goal"], style=_GREEN)
+    values["git.sync"] = TemplateValue(texts["git.sync"], style=_sync_style(texts["git.sync"]))
+    if row.ticket and row.ticket_url:
+        values["ticket"] = TemplateValue(row.ticket, paint=_link(row.ticket_url))
+    if row.pr and row.pr_url:
+        values["pr"] = TemplateValue(texts["pr"], paint=_link(row.pr_url))
+    return values
 
 
-def render_title(screen: str, row: Row, settings_ctx: SettingsContext, *, tree: TreeState | None = None) -> str:
+def render_title(
+    screen: str,
+    row: Row,
+    settings_ctx: SettingsContext,
+    *,
+    tree: TreeState | None = None,
+    rich: bool = False,
+    width: int | None = None,
+) -> str:
     template, separator = _line_template(screen, settings_ctx, " ")
-    return render_line(template, entry_values(row, tree), separator=separator)
+    return render_line(
+        template, entry_values(row, tree, rich=rich), separator=separator, width=width or None
+    )
 
 
-def render_list_rows(rows: Sequence[Row], settings_ctx: SettingsContext) -> str:
+def render_list_rows(
+    rows: Sequence[Row],
+    settings_ctx: SettingsContext,
+    *,
+    row_contexts: Sequence[SettingsContext | None] | None = None,
+) -> str:
     """Each entry of the `list_row` template is a column; a column empty on every row is left out."""
-    template, separator = _line_template("list_row", settings_ctx, COLUMN_GAP)
-    columns = [template] if isinstance(template, str) else template
-    table = []
+    table: list[list[str]] = []
+    separator = COLUMN_GAP
     for number, row in enumerate(rows, start=1):
+        ctx = settings_ctx
+        if row_contexts is not None and row_contexts[number - 1] is not None:
+            ctx = row_contexts[number - 1]  # type: ignore[assignment]
+        template, row_separator = _line_template("list_row", ctx, COLUMN_GAP)
+        if number == 1:
+            separator = row_separator
+        columns = [template] if isinstance(template, str) else template
         values = {**entry_values(row), "row": TemplateValue(str(number))}
         table.append([render_line([column], values) for column in columns])
+    if not table:
+        return ""
+    widest = max(len(cells) for cells in table)
+    table = [cells + [""] * (widest - len(cells)) for cells in table]
     widths = [max(map(len, cells)) for cells in zip(*table, strict=True)]
     return "\n".join(
         separator.join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True) if width).rstrip()

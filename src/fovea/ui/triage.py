@@ -10,7 +10,9 @@ from typing import Any
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
+from fovea.ui.screens import ScreenTemplateError, render_list_rows
 from fovea.ui.snapshot import SCHEMA_VERSION
+from fovea.ui.templates import TemplateSyntaxError
 from fovea.ui.view import (
     GLYPHS,
     LATE_GROUP,
@@ -197,14 +199,90 @@ def render_row(row: Row, now: str, *, indent: str = "", width: int = 0) -> str:
     return _clip(join(_status(row, now, brief=True), ""), width)
 
 
-def _lines(rows: list[Row], now: str, show_helpers: bool, width: int, color: bool) -> list[str]:
-    lines: list[str] = []
+def _status_note(row: Row, now: str, *, brief: bool = False) -> str:
+    """The part of the legacy status segment a `list_row` template does not already show."""
+    bits: list[str] = []
+    if row.status in LIVE_STATUSES and row.status_since:
+        bits.append(age(row.status_since, now))
+    elif row.last_activity and row.status in ("unknown", "ended") and not brief:
+        bits.append(f"({row.last_activity})")
+    if row.stale:
+        bits.append(f"[{row.host}, read {age(row.read_at, now) or '?'} ago]")
+    return " ".join(bits)
+
+
+def _ctx_for(
+    row: Row, settings: Mapping[str, SettingsContext] | None, default: SettingsContext | None
+) -> SettingsContext | None:
+    return (settings or {}).get(row.workstream_id) or default
+
+
+def _report(errors: list[str] | None, exc: Exception) -> None:
+    if errors is not None and str(exc) not in errors:
+        errors.append(str(exc))
+
+
+def _template_line(
+    row: Row, templ: str, now: str, *, indent: str = "", width: int = 0, main: bool = True
+) -> str:
+    hidden = [h for h in row.helpers if not h.alerts] if main else []
+    helpers = f"(+{len(hidden)} helper{'s' if len(hidden) > 1 else ''})" if hidden else ""
+
+    def join(note: str, summary: str) -> str:
+        parts = [f"{indent}{row.glyph}", f"{row.agent or '':<9}", templ, note, summary, helpers, _outcome(row, now)]
+        return "  ".join(p for p in parts if p)
+
+    full = join(_status_note(row, now), f"— {row.summary}" if row.summary else "")
+    if not width or len(full) <= width:
+        return full
+    for note in (_status_note(row, now), _status_note(row, now, brief=True)):
+        room = width - len(join(note, "")) - len("  — ")
+        if row.summary and room >= MIN_SUMMARY_CHARS:
+            return join(note, f"— {_clip(row.summary, room)}")
+        if len(join(note, "")) <= width:
+            return join(note, "")
+    return _clip(join(_status_note(row, now, brief=True), ""), width)
+
+
+def _lines(
+    rows: list[Row],
+    now: str,
+    show_helpers: bool,
+    width: int,
+    color: bool,
+    settings: Mapping[str, SettingsContext] | None = None,
+    default_settings: SettingsContext | None = None,
+    template_errors: list[str] | None = None,
+) -> list[str]:
+    if settings is None and default_settings is None:
+        lines: list[str] = []
+        for row in rows:
+            line = render_row(row, now, width=width)
+            lines.append(f"{GRAY}{line}{RESET}" if color and row.done else line)
+            lines.extend(
+                render_row(h, now, indent="  ", width=width) for h in row.helpers if show_helpers or h.alerts
+            )
+        return lines
+    flat: list[tuple[Row, bool]] = []
     for row in rows:
-        line = render_row(row, now, width=width)
-        lines.append(f"{GRAY}{line}{RESET}" if color and row.done else line)
-        lines.extend(
-            render_row(h, now, indent="  ", width=width) for h in row.helpers if show_helpers or h.alerts
-        )
+        flat.append((row, True))
+        flat.extend((h, False) for h in row.helpers if show_helpers or h.alerts)
+    if not flat:
+        return []
+    ctxs = [_ctx_for(row, settings, default_settings) for row, _ in flat]
+    fallback_ctx = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
+    try:
+        templated = render_list_rows([row for row, _ in flat], fallback_ctx, row_contexts=ctxs).splitlines()
+    except (ScreenTemplateError, TemplateSyntaxError) as exc:
+        _report(template_errors, exc)
+        return _lines(rows, now, show_helpers, width, color)
+    lines = []
+    for (row, main), templ in zip(flat, templated, strict=True):
+        if templ.strip():
+            line = _template_line(row, templ, now, indent="" if main else "  ", width=width, main=main)
+        else:
+            line = render_row(row, now, indent="" if main else "  ", width=width)
+        lines.append(f"{GRAY}{line}{RESET}" if color and main and row.done else line)
     return lines
 
 
@@ -213,29 +291,64 @@ def _group_header(name: str, count: int, width: int) -> str:
     return _clip(name, width - len(suffix)) + suffix if width and len(name + suffix) > width else name + suffix
 
 
-def _section(rows: list[Row], now: str, show_helpers: bool, group_by: str, width: int, color: bool) -> list[str]:
+def _section(
+    rows: list[Row],
+    now: str,
+    show_helpers: bool,
+    group_by: str,
+    width: int,
+    color: bool,
+    settings: Mapping[str, SettingsContext] | None = None,
+    default_settings: SettingsContext | None = None,
+    template_errors: list[str] | None = None,
+) -> list[str]:
     if group_by not in GROUP_KEYS:
-        return _lines(rows, now, show_helpers, width, color)
+        return _lines(rows, now, show_helpers, width, color, settings, default_settings, template_errors)
     groups: dict[str, list[Row]] = {}
     for row in rows:
         groups.setdefault(getattr(row, group_by) or f"(no {group_by})", []).append(row)
     out: list[str] = []
     for name, members in groups.items():
         out.append(_group_header(name, len(members), width))
-        out.extend(f"  {line}" for line in _lines(members, now, show_helpers, max(0, width - 2) if width else 0, color))
+        out.extend(
+            f"  {line}"
+            for line in _lines(
+                members, now, show_helpers, max(0, width - 2) if width else 0, color,
+                settings, default_settings, template_errors,
+            )
+        )
     return out
 
 
 def render_list(
-    rows: list[Row], now: str, *, show_helpers: bool = False, group_by: str = "", width: int = 0, color: bool = False
+    rows: list[Row],
+    now: str,
+    *,
+    show_helpers: bool = False,
+    group_by: str = "",
+    width: int = 0,
+    color: bool = False,
+    settings: Mapping[str, SettingsContext] | None = None,
+    default_settings: SettingsContext | None = None,
+    template_errors: list[str] | None = None,
 ) -> str:
-    """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale"."""
+    """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale".
+
+    Given settings, each row's lead segment is its `list_row` template; the status note, summary,
+    helper count and outcome (alerts, readiness, notes) still follow it. A template error is
+    appended to `template_errors` and that section falls back to the legacy row."""
     if not rows:
         return "No open workstreams, worktrees or sessions."
     current = [r for r in rows if not r.stale]
     stale = [r for r in rows if r.stale]
-    out = _section(current, now, show_helpers, group_by, width, color)
+    out = _section(current, now, show_helpers, group_by, width, color, settings, default_settings, template_errors)
     if stale:
         out.append(_group_header("Stale", len(stale), width))
-        out.extend(f"  {line}" for line in _lines(stale, now, show_helpers, max(0, width - 2) if width else 0, color))
+        out.extend(
+            f"  {line}"
+            for line in _lines(
+                stale, now, show_helpers, max(0, width - 2) if width else 0, color,
+                settings, default_settings, template_errors,
+            )
+        )
     return "\n".join(out)

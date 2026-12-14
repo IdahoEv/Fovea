@@ -78,6 +78,8 @@ class Row:
     ticket: str = ""
     goal: str = ""
     pr: int = 0
+    pr_url: str = ""
+    ticket_url: str = ""
     helpers: tuple[Row, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
@@ -260,6 +262,23 @@ def current_pr_number(record: Mapping[str, Any]) -> int:
     return int(pr.get("number", 0) or 0) if pr else 0
 
 
+def _current_pr_url(record: Mapping[str, Any]) -> str:
+    number = current_pr_number(record)
+    if not number:
+        return ""
+    for pr in tag_rules.prs(dict(record)):
+        if int(pr.get("number", 0) or 0) == number:
+            return str(pr.get("url", ""))
+    return ""
+
+
+def _ticket_url(record: Mapping[str, Any]) -> str:
+    for ticket in record.get("tickets", []):
+        if isinstance(ticket, dict) and ticket.get("url"):
+            return str(ticket["url"])
+    return ""
+
+
 def sync_glyphs(tree: TreeState) -> str:
     """Empty when the tree is clean but there was nothing to compare with: `≡` claims it's in sync."""
     if not tree.readable:
@@ -385,6 +404,8 @@ def workstream_row(
         goal=(format_text(str(record.get("slug", "")), "words") or str(record.get("title", ""))
               if entry.status == "ok" else entry.id),
         pr=current_pr_number(record),
+        pr_url=_current_pr_url(record),
+        ticket_url=_ticket_url(record),
         helpers=helper_rows,
     )
 
