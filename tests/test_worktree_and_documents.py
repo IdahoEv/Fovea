@@ -78,6 +78,11 @@ def test_slug_from_title(title: str, slug: str) -> None:
         ("Fovea Workstream Slug: Is134 widget\n", ""),
         ("Fovea Workstream Slug: 2026 widget\n", ""),
         ("Fovea Workstream Slug: widget-export\n", ""),
+        ("Fovea Workstream Slug: " + "a" * 300 + " widget\n", ""),
+        ("```\nFovea Workstream Slug: code example\n```\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("> Fovea Workstream Slug: quoted example\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("Fovea Workstream Slug: Fix Login\nFovea Workstream Slug: widget export\n", ""),
+        ("Fovea Workstream Slug: first choice\nFovea Workstream Slug: second choice\n", "first choice"),
     ],
 )
 def test_slug_from_body(body: str, slug: str) -> None:

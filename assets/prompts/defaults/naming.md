@@ -8,7 +8,7 @@ A workstream's slug names its branch, worktree, session and PR, so it must be re
 
 ## Suggested workstream slug on tickets
 
-- A drafted ticket body includes `Fovea Workstream Slug: <slug>`, following the rules above.
+- A drafted ticket body includes `Fovea Workstream Slug: <slug>` in plain text, following the rules above.
 - `fovea start` takes the slug, branch, worktree, session label and PR name from the head ticket's line; an explicit `--slug` overrides it.
 - In a chain, later tickets may carry their own lines, but the chain uses the head ticket's line.
-- A missing, empty or malformed line falls back to distilling the head ticket's title.
+- The first such line outside a code block decides; a missing, empty or malformed line falls back to distilling the head ticket's title.

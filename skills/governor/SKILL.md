@@ -74,8 +74,8 @@ same-named asset wins. Empty output means none — say nothing.
 ## Writing tickets
 
 - **Include a `Fovea Workstream Slug: <slug>` line in the body**, following the workstream
-  naming default printed in step 1 (2–5 lowercase words, no ticket key, no filler). The
-  owner edits it before `/start`, and `fovea start` uses it instead of distilling the title.
+  naming default printed in step 1. The owner edits it before `/start`, and `fovea start`
+  uses it instead of distilling the title.
 - **Always include concrete acceptance criteria** — observable conditions someone else
   could check, not restatements of the title.
 - **Skip ticket-type debates** (story vs. task vs. chore). Pick the obvious one and move

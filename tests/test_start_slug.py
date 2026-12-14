@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from fovea import cli
+from fovea.commands import open_pr as cmd_open_pr
 from fovea.commands import start as cmd_start
-from fovea.contracts import NamingContext, TicketFact
+from fovea.contracts import PrFacts, TicketFact
 from fovea.record import query
-from fovea.ui.names import surface_name
 
 
 def run_start(
@@ -50,6 +50,24 @@ def ticket(number: str, title: str, body: str = "") -> TicketFact:
     )
 
 
+def open_pr_title(worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> str:
+    captured: list[str] = []
+
+    def create_pr(repo: str, *, branch: str, base: str, title: str, body_file: Path, draft: bool = False,
+                  **kwargs: object) -> PrFacts:
+        captured.append(title)
+        return PrFacts(number=1, state="open", url="https://github.example/acme/widget/pull/1", title=title)
+
+    monkeypatch.setattr(cmd_open_pr.git, "push", lambda *a, **k: None)
+    monkeypatch.setattr(cmd_open_pr.forge, "find_pr", lambda *a, **k: None)
+    monkeypatch.setattr(cmd_open_pr.forge, "create_pr", create_pr)
+    rc = cli.main(["open-pr", "--no-push", "--review", "none", "--dir", str(worktree)])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert len(captured) == 1
+    return captured[0]
+
+
 def test_start_uses_ticket_slug_line_for_slug_branch_worktree_session_and_pr(
     state_root: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -62,13 +80,7 @@ def test_start_uses_ticket_slug_line_for_slug_branch_worktree_session_and_pr(
     assert record["branch"] == "Is1-widget-export"
     assert worktree.name == "Is1-widget-export"
     assert record["_label"] == "[PLAN] Is1 widget export"
-    ctx = cmd_start.runtime.settings_for(repo)
-    pr = surface_name(
-        "pr",
-        NamingContext(tickets=(ticket("1", "Build the widget export feature"),), slug=str(record["slug"]), provider="github"),
-        ctx,
-    )
-    assert pr == "Is1: widget export"
+    assert open_pr_title(worktree, monkeypatch, capsys) == "Is1: widget export"
 
 
 def test_start_explicit_slug_flag_overrides_ticket_line(
@@ -84,6 +96,7 @@ def test_start_explicit_slug_flag_overrides_ticket_line(
     assert record["branch"] == "Is2-override-slug"
     assert worktree.name == "Is2-override-slug"
     assert record["_label"] == "[PLAN] Is2 override slug"
+    assert open_pr_title(worktree, monkeypatch, capsys) == "Is2: override slug"
 
 
 @pytest.mark.parametrize("body", [
