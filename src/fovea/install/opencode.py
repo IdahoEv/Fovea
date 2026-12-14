@@ -129,7 +129,7 @@ def wrapper_text(name: str, clone: Path, description: str) -> str:
     adapter = clone / "assets" / "prompts" / "backends" / "opencode.md"
     return (
         "---\n"
-        f"description: {description}\n"
+        f"description: {json.dumps(description, ensure_ascii=False)}\n"
         "---\n\n"
         "<!-- Written by `fovea install`; `fovea uninstall` removes it. -->\n\n"
         f"Read and follow `{source}` step by step, applying the construct map in `{adapter}`. "

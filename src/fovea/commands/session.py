@@ -6,12 +6,17 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from fovea.adapters.forge import github as forge
 from fovea.adapters.worktree import git
 from fovea.commands import runtime
+from fovea.contracts import StopResult
 from fovea.lifecycle import attention, lead
+from fovea.lifecycle import finish as finish_lc
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import session as session_lc
@@ -50,9 +55,12 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     )
     runtime.add_session_args(finish)
 
-    dismiss = subparsers.add_parser("dismiss", help="Destroy a session record now")
+    dismiss = subparsers.add_parser("dismiss", help="Stop the session if needed, then destroy its record")
     dismiss.add_argument("id", help="Session ID (<tool>-<native_id>)")
-    dismiss.add_argument("--force", action="store_true", help="Destroy even if the session may be running")
+    dismiss.add_argument("--session", default="", help="Calling session ID (<tool>-<native_id>)")
+    dismiss.add_argument(
+        "--force", action="store_true", help="Skip the manual-stop prompt (the automatic stop is still attempted)"
+    )
 
 
 def _show(args: argparse.Namespace) -> int:
@@ -115,6 +123,14 @@ def handle_finish(args: argparse.Namespace) -> int:
     if worktree is None or record is None:
         print("no workstream record here; nothing to close")
         return 0
+    blocker = cleanup_blocker(worktree)
+    if blocker:
+        _refresh_pr(worktree, record, env)
+        reviews_lc.finish_stage(worktree, env=env)
+        finish_lc.hold(worktree, blocker, env=env)
+        print(f"blocked: {blocker}; the workstream stays listed with [!] until a retry finds the worktree clean")
+        return BLOCKED
+    finish_lc.release(worktree, env=env)
     report = session_lc.release_for_close(
         record["id"],
         outcome="finished",
@@ -128,6 +144,22 @@ def handle_finish(args: argparse.Namespace) -> int:
     workstream_lc.close(worktree, outcome="finished", env=env, pr_state=pr_state)
     print(f"closed: {record['id']}")
     return 0
+
+
+BLOCKED = 4
+BLOCKER_PATHS_SHOWN = 3
+
+
+def cleanup_blocker(worktree: Path) -> str:
+    """What would stop the worktree's removal, in the words the alert shows; "" when nothing would."""
+    changed = git.changed_paths(worktree)
+    if changed is None:
+        return "git cannot read the worktree's status"
+    if not changed:
+        return ""
+    shown = ", ".join(changed[:BLOCKER_PATHS_SHOWN])
+    more = f" (+{len(changed) - BLOCKER_PATHS_SHOWN} more)" if len(changed) > BLOCKER_PATHS_SHOWN else ""
+    return f"uncommitted or untracked files: {shown}{more}"
 
 
 def _refresh_pr(worktree: Path, record: dict[str, object], env: LifecycleEnv) -> str:
@@ -164,17 +196,108 @@ def _sweep(args: argparse.Namespace) -> int:
     return 0
 
 
+HerdrStop = Callable[[dict[str, Any]], StopResult]
+
+
+def _herdr_stop_seam(record: dict[str, Any]) -> StopResult:
+    return StopResult(stopped=False)
+
+
+def _confirm_manual_stop(record: dict[str, Any], state: str, detail: str = "") -> bool:
+    sid = str(record.get("id", ""))
+    tool = str(record.get("tool", ""))
+    native = str(record.get("native_id", ""))
+    if state == session_lc.RUNNING:
+        why = f" ({detail.replace('_', ' ')})" if detail else ""
+        lead_in = f"Could not stop {sid} automatically{why}."
+    elif tool == "opencode" and native:
+        lead_in = f"{sid} is possibly running (can't tell; `opencode session delete {native}` removes it)."
+    else:
+        lead_in = f"{sid} is possibly running (can't tell)."
+    print(f"{lead_in} Stop it manually, then confirm to recheck [y/N]: ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = sys.stdin.readline()
+    except (EOFError, KeyboardInterrupt, OSError):
+        print(file=sys.stderr)
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+def ensure_stopped(
+    record: dict[str, Any],
+    *,
+    caller_id: str = "",
+    force: bool = False,
+    herdr_stop: HerdrStop | None = None,
+) -> int:
+    sid = str(record.get("id", ""))
+
+    def check_state() -> str:
+        # Stopping must be judged on a fresh read, so no probe or background snapshot survives between checks.
+        return runtime.running_check(caller_id)(record)
+
+    state = check_state()
+    if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):
+        return 0
+
+    detail = ""
+    if sid != caller_id:
+        stop_herdr = _herdr_stop_seam if herdr_stop is None else herdr_stop
+        herdr = stop_herdr(record)
+        detail = herdr.detail
+        if herdr.stopped:
+            state = check_state()
+            if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):
+                return 0
+        probe = runtime.probe_for(str(record.get("tool", "")))
+        if probe is not None:
+            stopped = probe.stop_session(record)
+            detail = stopped.detail
+            state = check_state()
+            if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):
+                return 0
+
+    if force:
+        return 0
+    if sid == caller_id:
+        return runtime.fail(
+            f"{sid} is running (this is the calling session); pass --force to destroy its record", code=3
+        )
+    if not sys.stdin.isatty():
+        label = "running" if state == session_lc.RUNNING else "possibly running (can't tell)"
+        return runtime.fail(f"{sid} is {label}; stop it first or pass --force", code=3)
+    if not _confirm_manual_stop(record, state, detail):
+        return runtime.fail(f"{sid} was not dismissed", code=3)
+
+    state = check_state()
+    if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):
+        return 0
+    if state == session_lc.RUNNING:
+        return runtime.fail(f"{sid} is still running; stop it first or pass --force", code=3)
+    print(f"warning: cannot verify that {sid} has stopped; dismissing", file=sys.stderr)
+    return 0
+
+
 def handle_dismiss(args: argparse.Namespace) -> int:
-    env = runtime.lifecycle_env(".")
     record = query.read_session(args.id)
     if record is None:
         return runtime.fail(f"no session record {args.id}")
-    state = runtime.running_check()(record)
-    if state in (session_lc.RUNNING, session_lc.UNKNOWN) and not args.force:
-        label = "running" if state == session_lc.RUNNING else "possibly running (can't tell)"
-        return runtime.fail(f"{args.id} is {label}; stop it first or pass --force", code=3)
+    rc = ensure_stopped(
+        record,
+        caller_id=str(args.session or runtime.env_caller_session_id()),
+        force=args.force,
+    )
+    if rc != 0:
+        return rc
+    rec_cwd = record.get("cwd")
+    cwd = rec_cwd if isinstance(rec_cwd, str) and rec_cwd and Path(rec_cwd).is_dir() else "."
+    env = runtime.lifecycle_env(cwd)
+    current = query.read_session(args.id)
+    if current is None:
+        print(f"dismissed: {args.id}")
+        return 0
     cleared = attention.clear_session(args.id, cleared_by="destroyed", resolution="cancelled", env=env)
-    if record.get("workstream_id"):
+    if current.get("workstream_id"):
         session_lc.unlink(args.id, reason="gone", env=env)
     session_lc.destroy(args.id, env=env)
     print(f"dismissed: {args.id}" + (f" ({len(cleared)} alert(s) cleared)" if cleared else ""))

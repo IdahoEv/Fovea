@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from fovea.adapters import exec as ex
+from fovea.contracts import StopResult
 
 TOOL = "opencode"
 RUNNING = "running"
@@ -36,11 +38,13 @@ def _time_of(item: dict[str, Any]) -> float:
     return 0.0
 
 
-def list_sessions(cwd: str, run: Runner = ex.run) -> list[dict[str, Any]] | None:
+def list_sessions(
+    cwd: str, run: Runner = ex.run, *, timeout: float = 30.0
+) -> list[dict[str, Any]] | None:
     """Sessions OpenCode lists for `cwd`, newest first; None if the list can't be read."""
     try:
-        res = run(["opencode", "session", "list", "--format", "json"], cwd=cwd, timeout=30)
-    except (OSError, TimeoutError):
+        res = run(["opencode", "session", "list", "--format", "json"], cwd=cwd, timeout=timeout)
+    except (OSError, TimeoutError, subprocess.TimeoutExpired):
         return None
     if res.returncode != 0:
         return None
@@ -62,8 +66,10 @@ def list_sessions(cwd: str, run: Runner = ex.run) -> list[dict[str, Any]] | None
     return items
 
 
-def listed_native_ids(cwd: str, run: Runner = ex.run) -> list[str] | None:
-    items = list_sessions(cwd, run)
+def listed_native_ids(
+    cwd: str, run: Runner = ex.run, *, timeout: float = 30.0
+) -> list[str] | None:
+    items = list_sessions(cwd, run, timeout=timeout)
     return None if items is None else [str(item["id"]) for item in items]
 
 
@@ -71,7 +77,7 @@ def session_exists(native_id: str, run: Runner = ex.run) -> bool | None:
     """Whether OpenCode still has the session, from any directory; None if that can't be told."""
     try:
         res = run(["opencode", "session", "export", native_id], cwd=str(Path.home()), timeout=30)
-    except (OSError, TimeoutError):
+    except (OSError, TimeoutError, subprocess.TimeoutExpired):
         return None
     if res.returncode == 0:
         return True
@@ -99,6 +105,11 @@ def running_state(
     if ids is None:
         return UNKNOWN
     return REMOVED if native_id not in ids else UNKNOWN
+
+
+def stop_session(native_id: str) -> StopResult:
+    # OpenCode sessions share one background server; never signal any PID for a single session.
+    return StopResult(stopped=False, detail="shared_server")
 
 
 def resume_command(native_id: str) -> str:

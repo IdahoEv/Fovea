@@ -173,5 +173,5 @@ def repo_slug(gitdir: Path, remote: str = "origin") -> str:
             m = _SLUG_RE.search(line.split("=", 1)[1].strip())
             if m:
                 return f"{m.group(1)}/{m.group(2)}"
-    parent = common.parent if common.name == ".git" else common
+    parent = common.parent if common.name in (".git", ".bare") else common
     return parent.name.removesuffix(".git")

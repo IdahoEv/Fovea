@@ -29,7 +29,7 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 - Easy-to-read summaries always visible in all session lists
 - Tooling to bring the most urgent session to your attention
 - Tooling to help you initiate parallel work without generating time-consuming conflicts
-- Switch between agents. Out of claude tokens? Continue sessions in Opencode, Codex, or Antigravity with an uninterrupted process
+- Switch between agents (planned). Out of claude tokens? Continue sessions in Opencode, Codex, or Antigravity with an uninterrupted process
 
 ## Glossary
 
@@ -41,7 +41,7 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 
 ```sh
 uv tool install --editable <clone>   # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13
-fovea install                        # OpenCode wrappers and config, the wm shim
+fovea install                        # OpenCode, Codex and Antigravity wrappers, config, the wm shim
 fovea install --check                # rerun the shim check alone
 ```
 

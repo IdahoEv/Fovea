@@ -1,6 +1,6 @@
 # ADR-0008: Prompt delivery, runtime composition, and reviewer discovery
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 agents and prompts rows, §2 adapters row, §3 reconciliation, §6 M1a criterion 3, B3, B4, B5, B6
 - **Sources:** [#289][i289] / PR #293 ([agents][agents]), reconciling [#280][i280], [#282][i282], [#288][i288]; B3, B4, B5, B6
@@ -37,4 +37,4 @@ Prompts are authored once in Claude-format Markdown with YAML frontmatter. Nothi
 [i288]: https://github.com/IdahoEv/dotfiles/issues/288
 [i289]: https://github.com/IdahoEv/dotfiles/issues/289
 [agents]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md
-[roadmap-pa]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#prompts-and-agents
+[roadmap-pa]: ../fovea-roadmap.md#prompts-and-agents

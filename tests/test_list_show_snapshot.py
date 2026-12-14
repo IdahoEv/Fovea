@@ -86,6 +86,62 @@ def two_agents(state_root: Path, repo: Path, tmp_path: Path, running: dict[str, 
     return {"wt_a": wt_a, "wt_b": wt_b, "ws_a": ws_a, "ws_b": ws_b, "sid_a": sid_a, "sid_b": sid_b}
 
 
+def write_user_config(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_show_header_and_list_row_follow_the_template_settings(
+    two_agents: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_user_config(
+        tmp_path,
+        'ui:\n  templates:\n    simple_list: "TITLE {goal}"\n    list_row: ["{ticket}", "{goal}"]\n',
+    )
+    rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"])
+    assert rc == 0 and out.splitlines()[0] == "≋ TITLE add widget"
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0 and "Is7" in text.splitlines()[0] and "add widget" in text.splitlines()[0]
+
+
+def test_invalid_templates_warn_without_breaking_list_or_show(
+    two_agents: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_user_config(tmp_path, "ui:\n  templates:\n    simple_list: {}\n    list_row: {}\n")
+    rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"])
+    assert rc == 0 and "warning: ui.templates.simple_list" in out and "≋ Is7 add widget" in out
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0 and "warning: ui.templates.list_row" in text and "add widget" in text
+
+
+def test_show_on_an_unreadable_workstream_keeps_repo_templates_and_quota_warning(
+    two_agents: dict[str, Any], state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.record.schema import utc_now
+
+    write_user_config(tmp_path, "ui:\n  quota_warning:\n    claude: 80\n")
+    wt_a = Path(two_agents["wt_a"])
+    (wt_a / ".fovea").mkdir(exist_ok=True)
+    (wt_a / ".fovea" / "config.yaml").write_text(
+        'ui:\n  templates:\n    simple_list: "TITLE {goal}"\n',
+        encoding="utf-8",
+    )
+    (wt_a / ".workstream.json").write_text("{not json", encoding="utf-8")
+    readings = state_root / "readings"
+    readings.mkdir(parents=True, exist_ok=True)
+    (readings / f"{two_agents['sid_a']}.json").write_text(
+        json.dumps({
+            "read_at": utc_now(), "tool": "claude", "session_id": two_agents["sid_a"],
+            "quota": {"5h": {"used_percentage": 96}, "7d": {"used_percentage": 10}},
+        }),
+        encoding="utf-8",
+    )
+    rc, out = run_cli(capsys, "show", two_agents["sid_a"])
+    assert rc == 0 and out.splitlines()[0].startswith("◇ TITLE ")
+    assert "[!] quota:" in out and "96%" in out
+
+
 def test_empty_state(state_root: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]) -> None:
     assert list_json(capsys) == []
     rc, out = run_cli(capsys, "list")
@@ -108,8 +164,9 @@ def test_two_agent_workstreams_render_agent_ticket_stage_and_activity(
 
     rc, text = run_cli(capsys, "list")
     assert rc == 0
-    assert "≋  claude     Is7 add widget  [WIP]  working" in text
-    assert "≋  opencode   Is8 fix login  [PLAN]  idle" in text
+    first, second = text.splitlines()[:2]
+    assert first.startswith("≋  claude") and "Is7" in first and "[WIP]" in first and "working" in first
+    assert second.startswith("≋  opencode") and "Is8" in second and "[PLAN]" in second and "idle" in second
 
 
 def test_attention_on_one_session_flags_only_its_row_and_sorts_first(
@@ -298,7 +355,7 @@ def test_list_filters_groups_and_fits_from_the_local_snapshot(
     lines = text.splitlines()
     assert rc == 0 and lines[0] == "acme/widget (2)" and max(len(line) for line in lines) <= 40
     rc, text = run_cli(capsys, "list", "--host", host_id[:4])
-    assert "Is7 add widget" in text
+    assert "Is7" in text and "add widget" in text
     for flag, value in (("--project", "acme/other"), ("--host", "zzzz")):
         rc, text = run_cli(capsys, "list", flag, value)
         assert rc == 0 and "No open workstreams" in text
@@ -338,7 +395,7 @@ def test_show_resolves_workstream_session_ticket_and_current_worktree(
     assert rc == 0 and detail["id"] == ws_a["id"] and detail["name"] == "Is7 add widget"
     [lead] = detail["sessions"]
     assert lead["id"] == two_agents["sid_a"] and lead["role"] == "lead"
-    assert lead["resume"] == "claude --resume c-a"
+    assert lead["resume"] == "claude --resume c-a" and lead["has_reading"] is False
 
     for ident in ("7", "Is7", "github#7"):
         rc, out = run_cli(capsys, "show", ident, "--json")
@@ -347,10 +404,10 @@ def test_show_resolves_workstream_session_ticket_and_current_worktree(
     rc, out = run_cli(capsys, "show", two_agents["sid_b"], "--json")
     session = json.loads(out)
     assert session["id"] == two_agents["sid_b"] and session["resume"] == "opencode --session ses_b"
-    assert session["workstream"]["id"] == two_agents["ws_b"]["id"]
+    assert session["has_reading"] is False and session["workstream"]["id"] == two_agents["ws_b"]["id"]
 
     rc, out = run_cli(capsys, "show", "--dir", str(two_agents["wt_b"]))
-    assert rc == 0 and "≋ Is8 fix login" in out and "opencode --session ses_b" in out
+    assert rc == 0 and "≋ [PLAN] Is8 fix login" in out and "opencode --session ses_b" in out
 
     rc, out = run_cli(capsys, "show", "999")
     assert rc == 1 and "no workstream or session" in out
@@ -362,7 +419,7 @@ def test_snapshot_host_json_shape(two_agents: dict[str, Any], state_root: Path, 
     assert rc == 0
     assert list(snap) == [
         "schema_version", "host_id", "read_at", "sessions", "running_checks", "workstreams", "readings",
-        "unlinked_worktrees",
+        "unlinked_worktrees", "projects",
     ]
     assert snap["schema_version"] == 0 and len(snap["host_id"]) == 32
     assert {s["id"] for s in snap["sessions"]} == {two_agents["sid_a"], two_agents["sid_b"]}
