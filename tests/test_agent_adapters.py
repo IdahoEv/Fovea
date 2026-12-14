@@ -501,7 +501,51 @@ def test_claude_stop_session_sigterms_when_claude_rm_leaves_the_process_running(
     )
     assert res == StopResult(stopped=True, method="sigterm")
     assert signals == [(4243, signal.SIGTERM)]
-    assert ps_calls["n"] <= 12
+    assert ps_calls["n"] <= claude._RM_POLLS + 2
+
+
+def test_claude_stop_session_does_not_trust_claude_rm_over_a_live_uncertain_pid(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p == 5050)
+    run = runner({
+        "claude rm": ok(),
+        "ps": CommandResult(1, "", "ps timed out"),
+        "claude agents": ok("[]"),
+    })
+    res = claude.stop_session(
+        "live-unverifiable",
+        pid=5050,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: (_ for _ in ()).throw(AssertionError("must not signal an unverified pid")),
+        sleep=lambda _: None,
+    )
+    assert res == StopResult(stopped=False, detail="unverified_pid")
+
+
+def test_claude_stop_session_reports_still_running_after_rm_when_sigterm_is_ignored(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p == 7071)
+    run = runner({
+        "claude rm": ok(),
+        "ps": ok("Mon Nov 30 10:00:00 2026\n"),
+        "claude agents": ok("[]"),
+    })
+    res = claude.stop_session(
+        "rm-then-stuck",
+        pid=7071,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: None,
+        sleep=lambda _: None,
+    )
+    assert not res.stopped and res.detail == "still_running"
 
 
 def test_claude_stop_session_accepts_claude_rm_when_the_process_exits_after_the_budget(
@@ -514,11 +558,15 @@ def test_claude_stop_session_accepts_claude_rm_when_the_process_exits_after_the_
         if pid != 4243:
             return False
         alive["checks"] += 1
-        return alive["checks"] <= 11
+        return alive["checks"] <= claude._RM_POLLS + 1
 
     monkeypatch.setattr(claude, "pid_alive", exiting)
     signals: list[tuple[int, int]] = []
-    run = runner({"claude rm": ok(), "ps": ok("Mon Nov 30 10:00:00 2026\n")})
+    run = runner({
+        "claude rm": ok(),
+        "ps": ok("Mon Nov 30 10:00:00 2026\n"),
+        "claude agents": ok("[]"),
+    })
     res = claude.stop_session(
         "slow-rm",
         pid=4243,

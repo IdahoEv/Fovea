@@ -192,18 +192,21 @@ def stop_session(
                     return StopResult(stopped=True, method="claude_rm")
 
     detail = "no_pid"
+    live_candidate = False
     for cand_pid, expected_start in _candidate_processes(native_id, pid, process_started_at, env):
         if cand_pid <= 1 or cand_pid == os.getpid():
             detail = "unverified_pid"
             continue
+        if not pid_alive(cand_pid):
+            continue
         if not expected_start.strip():
             detail = "unverified_pid"
-            continue
-        if not pid_alive(cand_pid):
+            live_candidate = True
             continue
         actual_start = process_start(cand_pid, runner)
         if not actual_start:
             detail = "unverified_pid"
+            live_candidate = True
             continue
         if not _same_start(expected_start, actual_start):
             detail = "pid_reused"
@@ -228,8 +231,8 @@ def stop_session(
             ) == NOT_RUNNING:
                 return StopResult(stopped=True, method="sigterm")
         detail = "still_running"
-    if rm_succeeded and detail in ("no_pid", "pid_reused", "unverified_pid"):
-        # `claude rm` reported success and no live process we could verify is left behind.
+    if rm_succeeded and not live_candidate and detail in ("no_pid", "pid_reused", "unverified_pid"):
+        # `claude rm` reported success and no live candidate process is left to account for.
         return StopResult(stopped=True, method="claude_rm")
     return StopResult(stopped=False, detail=detail)
 
