@@ -37,10 +37,12 @@ def _time_of(item: dict[str, Any]) -> float:
     return 0.0
 
 
-def list_sessions(cwd: str, run: Runner = ex.run) -> list[dict[str, Any]] | None:
+def list_sessions(
+    cwd: str, run: Runner = ex.run, *, timeout: float = 30.0
+) -> list[dict[str, Any]] | None:
     """Sessions OpenCode lists for `cwd`, newest first; None if the list can't be read."""
     try:
-        res = run(["opencode", "session", "list", "--format", "json"], cwd=cwd, timeout=30)
+        res = run(["opencode", "session", "list", "--format", "json"], cwd=cwd, timeout=timeout)
     except (OSError, TimeoutError, subprocess.TimeoutExpired):
         return None
     if res.returncode != 0:
@@ -63,8 +65,10 @@ def list_sessions(cwd: str, run: Runner = ex.run) -> list[dict[str, Any]] | None
     return items
 
 
-def listed_native_ids(cwd: str, run: Runner = ex.run) -> list[str] | None:
-    items = list_sessions(cwd, run)
+def listed_native_ids(
+    cwd: str, run: Runner = ex.run, *, timeout: float = 30.0
+) -> list[str] | None:
+    items = list_sessions(cwd, run, timeout=timeout)
     return None if items is None else [str(item["id"]) for item in items]
 
 

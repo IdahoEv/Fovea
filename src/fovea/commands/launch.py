@@ -55,7 +55,12 @@ def _session_visible(worktree: Path, native_id: str) -> bool:
     """Whether OpenCode listed the session within the wait: a tab that never starts its TUI must not link."""
     deadline = time.monotonic() + TAB_SESSION_WAIT_SECONDS
     while True:
-        listed = opencode_agent.listed_native_ids(str(worktree)) or []
+        # A hung shared server must not stretch the wait past its budget, so each list call gets
+        # only what is left of it.
+        remaining = deadline - time.monotonic()
+        listed = opencode_agent.listed_native_ids(
+            str(worktree), timeout=max(0.5, min(remaining, 30.0))
+        ) or []
         if native_id in listed:
             return True
         if time.monotonic() >= deadline:

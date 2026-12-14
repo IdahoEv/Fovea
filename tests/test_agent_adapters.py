@@ -504,7 +504,9 @@ def test_terminal_launch_polling_retries_until_session_visible(
         lambda spec, _open_display: LaunchResult(tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id),
     )
     polls = iter([[], [], ["ses_poll"]])
-    monkeypatch.setattr(opencode, "listed_native_ids", lambda cwd, run=None: next(polls))
+    monkeypatch.setattr(
+        opencode, "listed_native_ids", lambda cwd, run=None, timeout=30: next(polls)
+    )
     monkeypatch.setattr(launch.time, "sleep", lambda *_args: None)
     outcome = launch.launch_session(
         launcher="opencode-terminal", worktree=worktree, kickoff_path=kickoff, label="Is7", env=LifecycleEnv(),
@@ -574,6 +576,35 @@ def test_unknown_launcher_fails_without_a_pending_launch(
     assert query.list_sessions() == []
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
+
+
+def test_session_visibility_poll_stays_inside_its_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, float] = {}
+
+    def listed(cwd: str, timeout: float = 30) -> list[str]:
+        seen["timeout"] = timeout
+        return []
+
+    ticks = iter([0.0, 25.0, 25.0, 25.0])
+    monkeypatch.setattr(launch, "opencode_agent", SimpleNamespace(listed_native_ids=listed))
+    monkeypatch.setattr(launch.time, "monotonic", lambda: next(ticks, 25.0))
+    monkeypatch.setattr(launch.time, "sleep", lambda _seconds: None)
+
+    assert launch._session_visible(tmp_path, "ses_x") is False
+    assert 0 < seen["timeout"] <= launch.TAB_SESSION_WAIT_SECONDS
+
+
+def test_session_list_accepts_a_call_timeout(tmp_path: Path) -> None:
+    seen: dict[str, float] = {}
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        seen.update({"timeout": kwargs["timeout"]})
+        return CommandResult(0, "[]", "")
+
+    assert opencode.list_sessions(str(tmp_path), run, timeout=5) == []
+    assert seen["timeout"] == 5
 
 
 def test_terminal_launch_without_a_started_session_leaves_no_record(
