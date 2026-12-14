@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +55,7 @@ def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
     assert env["CODEX_HOME"] == str(cfg.root / "codex")
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
+    assert env["DISABLE_AUTOUPDATER"] == "1"
     assert env["FOVEA_CHECKOUT"] == str(ROOT)
     assert env["CLAUDE_CODE_PLUGIN_DIRS"] == str(ROOT)
     assert env["FOVEA_SMOKE_ROOT"] == str(cfg.root)
@@ -80,6 +82,10 @@ def test_export_lines_eval_in_a_shell(cfg: Any, tmp_path: Path) -> None:
     state, path = out.split("\n")
     assert state == str(weird.root / "state")
     assert path == f"{weird.root / 'bin'}:{ROOT / '.venv' / 'bin'}:/usr/bin:/bin"
+
+
+def test_env_script_disables_the_claude_autoupdater(cfg: Any) -> None:
+    assert "export DISABLE_AUTOUPDATER=1" in smoke.env_script(cfg, {"HOME": "/h"})
 
 
 @pytest.mark.parametrize("root", ["/", "~"])
@@ -127,7 +133,165 @@ def test_clean_scratch_removes_worktrees_and_branches(tmp_path: Path) -> None:
     assert not (tmp_path / "Is1-a").exists()
     assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert git(repo, "branch", "--format=%(refname:short)").split() == ["main"]
-    assert removed == [f"worktree {(tmp_path / 'Is1-a').resolve()}", "branch Is1-a", "branch Is2-b", "branch Is3-c"]
+    assert removed == [
+        f"worktree {(tmp_path / 'Is1-a').resolve()}",
+        "branch Is1-a",
+        "branch Is2-b",
+        "branch Is3-c",
+    ]
+
+
+@pytest.mark.parametrize("from_root", [True, False])
+def test_clean_scratch_supports_a_bare_layout_from_root_or_main(
+    tmp_path: Path, from_root: bool
+) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(main, "worktree", "add", "-q", "-b", "Is1-a", str(project / "Is1-a"))
+    git(main, "branch", "Is2-b")
+    removed = smoke.clean_scratch(project if from_root else main)
+    assert main.exists()
+    assert not (project / "Is1-a").exists()
+    assert (
+        git(main, "worktree", "list", "--porcelain").count("worktree ") == 2
+    )  # the bare entry and main
+    assert git(main, "branch", "--format=%(refname:short)").split() == ["main"]
+    assert removed == [f"worktree {(project / 'Is1-a').resolve()}", "branch Is1-a", "branch Is2-b"]
+
+
+@pytest.mark.parametrize("from_root", [True, False])
+def test_clean_scratch_supports_a_non_main_default_in_a_bare_layout(
+    tmp_path: Path, from_root: bool
+) -> None:
+    project, main = _bare_layout(tmp_path, default="trunk")
+    assert smoke.clean_scratch(project if from_root else main) == []
+    assert git(main, "branch", "--show-current") == "trunk"
+    assert git(main, "branch", "--format=%(refname:short)").split() == ["trunk"]
+
+
+def test_clean_scratch_refuses_a_bare_repo_with_no_default_checkout(tmp_path: Path) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(project / ".git", "worktree", "remove", "--force", str(main))
+    git(project / ".git", "worktree", "add", "-q", "-b", "Is1-a", str(project / "Is1-a"))
+    with pytest.raises(smoke.SmokeError, match="no main checkout"):
+        smoke.clean_scratch(project)
+    assert (project / "Is1-a").exists()
+    assert "Is1-a" in git(project / ".git", "branch", "--format=%(refname:short)")
+
+
+def test_reset_refuses_a_non_default_bare_worktree_before_wiping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(main, "worktree", "add", "-q", "-b", "Is1-a", str(project / "Is1-a"))
+    c = smoke.Config(
+        root=tmp_path / "smoke", repo=project / "Is1-a", checkout=_fake_checkout(tmp_path)
+    )
+    with pytest.raises(smoke.SmokeError, match="FOVEA_SMOKE_REPO"):
+        smoke.reset(c)
+    assert not c.root.exists()
+    assert (project / "Is1-a").exists() and main.exists()
+
+
+def test_reset_refuses_a_default_checkout_outside_the_bare_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(project / ".git", "worktree", "remove", "--force", str(main))
+    outside = tmp_path / "outside" / "main"
+    outside.parent.mkdir()
+    git(project / ".git", "worktree", "add", "-q", str(outside), "main")
+    monkeypatch.setenv("SMOKE_RECORD", str(tmp_path / "record"))
+    calls: list[list[str]] = []
+
+    def daemon(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+        calls.append(argv)
+        return _no_daemon(argv, env)
+
+    monkeypatch.setattr(smoke, "_daemon_cli", daemon)
+    c = smoke.Config(root=tmp_path / "smoke", repo=project, checkout=_fake_checkout(tmp_path))
+    sentinel = c.root / "state" / "keep"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("x", encoding="utf-8")
+    with pytest.raises(smoke.SmokeError, match="checkout must be at"):
+        smoke.reset(c)
+    assert sentinel.exists()
+    assert outside.exists()
+    assert calls == []
+
+
+@pytest.mark.parametrize("from_root", [True, False])
+def test_reset_cleans_a_bare_layout_and_trusts_its_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_root: bool
+) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(main, "worktree", "add", "-q", "-b", "Is1-a", str(project / "Is1-a"))
+    monkeypatch.setenv("SMOKE_RECORD", str(tmp_path / "record"))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    c = smoke.Config(
+        root=tmp_path / "smoke",
+        repo=project if from_root else main,
+        checkout=_fake_checkout(tmp_path),
+    )
+    smoke.reset(c)
+    assert main.exists() and not (project / "Is1-a").exists()
+    assert git(main, "branch", "--format=%(refname:short)").split() == ["main"]
+    state = json.loads((c.root / "claude" / ".claude.json").read_text(encoding="utf-8"))
+    assert state["projects"][str(main.parent)]["hasTrustDialogAccepted"] is True
+
+
+@pytest.mark.parametrize("from_root", [True, False])
+def test_inherited_instructions_cover_the_bare_layout_root(tmp_path: Path, from_root: bool) -> None:
+    project, main = _bare_layout(tmp_path)
+    (project / "CLAUDE.md").write_text("x", encoding="utf-8")
+    (main / "CLAUDE.md").write_text("the checkout's own", encoding="utf-8")
+    assert smoke.inherited_instructions(project if from_root else main) == [project / "CLAUDE.md"]
+
+
+def test_reset_refuses_a_bare_layout_root_with_instructions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, main = _bare_layout(tmp_path)
+    (project / "CLAUDE.md").write_text("x", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=main, checkout=_fake_checkout(tmp_path))
+    with pytest.raises(smoke.SmokeError, match="CLAUDE.md"):
+        smoke.reset(c)
+    assert not c.root.exists()
+    assert main.exists()
+
+
+def test_seed_and_check_run_in_the_bare_layouts_default_checkout(tmp_path: Path) -> None:
+    project, main = _bare_layout(tmp_path)
+    c = smoke.Config(root=tmp_path / "smoke", repo=project, checkout=ROOT)
+    created: list[Path] = []
+    smoke.seed(
+        c,
+        1,
+        run=lambda argv, cwd, body: created.append(cwd) or "url",
+        templates=[("T", "B")],
+        stamp="1",
+        emit=lambda url: None,
+    )
+    assert created == [main]
+
+    def probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+        assert cwd == main
+        return 0, "NO"
+
+    assert smoke.check(c, "line", run=probe, environ={"HOME": "/h"}) == {
+        "claude": False,
+        "opencode": False,
+    }
+
+
+def _bare_layout(tmp_path: Path, default: str = "main") -> tuple[Path, Path]:
+    """`<project>/.git` bare, with the default-branch checkout at `<project>/<default>`."""
+    source = make_repo(tmp_path / "source")
+    if default != "main":
+        git(source, "branch", "-M", default)
+    project = tmp_path / "project"
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(project / ".git"))
+    git(project / ".git", "worktree", "add", "-q", str(project / default), default)
+    return project, project / default
 
 
 def _fake_checkout(tmp_path: Path) -> Path:
@@ -142,16 +306,33 @@ def _fake_checkout(tmp_path: Path) -> Path:
     return checkout
 
 
-def test_reset_installs_into_the_smoke_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_daemon(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+    return (1, "not running") if argv[2] == "status" else (0, "no daemon running")
+
+
+def test_reset_installs_into_the_smoke_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     record = tmp_path / "record"
     monkeypatch.setenv("SMOKE_RECORD", str(record))
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "real-opencode"))
-    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=_fake_checkout(tmp_path))
+    c = smoke.Config(
+        root=tmp_path / "smoke",
+        repo=make_repo(tmp_path / "scratch"),
+        checkout=_fake_checkout(tmp_path),
+    )
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
     smoke.reset(c)
     lines = record.read_text(encoding="utf-8").splitlines()
     assert lines == [
-        "install", "--yes", "--bin-dir", str(c.root / "bin"), "--agy-dir", str(c.root / smoke.AGY_CONFIG),
-        str(c.root / "config"), str(c.root / "config" / "opencode"),
+        "install",
+        "--yes",
+        "--bin-dir",
+        str(c.root / "bin"),
+        "--agy-dir",
+        str(c.root / smoke.AGY_CONFIG),
+        str(c.root / "config"),
+        str(c.root / "config" / "opencode"),
     ]
 
 
@@ -196,6 +377,160 @@ def test_reset_refuses_a_repo_inside_a_wipe_target(tmp_path: Path, sub: str) -> 
     assert (repo / ".git").exists()
 
 
+DAEMON_RUNNING = (
+    "pid:     77133\n"
+    "version: 2.1.346\n"
+    "uptime:  3s\n"
+    "origin:  foreground\n"
+    "config:  {config}\n"
+    "\nbg sessions:\n"
+    "  control.sock: reachable\n"
+    "  bg workers:   2 running (control.sock), 2 in roster.json\n"
+)
+
+
+def _reset_cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setenv("SMOKE_RECORD", str(tmp_path / "record"))
+    return smoke.Config(
+        root=tmp_path / "smoke",
+        repo=make_repo(tmp_path / "scratch"),
+        checkout=_fake_checkout(tmp_path),
+    )
+
+
+def _running_daemon(
+    config: Path, calls: list[Any], stop: tuple[int, str] = (0, "stopped\n")
+) -> Any:
+    def run(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+        calls.append((argv, env))
+        return (0, DAEMON_RUNNING.format(config=config)) if argv[2] == "status" else stop
+
+    return run
+
+
+def test_reset_stops_only_the_smoke_profile_daemon_before_wiping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    c = _reset_cfg(tmp_path, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "real-claude"))
+    sentinel = c.root / "state" / "keep"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("x", encoding="utf-8")
+    calls: list[Any] = []
+
+    def run(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+        calls.append((argv, env))
+        if argv[2] == "status":
+            return 0, DAEMON_RUNNING.format(config=c.root / "claude" / "daemon.json")
+        assert sentinel.exists()
+        return 0, "stopped\n"
+
+    monkeypatch.setattr(smoke, "_daemon_cli", run)
+    smoke.reset(c)
+    assert [argv for argv, _ in calls] == [
+        ["claude", "daemon", "status"],
+        ["claude", "daemon", "stop", "--any"],
+    ]
+    for _, env in calls:
+        assert env["CLAUDE_CONFIG_DIR"] == str(c.root / "claude")
+    assert (
+        "stopped smoke Claude daemon PID 77133 (2 background sessions)" in capsys.readouterr().out
+    )
+    assert not sentinel.exists()
+
+
+def test_reset_reports_when_no_daemon_is_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    c = _reset_cfg(tmp_path, monkeypatch)
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    smoke.reset(c)
+    assert "no smoke Claude daemon running" in capsys.readouterr().out
+
+
+def test_reset_tolerates_a_missing_claude_binary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    c = _reset_cfg(tmp_path, monkeypatch)
+
+    def missing(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+        raise FileNotFoundError("claude")
+
+    monkeypatch.setattr(smoke, "_daemon_cli", missing)
+    smoke.reset(c)
+    assert "no smoke daemon to stop" in capsys.readouterr().out
+
+
+def test_reset_aborts_before_deleting_when_the_daemon_stop_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = _reset_cfg(tmp_path, monkeypatch)
+    sentinel = c.root / "state" / "keep"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("x", encoding="utf-8")
+    git(c.repo, "worktree", "add", "-q", "-b", "Is1-a", str(tmp_path / "Is1-a"))
+    monkeypatch.setattr(
+        smoke,
+        "_daemon_cli",
+        _running_daemon(c.root / "claude" / "daemon.json", [], stop=(1, "daemon busy")),
+    )
+    with pytest.raises(smoke.SmokeError, match="daemon stop"):
+        smoke.reset(c)
+    assert sentinel.exists()
+    assert (tmp_path / "Is1-a").exists()
+    assert "Is1-a" in git(c.repo, "branch", "--format=%(refname:short)")
+
+
+def test_daemon_state_reads_pid_sessions_and_config() -> None:
+    state = smoke.daemon_state(
+        {}, run=lambda argv, env: (0, DAEMON_RUNNING.format(config="/cfg root/daemon.json"))
+    )
+    assert state == smoke.DaemonState(pid=77133, sessions=2, config=Path("/cfg root/daemon.json"))
+    assert smoke.daemon_state({}, run=lambda argv, env: (1, "not running")) is None
+
+
+def test_check_fails_when_a_pre_reset_daemon_is_still_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    monkeypatch.setattr(
+        smoke, "_daemon_cli", _running_daemon(c.root / "claude" / "daemon.json", [])
+    )
+    monkeypatch.setattr(smoke, "check", lambda *a, **k: pytest.fail("probed"))
+    assert smoke.run_check(c) == 1
+    out = capsys.readouterr().out
+    assert "77133" in out and "scripts/smoke reset" in out
+
+
+def test_check_ignores_a_daemon_started_after_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    c = smoke.Config(
+        root=tmp_path / "smoke root", repo=make_repo(tmp_path / "scratch"), checkout=ROOT
+    )
+    config = c.root / "claude" / "daemon.json"
+    config.parent.mkdir(parents=True)
+    config.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(smoke, "_daemon_cli", _running_daemon(config, []))
+    monkeypatch.setattr(smoke, "check", lambda *a, **k: pytest.fail("probed"))
+    assert smoke.run_check(c) == 0
+
+
+def test_check_ignores_a_missing_claude_binary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+
+    def missing(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+        raise FileNotFoundError("claude")
+
+    monkeypatch.setattr(smoke, "_daemon_cli", missing)
+    assert smoke.run_check(c) == 0
+
+
 def test_seed_reports_issues_created_before_a_failure(cfg: Any) -> None:
     make_repo(cfg.repo)
     created: list[str] = []
@@ -210,7 +545,9 @@ def test_seed_reports_issues_created_before_a_failure(cfg: Any) -> None:
     assert created == ["https://github.com/o/r/issues/1"]
 
 
-def test_scan_skips_a_file_that_vanishes_mid_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scan_skips_a_file_that_vanishes_mid_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (tmp_path / "keep").write_text("1", encoding="utf-8")
     (tmp_path / "gone.tmp").write_text("1", encoding="utf-8")
     real_stat = Path.stat
@@ -228,7 +565,11 @@ def test_issue_specs_cycle_templates_with_unique_titles() -> None:
     templates = [("Add a", "body a"), ("Add b", "body b")]
     specs = smoke.issue_specs(3, templates, stamp="1200")
     assert [s[1] for s in specs] == ["body a", "body b", "body a"]
-    assert [s[0] for s in specs] == ["Add a [smoke 1200.1]", "Add b [smoke 1200.2]", "Add a [smoke 1200.3]"]
+    assert [s[0] for s in specs] == [
+        "Add a [smoke 1200.1]",
+        "Add b [smoke 1200.2]",
+        "Add a [smoke 1200.3]",
+    ]
 
 
 @pytest.mark.parametrize("n", [0, -1])
@@ -244,6 +585,70 @@ def test_bundled_templates_ask_for_a_module_and_tests() -> None:
         assert title and not title.startswith("#")
         assert ".py" in body and "pytest" in body
         assert "## Acceptance criteria" in body
+
+
+def test_bundled_templates_scope_module_and_test_paths_to_the_run() -> None:
+    for _, body in smoke.load_templates():
+        assert "{run}" in body
+
+
+def test_issue_specs_substitute_the_run_stamp_into_paths() -> None:
+    specs = smoke.issue_specs(
+        1, [("T", "`smoke/slug_{run}.py` and `tests/test_slug_{run}.py`")], stamp="143000"
+    )
+    assert specs[0][1] == "`smoke/slug_143000_1.py` and `tests/test_slug_143000_1.py`"
+
+
+def _paths(body: str) -> list[str]:
+    return re.findall(r"`((?:smoke|tests)/[^`]+\.py)`", body)
+
+
+def test_issue_specs_give_every_ticket_distinct_paths() -> None:
+    specs = smoke.issue_specs(5, smoke.load_templates(), stamp="143000")
+    paths = [path for _, body in specs for path in _paths(body)]
+    assert len(paths) == len(set(paths))
+
+
+def test_seed_uses_a_unique_stamp_for_each_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(smoke.time, "strftime", lambda fmt: "143000")
+    repo = make_repo(tmp_path / "scratch")
+    bodies: list[str] = []
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    for _ in range(2):
+        smoke.seed(
+            c, 1, run=lambda argv, cwd, body: bodies.append(body) or "url", emit=lambda url: None
+        )
+    first, second = (_paths(body) for body in bodies)
+    assert first and set(first).isdisjoint(second)
+
+
+def test_a_fresh_ticket_needs_code_earlier_runs_merges_cannot_supply(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    earlier = smoke.issue_specs(1, smoke.load_templates(), stamp="111111")[0][1]
+    for rel in _paths(earlier):
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# earlier run\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "earlier run merged")
+    merged_head = git(repo, "rev-parse", "HEAD")
+
+    bodies: list[str] = []
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.seed(
+        c,
+        1,
+        run=lambda argv, cwd, body: bodies.append(body) or "url",
+        stamp="222222",
+        emit=lambda url: None,
+    )
+    fresh = _paths(bodies[0])
+    assert fresh and fresh != _paths(earlier)
+    assert all((repo / rel).exists() for rel in _paths(earlier))
+    assert not any((repo / rel).exists() for rel in fresh)
+    assert git(repo, "rev-parse", "HEAD") == merged_head
 
 
 def test_seed_creates_issues_with_gh_in_the_scratch_repo(cfg: Any) -> None:
@@ -299,7 +704,9 @@ def test_watch_tick_appends_labeled_list_output_and_echoes_it(
 
 
 @pytest.mark.parametrize("name", ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"])
-def test_inherited_instructions_finds_files_above_the_scratch_repo(tmp_path: Path, name: str) -> None:
+def test_inherited_instructions_finds_files_above_the_scratch_repo(
+    tmp_path: Path, name: str
+) -> None:
     (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / name).write_text("x", encoding="utf-8")
     repo = make_repo(tmp_path / "src" / "scratch")
@@ -327,7 +734,16 @@ def test_canary_of_a_missing_file_is_none(tmp_path: Path) -> None:
     assert smoke.canary(tmp_path / "nope.md") is None
 
 
-@pytest.mark.parametrize(("output", "leak"), [("YES", True), ("Thinking...\nyes.", True), ("NO\n\x1b[0m\n> build · model", False), ("KNOWN", None), ("", None)])
+@pytest.mark.parametrize(
+    ("output", "leak"),
+    [
+        ("YES", True),
+        ("Thinking...\nyes.", True),
+        ("NO\n\x1b[0m\n> build · model", False),
+        ("KNOWN", None),
+        ("", None),
+    ],
+)
 def test_verdict_reads_the_last_line(output: str, leak: bool | None) -> None:
     assert smoke.verdict(output) is leak
 
@@ -342,7 +758,13 @@ def test_check_probes_each_agent_in_the_scratch_repo(tmp_path: Path) -> None:
         calls.append((argv, cwd, env))
         return 0, answers[argv[0]]
 
-    environ = {"HOME": "/h", "PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "OPENCODE": "1"}
+    environ = {
+        "HOME": "/h",
+        "PATH": "/bin",
+        "CLAUDECODE": "1",
+        "CLAUDE_CODE_SESSION_ID": "s",
+        "OPENCODE": "1",
+    }
     results = smoke.check(c, "distinctive line", run=run, environ=environ)
     assert results == {"claude": False, "opencode": True}
     assert [a[0] for a, _, _ in calls] == ["claude", "opencode"]
@@ -350,16 +772,23 @@ def test_check_probes_each_agent_in_the_scratch_repo(tmp_path: Path) -> None:
         assert cwd == repo
         assert "distinctive line" in " ".join(argv)
         assert env["CLAUDE_CONFIG_DIR"] == str(c.root / "claude")
-        assert not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "CLAUDE_CODE_PLUGIN_DIRS"} & env.keys()
+        assert (
+            not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "CLAUDE_CODE_PLUGIN_DIRS"}
+            & env.keys()
+        )
 
 
 def test_check_counts_a_failed_agent_as_unknown(tmp_path: Path) -> None:
     c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
-    results = smoke.check(c, "line", run=lambda argv, cwd, env: (1, "Not logged in"), environ={"HOME": "/h"})
+    results = smoke.check(
+        c, "line", run=lambda argv, cwd, env: (1, "Not logged in"), environ={"HOME": "/h"}
+    )
     assert results == {"claude": None, "opencode": None}
 
 
-def test_probe_reports_a_timeout_as_a_failed_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_probe_reports_a_timeout_as_a_failed_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     def run(argv: list[str], **kw: Any) -> Any:
         raise subprocess.TimeoutExpired(argv, kw.get("timeout", 0))
 
@@ -382,6 +811,7 @@ def test_run_check_passes_only_when_every_agent_is_clean(
     (home / ".claude").mkdir(parents=True)
     (home / ".claude" / "CLAUDE.md").write_text("a distinctive line\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
     probed: list[str] = []
 
     def check(cfg: Any, line: str) -> dict[str, bool | None]:
@@ -394,8 +824,11 @@ def test_run_check_passes_only_when_every_agent_is_clean(
     assert probed == ["a distinctive line"]
 
 
-def test_run_check_without_a_user_claude_md_probes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_check_without_a_user_claude_md_probes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
     monkeypatch.setattr(smoke, "check", lambda cfg, line: pytest.fail("probed"))
     c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
     assert smoke.run_check(c) == 0

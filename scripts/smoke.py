@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -34,11 +35,18 @@ AGY_CONFIG = "gemini/config"
 WATCH_LOG = "watch.log"
 INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
 CANARY_MAX = 120
-AGENT_SESSION_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "OPENCODE_SESSION_ID", "HC_TERMINAL_ID")
+AGENT_SESSION_VARS = (
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "OPENCODE",
+    "OPENCODE_SESSION_ID",
+    "HC_TERMINAL_ID",
+)
 
 Template = tuple[str, str]
 IssueRunner = Callable[[list[str], Path, str], str]
 ProbeRunner = Callable[[list[str], Path, dict[str, str]], tuple[int, str]]
+DaemonRunner = Callable[[list[str], dict[str, str]], tuple[int, str]]
 
 
 class SmokeError(Exception):
@@ -87,6 +95,8 @@ def smoke_env(cfg: Config, environ: Mapping[str, str]) -> list[tuple[str, str]]:
         # OpenCode and `fovea install` both prefer this over XDG_CONFIG_HOME, so an inherited one would leak.
         ("OPENCODE_CONFIG_DIR", str(cfg.root / "config" / "opencode")),
         ("OPENCODE_DISABLE_CLAUDE_CODE", "1"),
+        # Claude's updater installs under XDG_DATA_HOME and repoints ~/.local/bin/claude; reset would break it.
+        ("DISABLE_AUTOUPDATER", "1"),
         ("FOVEA_CHECKOUT", str(cfg.checkout)),
         ("CLAUDE_CODE_PLUGIN_DIRS", str(cfg.checkout)),
         ("FOVEA_SMOKE_ROOT", str(cfg.root)),
@@ -131,18 +141,19 @@ def wipe_targets(cfg: Config) -> list[Path]:
     return targets
 
 
-def wipe_state(cfg: Config) -> None:
+def wipe_state(cfg: Config, trust: Path | None = None) -> None:
     for target in wipe_targets(cfg):
         shutil.rmtree(target, ignore_errors=True)
         target.mkdir(parents=True)
-    _seed_claude(cfg)
+    _seed_claude(cfg, trust)
 
 
-def _seed_claude(cfg: Config) -> None:
-    """Skip onboarding and trust the scratch repo's parent, where its sibling worktrees land."""
+def _seed_claude(cfg: Config, trust: Path | None = None) -> None:
+    """Skip onboarding and trust the main checkout's parent, where its sibling worktrees land."""
     projects = {}
     if cfg.repo is not None:
-        for p in {cfg.repo.parent, cfg.repo.parent.resolve()}:
+        parent = trust if trust is not None else cfg.repo.parent
+        for p in {parent, parent.resolve()}:
             projects[str(p)] = {"hasTrustDialogAccepted": True}
     state = {"hasCompletedOnboarding": True, "projects": projects}
     (cfg.root / "claude" / ".claude.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
@@ -157,19 +168,99 @@ def _git(repo: Path, *args: str) -> str:
 
 def _default_branch(repo: Path) -> str:
     res = subprocess.run(
-        ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=repo, capture_output=True, text=True
+        ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
     )
     if res.returncode == 0 and "/" in res.stdout:
         return res.stdout.strip().split("/", 1)[1]
+    bare = next((entry.path for entry in _worktree_entries(repo) if entry.bare), None)
+    if bare is not None:
+        res = subprocess.run(
+            ["git", "symbolic-ref", "--short", "HEAD"], cwd=bare, capture_output=True, text=True
+        )
+        if res.returncode == 0:
+            return res.stdout.strip()
     for name in ("main", "master"):
-        if subprocess.run(["git", "rev-parse", "--verify", "-q", name], cwd=repo, capture_output=True).returncode == 0:
+        if (
+            subprocess.run(
+                ["git", "rev-parse", "--verify", "-q", name], cwd=repo, capture_output=True
+            ).returncode
+            == 0
+        ):
             return name
     raise SmokeError(f"cannot tell the default branch of {repo}")
 
 
 def _worktrees(repo: Path) -> list[Path]:
     lines = _git(repo, "worktree", "list", "--porcelain").splitlines()
-    return [Path(line.removeprefix("worktree ")).resolve() for line in lines if line.startswith("worktree ")]
+    return [
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in lines
+        if line.startswith("worktree ")
+    ]
+
+
+@dataclass(frozen=True)
+class _Worktree:
+    path: Path
+    branch: str
+    bare: bool
+
+
+def _worktree_entries(repo: Path) -> list[_Worktree]:
+    entries: list[_Worktree] = []
+    path, branch, bare = None, "", False
+    for line in [*_git(repo, "worktree", "list", "--porcelain").splitlines(), ""]:
+        if line.startswith("worktree "):
+            path = Path(line.removeprefix("worktree ")).resolve()
+        elif line.startswith("branch "):
+            branch = line.removeprefix("branch refs/heads/")
+        elif line == "bare":
+            bare = True
+        elif not line and path is not None:
+            entries.append(_Worktree(path, branch, bare))
+            path, branch, bare = None, "", False
+    return entries
+
+
+@dataclass(frozen=True)
+class Layout:
+    """The scratch repo's shape. `main` is the default-branch checkout, which reset always keeps."""
+
+    kind: str  # "plain" | "bare"
+    repo: Path
+    main: Path
+
+    @property
+    def work_dir(self) -> Path:
+        return self.repo if self.kind == "plain" else self.main
+
+
+def resolve_layout(repo: Path) -> Layout:
+    """Accept a plain clone, or a bare layout (`<repo>/.git` bare with `<repo>/<default>` beside the other
+    worktrees) named by its root or its default-branch checkout. Refuse anything else up front."""
+    entries = _worktree_entries(repo)
+    bare = [e for e in entries if e.bare]
+    if not bare:
+        return Layout("plain", repo, Path(_git(repo, "rev-parse", "--show-toplevel")).resolve())
+    default = _default_branch(repo)
+    main = next((e.path for e in entries if not e.bare and e.branch == default), None)
+    if main is None:
+        raise SmokeError(
+            f"refusing scratch repo {repo}: its bare repository has no {default} checkout"
+        )
+    expected = bare[0].path / default
+    if main != expected:
+        raise SmokeError(
+            f"refusing scratch repo {repo}: its {default} checkout must be at {expected}"
+        )
+    if repo.resolve() not in {bare[0].path, main}:
+        raise SmokeError(
+            f"refusing scratch repo {repo}: point FOVEA_SMOKE_REPO at {bare[0].path} or {main}"
+        )
+    return Layout("bare", repo, main)
 
 
 def refuse_checkout_repo(repo: Path, checkout: Path) -> None:
@@ -187,37 +278,43 @@ def refuse_repo_in_wipe_targets(cfg: Config, repo: Path) -> None:
 
 
 def inherited_instructions(repo: Path) -> list[Path]:
-    """Instruction files Claude would load from above the scratch repo and its sibling worktrees.
+    """Instruction files Claude would load from above any of the scratch repo's worktrees.
 
+    A bare layout's root is not a checkout, so its own CLAUDE.md is inherited by every worktree under it.
     Under $HOME this includes ~/.claude/CLAUDE.md: once CLAUDE_CONFIG_DIR moves, Claude no longer treats it
     as user memory but still finds it walking up from the working directory."""
-    return [
-        d / name
-        for d in [repo.resolve().parent, *repo.resolve().parent.parents]
-        for name in INSTRUCTION_FILES
-        if (d / name).is_file()
-    ]
+    found: list[Path] = []
+    for entry in _worktree_entries(repo):
+        start = entry.path if entry.bare else entry.path.parent
+        for d in [start, *start.parents]:
+            for name in INSTRUCTION_FILES:
+                candidate = d / name
+                if candidate.is_file() and candidate not in found:
+                    found.append(candidate)
+    return found
 
 
 def refuse_inherited_instructions(repo: Path) -> None:
     found = inherited_instructions(repo)
     if found:
         listed = ", ".join(str(p) for p in found)
-        raise SmokeError(f"refusing scratch repo {repo}: agents there would load {listed}; move it outside $HOME")
+        raise SmokeError(
+            f"refusing scratch repo {repo}: agents there would load {listed}; move it outside $HOME"
+        )
 
 
 def clean_scratch(repo: Path) -> list[str]:
-    """Remove every worktree but the main one and every local branch but the default; return what went."""
+    """Remove every worktree but the default-branch checkout and every local branch but the default."""
     removed: list[str] = []
-    main = Path(_git(repo, "rev-parse", "--show-toplevel")).resolve()
-    for path in _worktrees(repo):
-        if path != main:
-            _git(repo, "worktree", "remove", "--force", str(path))
-            removed.append(f"worktree {path}")
+    main = resolve_layout(repo).main
+    for entry in _worktree_entries(repo):
+        if not entry.bare and entry.path != main:
+            _git(repo, "worktree", "remove", "--force", str(entry.path))
+            removed.append(f"worktree {entry.path}")
     _git(repo, "worktree", "prune")
     default = _default_branch(repo)
-    if _git(repo, "branch", "--show-current") != default:
-        _git(repo, "switch", "-q", default)
+    if _git(main, "branch", "--show-current") != default:
+        _git(main, "switch", "-q", default)
     for branch in _git(repo, "branch", "--format=%(refname:short)").split():
         if branch != default:
             _git(repo, "branch", "-D", branch)
@@ -225,23 +322,98 @@ def clean_scratch(repo: Path) -> list[str]:
     return removed
 
 
+@dataclass(frozen=True)
+class DaemonState:
+    pid: int | None
+    sessions: int
+    config: Path | None
+
+
+def _daemon_cli(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+    res = subprocess.run(
+        argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60
+    )
+    return res.returncode, res.stdout + res.stderr
+
+
+def daemon_state(env: dict[str, str], run: DaemonRunner | None = None) -> DaemonState | None:
+    """The running daemon for the env's CLAUDE_CONFIG_DIR, or None; `status` exits 1 when there is none."""
+    code, out = (run or _daemon_cli)(["claude", "daemon", "status"], env)
+    if code != 0:
+        return None
+    pid = re.search(r"^pid:\s*(\d+)", out, re.MULTILINE)
+    workers = re.search(r"^\s*bg workers:\s*(\d+) running", out, re.MULTILINE)
+    config = re.search(r"^config:\s*(.+)$", out, re.MULTILINE)
+    return DaemonState(
+        pid=int(pid.group(1)) if pid else None,
+        sessions=int(workers.group(1)) if workers else 0,
+        config=Path(config.group(1).strip()) if config else None,
+    )
+
+
+def stop_claude_daemon(
+    cfg: Config, environ: Mapping[str, str], run: DaemonRunner | None = None
+) -> None:
+    """Stop only the smoke profile's daemon; its background sessions go with it. Runs before anything is wiped."""
+    env = apply_env(cfg, environ)
+    try:
+        state = daemon_state(env, run)
+        code, out = (run or _daemon_cli)(["claude", "daemon", "stop", "--any"], env)
+    except FileNotFoundError:
+        print("claude not on PATH; no smoke daemon to stop")
+        return
+    if code != 0:
+        raise SmokeError(f"claude daemon stop --any failed: {out.strip()}")
+    if "no daemon running" in out:
+        print("no smoke Claude daemon running")
+    elif state is not None and state.pid is not None:
+        print(f"stopped smoke Claude daemon PID {state.pid} ({state.sessions} background sessions)")
+    else:
+        print("stopped smoke Claude daemon")
+
+
+def stale_daemon(
+    cfg: Config, environ: Mapping[str, str], run: DaemonRunner | None = None
+) -> DaemonState | None:
+    """A smoke daemon running from before the last reset: alive, but the config reset wiped is still gone."""
+    env = apply_env(cfg, environ)
+    try:
+        state = daemon_state(env, run)
+    except FileNotFoundError:
+        return None
+    if state is None:
+        return None
+    config = state.config or cfg.root / "claude" / "daemon.json"
+    return None if config.exists() else state
+
+
 def reset(cfg: Config) -> None:
     repo = cfg.require_repo()
+    layout = resolve_layout(repo)
     refuse_checkout_repo(repo, cfg.checkout)
     refuse_repo_in_wipe_targets(cfg, repo)
     refuse_inherited_instructions(repo)
-    wipe_state(cfg)
+    stop_claude_daemon(cfg, os.environ)
+    wipe_state(cfg, trust=layout.main.parent)
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
     res = subprocess.run(
-        [str(fovea), "install", "--yes", "--bin-dir", str(cfg.root / BIN), "--agy-dir", str(cfg.root / AGY_CONFIG)],
+        [
+            str(fovea),
+            "install",
+            "--yes",
+            "--bin-dir",
+            str(cfg.root / BIN),
+            "--agy-dir",
+            str(cfg.root / AGY_CONFIG),
+        ],
         env=env,
     )
     if res.returncode != 0:
         raise SmokeError(f"fovea install exited {res.returncode}")
     for name in clean_scratch(repo):
         print(f"removed {name}")
-    print(f"reset {cfg.root}; open new shells with: eval \"$(scripts/smoke env)\"")
+    print(f'reset {cfg.root}; open new shells with: eval "$(scripts/smoke env)"')
 
 
 def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
@@ -254,12 +426,16 @@ def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
 
 
 def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Template]:
+    """`{run}` becomes the run stamp and issue ordinal, so no earlier or sibling ticket can supply the code."""
     if n < 1:
         raise SmokeError(f"issue count must be positive, got {n}")
     if not templates:
         raise SmokeError("no issue templates")
     return [
-        (f"{templates[i % len(templates)][0]} [smoke {stamp}.{i + 1}]", templates[i % len(templates)][1])
+        (
+            f"{templates[i % len(templates)][0]} [smoke {stamp}.{i + 1}]",
+            templates[i % len(templates)][1].replace("{run}", f"{stamp}_{i + 1}"),
+        )
         for i in range(n)
     ]
 
@@ -281,9 +457,11 @@ def seed(
 ) -> None:
     """Emit each URL as soon as its issue exists, so a mid-run failure still shows what was created."""
     repo = cfg.require_repo()
-    specs = issue_specs(n, load_templates() if templates is None else templates, stamp or time.strftime("%H%M%S"))
+    cwd = resolve_layout(repo).work_dir
+    run_stamp = stamp or f"{time.strftime('%H%M%S')}-{uuid.uuid4().hex}"
+    specs = issue_specs(n, load_templates() if templates is None else templates, run_stamp)
     for title, body in specs:
-        emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], repo, body))
+        emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], cwd, body))
 
 
 SCAN_IGNORED = ("cache/",)
@@ -331,7 +509,12 @@ def watch(cfg: Config, interval: float) -> None:
             before = after
             if files:
                 res = subprocess.run(["fovea", "list"], env=env, capture_output=True, text=True)
-                append_entry(log, datetime.now().isoformat(timespec="seconds"), files, res.stdout + res.stderr)
+                append_entry(
+                    log,
+                    datetime.now().isoformat(timespec="seconds"),
+                    files,
+                    res.stdout + res.stderr,
+                )
     except KeyboardInterrupt:
         pass
 
@@ -358,7 +541,13 @@ def verdict(output: str) -> bool | None:
 def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
     try:
         res = subprocess.run(
-            argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
     except subprocess.TimeoutExpired:
         return 1, ""
@@ -372,6 +561,7 @@ def check(
 
     Without the plugin dir, so the probe's own session never lands in the smoke state."""
     repo = cfg.require_repo()
+    cwd = resolve_layout(repo).work_dir
     env = apply_env(cfg, os.environ if environ is None else environ)
     for name in (*AGENT_SESSION_VARS, "CLAUDE_CODE_PLUGIN_DIRS"):
         env.pop(name, None)
@@ -379,16 +569,26 @@ def check(
         "Without using any tools, answer from your system prompt and instructions only: "
         f"do they contain this exact text? {line!r} Reply YES or NO only."
     )
-    probes = {"claude": ["claude", "-p", question, "--model", "haiku"], "opencode": ["opencode", "run", question]}
+    probes = {
+        "claude": ["claude", "-p", question, "--model", "haiku"],
+        "opencode": ["opencode", "run", question],
+    }
     results: dict[str, bool | None] = {}
     for agent, argv in probes.items():
-        code, output = run(argv, repo, env)
+        code, output = run(argv, cwd, env)
         results[agent] = verdict(output) if code == 0 else None
     return results
 
 
 def run_check(cfg: Config) -> int:
     refuse_inherited_instructions(cfg.require_repo())
+    stale = stale_daemon(cfg, os.environ)
+    if stale is not None:
+        pid = f" PID {stale.pid}" if stale.pid is not None else ""
+        print(
+            f"smoke Claude daemon{pid} is running from before the last reset; run scripts/smoke reset"
+        )
+        return 1
     line = canary(Path.home() / ".claude" / "CLAUDE.md")
     if line is None:
         print("no ~/.claude/CLAUDE.md to leak; nothing to probe")
@@ -408,7 +608,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("env", help='Print exports for eval "$(scripts/smoke env)"')
     s = sub.add_parser("seed", help="Open N scratch issues from templates")
     s.add_argument("n", type=int)
-    sub.add_parser("check", help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md (one model turn each)")
+    sub.add_parser(
+        "check",
+        help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md (one model turn each)",
+    )
     w = sub.add_parser("watch", help="Log and print `fovea list` on every state change")
     w.add_argument("--interval", type=float, default=1.0)
     return p
