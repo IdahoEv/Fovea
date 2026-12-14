@@ -30,11 +30,10 @@ Act on the exit code:
     force-push. Once the user reconciles the remote:
     - a rebase stopped before rewriting (`origin/<base>` not yet in HEAD) — run plain
       `fovea sync`; `--finish` refuses.
-    - `origin/<branch>` has no remote ref yet or still lacks `origin/<base>` while HEAD
-      already contains `origin/<base>` — `fovea sync --finish` (`next=`) retries the
-      push; a plain re-run prints "up to date" without pushing.
-    - `origin/<branch>` already contains `origin/<base>`, or holds commits this branch
-      lacks — neither command pushes it; report that and stop.
+    - a failed push after the local sync — `fovea sync --finish` (`next=`) retries the
+      push, even if another writer has since integrated the base. Plain `fovea sync`
+      also pushes local-only work (or creates a new remote branch) when `origin/<base>`
+      is already in HEAD, and hands off if the remote branch has commits this one lacks.
   - `unresolved` — paths still conflicted after `--finish`, including the next commit of a
     multi-commit rebase; `files=` lists them. Return to step 2.
 

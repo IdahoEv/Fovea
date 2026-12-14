@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from fovea.adapters import exec as ex
 from fovea.contracts import RepoFacts, TreeState, TreeSync, WorktreeFacts
@@ -311,19 +313,118 @@ def porcelain_status(cwd: str | Path) -> str:
     return res.stdout if res.returncode == 0 else ""
 
 
-def unrelated_changes(cwd: str | Path) -> bool:
-    """Untracked or unstaged edits; staged paths are the resolved conflicts."""
-    return any(
-        line[:2] == "??" or (len(line) > 1 and line[1] != " ")
-        for line in porcelain_status(cwd).splitlines()
-    )
+def _staged_paths(cwd: str | Path) -> list[str]:
+    res = _git(cwd, "diff", "--cached", "--name-only", "--no-renames", "-z")
+    if res.returncode != 0:
+        return []
+    return [path for path in res.stdout.split("\0") if path]
+
+
+def unrelated_changes(cwd: str | Path, allowed_staged: set[str] | None = None) -> bool:
+    """Untracked or unstaged edits; with `allowed_staged`, staged paths outside it.
+
+    A merge or rebase stages its clean changes alongside the unmerged conflicts, so callers
+    pass the paths that were staged when the operation paused.
+    """
+    for line in porcelain_status(cwd).splitlines():
+        if line[:2] == "??" or (len(line) > 1 and line[1] != " "):
+            return True
+    if allowed_staged is None:
+        return False
+    return any(path not in allowed_staged for path in _staged_paths(cwd))
+
+
+_SYNC_STATE_FILE = "fovea-sync-state.json"
+
+
+def _sync_state_path(cwd: str | Path) -> Path | None:
+    git_dir = _git_out(cwd, "rev-parse", "--absolute-git-dir")
+    return Path(git_dir) / _SYNC_STATE_FILE if git_dir else None
+
+
+def read_sync_state(cwd: str | Path) -> dict[str, Any]:
+    """The sync state recorded in this worktree's git dir, or {} when absent or unreadable."""
+    path = _sync_state_path(cwd)
+    if path is None or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_sync_state(cwd: str | Path, state: dict[str, Any]) -> None:
+    path = _sync_state_path(cwd)
+    if path is not None:
+        path.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+
+
+def start_sync_state(
+    cwd: str | Path,
+    *,
+    branch: str,
+    method: str,
+    base_ref: str,
+    lease_oid: str | None = None,
+) -> None:
+    state: dict[str, Any] = {"branch": branch, "method": method, "base_ref": base_ref}
+    if lease_oid is not None:
+        state["lease_oid"] = lease_oid
+    _write_sync_state(cwd, state)
+
+
+def record_conflict_state(cwd: str | Path, conflict_paths: list[str]) -> None:
+    state = read_sync_state(cwd)
+    state["conflict_paths"] = sorted(set(conflict_paths))
+    state["allowed_staged"] = sorted(set(conflict_paths) | set(_staged_paths(cwd)))
+    _write_sync_state(cwd, state)
+
+
+def clear_conflict_state(cwd: str | Path) -> None:
+    state = read_sync_state(cwd)
+    if "conflict_paths" not in state and "allowed_staged" not in state:
+        return
+    state.pop("conflict_paths", None)
+    state.pop("allowed_staged", None)
+    if state:
+        _write_sync_state(cwd, state)
+    else:
+        clear_sync_state(cwd)
+
+
+def mark_pending_push(cwd: str | Path, head: str) -> None:
+    state = read_sync_state(cwd)
+    state["pending_head"] = head
+    _write_sync_state(cwd, state)
+
+
+def clear_sync_state(cwd: str | Path) -> None:
+    path = _sync_state_path(cwd)
+    if path is None:
+        return
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 def unpushed_sync(cwd: str | Path, branch: str, base_ref: str) -> bool:
-    """A completed merge/rebase of `base_ref` that `origin/<branch>` does not have yet.
+    """A completed sync result on `branch` that `origin/<branch>` does not have yet.
 
-    A branch with no remote ref counts: its first push may be the one that failed.
+    A branch with no remote ref counts: its first push may be the one that failed. A
+    recorded pending push proves the local sync result was never published, even when
+    another writer integrated the same base into `origin/<branch>`.
     """
+    state = read_sync_state(cwd)
+    pending = state.get("pending_head")
+    if (
+        state.get("branch") == branch
+        and isinstance(pending, str)
+        and pending
+        and is_ancestor(cwd, pending, "HEAD")
+    ):
+        return True
     remote = f"refs/remotes/origin/{branch}"
     if not is_ancestor(cwd, base_ref, "HEAD"):
         return False
@@ -395,23 +496,38 @@ def remote_branch_absent(cwd: str | Path, branch: str, remote: str = "origin") -
     return res.returncode == 2
 
 
-def push_branch(cwd: str | Path, branch: str, method: str, remote: str = "origin") -> str:
+def push_branch(
+    cwd: str | Path,
+    branch: str,
+    method: str,
+    remote: str = "origin",
+    *,
+    expected_oid: str | None = None,
+) -> str:
     """Push `HEAD` to `branch` (never a foreign upstream); "" on success, else the failure text.
 
-    Rebase pushes with `--force-with-lease=<branch ref>`; merge pushes never force. A lease that
-    rejects because the remote branch was deleted is retried once as a create.
+    Rebase pushes with `--force-with-lease=<branch ref>[:<expected_oid>]`; merge pushes never
+    force. With `expected_oid`, the lease is checked against that OID ("" requires the branch to
+    be absent) rather than a tracking ref that a fetch could have refreshed. A lease that rejects
+    because the remote branch was deleted is retried once as a create.
     """
     ref = f"refs/heads/{branch}"
-    cmd = ["push"]
-    if method == "rebase":
-        cmd.append(f"--force-with-lease={ref}")
-    if _git(cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").returncode != 0:
-        cmd.append("-u")
-    cmd += [remote, f"HEAD:{ref}"]
-    res = _git(cwd, *cmd)
+    owns_upstream = _git(cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").returncode == 0
+
+    def command(lease: str | None) -> list[str]:
+        cmd = ["push"]
+        if method == "rebase":
+            suffix = f":{lease}" if lease is not None else ""
+            cmd.append(f"--force-with-lease={ref}{suffix}")
+        if not owns_upstream:
+            cmd.append("-u")
+        cmd += [remote, f"HEAD:{ref}"]
+        return cmd
+
+    res = _git(cwd, *command(expected_oid))
     if res.returncode != 0 and "stale info" in res.stderr and remote_branch_absent(cwd, branch, remote):
         forget_remote_branch(cwd, branch, remote)
-        res = _git(cwd, *cmd)
+        res = _git(cwd, *command(""))
     if res.returncode == 0:
         return ""
     lines = res.stderr.strip().splitlines() or ["git push failed"]

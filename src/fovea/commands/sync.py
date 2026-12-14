@@ -1,6 +1,6 @@
 """`fovea sync` (`/sync`): fetch `origin/<base>`, merge or rebase it in, push.
 
-Exit 0   up to date (one line, nothing changed) or synced and pushed (one line).
+Exit 0   up to date (one line, nothing changed), or synced and pushed (one line).
 Exit 3   hand back: `handoff=<conflict|unresolved|push-failed>`, `detail=`, `files=`,
          `base=`, `method=`, `next=` — the command that resolves that handoff
          (`fovea sync --finish`, or plain `fovea sync` when the remote branch diverged).
@@ -8,8 +8,9 @@ Exit 1   precondition error: not a repo, detached HEAD, on the base branch, dirt
          tree or a merge/rebase already in progress, invalid `git.sync_method`.
 
 `--finish` completes the merge/rebase the caller resolved, then pushes; it also
-retries a push that failed after a clean sync while `origin/<branch>` still lacks
-the base. Nothing is force-pushed except a rebase push with `--force-with-lease`.
+retries a recorded push that failed after a clean sync. Nothing is force-pushed
+except a rebase push with `--force-with-lease` pinned to the remote OID fetched
+before the rebase.
 """
 
 from __future__ import annotations
@@ -81,12 +82,17 @@ def _sync_method(worktree: Path, args: argparse.Namespace) -> str | None:
     except git.BaseRefError:
         # No resolvable base config yet; the fetch below can still create origin/<base>.
         ctx = _lifecycle_settings_for(worktree, calling_tool=runtime.calling_tool(args), worktree=worktree)
+    found = False
     raw: object = None
     for layer in reversed(ctx.layers):
         if "git.sync_method" in layer.values:
+            found = True
             raw = layer.values["git.sync_method"]
             break
-    method = str(raw) if raw is not None else str(resolve("git.sync_method", ctx, "merge") or "merge")
+    if found:
+        method = str(raw) if raw is not None else ""
+    else:
+        method = str(resolve("git.sync_method", ctx, "merge") or "merge")
     return method if method in VALID_SYNC_METHODS else None
 
 
@@ -100,6 +106,51 @@ def _record_pushed_head(worktree: Path) -> None:
 
 def _summary(branch: str, base_ref: str, method: str, worktree: Path) -> str:
     return f"Synced {branch} with {base_ref} ({method}); pushed {git.short_head(worktree)}"
+
+
+def _push_and_report(
+    worktree: Path, branch: str, base_ref: str, method: str, expected_oid: str | None
+) -> int:
+    err = git.push_branch(worktree, branch, method, expected_oid=expected_oid)
+    if err:
+        git.mark_pending_push(worktree, git.head_sha(worktree))
+        return _handoff("push-failed", err, base_ref, method)
+    git.clear_sync_state(worktree)
+    _record_pushed_head(worktree)
+    print(_summary(branch, base_ref, method, worktree))
+    return EXIT_OK
+
+
+def _sync_current_branch(worktree: Path, branch: str, base_ref: str, method: str) -> int:
+    """`origin/<base>` is already in HEAD; publish local work or hand off a diverged remote."""
+    fetched = git.fetch_branch(worktree, branch)
+    if fetched == "error":
+        return _usage_error(f"git fetch origin {branch} failed")
+    if fetched == "absent":
+        git.forget_remote_branch(worktree, branch)
+    remote_ref = f"refs/remotes/origin/{branch}"
+    if fetched == "ok":
+        if method == "rebase":
+            if git.unseen_remote_commits(worktree, branch):
+                return _handoff(
+                    "push-failed",
+                    f"origin/{branch} has commits this branch lacks; rebasing would overwrite them",
+                    base_ref, method, next_command="fovea sync",
+                )
+        elif not git.is_ancestor(worktree, remote_ref, "HEAD"):
+            return _handoff(
+                "push-failed",
+                f"origin/{branch} has commits this branch lacks; reconcile them first",
+                base_ref, method, next_command="fovea sync",
+            )
+        if git.is_ancestor(worktree, "HEAD", remote_ref):
+            git.clear_sync_state(worktree)
+            print(f"{branch} is up to date with {base_ref}")
+            return EXIT_OK
+    expected = git.head_sha(worktree, remote_ref) if fetched == "ok" else ""
+    lease = expected if method == "rebase" else None
+    git.start_sync_state(worktree, branch=branch, method=method, base_ref=base_ref, lease_oid=lease)
+    return _push_and_report(worktree, branch, base_ref, method, lease)
 
 
 def handle(args: argparse.Namespace) -> int:
@@ -130,15 +181,26 @@ def handle(args: argparse.Namespace) -> int:
         if left:
             return _handoff("unresolved", "unmerged paths remain", base_ref, finish_method, ",".join(left))
         if paused:
-            if git.unrelated_changes(worktree):
+            state = git.read_sync_state(worktree)
+            raw_allowed = state.get("allowed_staged")
+            allowed_staged: set[str] | None = (
+                {path for path in raw_allowed if isinstance(path, str)}
+                if isinstance(raw_allowed, list)
+                else None
+            )
+            if git.unrelated_changes(worktree, allowed_staged):
                 return _usage_error(
-                    "working tree has uncommitted changes; commit or stash them, "
+                    "working tree has changes outside the conflicted files; commit or stash them, "
                     "then run fovea sync --finish again"
                 )
             result = git.finish_operation(worktree, finish_method)
             if result.returncode != 0:
+                files = git.unmerged_paths(worktree)
+                if files:
+                    git.record_conflict_state(worktree, files)
                 return _handoff("unresolved", _last_line(result.stderr or result.stdout), base_ref,
-                                finish_method, ",".join(git.unmerged_paths(worktree)))
+                                finish_method, ",".join(files))
+            git.clear_conflict_state(worktree)
     elif paused:
         return _usage_error(
             "a merge or rebase is already in progress; resolve it, then run fovea sync --finish"
@@ -151,6 +213,7 @@ def handle(args: argparse.Namespace) -> int:
         return _usage_error(f"on the base branch ({base}); run /sync from a feature worktree")
 
     if args.finish:
+        state = git.read_sync_state(worktree)
         if not paused and not git.unpushed_sync(worktree, branch, base_ref):
             return _usage_error(
                 "--finish needs a merge or rebase in progress or an unpushed sync; "
@@ -161,23 +224,28 @@ def handle(args: argparse.Namespace) -> int:
                 "working tree has uncommitted changes; commit or stash them, "
                 "then run fovea sync --finish again"
             )
-        err = git.push_branch(worktree, branch, finish_method)
-        if err:
-            return _handoff("push-failed", err, base_ref, finish_method)
-        _record_pushed_head(worktree)
-        print(_summary(branch, base_ref, finish_method, worktree))
-        return EXIT_OK
+        if not state or state.get("branch") != branch:
+            git.start_sync_state(worktree, branch=branch, method=finish_method, base_ref=base_ref)
+            state = git.read_sync_state(worktree)
+        raw_lease = state.get("lease_oid")
+        finish_lease = raw_lease if isinstance(raw_lease, str) else None
+        return _push_and_report(
+            worktree, branch, base_ref, finish_method,
+            finish_lease if finish_method == "rebase" else None,
+        )
 
     if git.porcelain_status(worktree):
         return _usage_error("working tree has uncommitted changes; commit or stash them first")
     if not git.fetch_base(worktree, base):
         return _usage_error(f"git fetch origin {base} failed")
     if git.is_ancestor(worktree, base_ref, "HEAD"):
-        print(f"{branch} is up to date with {base_ref}")
-        return EXIT_OK
+        return _sync_current_branch(worktree, branch, base_ref, method)
 
+    expected: str | None
     if method == "merge":
+        git.start_sync_state(worktree, branch=branch, method=method, base_ref=base_ref)
         result = git.merge_ref(worktree, base_ref)
+        expected = None
     else:
         # The tracking ref can lag the remote, so fetch it before deciding a rebase is safe.
         fetched = git.fetch_branch(worktree, branch)
@@ -192,16 +260,17 @@ def handle(args: argparse.Namespace) -> int:
                 f"origin/{branch} has commits this branch lacks; rebasing would overwrite them",
                 base_ref, method, next_command="fovea sync",
             )
+        expected = git.head_sha(worktree, f"refs/remotes/origin/{branch}") if fetched == "ok" else ""
+        git.start_sync_state(
+            worktree, branch=branch, method=method, base_ref=base_ref, lease_oid=expected
+        )
         result = git.rebase_ref(worktree, base_ref)
     if result.returncode != 0:
         files = git.unmerged_paths(worktree)
         if not files:
             git.abort_operation(worktree, method)
+            git.clear_sync_state(worktree)
             return _usage_error(f"git {method} {base_ref} failed: {_last_line(result.stderr or result.stdout)}")
+        git.record_conflict_state(worktree, files)
         return _handoff("conflict", f"{method} of {base_ref} conflicts", base_ref, method, ",".join(files))
-    err = git.push_branch(worktree, branch, method)
-    if err:
-        return _handoff("push-failed", err, base_ref, method)
-    _record_pushed_head(worktree)
-    print(_summary(branch, base_ref, method, worktree))
-    return EXIT_OK
+    return _push_and_report(worktree, branch, base_ref, method, expected)

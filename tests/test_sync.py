@@ -592,6 +592,133 @@ def test_unresolved_handoff_reports_the_operation_in_progress(
     assert out["method"] == "merge"
 
 
+def test_null_sync_method_is_a_usage_error(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("null")
+    result, _ = sync(wt)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "git.sync_method" in result.stderr
+
+
+def test_sync_pushes_an_unpublished_branch_when_the_base_is_current(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = worktree(sync_world, pushed=False)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert "pushed" in result.stdout
+    assert "up to date" not in result.stdout
+
+
+def test_sync_pushes_local_commits_when_the_base_is_current(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    commit_file(wt, "local.txt", "local\n")
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert "pushed" in result.stdout
+
+
+@pytest.mark.parametrize("method", ["merge", "rebase"])
+def test_sync_hands_off_remote_only_commits_when_the_base_is_current(
+    sync_world: SimpleNamespace, method: str
+) -> None:
+    wt = worktree(sync_world)
+    set_sync_method(method)
+    diverge_remote(sync_world)
+    before_head = git(wt, "rev-parse", "HEAD")
+    before_remote = remote_head(sync_world, "feat")
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    assert out["next"] == "fovea sync"
+    assert git(wt, "rev-parse", "HEAD") == before_head
+    assert remote_head(sync_world, "feat") == before_remote
+
+
+@pytest.mark.parametrize("method", ["merge", "rebase"])
+def test_finish_refuses_an_unrelated_staged_file(sync_world: SimpleNamespace, method: str) -> None:
+    wt = conflicting_branch(sync_world)
+    set_sync_method(method)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "conflict"
+    before_head = git(wt, "rev-parse", "HEAD")
+    before_remote = remote_head(sync_world, "feat")
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    (wt / "stray.txt").write_text("stray\n", encoding="utf-8")
+    git(wt, "add", "stray.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert git(wt, "rev-parse", "HEAD") == before_head
+    assert remote_head(sync_world, "feat") == before_remote
+    git(wt, "rm", "-qf", "stray.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("method", ["merge", "rebase"])
+def test_finish_allows_clean_changes_staged_by_the_base(
+    sync_world: SimpleNamespace, method: str
+) -> None:
+    wt = conflicting_branch(sync_world)
+    advance_main(sync_world, "auto", "auto\n")
+    set_sync_method(method)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "conflict"
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert (wt / "auto.txt").exists()
+
+
+def test_finish_respects_the_pre_rebase_lease_when_the_remote_moved(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = conflicting_branch(sync_world)
+    set_sync_method("rebase")
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "conflict"
+    diverge_remote(sync_world)
+    foreign = remote_head(sync_world, "feat")
+    git(wt, "fetch", "-q", "origin", "feat")
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    result, out = sync(wt, "--finish")
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    assert "stale info" in out["detail"]
+    assert remote_head(sync_world, "feat") == foreign
+
+
+def test_finish_retries_a_pending_push_after_remote_integrated_the_base(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = worktree(sync_world)
+    diverge_remote(sync_world)
+    advance_main(sync_world)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    other = sync_world.tmp / "other-clone"
+    git(other, "fetch", "-q", "origin")
+    git(other, "merge", "-q", "--no-edit", "origin/main")
+    git(other, "push", "-q", "origin", "feat")
+    git(wt, "fetch", "-q", "origin", "feat")
+    remote_now = remote_head(sync_world, "feat")
+    result, out = sync(wt, "--finish")
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    assert remote_head(sync_world, "feat") == remote_now
+
+
 def test_pushed_head_on_a_newer_schema_record_is_ignored(sync_world: SimpleNamespace) -> None:
     wt = worktree(sync_world, pushed=False)
     (wt / ".workstream.json").write_text(json.dumps({
