@@ -73,6 +73,7 @@ def test_operation_kind_sees_a_merge_in_progress(tmp_path: Path) -> None:
         ["git", "init", "-q", "-b", "main"],
         ["git", "config", "user.email", "t@example.com"],
         ["git", "config", "user.name", "T"],
+        ["git", "config", "commit.gpgsign", "false"],
     ):
         subprocess.run(argv, cwd=repo, check=True, capture_output=True)
     (repo / "f.txt").write_text("base\n", encoding="utf-8")

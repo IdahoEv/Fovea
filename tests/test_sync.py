@@ -401,7 +401,22 @@ def test_rebase_does_not_overwrite_commits_pushed_to_the_branch_elsewhere(
     result, out = sync(wt)
     assert result.returncode == 3, result.stdout + result.stderr
     assert out["handoff"] == "push-failed"
+    assert out["next"] == "fovea sync"
     assert remote_head(sync_world, "feat") == before
+
+
+def test_rebase_guard_sees_a_push_since_the_last_fetch(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("rebase")
+    advance_main(sync_world)
+    diverge_remote(sync_world)
+    before_head = git(wt, "rev-parse", "HEAD")
+    before_remote = remote_head(sync_world, "feat")
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    assert git(wt, "rev-parse", "HEAD") == before_head
+    assert remote_head(sync_world, "feat") == before_remote
 
 
 def test_rebase_finish_reports_files_when_the_next_commit_conflicts(sync_world: SimpleNamespace) -> None:

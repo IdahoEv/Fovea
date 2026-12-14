@@ -40,13 +40,14 @@ def _usage_error(message: str) -> int:
     return EXIT_USAGE
 
 
-def _handoff(reason: str, detail: str, base_ref: str, method: str, files: str = "") -> int:
+def _handoff(reason: str, detail: str, base_ref: str, method: str, files: str = "",
+             next_command: str = "fovea sync --finish") -> int:
     print(f"handoff={reason}")
     print(f"detail={detail}")
     print(f"files={files}")
     print(f"base={base_ref}")
     print(f"method={method}")
-    print("next=fovea sync --finish")
+    print(f"next={next_command}")
     return EXIT_HANDOFF
 
 
@@ -177,12 +178,13 @@ def handle(args: argparse.Namespace) -> int:
     if method == "merge":
         result = git.merge_ref(worktree, base_ref)
     else:
-        remote_branch = f"refs/remotes/origin/{branch}"
-        if git.rev_verify(worktree, remote_branch) and not git.is_ancestor(worktree, remote_branch, "HEAD"):
+        # The tracking ref can lag the remote, so fetch it before deciding a rebase is safe.
+        git.fetch_branch(worktree, branch)
+        if git.unseen_remote_commits(worktree, branch):
             return _handoff(
                 "push-failed",
                 f"origin/{branch} has commits this branch lacks; rebasing would overwrite them",
-                base_ref, method,
+                base_ref, method, next_command="fovea sync",
             )
         result = git.rebase_ref(worktree, base_ref)
     if result.returncode != 0:

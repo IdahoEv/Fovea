@@ -336,6 +336,23 @@ def fetch_base(cwd: str | Path, base: str, remote: str = "origin") -> bool:
     return _git(cwd, "fetch", "-q", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}").returncode == 0
 
 
+def fetch_branch(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
+    """Fetch `branch`'s own remote ref, so a divergence check sees commits pushed since the last fetch."""
+    return _git(cwd, "fetch", "-q", remote, f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}").returncode == 0
+
+
+def unseen_remote_commits(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
+    """Commits on `origin/<branch>` that HEAD lacks, ignoring a rewrite of this branch's own commits.
+
+    Patch-equivalence is what separates a rebase of work already pushed from someone else's work.
+    """
+    remote_ref = f"refs/remotes/{remote}/{branch}"
+    if not rev_verify(cwd, remote_ref):
+        return False
+    out = _git_out(cwd, "rev-list", "--cherry-pick", "--left-only", "--count", f"{remote}/{branch}...HEAD")
+    return out.isdigit() and int(out) > 0
+
+
 def merge_ref(cwd: str | Path, ref: str) -> ex.CommandResult:
     return _git(cwd, "merge", "--no-edit", ref)
 
