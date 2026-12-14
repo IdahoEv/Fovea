@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -189,9 +188,8 @@ def prepare_launch(
         declaration["purpose"] = purpose
     if launch_id:
         declaration["launch_id"] = launch_id
-    terminal = os.environ.get("HC_TERMINAL_ID", "")
-    if herdr or terminal:
-        declaration["herdr"] = herdr or {"terminal": terminal}
+    if herdr:
+        declaration["herdr"] = herdr
     return record_write.write_pending_launch(worktree, declaration, root=env.state_root)
 
 

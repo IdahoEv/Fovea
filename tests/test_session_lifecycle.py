@@ -115,6 +115,14 @@ def test_pending_launch_is_written_before_spawn_and_consumed_once(
     assert not second.linked and "workstream_id" not in second.record and "role" not in second.record
 
 
+def test_pending_launch_never_records_the_callers_terminal(
+    env: LifecycleEnv, worktree: Path, ws: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HC_TERMINAL_ID", "caller-terminal")
+    target = session_lc.prepare_launch(worktree, tool="claude", workstream_id=ws["id"], role="lead", env=env)
+    assert "herdr" not in json.loads(target.read_text(encoding="utf-8"))
+
+
 def test_expired_pending_launch_is_deleted_without_linking(
     env: LifecycleEnv, worktree: Path, ws: dict[str, Any], clock: Clock
 ) -> None:
