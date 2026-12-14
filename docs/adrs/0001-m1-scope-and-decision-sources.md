@@ -1,6 +1,6 @@
 # ADR-0001: M1 scope split and decision sources
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 precedence, §4, §6, B7
 - **Sources:** [roadmap §Milestone 1][roadmap-m1], [roadmap §Commands][roadmap-cmd], [UI §Milestones][ui-ms], [#289][i289]

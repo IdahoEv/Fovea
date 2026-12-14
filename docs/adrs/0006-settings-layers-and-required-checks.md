@@ -1,6 +1,6 @@
 # ADR-0006: Layered settings, validation, and required checks
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 config row, §2 naming convention row, §3 overrides/aliases rows, §6 M1a criterion 1, B7, B8
 - **Sources:** [#282][i282] / PR #292 ([config][config]), amended by [#289][i289] ([effects][agents-effects]), B7, B8

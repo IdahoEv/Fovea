@@ -1,6 +1,6 @@
 # ADR-0007: Prompt classification and artifact ownership
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 prompts row, §3 reconciliation, B6, B7
 - **Sources:** [#288][i288] / PR #291 ([prompts][prompts]), reconciled with [#289][i289] / PR #293 ([agents §Effects][agents-effects], [roadmap §Prompts and agents][roadmap-pa]), B6, B7

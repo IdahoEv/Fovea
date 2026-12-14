@@ -1,6 +1,6 @@
 # ADR-0003: Records and state ownership
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 concept and schema rows, §5, B8 (paths)
 - **Sources:** [#272][i272]/[#273][i273] ([concept][concept-two]), [#274][i274]+[#275][i275] / PR #278 ([schema][schema], [lifecycle][lifecycle-ws]), [#281][i281] / PR #287, B8
