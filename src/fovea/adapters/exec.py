@@ -5,14 +5,19 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+# These identify the calling session, which a launched agent must not take as its own.
+CALLER_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "OPENCODE", "OPENCODE_SESSION_ID")
 
-def env_at(directory: str) -> dict[str, str]:
-    """This environment with `PWD` set to `directory`. A child started with only `cwd=` keeps the parent's
-    `PWD`, and OpenCode takes its session directory from `PWD`."""
-    return {**os.environ, "PWD": directory}
+
+def env_at(directory: str, source: Mapping[str, str] | None = None) -> dict[str, str]:
+    """A launched agent's environment. A child started with only `cwd=` keeps the parent's `PWD`, and
+    OpenCode takes its session directory from `PWD`."""
+    base = os.environ if source is None else source
+    return {**{k: v for k, v in base.items() if k not in CALLER_VARS}, "PWD": directory}
 
 
 @dataclass(frozen=True)

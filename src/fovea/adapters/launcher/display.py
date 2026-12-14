@@ -47,8 +47,7 @@ def open(
 ) -> DisplayResult:
     if spec.display not in (DISPLAY_HEADLESS, DISPLAY_TERMINAL):
         return DisplayResult(launched=False, message=f"unknown display target: {spec.display!r}")
-    source = os.environ if env is None else env
-    child_env = ex.env_at(spec.worktree) if env is None else {**source, "PWD": spec.worktree}
+    child_env = ex.env_at(spec.worktree, env)
     if spec.display == DISPLAY_TERMINAL:
         return _terminal_tab(spec, argv, run=run, env=child_env)
     return _headless(spec, argv, spawn=spawn, env=child_env)

@@ -43,6 +43,8 @@ Fovea assigns `native_id` before opening the target. After a tab opens it confir
 | 3 | `fovea-pending-launch.json` within 60 s TTL (E2, B9; for OpenCode, matched against the newest unrecorded session in `opencode session list --format json` for that `realpath`-normalized worktree) |
 | 4 | For OpenCode, any session in `opencode session list --format json` for `realpath(cwd)` without an existing session record creates a new **unlinked** session record (B2); otherwise, a single `state: open` session record for `(tool, realpath(cwd))` (never falling back to `role: lead` by `cwd`); if multiple open sessions of the same tool share `cwd`, `fovea` lists them and requires `--session <id>` |
 
+An agent started inside the other inherits its variables. When both hosts' variables are present, the caller is the nearest `claude` (or `CLAUDE_PID`) or `opencode` process ancestor; launchers strip the caller's session variables from the agent they start.
+
 Claude's `SessionStart` hook (`additionalContext`) and `fovea prompt <command|kickoff>` both print `session_id: <tool>-<native_id>` so the agent passes `--session <id>` on all subsequent `fovea` calls.
 
 ### Transitions after start

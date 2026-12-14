@@ -2,20 +2,63 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import os
+import subprocess
+from collections.abc import Callable, Mapping
+
+from fovea.adapters import exec as ex
 
 SESSION_ENV_VARS: dict[str, tuple[str, ...]] = {
     "claude": ("CLAUDE_CODE_SESSION_ID",),
     "opencode": ("OPENCODE_SESSION_ID",),
 }
 
+Runner = Callable[..., ex.CommandResult]
+Lineage = Callable[[], list[tuple[int, str]]]
 
-def calling_tool(env: Mapping[str, str]) -> str:
-    if env.get("CLAUDECODE") or env.get("CLAUDE_CODE_SESSION_ID"):
-        return "claude"
-    if env.get("OPENCODE") or env.get("OPENCODE_SESSION_ID"):
-        return "opencode"
+
+def process_lineage(pid: int | None = None, run: Runner = ex.run) -> list[tuple[int, str]]:
+    """`(pid, command)` of a process and its ancestors, nearest first; empty if `ps` can't be read."""
+    try:
+        res = run(["ps", "-axo", "pid=,ppid=,comm="], timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if res.returncode != 0:
+        return []
+    table: dict[int, tuple[int, str]] = {}
+    for line in res.stdout.splitlines():
+        fields = line.split(maxsplit=2)
+        if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
+            table[int(fields[0])] = (int(fields[1]), fields[2].strip())
+    out: list[tuple[int, str]] = []
+    current = os.getppid() if pid is None else pid
+    while current in table:
+        parent, command = table.pop(current)
+        out.append((current, command))
+        current = parent
+    return out
+
+
+def _nearest_host(claude_pid: str, lineage: list[tuple[int, str]]) -> str:
+    for pid, command in lineage:
+        name = os.path.basename(command)
+        if str(pid) == claude_pid or name == "claude":
+            return "claude"
+        # Shells run under `opencode-pty`, a daemon that can outlive the server that started it.
+        if name in ("opencode", "opencode-pty"):
+            return "opencode"
     return ""
+
+
+def calling_tool(env: Mapping[str, str], lineage: Lineage = process_lineage) -> str:
+    in_claude = bool(env.get("CLAUDECODE") or env.get("CLAUDE_CODE_SESSION_ID"))
+    in_opencode = bool(env.get("OPENCODE") or env.get("OPENCODE_SESSION_ID"))
+    if in_claude and in_opencode:
+        # One agent running inside the other inherits its variables, in either direction.
+        return _nearest_host(env.get("CLAUDE_PID", ""), lineage())
+    if in_claude:
+        return "claude"
+    return "opencode" if in_opencode else ""
 
 
 def native_session_id(tool: str, env: Mapping[str, str]) -> str:
