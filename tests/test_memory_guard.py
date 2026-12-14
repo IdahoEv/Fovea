@@ -401,6 +401,10 @@ def test_evaluate_thresholds_and_edge_cases() -> None:
     assert "unreadable" in v_deg.reasons[0]
     assert mg.evaluate(host("unknown", 5.0), [], cfg).status == "block"
 
+    # Warning-only estimates do not mask the unreadable OS level; only a low-free block overrides it.
+    assert mg.evaluate(host("unknown", 15.0), [], cfg).status == "unknown"
+    assert mg.evaluate(host("unknown", 70.0), [big_oc], cfg).status == "unknown"
+
     # Linux has no OS level by design ("n/a") and judges on free % alone.
     assert mg.evaluate(host("n/a", 70.0), [], cfg).status == "ok"
     assert mg.evaluate(host("unknown", None), [], cfg).status == "unknown"
@@ -446,6 +450,12 @@ def test_check_blocks_warnings_and_overrides_match_mem_guard_sh() -> None:
         env={**base_env, "MEM_GUARD_HOST_FIXTURE": "level=unknown free_pct=70"},
     )
     assert (unk_closed.blocked, unk_closed.exit_code) == (True, mg.EXIT_BLOCKED)
+
+    unk_closed_warn_only = mg.check(
+        cfg=mg.GuardConfig(fail_closed=True),
+        env={**base_env, "MEM_GUARD_HOST_FIXTURE": "level=unknown free_pct=15"},
+    )
+    assert (unk_closed_warn_only.blocked, unk_closed_warn_only.exit_code) == (True, mg.EXIT_BLOCKED)
 
     unk_closed_forced = mg.check(
         force=True,

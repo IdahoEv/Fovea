@@ -476,7 +476,7 @@ def evaluate(
         status = "warn"
         reasons.append("OS memory pressure is elevated")
     elif host.level == "unknown":
-        # Keep degraded flag so fail_closed still applies when free % alone looks healthy.
+        # Flags an unreadable OS level so warnings without a block stay unknown instead of warn.
         degraded = True
         reasons.append(f"OS pressure level unreadable ({host.source}); relying on free memory only")
 
@@ -500,7 +500,7 @@ def evaluate(
             status = _worse(status, "warn")
             reasons.append(f"agent sessions total {fmt_mb(total)} (> {cfg.agents_warn_mb} MB)")
 
-    if degraded and status == "ok":
+    if degraded and status != "block":
         status = "unknown"
     return GuardVerdict(status, tuple(reasons))
 
