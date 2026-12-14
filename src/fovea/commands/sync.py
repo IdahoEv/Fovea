@@ -16,6 +16,7 @@ before the rebase.
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 from pathlib import Path
 
@@ -110,7 +111,7 @@ def _summary(branch: str, base_ref: str, method: str, worktree: Path) -> str:
 
 def _reconcile_command(branch: str, method: str) -> str:
     pull = "git pull --rebase" if method == "rebase" else "git pull --no-rebase"
-    return f"{pull} origin {branch} && fovea sync"
+    return f"{pull} origin {shlex.quote(branch)} && fovea sync"
 
 
 def _diverged_from_remote(worktree: Path, branch: str, method: str) -> bool:
@@ -269,15 +270,23 @@ def handle(args: argparse.Namespace) -> int:
                 "working tree has uncommitted changes; commit or stash them, "
                 "then run fovea sync --finish again"
             )
+        finish_lease: str | None = None
         if state.get("branch") == branch:
             recorded = state.get("method")
             if isinstance(recorded, str) and recorded in VALID_SYNC_METHODS:
                 finish_method = recorded
+            raw_lease = state.get("lease_oid")
+            finish_lease = raw_lease if isinstance(raw_lease, str) else None
+        if finish_method == "rebase" and finish_lease is None:
+            return _usage_error(
+                "no recorded remote OID to lease a rebase push against; "
+                "run fovea sync to start a new rebase"
+            )
         if not state or state.get("branch") != branch:
-            git.start_sync_state(worktree, branch=branch, method=finish_method, base_ref=base_ref)
-            state = git.read_sync_state(worktree)
-        raw_lease = state.get("lease_oid")
-        finish_lease = raw_lease if isinstance(raw_lease, str) else None
+            git.start_sync_state(
+                worktree, branch=branch, method=finish_method, base_ref=base_ref,
+                lease_oid=finish_lease,
+            )
         return _push_and_report(
             worktree, branch, base_ref, finish_method,
             finish_lease if finish_method == "rebase" else None,

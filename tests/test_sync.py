@@ -105,14 +105,14 @@ def conflicting_branch(world: SimpleNamespace) -> Path:
     return wt
 
 
-def diverge_remote(world: SimpleNamespace) -> None:
+def diverge_remote(world: SimpleNamespace, branch: str = "feat") -> None:
     other = world.tmp / "other-clone"
     git(world.tmp, "clone", "-q", str(world.origin), str(other))
     git(other, "config", "user.email", "t@example.com")
     git(other, "config", "user.name", "T")
-    git(other, "checkout", "-q", "feat")
+    git(other, "checkout", "-q", branch)
     commit_file(other, "elsewhere.txt", "elsewhere\n")
-    git(other, "push", "-q", "origin", "feat")
+    git(other, "push", "-q", "origin", branch)
 
 
 def set_sync_method(value: str) -> None:
@@ -779,6 +779,42 @@ def test_finish_retries_failed_push_with_the_recorded_rebase_method(
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(parents(wt)) == 1
     assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_finish_refuses_a_rebase_push_without_a_recorded_lease(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("rebase")
+    advance_main(sync_world)
+    hook = sync_world.origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    hook.unlink()
+    state_path = sync_state_path(wt)
+    data = json.loads(state_path.read_text(encoding="utf-8"))
+    data.pop("lease_oid", None)
+    state_path.write_text(json.dumps(data), encoding="utf-8")
+    before = remote_head(sync_world, "feat")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "lease" in result.stderr
+    assert remote_head(sync_world, "feat") == before
+
+
+def test_reconcile_command_quotes_a_branch_name_with_shell_metacharacters(
+    sync_world: SimpleNamespace,
+) -> None:
+    branch = "feat;echo-pwned"
+    wt = worktree(sync_world, branch)
+    diverge_remote(sync_world, branch)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    assert out["next"] == f"git pull --no-rebase origin '{branch}' && fovea sync"
 
 
 @pytest.mark.parametrize("corruption", ["missing_state", "missing_allowlist", "malformed_allowlist"])
