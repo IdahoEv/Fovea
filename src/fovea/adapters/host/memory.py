@@ -215,7 +215,9 @@ def is_agent(proc: Proc, agent_names: tuple[str, ...] = DEFAULT_AGENT_NAMES) -> 
     return agent_name_of(proc.name, agent_names) is not None
 
 
-def backend_of(proc_names: Sequence[str], agent_names: tuple[str, ...] = DEFAULT_AGENT_NAMES) -> str:
+def backend_of(
+    proc_names: Sequence[str], agent_names: tuple[str, ...] = DEFAULT_AGENT_NAMES
+) -> str:
     for name in proc_names:
         found = agent_name_of(name, agent_names)
         if found:
@@ -395,7 +397,12 @@ def read_host(
 
     plat = platform or sys.platform
     if plat == "darwin":
-        raw = (_exec_stdout(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], run=run, env=source_env) or "").strip()
+        raw = (
+            _exec_stdout(
+                ["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], run=run, env=source_env
+            )
+            or ""
+        ).strip()
         level = _DARWIN_LEVELS.get(raw, "unknown")
         mp = _exec_stdout(["memory_pressure"], run=run, env=source_env) or ""
         free_match = re.search(r"free percentage:\s*(\d+)%", mp)
@@ -406,8 +413,12 @@ def read_host(
             if bytes_match and free is not None
             else 0
         )
-        src = "sysctl kern.memorystatus_vm_pressure_level" + (" + memory_pressure" if free is not None else "")
-        return HostPressure(level, free, avail_mb, src, "" if level != "unknown" else "pressure level unreadable")
+        src = "sysctl kern.memorystatus_vm_pressure_level" + (
+            " + memory_pressure" if free is not None else ""
+        )
+        return HostPressure(
+            level, free, avail_mb, src, "" if level != "unknown" else "pressure level unreadable"
+        )
 
     if plat.startswith("linux"):
         target = meminfo_path or Path("/proc/meminfo")
@@ -462,7 +473,9 @@ def evaluate(
     """Pure threshold logic. Only the host signal can block; per-session estimates only warn."""
     if host.level == "unknown" and host.free_pct is None:
         detail = f": {host.detail}" if host.detail else ""
-        return GuardVerdict("unknown", (f"host memory pressure unreadable ({host.source}{detail})",))
+        return GuardVerdict(
+            "unknown", (f"host memory pressure unreadable ({host.source}{detail})",)
+        )
 
     status = "ok"
     degraded = False
@@ -476,14 +489,16 @@ def evaluate(
         status = "warn"
         reasons.append("OS memory pressure is elevated")
     elif host.level == "unknown":
-        # Flags an unreadable OS level so warnings without a block stay unknown instead of warn.
+        # Keep degraded flag so fail_closed still applies when free % alone looks healthy.
         degraded = True
         reasons.append(f"OS pressure level unreadable ({host.source}); relying on free memory only")
 
     if host.free_pct is not None:
         if host.free_pct <= cfg.block_free_pct:
             status = _worse(status, "block")
-            reasons.append(f"free memory {host.free_pct:.0f}% <= block threshold {cfg.block_free_pct:g}%")
+            reasons.append(
+                f"free memory {host.free_pct:.0f}% <= block threshold {cfg.block_free_pct:g}%"
+            )
         elif host.free_pct < warn_pct:
             status = _worse(status, "warn")
             reasons.append(f"free memory {host.free_pct:.0f}% < warn threshold {warn_pct:g}%")
@@ -493,15 +508,17 @@ def evaluate(
         for s in live:
             if s.mb is not None and s.mb > cfg.session_warn_mb:
                 status = _worse(status, "warn")
-                reasons.append(f"{s.label} uses {fmt_mb(s.mb)} (> {cfg.session_warn_mb} MB per-session warning)")
+                reasons.append(
+                    f"{s.label} uses {fmt_mb(s.mb)} (> {cfg.session_warn_mb} MB per-session warning)"
+                )
     if cfg.agents_warn_mb:
         total = sum(s.mb or 0.0 for s in live)
         if total > cfg.agents_warn_mb:
             status = _worse(status, "warn")
             reasons.append(f"agent sessions total {fmt_mb(total)} (> {cfg.agents_warn_mb} MB)")
 
-    if degraded and status != "block":
-        status = "unknown"
+    if degraded and status == "ok":
+        status = "unknown"  # free % looked fine, but the kernel's own verdict is missing
     return GuardVerdict(status, tuple(reasons))
 
 
@@ -642,7 +659,9 @@ def check(
     """Pre-launch memory guard matching `mem-guard.sh check` (exit 0 go, exit 3 blocked)."""
     source_env = os.environ if env is None else env
     if not cfg.guard:
-        return CheckOutcome(False, 0, GuardVerdict("ok", ()), HostPressure("n/a", None, 0, "disabled"), "")
+        return CheckOutcome(
+            False, 0, GuardVerdict("ok", ()), HostPressure("n/a", None, 0, "disabled"), ""
+        )
 
     override = force or source_env.get("MEM_GUARD_OVERRIDE", "") not in ("", "0")
     host = read_host(run=run, platform=platform, env=source_env)
@@ -697,4 +716,6 @@ def check(
 
     exit_code = EXIT_BLOCKED if blocked else 0
     message = "" if quiet else "\n".join(lines)
-    return CheckOutcome(blocked=blocked, exit_code=exit_code, verdict=verdict, host=host, message=message)
+    return CheckOutcome(
+        blocked=blocked, exit_code=exit_code, verdict=verdict, host=host, message=message
+    )

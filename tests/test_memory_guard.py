@@ -89,7 +89,10 @@ def test_agent_detection_basename_installer_and_exclusions() -> None:
         names,
     )
     assert mg.backend_of(["/Applications/Claude.app/Contents/MacOS/Claude"], names) == "-"
-    assert mg.backend_of(["/bin/bash", "/Users/e/.local/share/opencode/versions/2.4.2"], names) == "opencode"
+    assert (
+        mg.backend_of(["/bin/bash", "/Users/e/.local/share/opencode/versions/2.4.2"], names)
+        == "opencode"
+    )
 
 
 def test_ps_command_reads_comm_only_never_argv() -> None:
@@ -171,7 +174,12 @@ def test_tree_attribution_no_double_counting_and_cycle_safe() -> None:
     assert 500 not in all_pids and 200 not in all_pids
 
     # Nested roots: nearest ancestor wins.
-    nested = {s.label: s for s in mg.attribute(procs, [mg.Root(300, "outer", "session"), mg.Root(301, "inner", "session")])}
+    nested = {
+        s.label: s
+        for s in mg.attribute(
+            procs, [mg.Root(300, "outer", "session"), mg.Root(301, "inner", "session")]
+        )
+    }
     assert nested["inner"].pids == (301, 302)
     assert nested["outer"].pids == (300, 303)
 
@@ -194,8 +202,12 @@ def test_sample_memory_attributes_distinct_trees_and_shows_na_for_unsplit_shared
         AgentSessionFacts(tool="claude", native_id="c1", pid=300, running_state="running"),
         AgentSessionFacts(tool="agy", native_id="a1", pid=400, running_state="running"),
         AgentSessionFacts(tool="opencode", native_id="oc_tui", pid=700, running_state="running"),
-        AgentSessionFacts(tool="opencode", native_id="oc_headless", pid=None, running_state="unknown"),
-        AgentSessionFacts(tool="opencode", native_id="oc_exited_client", pid=9999, running_state="unknown"),
+        AgentSessionFacts(
+            tool="opencode", native_id="oc_headless", pid=None, running_state="unknown"
+        ),
+        AgentSessionFacts(
+            tool="opencode", native_id="oc_exited_client", pid=9999, running_state="unknown"
+        ),
         AgentSessionFacts(tool="codex", native_id="cx1", pid=600, running_state="running"),
         AgentSessionFacts(tool="codex", native_id="cx2", pid=600, running_state="running"),
     ]
@@ -206,7 +218,9 @@ def test_sample_memory_attributes_distinct_trees_and_shows_na_for_unsplit_shared
         if argv[0] == "sysctl":
             return ok_res("1\n")
         if argv[0] == "memory_pressure":
-            return ok_res("The system has 17179869184 (4194304 pages)\nSystem-wide memory free percentage: 50%\n")
+            return ok_res(
+                "The system has 17179869184 (4194304 pages)\nSystem-wide memory free percentage: 50%\n"
+            )
         return ok_res("", returncode=1)
 
     sample = mg.sample_memory(sessions, run=runner, platform="darwin", env={})
@@ -252,7 +266,9 @@ def test_explicit_shared_server_pid_carved_out_from_parent_client_and_stopped_pi
     sessions = [
         AgentSessionFacts(tool="opencode", native_id="tui", pid=700, running_state="running"),
         AgentSessionFacts(tool="opencode", native_id="srv_only", pid=800, running_state="unknown"),
-        AgentSessionFacts(tool="agy", native_id="ended_reused", pid=400, running_state="not_running"),
+        AgentSessionFacts(
+            tool="agy", native_id="ended_reused", pid=400, running_state="not_running"
+        ),
     ]
 
     def runner(argv: list[str], **_: Any) -> ex.CommandResult:
@@ -340,7 +356,9 @@ def test_read_host_darwin_linux_unsupported_and_fixture(tmp_path: Path) -> None:
     def darwin_runner(argv: list[str], **_: Any) -> ex.CommandResult:
         if argv[0] == "sysctl":
             return ok_res("4\n")
-        return ok_res("The system has 17179869184 (4194304 pages)\nSystem-wide memory free percentage: 7%\n")
+        return ok_res(
+            "The system has 17179869184 (4194304 pages)\nSystem-wide memory free percentage: 7%\n"
+        )
 
     h = mg.read_host(run=darwin_runner, platform="darwin", env={})
     assert (h.level, h.free_pct) == ("critical", 7.0)
@@ -350,7 +368,9 @@ def test_read_host_darwin_linux_unsupported_and_fixture(tmp_path: Path) -> None:
     assert (h_fail.level, h_fail.free_pct) == ("unknown", None)
 
     meminfo = tmp_path / "meminfo"
-    meminfo.write_text("MemTotal:       32768000 kB\nMemFree:         1000000 kB\nMemAvailable:    8192000 kB\n")
+    meminfo.write_text(
+        "MemTotal:       32768000 kB\nMemFree:         1000000 kB\nMemAvailable:    8192000 kB\n"
+    )
     h_linux = mg.read_host(platform="linux", env={}, meminfo_path=meminfo)
     assert (h_linux.level, h_linux.free_pct, h_linux.available_mb) == ("n/a", 25.0, 8000)
 
@@ -379,7 +399,9 @@ def test_evaluate_thresholds_and_edge_cases() -> None:
     assert mg.evaluate(host("critical", 70.0), [], cfg).status == "block"
 
     # Per-session and total agent estimates only warn, never block (including opencode).
-    big_oc = mg.SessionMem("opencode pid 800", "unmanaged", 800, "", "opencode", 2, 5000 * 1024, "live", (800, 801))
+    big_oc = mg.SessionMem(
+        "opencode pid 800", "unmanaged", 800, "", "opencode", 2, 5000 * 1024, "live", (800, 801)
+    )
     v_session = mg.evaluate(host("normal", 60.0), [big_oc], cfg)
     assert v_session.status == "warn"
     assert "opencode pid 800" in v_session.reasons[0]
@@ -401,9 +423,9 @@ def test_evaluate_thresholds_and_edge_cases() -> None:
     assert "unreadable" in v_deg.reasons[0]
     assert mg.evaluate(host("unknown", 5.0), [], cfg).status == "block"
 
-    # Warning-only estimates do not mask the unreadable OS level; only a low-free block overrides it.
-    assert mg.evaluate(host("unknown", 15.0), [], cfg).status == "unknown"
-    assert mg.evaluate(host("unknown", 70.0), [big_oc], cfg).status == "unknown"
+    # Warnings from free % or session estimates supersede the degraded unknown; only ok stays unknown.
+    assert mg.evaluate(host("unknown", 15.0), [], cfg).status == "warn"
+    assert mg.evaluate(host("unknown", 70.0), [big_oc], cfg).status == "warn"
 
     # Linux has no OS level by design ("n/a") and judges on free % alone.
     assert mg.evaluate(host("n/a", 70.0), [], cfg).status == "ok"
@@ -416,7 +438,9 @@ def test_check_blocks_warnings_and_overrides_match_mem_guard_sh() -> None:
     ok = mg.check(env={**base_env, "MEM_GUARD_HOST_FIXTURE": "level=normal free_pct=70"})
     assert (ok.blocked, ok.exit_code, ok.message) == (False, 0, "")
 
-    warn = mg.check("fovea start", env={**base_env, "MEM_GUARD_HOST_FIXTURE": "level=warn free_pct=15"})
+    warn = mg.check(
+        "fovea start", env={**base_env, "MEM_GUARD_HOST_FIXTURE": "level=warn free_pct=15"}
+    )
     assert (warn.blocked, warn.exit_code) == (False, 0)
     assert "WARNING (fovea start)" in warn.message
 
@@ -455,7 +479,8 @@ def test_check_blocks_warnings_and_overrides_match_mem_guard_sh() -> None:
         cfg=mg.GuardConfig(fail_closed=True),
         env={**base_env, "MEM_GUARD_HOST_FIXTURE": "level=unknown free_pct=15"},
     )
-    assert (unk_closed_warn_only.blocked, unk_closed_warn_only.exit_code) == (True, mg.EXIT_BLOCKED)
+    assert (unk_closed_warn_only.blocked, unk_closed_warn_only.exit_code) == (False, 0)
+    assert "WARNING" in unk_closed_warn_only.message
 
     unk_closed_forced = mg.check(
         force=True,
@@ -465,7 +490,11 @@ def test_check_blocks_warnings_and_overrides_match_mem_guard_sh() -> None:
     assert (unk_closed_forced.blocked, unk_closed_forced.exit_code) == (False, 0)
 
     quiet_block = mg.check(quiet=True, env=crit_env)
-    assert (quiet_block.blocked, quiet_block.exit_code, quiet_block.message) == (True, mg.EXIT_BLOCKED, "")
+    assert (quiet_block.blocked, quiet_block.exit_code, quiet_block.message) == (
+        True,
+        mg.EXIT_BLOCKED,
+        "",
+    )
 
 
 # ---- commands/start.py integration (native guard, no mem-guard.sh on PATH) ---
@@ -476,9 +505,15 @@ def launch_repo(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     bin_dir = tmp_path / "fake-bin"
     install_fakes(bin_dir)
     # Put only fake-bin and system dirs on PATH (no ~/.local/bin/mem-guard.sh).
-    sys_dirs = [p for p in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin") if Path(p).is_dir()]
+    sys_dirs = [
+        p for p in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin") if Path(p).is_dir()
+    ]
     monkeypatch.setenv("PATH", ":".join([str(bin_dir), *sys_dirs]))
-    for name, var in (("gh", "FAKE_GH_STATE"), ("claude", "FAKE_CLAUDE_STATE"), ("oc", "FAKE_OC_STATE")):
+    for name, var in (
+        ("gh", "FAKE_GH_STATE"),
+        ("claude", "FAKE_CLAUDE_STATE"),
+        ("oc", "FAKE_OC_STATE"),
+    ):
         monkeypatch.setenv(var, str(tmp_path / f"{name}-state.json"))
     monkeypatch.setenv("FAKE_OC_LOG", str(tmp_path / "oc.log"))
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "opencode-config"))
@@ -513,7 +548,9 @@ def test_start_blocks_with_exit_3_before_worktree_and_overrides_work(
     monkeypatch.delenv("MEM_GUARD_OVERRIDE", raising=False)
 
     # Blocked launch exits 3 and creates neither worktree nor workstream nor tracker write.
-    rc, out, err = run_cli("start", "7", "--tool", "claude", "--launcher", "bg", "--dir", str(launch_repo))
+    rc, out, err = run_cli(
+        "start", "7", "--tool", "claude", "--launcher", "bg", "--dir", str(launch_repo)
+    )
     assert rc == 3
     assert out == ""
     assert "memory guard blocked the launch" in err
@@ -524,7 +561,9 @@ def test_start_blocks_with_exit_3_before_worktree_and_overrides_work(
 
     # MEM_GUARD_OVERRIDE=0 does not override.
     monkeypatch.setenv("MEM_GUARD_OVERRIDE", "0")
-    rc, _, _ = run_cli("start", "7", "--tool", "claude", "--launcher", "bg", "--dir", str(launch_repo))
+    rc, _, _ = run_cli(
+        "start", "7", "--tool", "claude", "--launcher", "bg", "--dir", str(launch_repo)
+    )
     assert rc == 3
     assert not (launch_repo.parent / "Is7-build-widget-part-7").exists()
 
@@ -556,7 +595,9 @@ def test_start_blocks_with_exit_3_before_worktree_and_overrides_work(
 
     monkeypatch.setenv("MEM_GUARD_OVERRIDE", "1")
     monkeypatch.setattr(cmd_start.launch, "launch_session", spy_launch)
-    rc, out, err = run_cli("start", "8", "--tool", "claude", "--launcher", "bg", "--dir", str(launch_repo))
+    rc, out, err = run_cli(
+        "start", "8", "--tool", "claude", "--launcher", "bg", "--dir", str(launch_repo)
+    )
     assert rc == 0, err
     assert "OVERRIDE (fovea start)" in err
     assert "launched=yes" in out
@@ -579,7 +620,9 @@ def test_discuss_blocks_overrides_and_skips_launcher_none(
     assert "BLOCKED (fovea discuss)" in err
 
     # launcher=none is not guarded:
-    rc, out, err = run_cli("discuss", "architecture", "--launcher", "none", "--dir", str(launch_repo))
+    rc, out, err = run_cli(
+        "discuss", "architecture", "--launcher", "none", "--dir", str(launch_repo)
+    )
     assert rc == 0, err
     assert "launched=no" in out
 
@@ -612,7 +655,14 @@ def test_untracked_workstream_label_supports_v0_and_legacy(tmp_path: Path) -> No
     v0_wt = tmp_path / "v0" / "sub"
     v0_wt.mkdir(parents=True)
     (tmp_path / "v0" / ".workstream.json").write_text(
-        json.dumps({"schema_version": 0, "id": "ws-0123456789ab", "slug": "native guard", "tickets": [{"provider": "github", "id": "81"}]})
+        json.dumps(
+            {
+                "schema_version": 0,
+                "id": "ws-0123456789ab",
+                "slug": "native guard",
+                "tickets": [{"provider": "github", "id": "81"}],
+            }
+        )
     )
     assert mg.workstream_label(str(v0_wt)) == "81"
 
