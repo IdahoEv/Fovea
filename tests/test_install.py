@@ -375,6 +375,32 @@ def test_install_writes_codex_pointer_wrappers(
     assert not any(Path(e["path"]).is_relative_to(Path.home() / ".agents") for e in manifest["entries"])
 
 
+def test_every_generated_wrapper_has_parseable_frontmatter(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    wrappers = sorted((dirs["oc"] / "commands").glob("*.md")) + sorted((dirs["codex"] / "skills").glob("*/SKILL.md"))
+    for wrapper in wrappers:
+        meta = yaml.safe_load(wrapper.read_text(encoding="utf-8").split("---\n")[1])
+        assert isinstance(meta, dict) and meta["description"], wrapper
+    finalize = yaml.safe_load((dirs["oc"] / "commands" / "finalize.md").read_text(encoding="utf-8").split("---\n")[1])
+    assert finalize["description"].startswith("Post-merge housekeeping")
+
+
+def test_codex_wrappers_skip_registry_entries_without_a_skill(tmp_path: Path) -> None:
+    from fovea.install import plan as install_plan
+
+    (tmp_path / "skills" / "wrapped").mkdir(parents=True)
+    (tmp_path / "skills" / "wrapped" / "SKILL.md").write_text("---\ndescription: Wrapped\n---\n", encoding="utf-8")
+    registry = {
+        "wrapped": {"agents_m1b": ["codex"]},
+        "unsupported": {"agents_m1b": ["agy"]},
+        "template": {"agents_m1b": ["codex"]},
+    }
+    actions = install_plan._codex_wrappers(registry, tmp_path / "out", tmp_path)
+    assert [Path(a.path).parent.name for a in actions] == ["wrapped"]
+
+
 def test_install_reports_a_codex_clash_without_writing_anything(
     dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -430,6 +456,19 @@ def test_uninstall_removes_the_empty_skill_tree_install_created(
     assert (dirs["codex"] / "skills" / "start" / "SKILL.md").is_file()
     rc, out = run(capsys, "uninstall")
     assert rc == 0, out
+    assert not dirs["codex"].exists()
+
+
+def test_uninstall_retries_a_skill_dir_it_could_not_remove(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    keep = dirs["codex"] / "skills" / "start" / "notes.md"
+    keep.write_text("mine\n", encoding="utf-8")
+    assert run(capsys, "uninstall")[0] == 0
+    assert keep.read_text(encoding="utf-8") == "mine\n"
+    keep.unlink()
+    assert run(capsys, "uninstall")[0] == 0
     assert not dirs["codex"].exists()
 
 

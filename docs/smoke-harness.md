@@ -31,9 +31,9 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 ### `reset`
 
 1. Refuses, before deleting anything, if the scratch repo holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above it.
-2. Deletes and recreates `state/`, `config/`, `data/`, `claude/` and `bin/` under the root. `watch.log` survives.
+2. Deletes and recreates `state/`, `config/`, `data/`, `claude/`, `codex/` and `bin/` under the root. `watch.log` survives.
 3. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
-4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode wrappers, config and the `wm` shim all land under the root.
+4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode and Codex wrappers, config and the `wm` shim all land under the root.
 5. Removes every worktree of the scratch repo except the main one, switches it to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
 
 ### `env`
@@ -45,6 +45,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 | `XDG_CONFIG_HOME` | `$FOVEA_SMOKE_ROOT/config` | Fovea settings and OpenCode's global config |
 | `OPENCODE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/config/opencode` | Overrides any you export, which OpenCode would load as well |
 | `CLAUDE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/claude` | Claude settings, sessions and login |
+| `CODEX_HOME` | `$FOVEA_SMOKE_ROOT/codex` | Codex skill pointer wrappers, isolated from your `~/.codex` |
 | `GH_CONFIG_DIR` | Your real gh config dir | Keeps gh logged in |
 | `OPENCODE_DISABLE_CLAUDE_CODE` | `1` | OpenCode otherwise loads `~/.claude/CLAUDE.md`, commands and skills |
 | `FOVEA_CHECKOUT`, `CLAUDE_CODE_PLUGIN_DIRS` | This checkout | Claude loads Fovea's plugin from it |

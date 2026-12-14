@@ -57,7 +57,11 @@ def _description(name: str, spec: dict[str, Any], clone: Path) -> str:
 
 
 def _codex_wrappers(registry: dict[str, dict[str, Any]], skills_root: Path, clone: Path) -> list[Action]:
-    names = sorted(n for n in registry if n != "kickoff" and "codex" in registry[n].get("agents_m1b", []))
+    names = sorted(
+        n
+        for n in registry
+        if "codex" in registry[n].get("agents_m1b", []) and (clone / "skills" / n / "SKILL.md").is_file()
+    )
     return [
         Action("file", str(skills_root / name / "SKILL.md"),
                content=codex.wrapper_text(name, clone, _description(name, registry[name], clone)))
@@ -293,6 +297,7 @@ def uninstall(manifest_path: Path) -> Outcome:
             try:
                 path.rmdir()
             except OSError:
+                keep.append(entry)
                 continue
             outcome.written.append(str(path))
         elif entry["kind"] == "config":
