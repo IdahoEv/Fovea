@@ -155,16 +155,43 @@ def _set(data: dict[str, Any], dotted: str, value: Any) -> None:
         node[parts[-1]] = value
 
 
+def _paths_overlap(first: str, second: str) -> bool:
+    a, b = Path(first), Path(second)
+    return a.is_relative_to(b) or b.is_relative_to(a)
+
+
 def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     owned = _owned(manifest)
     found: list[str] = []
     seen: set[str] = set()
+    planned = [a.path for a in actions if a.kind != "config"]
+    config_paths = {a.path for a in actions if a.kind == "config"}
     for action in actions:
         path = Path(action.path)
         if action.kind == "config":
+            for other in planned:
+                if _paths_overlap(action.path, other):
+                    found.append(
+                        f"{action.path} overlaps planned path {other}; install paths must not nest"
+                    )
+                    break
             continue
         if action.path in seen:
             found.append(f"{action.path} is planned more than once; Codex and agy config dirs overlap")
+            continue
+        conflict = next(
+            (
+                other
+                for other in (*planned, *config_paths)
+                if _paths_overlap(action.path, other)
+                and (other != action.path or other in config_paths)
+            ),
+            None,
+        )
+        if conflict is not None:
+            found.append(
+                f"{action.path} overlaps planned path {conflict}; install paths must not nest"
+            )
             continue
         seen.add(action.path)
         entry = owned.get(action.path)
@@ -196,12 +223,10 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
 
 
 def _symlink_ancestor(path: Path) -> Path | None:
-    """The nearest existing ancestor when it is a symlink, which would redirect writes outside the tree."""
+    """The closest symlinked ancestor, which would redirect writes or removals outside the tree."""
     for parent in path.parents:
         if parent.is_symlink():
             return parent
-        if parent.exists():
-            return None
     return None
 
 
@@ -307,6 +332,15 @@ def uninstall(manifest_path: Path) -> Outcome:
     keep: list[dict[str, Any]] = []
     for entry in reversed(manifest["entries"]):
         path = Path(entry["path"])
+        link = _symlink_ancestor(path)
+        if link is not None:
+            outcome.skipped.append(f"{link} is a symlink; cannot remove {path}")
+            keep.append(entry)
+            continue
+        if entry["kind"] != "symlink" and path.is_symlink():
+            outcome.skipped.append(f"{path} is a symlink; left in place")
+            keep.append(entry)
+            continue
         if entry["kind"] == "file":
             if path.is_dir():
                 outcome.skipped.append(f"{path} is a directory; left in place")

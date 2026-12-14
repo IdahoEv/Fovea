@@ -459,6 +459,19 @@ def test_install_rejects_overlapping_codex_and_agy_config_dirs(
     assert not (dirs["bin"] / "wm").exists()
 
 
+def test_install_rejects_a_planned_path_under_a_planned_symlink(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    skill_link = dirs["oc"] / "skills" / "terse-docs"
+    rc, out = run(
+        capsys, "install", "--yes", "--bin-dir", str(skill_link), "--agy-dir", str(dirs["agy"])
+    )
+    assert rc == 1 and "overlaps planned path" in out
+    assert not dirs["oc"].exists()
+    assert not dirs["agy"].exists()
+    assert not (ROOT / "assets" / "skills" / "terse-docs" / "wm").exists()
+
+
 @pytest.mark.parametrize("key", ["codex", "agy"])
 def test_install_refuses_a_file_where_a_skills_directory_belongs(
     key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
@@ -488,6 +501,21 @@ def test_install_refuses_a_symlinked_ancestor_in_a_skill_tree(
     rc, out = install(capsys, dirs, "--yes")
     assert rc == 1 and f"{link} is a symlink" in out
     assert list(target.iterdir()) == []
+    assert not (dirs["oc"] / "commands").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_install_refuses_a_symlinked_ancestor_above_an_existing_skill_dir(
+    key: str, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "dotfiles-skills"
+    (target / "start").mkdir(parents=True)
+    link = dirs[key] / "skills"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target, target_is_directory=True)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and f"{link} is a symlink" in out
+    assert list((target / "start").iterdir()) == []
     assert not (dirs["oc"] / "commands").exists()
 
 
@@ -580,6 +608,43 @@ def test_uninstall_keeps_a_directory_placed_where_a_wrapper_file_was(
     assert run(capsys, "uninstall")[0] == 0
     assert not dirs[key].exists()
     assert not (dirs["state"] / "install-manifest.json").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_refuses_wrappers_under_a_symlinked_parent(
+    key: str, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    start = dirs[key] / "skills" / "start"
+    installed = (start / "SKILL.md").read_text(encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text(installed, encoding="utf-8")
+    (start / "SKILL.md").unlink()
+    start.rmdir()
+    start.symlink_to(outside, target_is_directory=True)
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and f"{start} is a symlink" in out
+    assert (outside / "SKILL.md").read_text(encoding="utf-8") == installed
+    assert (dirs["state"] / "install-manifest.json").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_refuses_a_symlink_placed_where_a_wrapper_file_was(
+    key: str, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    wrapper = dirs[key] / "skills" / "start" / "SKILL.md"
+    installed = wrapper.read_text(encoding="utf-8")
+    outside = tmp_path / "outside.md"
+    outside.write_text(installed, encoding="utf-8")
+    wrapper.unlink()
+    wrapper.symlink_to(outside)
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and f"{wrapper} is a symlink" in out
+    assert outside.read_text(encoding="utf-8") == installed
+    assert wrapper.is_symlink()
+    assert (dirs["state"] / "install-manifest.json").exists()
 
 
 @pytest.mark.parametrize("key", ["codex", "agy"])
