@@ -1,6 +1,6 @@
 # ADR-0001: M1 scope split and decision sources
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 precedence, §4, §6, B7
 - **Sources:** [roadmap §Milestone 1][roadmap-m1], [roadmap §Commands][roadmap-cmd], [UI §Milestones][ui-ms], [#289][i289]
@@ -48,8 +48,8 @@ Milestone 1 ships in two slices.
 
 Everything the roadmap places in [M2, M3 or later][roadmap-def]: Codex parity and `/handoff` (M2), tmux view (M3), `fovea build`, prompt amendments, command hooks, cloud sessions, packaging for other users.
 
-[roadmap-m1]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#milestone-1
-[roadmap-cmd]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#commands
-[roadmap-def]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#deferred-to-later-milestones
+[roadmap-m1]: ../fovea-roadmap.md#milestone-1
+[roadmap-cmd]: ../fovea-roadmap.md#commands
+[roadmap-def]: ../fovea-roadmap.md#deferred-to-later-milestones
 [ui-ms]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones
 [i289]: https://github.com/IdahoEv/dotfiles/issues/289

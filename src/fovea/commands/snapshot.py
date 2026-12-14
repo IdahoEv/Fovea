@@ -4,24 +4,28 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
-from fovea.commands import runtime
+from fovea.adapters.worktree import git
+from fovea.commands import discovery, pr_cache, runtime, targets
+from fovea.contracts import TreeState
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.settings.layers import SettingsContext
+from fovea.ui import detail, screens, templates, triage, view
 from fovea.ui import snapshot as ui_snapshot
-from fovea.ui import view
 
-WORKSTREAM_ID_RE = re.compile(r"^ws-[0-9a-f]{12}$")
-TICKET_RE = re.compile(r"^(?:(?P<prefix>Is|sc-|#)|(?P<provider>[a-z-]+)#)?(?P<id>[0-9]+)$")
+SESSION_ID_RE = re.compile(r"^(?:claude|opencode|codex|agy)-[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
 
 
 @dataclass(frozen=True)
@@ -44,17 +48,21 @@ def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
     running = {str(s.get("id")): "unknown" if s.get("state") == "ended" else check(s) for s in host.sessions}
-    settings = {w.id: runtime.settings_for(w.path) for w in host.workstreams if w.status == "ok"}
-    return Gathered(host, running, settings, utc_now())
+    return Gathered(host, running, targets.settings_by_workstream(host), utc_now())
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    lst = subparsers.add_parser("list", help="Workstreams and sessions on this host, most urgent first")
+    lst = subparsers.add_parser("list", help="Workstreams, worktrees and sessions across hosts, most urgent first")
     lst.add_argument("--json", action="store_true")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
+    lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR state without reading GitHub")
+    lst.add_argument("--project", default="", help="Only entries of this owner/repo")
+    lst.add_argument("--host", default="", help="Only entries of the host whose ID starts with this")
+    lst.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
+    lst.add_argument("--width", type=int, default=None, help="Fit lines to this width (default: the terminal's)")
 
-    show = subparsers.add_parser("show", help="Details of a workstream or session")
-    show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key; default: here")
+    show = subparsers.add_parser("show", help="Details of a workstream, session or worktree")
+    show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key, worktree branch; default: here")
     show.add_argument("--json", action="store_true")
     runtime.add_session_args(show)
 
@@ -66,101 +74,214 @@ def _linked(host: HostState, workstream_id: str) -> list[dict[str, Any]]:
     return [s for s in host.sessions if s.get("workstream_id") == workstream_id]
 
 
-def _ticket_matches(entry: WorkstreamEntry, ident: str) -> bool:
-    m = TICKET_RE.match(ident)
-    if m is None or entry.record is None:
-        return False
-    provider = {"Is": "github", "sc-": "shortcut", "#": ""}.get(m.group("prefix") or "", "") or (m.group("provider") or "")
-    return any(
-        str(t.get("id")) == m.group("id") and (not provider or t.get("provider") == provider)
-        for t in entry.record.get("tickets", [])
-        if isinstance(t, dict)
-    )
-
-
-def _key_matches(entry: WorkstreamEntry, ident: str, settings: SettingsContext | None) -> bool:
-    if entry.record is None:
-        return False
-    key = view.workstream_key(entry.record, settings)
-    return bool(key) and key == ident
-
-
-def _resolve_target(ident: str, data: Gathered, args: argparse.Namespace) -> tuple[str, Any] | None:
-    host = data.host
-    if WORKSTREAM_ID_RE.match(ident):
-        entry = next((w for w in host.workstreams if w.id == ident), None)
-        return ("workstream", entry) if entry else None
-    session = next((s for s in host.sessions if s.get("id") == ident), None)
-    if session is not None:
-        return "session", session
+def _unlinked_worktree(host: HostState, ident: str, directory: str) -> dict[str, Any] | None:
+    """The unrecorded worktree named `ident` (branch or folder), or else the one `directory` is in."""
+    found = discovery.unlinked_worktrees(host)
     if ident:
-        matches = [
-            w for w in host.workstreams
-            if _ticket_matches(w, ident) or _key_matches(w, ident, data.settings.get(w.id))
-        ]
-        if len(matches) == 1:
-            return "workstream", matches[0]
+        matches = [w for w in found if ident in (w["branch"], Path(w["path"]).name)]
         if len(matches) > 1:
-            raise ValueError(f"{ident} matches several workstreams: " + ", ".join(w.id for w in matches))
+            raise ValueError(f"{ident} matches several worktrees: " + ", ".join(w["path"] for w in matches))
+    else:
+        here = paths.find_worktree_root(Path(directory).resolve())
+        matches = [w for w in found if here and Path(w["path"]).resolve() == here.resolve()]
+    return matches[0] if matches else None
+
+
+def _unreadable_session(ident: str) -> dict[str, Any] | None:
+    if not SESSION_ID_RE.match(ident):
         return None
-    worktree = paths.find_worktree_root(Path(args.dir).resolve())
-    if worktree is not None:
-        here = str(worktree.resolve())
-        entry = next((w for w in host.workstreams if str(Path(w.path).resolve()) == here), None)
-        if entry is not None:
-            return "workstream", entry
-        try:
-            read = query.read_workstream(worktree)
-        except query.UnreadableRecord as exc:
-            raise ValueError(f"unreadable workstream record in {here}: {exc.reason}") from exc
-        if read is not None:
-            unindexed = WorkstreamEntry(read.record.get("id", "") or "(unconverted)", here, "ok", read.record)
-            return "workstream", unindexed
-    if args.session or runtime.calling_tool(args):
-        env = runtime.lifecycle_env(args.dir)
-        record = runtime.resolve_session(args, env).record
-        return "session", record
+    try:
+        query.read_session(ident)
+    except query.UnreadableRecord as exc:
+        return detail.unreadable_session_detail(ident, exc.reason)
     return None
 
 
-def _show(args: argparse.Namespace) -> int:
-    caller = args.session or ""
-    data = gather(caller)
+def _tree(path: str, pr_head: str = "") -> TreeState | None:
+    return git.tree_state(path, pr_head) if path and Path(path).is_dir() else None
+
+
+def _pr_entry(entry: WorkstreamEntry) -> dict[str, Any] | None:
+    if entry.status != "ok":
+        return None
+    return pr_cache.entry_for(entry, view.current_pr_number(entry.record or {}))
+
+
+def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
+    """The current PR's head as GitHub last gave it. The record's head isn't used: later pushes don't update it."""
+    number = view.current_pr_number(entry.record or {})
+    cached = (pr_entry or {}).get("pr")
+    if number and pr_entry and pr_entry.get("number") == number and isinstance(cached, dict) and cached.get("head"):
+        return str(cached["head"])
+    return ""
+
+
+def _safe_settings(folder: str) -> SettingsContext | None:
     try:
-        target = _resolve_target(args.id, data, args)
+        return runtime.settings_for(folder or ".")
+    except Exception:
+        return None
+
+
+def _title_header(
+    found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, titled: bool,
+    warned: set[str] | None = None,
+) -> str | None:
+    if not titled or ctx is None:
+        return None
+    rich = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    width = shutil.get_terminal_size().columns if rich else 0
+
+    def render(budget: int | None) -> str:
+        return screens.render_title(
+            "rich_title" if rich else "simple_list", detail.header_row(found), ctx,
+            tree=tree, rich=rich, width=budget,
+        )
+
+    try:
+        header = render(width or None)
+        glyph = detail.title_glyph(str(found.get("kind", "session")))
+        if rich and width and not header.startswith(glyph):
+            # `_titled` adds the glyph after rendering; reserve its room so the title stays within the terminal.
+            header = render(max(1, width - len(glyph) - 1))
+        return header
+    except (screens.ScreenTemplateError, templates.TemplateSyntaxError) as exc:
+        if warned is None or str(exc) not in warned:
+            print(f"warning: {exc}; using the default heading", file=sys.stderr)
+            if warned is not None:
+                warned.add(str(exc))
+        return None
+
+
+def _workstream_output(
+    entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = "", *, titled: bool = True,
+    warned: set[str] | None = None,
+) -> tuple[dict[str, Any], str]:
+    pr_entry = _pr_entry(entry)
+    tree = _tree(entry.path, _pr_head(entry, pr_entry))
+    ctx = data.settings.get(entry.id) or (_safe_settings(entry.path) if entry.path else None)
+    found = detail.workstream_detail(
+        entry, _linked(data.host, entry.id), data.running, ctx, data.now, resume_command,
+        pr_entry, tree=tree,
+        project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
+        readings=data.host.readings, settings_fallback=ctx,
+    )
+    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
+    return found, detail.render_workstream_detail(found, shown=shown, header=header)
+
+
+def _session_output(
+    session: dict[str, Any], data: Gathered, host_id: str, *, titled: bool = True
+) -> tuple[dict[str, Any], str]:
+    entry = targets.workstream_of(data.host, session)
+    cwd = str(session.get("cwd", ""))
+    in_worktree = (entry is not None and bool(entry.path and cwd)
+                   and Path(cwd).resolve().is_relative_to(Path(entry.path).resolve()))
+    pr_head = _pr_head(entry, _pr_entry(entry)) if entry is not None and in_worktree else ""
+    tree = _tree(cwd, pr_head)
+    folder = entry.path if entry is not None and entry.path else cwd
+    ctx = (data.settings.get(entry.id) if entry is not None else None) or _safe_settings(folder)
+    found = detail.session_detail(
+        session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
+        tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", ""))),
+        ctx=ctx,
+    )
+    warned: set[str] = set()
+    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
+    text = detail.render_session_detail(found, header=header)
+    if entry is not None:
+        found["workstream"], ws_text = _workstream_output(
+            entry, data, host_id, str(session.get("id", "")), titled=titled, warned=warned
+        )
+        slug = found["workstream"]["slug"]
+        text += f"\n  workstream: {entry.id} ({slug or 'unknown'}) at {entry.path}\n{ws_text}"
+    return found, text
+
+
+def _worktree_output(
+    worktree: dict[str, Any], data: Gathered, host_id: str, *, titled: bool = True
+) -> tuple[dict[str, Any], str]:
+    path = str(worktree["path"])
+    here = view.open_sessions_in(path, view.unlinked_sessions(data.host))
+    tree = _tree(path)
+    ctx = _safe_settings(path)
+    found = detail.worktree_detail(
+        worktree, here, data.running, data.now, resume_command, tree=tree, host=host_id,
+        readings=data.host.readings, ctx=ctx,
+    )
+    header = _title_header(found, ctx, tree, titled=titled)
+    return found, detail.render_worktree_detail(found, header=header)
+
+
+def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], str] | None:
+    host_id = triage.host_label(JsonlSink(paths.telemetry_dir()).host_id())
+    # With no id, an unrecorded folder outranks the calling agent; an explicit --session still names a session.
+    if not args.id and not args.session:
+        worktree = _unlinked_worktree(data.host, "", args.dir)
+        if worktree:
+            return _worktree_output(worktree, data, host_id, titled=not args.json)
+    target = targets.resolve(args.id, data.host, data.settings, args)
+    if target is not None:
+        kind, obj = target
+        render = _workstream_output if kind == "workstream" else _session_output
+        return render(obj, data, host_id, titled=not args.json)
+    unreadable = _unreadable_session(args.id)
+    if unreadable is not None:
+        return unreadable, detail.render_unreadable_session(unreadable)
+    worktree = _unlinked_worktree(data.host, args.id, args.dir) if args.id else None
+    return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None
+
+
+def _show(args: argparse.Namespace) -> int:
+    data = gather(args.session or "")
+    try:
+        output = _output(args, data)
     except (ValueError, session_lc.CallingSessionError) as exc:
         return runtime.fail(str(exc))
-    if target is None:
+    if output is None:
         what = args.id or "this directory"
         return runtime.fail(f"no workstream or session found for {what}")
-    kind, obj = target
-    if kind == "workstream":
-        detail = view.workstream_detail(
-            obj, _linked(data.host, obj.id), data.running, data.settings.get(obj.id), data.now, resume_command
-        )
-        print(json.dumps(detail, indent=2) if args.json else view.render_workstream_detail(detail))
-        return 0
-    detail = view.session_detail(obj, data.running.get(str(obj.get("id")), "unknown"), data.now, resume_command)
-    ws_id = str(obj.get("workstream_id", ""))
-    entry = next((w for w in data.host.workstreams if w.id == ws_id), None)
-    if entry is not None:
-        detail["workstream"] = {"id": entry.id, "path": entry.path, "slug": (entry.record or {}).get("slug", "")}
-    if args.json:
-        print(json.dumps(detail, indent=2))
-    else:
-        print(view.render_session_detail(detail))
-        if entry is not None:
-            print(f"  workstream: {entry.id} ({detail['workstream']['slug']}) at {entry.path}")
+    found, text = output
+    print(json.dumps(found, indent=2) if args.json else text)
     return 0
+
+
+def _projects(host: HostState) -> dict[str, str]:
+    return {w.id: pr_cache.repo_slug_of(w.path) for w in host.workstreams if w.status == "ok"}
 
 
 def _list(args: argparse.Namespace) -> int:
     data = gather()
-    rows = view.build_rows(data.host, data.running, data.settings, data.now)
+    prs = pr_cache.targets(data.host)
+    if not args.no_refresh and pr_cache.refresh(prs, now=data.now).settled:
+        data = gather()
+    host_id = JsonlSink(paths.telemetry_dir()).host_id()
+    projects = _projects(data.host)
+    snapshot = ui_snapshot.host_snapshot(
+        data.host, host_id=host_id, read_at=data.now, running=data.running,
+        readings=data.host.readings,
+        unlinked_worktrees=discovery.unlinked_worktrees(data.host), projects=projects,
+    )
+    default_settings = _safe_settings(".")
+    rows = triage.build(
+        [snapshot, *query.list_cache_hosts()], now=data.now, settings=data.settings, prs=pr_cache.entries(prs),
+        projects=projects, local_host=host_id, settings_fallback=default_settings, settings_for=_safe_settings,
+    )
+    rows = triage.filter_rows(rows, project=args.project, host=args.host)
     if args.json:
         print(json.dumps({"read_at": data.now, "entries": [r.to_dict() for r in rows]}, indent=2))
-    else:
-        print(view.render_list(rows, data.now, show_helpers=args.all))
+        return 0
+    width = args.width if args.width is not None else (shutil.get_terminal_size().columns if sys.stdout.isatty() else 0)
+    color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    errors: list[str] = []
+    text = triage.render_list(
+        rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
+        settings=data.settings, default_settings=default_settings, template_errors=errors,
+        settings_for=_safe_settings, local_host=host_id,
+    )
+    for error in errors:
+        print(f"warning: {error}; that section uses the default row", file=sys.stderr)
+    print(text)
     return 0
 
 
@@ -173,6 +294,8 @@ def _snapshot(args: argparse.Namespace) -> int:
         read_at=data.now,
         running=data.running,
         readings=query.list_readings(),
+        unlinked_worktrees=discovery.unlinked_worktrees(data.host),
+        projects=_projects(data.host),
     )
     print(json.dumps(payload, indent=2))
     return 0

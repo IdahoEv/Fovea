@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import secrets
-from dataclasses import dataclass
+import shlex
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from fovea.adapters.agent import opencode as opencode_agent
 from fovea.adapters.launcher import claude as claude_launcher
+from fovea.adapters.launcher import display as display_target
 from fovea.adapters.launcher import opencode as opencode_launcher
-from fovea.contracts import AgentSessionFacts, LaunchResult, LaunchSpec
+from fovea.contracts import DISPLAY_TERMINAL, AgentSessionFacts, LaunchResult, LaunchSpec
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import paths
+from fovea.record import paths, query
 
-LAUNCHER_TOOLS = {"bg": "claude", "opencode": "opencode"}
+LAUNCHER_TOOLS = {
+    "bg": "claude",
+    "opencode": "opencode",
+    "opencode-terminal": "opencode",
+    "opencode-headless": "opencode",
+}
+LAUNCHER_CHOICES = ("", *LAUNCHER_TOOLS, "none")
 
 
 @dataclass(frozen=True)
@@ -23,8 +33,58 @@ class LaunchOutcome:
     linked: bool = False
 
 
+TAB_SESSION_WAIT_SECONDS = 20.0
+
+
 def tool_for_launcher(launcher: str) -> str:
     return LAUNCHER_TOOLS.get(launcher, "")
+
+
+def resume_line(worktree: Path, native_id: str) -> str:
+    resume = opencode_agent.resume_command(native_id)
+    target = str(worktree)
+    if any(char in target for char in "'\\") or any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in target):
+        # The line is pasted into the owner's shell, whose quoting rules may not be POSIX sh's;
+        # print the resume command without a quoted cd for paths no shell quotes the same way.
+        note = "" if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in target) else f"  # in {target}"
+        return f"open={resume}{note}"
+    return f"open=cd {shlex.quote(target)} && {resume}"
+
+
+def _session_visible(worktree: Path, native_id: str) -> bool:
+    """Whether OpenCode listed the session within the wait: a tab that never starts its TUI must not link."""
+    deadline = time.monotonic() + TAB_SESSION_WAIT_SECONDS
+    while True:
+        # A hung shared server must not stretch the wait past its budget, so each list call gets
+        # only what is left of it.
+        remaining = deadline - time.monotonic()
+        listed = opencode_agent.listed_native_ids(
+            str(worktree), timeout=max(0.5, min(remaining, 30.0))
+        ) or []
+        if native_id in listed:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+
+
+def _drop_artifacts(result: LaunchResult) -> None:
+    for path in result.artifacts:
+        Path(path).unlink(missing_ok=True)
+
+
+def _confirmed(spec: LaunchSpec, result: LaunchResult) -> LaunchResult:
+    if spec.display != DISPLAY_TERMINAL or not result.launched or not result.native_id:
+        _drop_artifacts(result)
+        return result
+    if _session_visible(Path(spec.worktree), result.native_id):
+        return result
+    _drop_artifacts(result)
+    return replace(
+        result,
+        launched=False,
+        message="the terminal tab opened but the session did not start; rerun the open= command",
+    )
 
 
 def launch_session(
@@ -42,6 +102,14 @@ def launch_session(
     """Write `<git-dir>/fovea-pending-launch.json` before spawning, so whichever of the session's own
     start hook / first `fovea prompt` or this function sees the native ID first links the session."""
     tool = tool_for_launcher(launcher)
+    if not tool and launcher not in ("", "none"):
+        unknown = LaunchResult(
+            tool="",
+            launched=False,
+            launcher_name=launcher,
+            message=f"unknown launcher {launcher!r}; use {', '.join(choice for choice in LAUNCHER_CHOICES if choice)}",
+        )
+        return LaunchOutcome(unknown)
     if not tool:
         none = LaunchResult(
             tool="",
@@ -69,8 +137,24 @@ def launch_session(
         launch_id=launch_id,
         native_id=native_id,
         log_path=log_path,
+        display=display_target.target_for(launcher),
     )
-    result = claude_launcher.launch(spec) if tool == "claude" else opencode_launcher.launch(spec)
+    result = (
+        claude_launcher.launch(spec)
+        if tool == "claude"
+        else _confirmed(spec, opencode_launcher.launch(spec, display_target.open))
+    )
+    if not result.launched and result.native_id:
+        # The session may have linked itself via the pending launch while confirmation was
+        # waiting on a session list that stayed unreadable; that is a launched session.
+        linked_rec = query.read_session(session_lc.session_id_of(tool, result.native_id), env.state_root)
+        matches = linked_rec is not None and (
+            (bool(workstream_id) and linked_rec.get("workstream_id") == workstream_id)
+            or (not workstream_id and bool(purpose) and linked_rec.get("purpose") == purpose)
+        )
+        if linked_rec is not None and matches:
+            confirmed = replace(result, launched=True, message="session linked itself before confirmation timed out")
+            return LaunchOutcome(confirmed, linked_rec["id"], True)
     if not result.launched:
         session_lc.discard_pending_launch(worktree, tool=tool, env=env)
         return LaunchOutcome(result)

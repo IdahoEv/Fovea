@@ -1,4 +1,5 @@
-"""`fovea install` / `fovea uninstall`: OpenCode wrappers, skills, delegation config, wm shim (ADR-0008, E4)."""
+"""`fovea install` / `fovea uninstall`: OpenCode wrappers, Codex and agy skill pointers, skills,
+delegation config, wm shim (ADR-0008, E4)."""
 
 from __future__ import annotations
 
@@ -10,22 +11,37 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from fovea import cli
 from fovea.install import assets, shims
 
 ROOT = assets.clone_root()
 
+CODEX_COMMANDS = {
+    "governor", "pick", "groom", "start", "discuss", "local-review-cycle", "open-pr",
+    "github-review-comments", "merge", "sync", "finalize", "land",
+}
+AGY_COMMANDS = {
+    "governor", "pick", "remind", "start", "discuss", "local-review-cycle", "open-pr",
+    "github-review-comments", "merge", "finalize", "land",
+}
+
 
 @pytest.fixture
 def dirs(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     oc = tmp_path / "opencode"
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(oc))
+    codex_home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
     tools = tmp_path / "tools"
     script(tools / "fovea", f"#!{sys.executable}\n")
     monkeypatch.setenv("PATH", str(tools))
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)
-    return {"oc": oc, "bin": tmp_path / "bin", "state": state_root, "tools": tools}
+    return {
+        "oc": oc, "codex": codex_home, "agy": tmp_path / "agy", "bin": tmp_path / "bin",
+        "state": state_root, "tools": tools,
+    }
 
 
 def script(path: Path, text: str) -> Path:
@@ -41,8 +57,12 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
     return rc, out.out + out.err
 
 
+def install(capsys: pytest.CaptureFixture[str], dirs: dict[str, Path], *args: str) -> tuple[int, str]:
+    return run(capsys, "install", *args, "--bin-dir", str(dirs["bin"]), "--agy-dir", str(dirs["agy"]))
+
+
 def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
     wrappers = sorted(p.stem for p in (dirs["oc"] / "commands").glob("*.md"))
     assert wrappers == sorted(assets.M1A_OPENCODE_COMMANDS)
@@ -64,15 +84,16 @@ def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], c
     assert config["experimental"]["subagent_depth"] == 2
     assert "workflow-manager" in config["agents"]
     assert "CLAUDE_CODE_PLUGIN_DIRS" in out and str(dirs["state"]) in out
+    assert '"command": "fovea statusline"' in out
 
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
 
 
 def test_install_never_overwrites_unowned_files(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     (dirs["oc"] / "commands").mkdir(parents=True)
     (dirs["oc"] / "commands" / "merge.md").write_text("dotfiles wrapper\n", encoding="utf-8")
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 1 and "merge.md exists and was not written by Fovea" in out
     assert (dirs["oc"] / "commands" / "merge.md").read_text(encoding="utf-8") == "dotfiles wrapper\n"
     assert not (dirs["oc"] / "commands" / "start.md").exists()
@@ -82,7 +103,7 @@ def test_install_never_overwrites_unowned_files(dirs: dict[str, Path], capsys: p
 def test_config_changes_wait_for_approval(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     dirs["oc"].mkdir(parents=True)
     (dirs["oc"] / "opencode.json").write_text('{"theme": "dark"}\n', encoding="utf-8")
-    rc, out = run(capsys, "install", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs)
     assert rc == 0 and "not applied (needs approval)" in out
     assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == {"theme": "dark"}
 
@@ -93,7 +114,7 @@ def test_uninstall_reverses_exactly_what_install_wrote(dirs: dict[str, Path], ca
     (dirs["oc"] / "opencode.json").write_text(json.dumps(original), encoding="utf-8")
     (dirs["oc"] / "commands").mkdir()
     (dirs["oc"] / "commands" / "mine.md").write_text("user's own command\n", encoding="utf-8")
-    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert install(capsys, dirs, "--yes")[0] == 0
 
     (dirs["oc"] / "commands" / "land.md").write_text("edited by the user\n", encoding="utf-8")
     rc, out = run(capsys, "uninstall")
@@ -105,12 +126,12 @@ def test_uninstall_reverses_exactly_what_install_wrote(dirs: dict[str, Path], ca
 
 
 def test_reinstall_repoints_fovea_owned_symlink(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
     link = dirs["oc"] / "skills" / "terse-docs"
     link.unlink()
     link.symlink_to(dirs["state"])
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
     assert Path(os.readlink(link)) == ROOT / "assets" / "skills" / "terse-docs"
 
@@ -118,15 +139,15 @@ def test_reinstall_repoints_fovea_owned_symlink(dirs: dict[str, Path], capsys: p
 def test_invalid_json_config_leaves_install_repeatable(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     dirs["oc"].mkdir(parents=True)
     (dirs["oc"] / "opencode.json").write_text('{"theme": "dark",}\n', encoding="utf-8")
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
     assert "edit by hand" in out
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
 
 
 def test_uninstall_leaves_commented_config_alone(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
     path = dirs["oc"] / "opencode.json"
     path.write_text("// my note\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
@@ -138,7 +159,7 @@ def test_uninstall_leaves_commented_config_alone(dirs: dict[str, Path], capsys: 
 def test_glob_in_string_value_is_not_mistaken_for_a_comment(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     dirs["oc"].mkdir(parents=True)
     (dirs["oc"] / "opencode.json").write_text('{"watch": ["src/**/*.ts"]}\n', encoding="utf-8")
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0 and "edit by hand" not in out, out
     rc, out = run(capsys, "uninstall")
     assert rc == 0, out
@@ -150,10 +171,10 @@ def test_unexpected_config_structure_is_left_pending_without_orphaning_files(
 ) -> None:
     dirs["oc"].mkdir(parents=True)
     (dirs["oc"] / "opencode.json").write_text('{"experimental": null}\n', encoding="utf-8")
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
     assert "edit by hand" in out
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
 
 
@@ -163,13 +184,13 @@ def test_reinstall_after_config_edit_updates_manifest_in_place_for_clean_uninsta
     dirs["oc"].mkdir(parents=True)
     original = {"theme": "dark"}
     (dirs["oc"] / "opencode.json").write_text(json.dumps(original), encoding="utf-8")
-    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert install(capsys, dirs, "--yes")[0] == 0
 
     edited = json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8"))
     edited["experimental"]["subagent_depth"] = 1
     (dirs["oc"] / "opencode.json").write_text(json.dumps(edited), encoding="utf-8")
 
-    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert install(capsys, dirs, "--yes")[0] == 0
     rc, out = run(capsys, "uninstall")
     assert rc == 0, out
     assert json.loads((dirs["oc"] / "opencode.json").read_text(encoding="utf-8")) == original
@@ -203,7 +224,7 @@ def test_install_recognises_delegation_already_set_in_commented_jsonc(
 ) -> None:
     dirs["oc"].mkdir(parents=True)
     (dirs["oc"] / "opencode.jsonc").write_text(JSONC_CONFIGURED, encoding="utf-8")
-    rc, out = run(capsys, "install", "--dry-run", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--dry-run")
     assert rc == 0, out
     assert "config" not in [line.split()[0] for line in out.splitlines() if line.strip()]
 
@@ -213,6 +234,29 @@ def test_unterminated_block_comment_is_not_parsed(tmp_path: Path) -> None:
 
     (tmp_path / "opencode.jsonc").write_text('{"experimental": {"subagent_depth": 2}} /* open', encoding="utf-8")
     assert oc.read_config(tmp_path) == {}
+
+
+JSONC_TRAILING = """{
+  "experimental": {"subagent_depth": 2,}, // note
+  "agents": {
+    "workflow-manager": {"mode": "all"}, /* block */
+  },
+  "watch": ["src/**/*.ts", "http://example.com/a",],
+  "quote": "comma, } stays",
+}
+"""
+
+
+def test_read_config_drops_trailing_commas_outside_strings(tmp_path: Path) -> None:
+    from fovea.install import opencode as oc
+
+    (tmp_path / "opencode.jsonc").write_text(JSONC_TRAILING, encoding="utf-8")
+    config = oc.read_config(tmp_path)
+    assert config["experimental"] == {"subagent_depth": 2}
+    assert config["agents"] == {"workflow-manager": {"mode": "all"}}
+    assert config["watch"] == ["src/**/*.ts", "http://example.com/a"]
+    assert config["quote"] == "comma, } stays"
+    assert oc.delegation_gaps(config) == []
 
 
 NESTED_EXEC = ("exec ", "subprocess", "os.exec", "os.system")
@@ -228,7 +272,7 @@ def assert_single_hop(script: str) -> None:
 
 
 def test_wm_shim_execs_python_directly_with_one_hop(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert install(capsys, dirs, "--yes")[0] == 0
     assert_single_hop((dirs["bin"] / "wm").read_text(encoding="utf-8"))
     for bad in ("#!/bin/sh\nexec fovea worktree \"$@\"\n", "#!/usr/bin/env python3\n", "#!python3\n",
                 "#!/home/u/.pyenv/shims/python3\n"):
@@ -237,7 +281,7 @@ def test_wm_shim_execs_python_directly_with_one_hop(dirs: dict[str, Path], capsy
 
 
 def test_wm_shim_runs_the_worktree_command(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert install(capsys, dirs, "--yes")[0] == 0
     res = subprocess.run([str(dirs["bin"] / "wm"), "--help"], capture_output=True, text=True, check=False)
     assert res.returncode == 0 and "worktree" in res.stdout, res.stderr
 
@@ -276,11 +320,11 @@ def test_install_check_reports_shims_without_writing(
 ) -> None:
     script(tmp_path / "asdf" / "shims" / "fovea-hook", "#!/bin/sh\n")
     monkeypatch.setenv("PATH", str(tmp_path / "asdf" / "shims"))
-    rc, out = run(capsys, "install", "--check", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--check")
     assert rc == 1 and "warning: fovea-hook runs through a version-manager shim" in out
     assert not dirs["bin"].exists()
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert run(capsys, "install", "--check", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert install(capsys, dirs, "--check")[0] == 0
 
 
 def test_wm_shim_takes_the_installed_fovea_interpreter_not_the_active_venv(
@@ -291,7 +335,7 @@ def test_wm_shim_takes_the_installed_fovea_interpreter_not_the_active_venv(
     script(dirs["tools"] / "fovea", "#!/opt/tools/fovea/bin/python\n")
     monkeypatch.setenv("VIRTUAL_ENV", str(venv))
     monkeypatch.setenv("PATH", os.pathsep.join([str(venv / "bin"), str(dirs["tools"])]))
-    assert run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))[0] == 0
+    assert install(capsys, dirs, "--yes")[0] == 0
     assert (dirs["bin"] / "wm").read_text(encoding="utf-8").startswith("#!/opt/tools/fovea/bin/python\n")
 
 
@@ -299,7 +343,7 @@ def test_wm_shim_falls_back_to_the_running_interpreter_with_a_warning(
     dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0 and "`fovea` is not on PATH" in out
     assert (dirs["bin"] / "wm").read_text(encoding="utf-8").startswith(f"#!{sys.executable}\n")
 
@@ -314,7 +358,7 @@ def test_wm_shim_falls_back_when_fovea_interpreter_is_not_a_real_python(
 ) -> None:
     script(dirs["tools"] / "bash", "#!/bin/sh\n")
     script(dirs["tools"] / "fovea", shebang)
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]))
+    rc, out = install(capsys, dirs, "--yes")
     assert rc == 0 and f"wm shim uses {sys.executable}" in out, out
     assert_single_hop((dirs["bin"] / "wm").read_text(encoding="utf-8"))
 
@@ -344,3 +388,378 @@ def test_wm_interpreter_warns_when_the_fallback_path_has_spaces(tmp_path: Path) 
     interpreter, warning = shims.wm_interpreter(str(tmp_path / "empty"), "/Users/Jo Smith/.venv/bin/python")
     assert interpreter == "/Users/Jo Smith/.venv/bin/python"
     assert "contains whitespace" in warning and "`fovea worktree`" in warning
+
+
+@pytest.mark.parametrize(
+    ("backend", "key", "commands"),
+    [("codex", "codex", CODEX_COMMANDS), ("agy", "agy", AGY_COMMANDS)],
+    ids=["codex", "agy"],
+)
+def test_install_writes_pointer_wrappers(
+    backend: str, key: str, commands: set[str], dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    skills = dirs[key] / "skills"
+    assert sorted(p.name for p in skills.iterdir()) == sorted(commands)
+    wrapper = (skills / "start" / "SKILL.md").read_text(encoding="utf-8")
+    meta = yaml.safe_load(wrapper.split("---\n")[1])
+    assert meta["name"] == "start" and meta["description"]
+    assert f"{ROOT}/skills/start/SKILL.md" in wrapper
+    assert f"{ROOT}/assets/prompts/backends/{backend}.md" in wrapper
+    assert "# Start a Ticket" not in wrapper
+
+
+def test_install_writes_no_codex_wrappers_under_agents_skills(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    manifest = json.loads((dirs["state"] / "install-manifest.json").read_text(encoding="utf-8"))
+    assert not any(Path(e["path"]).is_relative_to(Path.home() / ".agents") for e in manifest["entries"])
+
+
+def test_every_generated_wrapper_has_parseable_frontmatter(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    wrappers = (
+        sorted((dirs["oc"] / "commands").glob("*.md"))
+        + sorted((dirs["codex"] / "skills").glob("*/SKILL.md"))
+        + sorted((dirs["agy"] / "skills").glob("*/SKILL.md"))
+    )
+    for wrapper in wrappers:
+        meta = yaml.safe_load(wrapper.read_text(encoding="utf-8").split("---\n")[1])
+        assert isinstance(meta, dict) and meta["description"], wrapper
+    finalize = yaml.safe_load((dirs["oc"] / "commands" / "finalize.md").read_text(encoding="utf-8").split("---\n")[1])
+    assert finalize["description"].startswith("Post-merge housekeeping")
+
+
+@pytest.mark.parametrize("agent", ["codex", "agy"])
+def test_skill_wrappers_skip_registry_entries_without_a_skill(agent: str, tmp_path: Path) -> None:
+    from fovea.install import plan as install_plan
+
+    (tmp_path / "skills" / "wrapped").mkdir(parents=True)
+    (tmp_path / "skills" / "wrapped" / "SKILL.md").write_text("---\ndescription: Wrapped\n---\n", encoding="utf-8")
+    registry = {
+        "wrapped": {"agents_m1b": [agent]},
+        "unsupported": {"agents_m1b": ["other"]},
+        "template": {"agents_m1b": [agent]},
+    }
+    actions = install_plan._skill_wrappers(registry, agent, tmp_path / "out", tmp_path)
+    assert [Path(a.path).parent.name for a in actions] == ["wrapped"]
+
+
+def test_skill_wrappers_reject_an_unregistered_agent(tmp_path: Path) -> None:
+    from fovea.install import plan as install_plan
+
+    with pytest.raises(KeyError):
+        install_plan._skill_wrappers({}, "other", tmp_path / "out", tmp_path)
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_install_reports_a_clash_without_writing_anything(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    wrapper = dirs[key] / "skills" / "pick" / "SKILL.md"
+    wrapper.parent.mkdir(parents=True)
+    wrapper.write_text("dotfiles wrapper\n", encoding="utf-8")
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and "pick/SKILL.md exists and was not written by Fovea" in out
+    assert wrapper.read_text(encoding="utf-8") == "dotfiles wrapper\n"
+    assert not (dirs[key] / "skills" / "start").exists()
+    assert not (dirs["oc"] / "commands").exists()
+    assert not dirs["codex" if key == "agy" else "agy"].exists()
+    assert not (dirs["bin"] / "wm").exists()
+
+
+def test_install_rejects_overlapping_codex_and_agy_config_dirs(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", str(dirs["codex"]))
+    assert rc == 1 and "planned more than once" in out
+    assert not dirs["codex"].exists()
+    assert not (dirs["oc"] / "commands").exists()
+    assert not (dirs["bin"] / "wm").exists()
+
+
+def test_install_rejects_a_planned_path_under_a_planned_symlink(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    skill_link = dirs["oc"] / "skills" / "terse-docs"
+    rc, out = run(
+        capsys, "install", "--yes", "--bin-dir", str(skill_link), "--agy-dir", str(dirs["agy"])
+    )
+    assert rc == 1 and "overlaps planned path" in out
+    assert not dirs["oc"].exists()
+    assert not dirs["agy"].exists()
+    assert not (ROOT / "assets" / "skills" / "terse-docs" / "wm").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_install_refuses_a_file_where_a_skills_directory_belongs(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    dirs[key].mkdir(parents=True)
+    (dirs[key] / "skills").write_text("not a directory\n", encoding="utf-8")
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and "is not a directory" in out
+    assert (dirs[key] / "skills").read_text(encoding="utf-8") == "not a directory\n"
+    assert not (dirs["oc"] / "commands").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+@pytest.mark.parametrize("parts", [("skills",), ("skills", "pick")], ids=["skills", "skill"])
+def test_install_refuses_a_symlinked_ancestor_in_a_skill_tree(
+    key: str,
+    parts: tuple[str, ...],
+    dirs: dict[str, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = tmp_path / "dotfiles-skills"
+    target.mkdir()
+    link = dirs[key].joinpath(*parts)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target, target_is_directory=True)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and f"{link} is a symlink" in out
+    assert list(target.iterdir()) == []
+    assert not (dirs["oc"] / "commands").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_install_refuses_a_symlinked_ancestor_above_an_existing_skill_dir(
+    key: str, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "dotfiles-skills"
+    (target / "start").mkdir(parents=True)
+    link = dirs[key] / "skills"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target, target_is_directory=True)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and f"{link} is a symlink" in out
+    assert list((target / "start").iterdir()) == []
+    assert not (dirs["oc"] / "commands").exists()
+
+
+def test_install_follows_a_symlinked_config_root(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    codex_target = tmp_path / "dotfiles-codex"
+    codex_target.mkdir()
+    dirs["codex"].symlink_to(codex_target, target_is_directory=True)
+    opencode_target = tmp_path / "dotfiles-opencode"
+    opencode_target.mkdir()
+    dirs["oc"].symlink_to(opencode_target, target_is_directory=True)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    assert (codex_target / "skills" / "start" / "SKILL.md").is_file()
+    assert (opencode_target / "commands" / "start.md").is_file()
+    assert run(capsys, "uninstall")[0] == 0
+    assert not (codex_target / "skills").exists()
+    assert not (opencode_target / "commands").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_install_refuses_a_directory_where_a_wrapper_file_belongs(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (dirs[key] / "skills" / "merge" / "SKILL.md").mkdir(parents=True)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and "SKILL.md is a directory, not a file Fovea wrote" in out
+    assert not (dirs["oc"] / "commands").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_removes_wrappers_and_only_fovea_created_skill_dirs(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    existing = dirs[key] / "skills" / "pick"
+    existing.mkdir(parents=True)
+    (existing / "notes.md").write_text("mine\n", encoding="utf-8")
+    assert install(capsys, dirs, "--yes")[0] == 0
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0, out
+    assert not (existing / "SKILL.md").exists()
+    assert (existing / "notes.md").read_text(encoding="utf-8") == "mine\n"
+    assert sorted(p.name for p in (dirs[key] / "skills").iterdir()) == ["pick"]
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_removes_the_empty_skill_tree_install_created(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    assert (dirs[key] / "skills" / "start" / "SKILL.md").is_file()
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0, out
+    assert not dirs[key].exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_retries_a_skill_dir_holding_a_kept_file(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    wrapper = dirs[key] / "skills" / "start" / "SKILL.md"
+    installed = wrapper.read_text(encoding="utf-8")
+    wrapper.write_text("mine\n", encoding="utf-8")
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and "changed since install" in out
+    assert wrapper.read_text(encoding="utf-8") == "mine\n"
+    wrapper.write_text(installed, encoding="utf-8")
+    assert run(capsys, "uninstall")[0] == 0
+    assert not (dirs[key] / "skills" / "start").exists()
+    assert not dirs[key].exists()
+    assert not (dirs["state"] / "install-manifest.json").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_keeps_a_directory_placed_where_a_wrapper_file_was(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    wrapper = dirs[key] / "skills" / "start" / "SKILL.md"
+    wrapper.unlink()
+    wrapper.mkdir()
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and "is a directory" in out
+    assert wrapper.is_dir()
+    assert not (dirs[key] / "skills" / "pick" / "SKILL.md").exists()
+    assert (dirs["state"] / "install-manifest.json").exists()
+    wrapper.rmdir()
+    assert run(capsys, "uninstall")[0] == 0
+    assert not dirs[key].exists()
+    assert not (dirs["state"] / "install-manifest.json").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_refuses_wrappers_under_a_symlinked_parent(
+    key: str, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    start = dirs[key] / "skills" / "start"
+    installed = (start / "SKILL.md").read_text(encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text(installed, encoding="utf-8")
+    (start / "SKILL.md").unlink()
+    start.rmdir()
+    start.symlink_to(outside, target_is_directory=True)
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and f"{start} is a symlink" in out
+    assert (outside / "SKILL.md").read_text(encoding="utf-8") == installed
+    assert (dirs["state"] / "install-manifest.json").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_refuses_a_symlink_placed_where_a_wrapper_file_was(
+    key: str, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    wrapper = dirs[key] / "skills" / "start" / "SKILL.md"
+    installed = wrapper.read_text(encoding="utf-8")
+    outside = tmp_path / "outside.md"
+    outside.write_text(installed, encoding="utf-8")
+    wrapper.unlink()
+    wrapper.symlink_to(outside)
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and f"{wrapper} is a symlink" in out
+    assert outside.read_text(encoding="utf-8") == installed
+    assert wrapper.is_symlink()
+    assert (dirs["state"] / "install-manifest.json").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_drops_a_recorded_dir_that_is_already_gone(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    for wrapper in (dirs[key] / "skills").glob("*/SKILL.md"):
+        wrapper.unlink()
+    (dirs[key] / "skills" / "start").rmdir()
+    assert run(capsys, "uninstall")[0] == 0
+    assert not (dirs["state"] / "install-manifest.json").exists()
+
+
+def test_relative_codex_home_uninstalls_from_any_directory(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("CODEX_HOME", "codexcfg")
+    monkeypatch.chdir(work)
+    assert install(capsys, dirs, "--yes")[0] == 0
+    assert (work / "codexcfg" / "skills" / "start" / "SKILL.md").is_file()
+    monkeypatch.chdir(elsewhere)
+    assert run(capsys, "uninstall")[0] == 0
+    assert not (work / "codexcfg").exists()
+    assert not (elsewhere / "codexcfg").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
+def test_reinstall_keeps_generated_wrappers_owned_for_a_clean_uninstall(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    assert install(capsys, dirs, "--yes")[0] == 0
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0, out
+    assert not dirs[key].exists()
+
+
+def test_codex_config_dir_follows_codex_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fovea.install import codex
+
+    monkeypatch.chdir(tmp_path)
+    assert codex.config_dir({"CODEX_HOME": "/opt/codex"}) == Path("/opt/codex")
+    assert codex.config_dir({"CODEX_HOME": "relative"}) == (tmp_path / "relative").resolve()
+    assert codex.config_dir({"CODEX_HOME": "~/.codex-alt"}) == (Path.home() / ".codex-alt").resolve()
+    assert codex.config_dir({}) == (Path.home() / ".codex").resolve()
+
+
+def test_config_dir_matches_default_when_override_is_a_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fovea.install import agy, codex
+
+    home = tmp_path / "home"
+    home.mkdir()
+    target = tmp_path / "dotfiles-codex"
+    target.mkdir()
+    (home / ".codex").symlink_to(target, target_is_directory=True)
+    monkeypatch.setenv("HOME", str(home))
+    assert codex.config_dir({"CODEX_HOME": str(home / ".codex")}) == codex.config_dir({})
+    (home / ".gemini").mkdir()
+    (home / ".gemini" / "config").symlink_to(target, target_is_directory=True)
+    assert agy.config_dir(str(home / ".gemini" / "config")) == agy.config_dir()
+
+
+def test_agy_config_dir_defaults_to_gemini_config_with_an_override(tmp_path: Path) -> None:
+    from fovea.install import agy
+
+    default = (Path.home() / ".gemini" / "config").resolve()
+    assert agy.config_dir() == default
+    assert agy.config_dir(str(tmp_path / "x")) == (tmp_path / "x").resolve()
+    assert agy.config_dir("") == default
+
+
+def test_relative_agy_dir_uninstalls_from_any_directory(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(work)
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", "agycfg")
+    assert rc == 0, out
+    assert (work / "agycfg" / "skills" / "start" / "SKILL.md").is_file()
+    monkeypatch.chdir(elsewhere)
+    assert run(capsys, "uninstall")[0] == 0
+    assert not (work / "agycfg").exists()
+    assert not (elsewhere / "agycfg").exists()

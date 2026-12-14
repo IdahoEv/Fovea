@@ -11,6 +11,8 @@ from typing import Any
 from fovea.adapters.agent import claude, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
+from fovea.contracts import StopResult
+from fovea.lifecycle import projects
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
 from fovea.lifecycle.context import settings_for as _hook_settings_for
@@ -24,6 +26,16 @@ BaseRefError = git.BaseRefError
 
 def lifecycle_env(cwd: str | Path) -> LifecycleEnv:
     return build_env(cwd, sink_factory=lambda tdir, log_dir: JsonlSink(Path(tdir), log_dir))
+
+
+def register_project_here(target: str | Path | None = None) -> None:
+    env = LifecycleEnv()
+    try:
+        projects.register_quietly(os.getcwd(), env)
+    except OSError:
+        pass
+    if target is not None:
+        projects.register_quietly(Path(target).resolve(), env)
 
 
 def settings_for(
@@ -92,6 +104,17 @@ class ClaudeProbe:
             background=self._background_ids,
         )
 
+    def stop_session(self, record: Record) -> StopResult:
+        proc = record.get("process") if isinstance(record.get("process"), dict) else {}
+        assert isinstance(proc, dict)
+        raw_pid = proc.get("pid")
+        pid = raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None
+        return claude.stop_session(
+            str(record.get("native_id", "")),
+            pid=pid,
+            process_started_at=str(proc.get("started_at", "")),
+        )
+
 
 class OpenCodeProbe:
     tool = "opencode"
@@ -118,6 +141,9 @@ class OpenCodeProbe:
             listed=self._listed,
         )
 
+    def stop_session(self, record: Record) -> StopResult:
+        return opencode.stop_session(str(record.get("native_id", "")))
+
 
 PROBES: dict[str, type[ClaudeProbe] | type[OpenCodeProbe]] = {"claude": ClaudeProbe, "opencode": OpenCodeProbe}
 
@@ -125,6 +151,13 @@ PROBES: dict[str, type[ClaudeProbe] | type[OpenCodeProbe]] = {"claude": ClaudePr
 def probe_for(tool: str) -> ClaudeProbe | OpenCodeProbe | None:
     cls = PROBES.get(tool)
     return cls() if cls is not None else None
+
+
+def env_caller_session_id() -> str:
+    tool = detect.calling_tool(os.environ)
+    probe = probe_for(tool)
+    native = probe.env_native_id() if probe is not None else ""
+    return session_lc.session_id_of(tool, native) if native else ""
 
 
 def running_check(caller_session_id: str = "") -> session_lc.RunningCheck:

@@ -10,8 +10,10 @@ import pytest
 
 AGENT_ENV_VARS = (
     "HC_TERMINAL_ID",
+    "HC_SCOPE",
     "CLAUDECODE",
     "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_PID",
     "OPENCODE",
     "OPENCODE_SESSION_ID",
 )
@@ -22,6 +24,17 @@ def git(cwd: Path, *args: str) -> str:
     return res.stdout.strip()
 
 
+@pytest.fixture(autouse=True)
+def github_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads real GitHub through the PR refresh; tests that need results patch `fetch_status`."""
+    from fovea.adapters.forge.github import ForgeError
+
+    def offline(repo: str, number: int) -> object:
+        raise ForgeError("GitHub is offline in tests")
+
+    monkeypatch.setattr("fovea.commands.pr_cache.fetch_status", offline)
+
+
 @pytest.fixture
 def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     xdg_state = tmp_path / "xdg-state"
@@ -30,6 +43,8 @@ def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(xdg_state))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    # Commands register and scan the repo they run in; the suite's own checkout must not leak into results.
+    monkeypatch.chdir(tmp_path)
     yield xdg_state / "fovea"
 
 

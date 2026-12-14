@@ -154,6 +154,13 @@ def config_root(xdg_config_home: str | Path | None = None) -> Path:
     return base / "fovea"
 
 
+def project_dir(repo_slug: str, xdg_config_home: str | Path | None = None) -> Path | None:
+    if "/" not in repo_slug:
+        return None
+    owner, repo = repo_slug.split("/", 1)
+    return config_root(xdg_config_home) / "projects" / owner / repo
+
+
 def load_file_layer(path: Path, code: str) -> LayerData | None:
     if not path.is_file():
         return None
@@ -196,10 +203,9 @@ def load_context(
         if r_layer is not None:
             layers.append(r_layer)
 
-    if repo_slug and "/" in repo_slug:
-        owner, repo = repo_slug.split("/", 1)
-        p_path = cfg_root / "projects" / owner / repo / "config.yaml"
-        p_layer = load_file_layer(p_path, "P")
+    p_dir = project_dir(repo_slug, xdg_config_home)
+    if p_dir is not None:
+        p_layer = load_file_layer(p_dir / "config.yaml", "P")
         if p_layer is not None:
             layers.append(p_layer)
 

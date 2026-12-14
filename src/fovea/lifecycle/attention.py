@@ -13,6 +13,8 @@ from fovea.record.write import Record
 
 SESSION_CAUSES = ("permission", "question", "plan-approval", "design-gate")
 WORKSTREAM_CAUSES = ("auth", "reviewer-failed", "review-stalled", "no-pr", "finish-failed")
+# Follow from the current state, so only a change in that state ends them.
+DERIVED_CAUSES = ("ready-to-merge", "quota")
 
 
 def new_wait_id() -> str:
@@ -50,13 +52,17 @@ def clear_entries(
     now: str,
     before: str | None = None,
     subject: dict[str, Any] | None = None,
+    keep: tuple[str, ...] = (),
 ) -> list[dict[str, Any]]:
-    """Set `cleared_at` on open entries (only those raised before `before`, or about `subject`)."""
+    """Set `cleared_at` on open entries (only those raised before `before`, or about `subject`),
+    except those whose cause is in `keep`."""
     cleared: list[dict[str, Any]] = []
     for entry in open_entries(record):
         if before is not None and str(entry.get("since", "")) >= before:
             continue
         if subject is not None and entry.get("subject") != subject:
+            continue
+        if entry.get("cause") in keep:
             continue
         entry["cleared_at"] = now
         cleared.append(entry)
@@ -131,6 +137,7 @@ def clear_session(
     resolution: str,
     env: LifecycleEnv,
     before: str | None = None,
+    keep: tuple[str, ...] = (),
 ) -> list[dict[str, Any]]:
     now = env.now()
     cleared: list[dict[str, Any]] = []
@@ -138,7 +145,7 @@ def clear_session(
     def mutate(rec: Record | None) -> Record | None:
         if rec is None:
             return None
-        cleared.extend(clear_entries(rec, now=now, before=before))
+        cleared.extend(clear_entries(rec, now=now, before=before, keep=keep))
         return rec if cleared else None
 
     written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)
@@ -175,12 +182,13 @@ def clear_workstream(
     env: LifecycleEnv,
     subject: dict[str, Any] | None = None,
     resolution: str = "unknown",
+    keep: tuple[str, ...] = (),
 ) -> list[dict[str, Any]]:
     now = env.now()
     cleared: list[dict[str, Any]] = []
 
     def mutate(rec: Record) -> Record | None:
-        cleared.extend(clear_entries(rec, now=now, subject=subject))
+        cleared.extend(clear_entries(rec, now=now, subject=subject, keep=keep))
         return rec if cleared else None
 
     written = record_write.update_workstream(worktree, mutate, root=env.state_root, now=now)

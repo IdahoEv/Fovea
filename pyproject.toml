@@ -73,6 +73,24 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "remote_url is a leaf (stdlib only)"
+type = "forbidden"
+source_modules = ["fovea.remote_url"]
+forbidden_modules = [
+  "fovea.contracts",
+  "fovea.record",
+  "fovea.lifecycle",
+  "fovea.settings",
+  "fovea.adapters",
+  "fovea.telemetry",
+  "fovea.ui",
+  "fovea.install",
+  "fovea.commands",
+  "fovea.cli",
+  "fovea.hook",
+]
+
+[[tool.importlinter.contracts]]
 name = "record layer imports only stdlib and record"
 type = "forbidden"
 source_modules = ["fovea.record"]

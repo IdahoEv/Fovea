@@ -11,7 +11,7 @@ Run a read-only periodic review of `origin/<default_branch>` using fresh lens ag
 ## 1. Preflight & config
 
 - Fetch `origin` (`git fetch origin`). Verify `origin/<default_branch>` resolves (`git rev-parse --verify "origin/<default_branch>"`); stop if not.
-- Locate `project-review.md`: `<working directory>/.claude/project-review.md` if it exists, else the overlay via `project-config.sh find project-review.md 2>/dev/null | cut -f1 || true` (the tool may be absent, e.g. in a cloud session; the repo file alone is enough).
+- Locate `project-review.md`: `<working directory>/.claude/project-review.md` if it exists, else the overlay via `fovea project-config find project-review.md 2>/dev/null | cut -f1 || true` (the repo file alone is enough).
   - If found, read it. Any value still in `<...>` placeholder form counts as unset.
   - If absent, proceed in report-only mode with defaults: `Window: 7`, no `Activity globs:`, no `Skip:`, `inline` delivery.
 - Resolve `Window` (positive integer days from § Cadence `Window:`, default `7`; overridden by `--window N` if passed in kickoff) and `Activity globs:` (non-placeholder globs from § Cadence).

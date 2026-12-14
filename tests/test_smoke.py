@@ -52,6 +52,7 @@ def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     assert env["XDG_DATA_HOME"] == str(cfg.root / "data")
     assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
+    assert env["CODEX_HOME"] == str(cfg.root / "codex")
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
     assert env["FOVEA_CHECKOUT"] == str(ROOT)
     assert env["CLAUDE_CODE_PLUGIN_DIRS"] == str(ROOT)
@@ -149,7 +150,8 @@ def test_reset_installs_into_the_smoke_root(tmp_path: Path, monkeypatch: pytest.
     smoke.reset(c)
     lines = record.read_text(encoding="utf-8").splitlines()
     assert lines == [
-        "install", "--yes", "--bin-dir", str(c.root / "bin"), str(c.root / "config"), str(c.root / "config" / "opencode")
+        "install", "--yes", "--bin-dir", str(c.root / "bin"), "--agy-dir", str(c.root / smoke.AGY_CONFIG),
+        str(c.root / "config"), str(c.root / "config" / "opencode"),
     ]
 
 
@@ -268,6 +270,14 @@ def test_changed_files_reports_new_modified_and_removed(tmp_path: Path) -> None:
     b.write_text("1", encoding="utf-8")
     a.unlink()
     assert smoke.changed_files(before, smoke.scan(tmp_path)) == ["a", "sub/b"]
+
+
+def test_scan_ignores_the_disposable_cache_that_fovea_list_writes(tmp_path: Path) -> None:
+    (tmp_path / "cache" / "prs").mkdir(parents=True)
+    (tmp_path / "cache" / "prs" / "acme__widget__11.json").write_text("{}")
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions" / "claude-x.json").write_text("{}")
+    assert list(smoke.scan(tmp_path)) == ["sessions/claude-x.json"]
 
 
 def test_scan_of_a_missing_dir_is_empty(tmp_path: Path) -> None:

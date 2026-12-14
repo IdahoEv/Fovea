@@ -27,8 +27,10 @@ ISOLATED = (
     ("XDG_CONFIG_HOME", "config"),
     ("XDG_DATA_HOME", "data"),
     ("CLAUDE_CONFIG_DIR", "claude"),
+    ("CODEX_HOME", "codex"),
 )
 BIN = "bin"
+AGY_CONFIG = "gemini/config"
 WATCH_LOG = "watch.log"
 INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
 CANARY_MAX = 120
@@ -122,7 +124,7 @@ def wipe_targets(cfg: Config) -> list[Path]:
         raise SmokeError(f"refusing smoke root {root}: pick a dedicated directory")
     if cfg.checkout.resolve().is_relative_to(root):
         raise SmokeError(f"refusing smoke root {root}: it contains the checkout")
-    targets = [root / sub for _, sub in ISOLATED] + [root / BIN]
+    targets = [root / sub for _, sub in ISOLATED] + [root / BIN, root / AGY_CONFIG]
     for target in targets:
         if not target.resolve().is_relative_to(root) or target.resolve() == root:
             raise SmokeError(f"refusing to wipe {target}: outside the smoke root")
@@ -231,7 +233,10 @@ def reset(cfg: Config) -> None:
     wipe_state(cfg)
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
-    res = subprocess.run([str(fovea), "install", "--yes", "--bin-dir", str(cfg.root / BIN)], env=env)
+    res = subprocess.run(
+        [str(fovea), "install", "--yes", "--bin-dir", str(cfg.root / BIN), "--agy-dir", str(cfg.root / AGY_CONFIG)],
+        env=env,
+    )
     if res.returncode != 0:
         raise SmokeError(f"fovea install exited {res.returncode}")
     for name in clean_scratch(repo):
@@ -281,6 +286,9 @@ def seed(
         emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], repo, body))
 
 
+SCAN_IGNORED = ("cache/",)
+
+
 def scan(directory: Path) -> dict[str, int]:
     if not directory.is_dir():
         return {}
@@ -290,8 +298,10 @@ def scan(directory: Path) -> dict[str, int]:
             st = p.stat()
         except FileNotFoundError:
             continue  # Fovea's atomic writes rename temp files away mid-scan.
-        if stat.S_ISREG(st.st_mode):
-            found[p.relative_to(directory).as_posix()] = st.st_mtime_ns
+        name = p.relative_to(directory).as_posix()
+        # `fovea list` refreshes cache/ itself; watching it would log each refresh as a state change.
+        if stat.S_ISREG(st.st_mode) and not name.startswith(SCAN_IGNORED):
+            found[name] = st.st_mtime_ns
     return found
 
 

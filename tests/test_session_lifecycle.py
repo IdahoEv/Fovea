@@ -115,6 +115,14 @@ def test_pending_launch_is_written_before_spawn_and_consumed_once(
     assert not second.linked and "workstream_id" not in second.record and "role" not in second.record
 
 
+def test_pending_launch_never_records_the_callers_terminal(
+    env: LifecycleEnv, worktree: Path, ws: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HC_TERMINAL_ID", "caller-terminal")
+    target = session_lc.prepare_launch(worktree, tool="claude", workstream_id=ws["id"], role="lead", env=env)
+    assert "herdr" not in json.loads(target.read_text(encoding="utf-8"))
+
+
 def test_expired_pending_launch_is_deleted_without_linking(
     env: LifecycleEnv, worktree: Path, ws: dict[str, Any], clock: Clock
 ) -> None:
@@ -232,6 +240,29 @@ def test_release_destroys_stopped_and_unlinks_running_or_unknown(
     assert destroyed[stopped]["tickets"] == [{"provider": "github", "id": "7"}]
     assert {e["session_id"] for e in by_type["session.unlinked"]} == {running, unsure}
     assert all(e["reason"] == "finished" for e in by_type["session.unlinked"])
+
+
+def test_release_keeps_the_finished_cwd_until_the_session_links_again(
+    env: LifecycleEnv, worktree: Path, ws: dict[str, Any], tmp_path: Path
+) -> None:
+    sid = _linked(env, worktree, ws, "claude", "stays", "lead")
+    session_lc.release_for_close(ws["id"], outcome="finished", running_check=lambda r: session_lc.RUNNING, env=env)
+    elsewhere = tmp_path / "subagents"
+    elsewhere.mkdir()
+    session_lc.start(facts("claude", "stays", elsewhere), env=env)
+    rec = query.read_session(sid)
+    assert rec is not None and rec["cwd"] == str(elsewhere) and rec["finished_cwd"] == str(worktree)
+
+    session_lc.link(sid, ws["id"], "lead", reason="takeover", env=env)
+    relinked = query.read_session(sid)
+    assert relinked is not None and "finished_cwd" not in relinked
+
+
+def test_unlink_for_purpose_keeps_following_the_cwd(env: LifecycleEnv, worktree: Path, ws: dict[str, Any]) -> None:
+    sid = _linked(env, worktree, ws, "claude", "talker", "helper")
+    session_lc.set_purpose(sid, "talk", source="user", env=env)
+    rec = query.read_session(sid)
+    assert rec is not None and "workstream_id" not in rec and "finished_cwd" not in rec
 
 
 def test_unlinked_session_with_open_alert_survives_end(env: LifecycleEnv, worktree: Path) -> None:

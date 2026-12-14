@@ -4,14 +4,16 @@ record, kickoff, pending launch, and the agent session."""
 from __future__ import annotations
 
 import argparse
-import shlex
-import shutil
+import os
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters import exec as ex
 from fovea.adapters.agent import opencode
+from fovea.adapters.host import memory as host_memory
 from fovea.adapters.tracker import github as gh_tracker
 from fovea.adapters.worktree import git
 from fovea.commands import launch, runtime
@@ -27,8 +29,7 @@ from fovea.settings.resolve import resolve
 from fovea.ui import documents
 from fovea.ui.names import surface_name
 
-MEM_GUARD = "mem-guard.sh"
-MEM_GUARD_BLOCKED = 3
+MEM_GUARD_BLOCKED = host_memory.EXIT_BLOCKED
 UNATTENDED_OPT_IN = Path.home() / ".config" / "github-review-unattended"
 
 
@@ -36,7 +37,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     start = subparsers.add_parser("start", help="Start a ticket (or a comma chain) in its own worktree and session")
     start.add_argument("tickets", help="Ticket id, or a comma-separated chain (12,13)")
     start.add_argument("--slug", default="", help="Workstream slug (default: distilled from the head ticket title)")
-    start.add_argument("--launcher", default="", help="bg (claude), opencode, or none (default: the caller's tool)")
+    start.add_argument(
+        "--launcher", default="", choices=launch.LAUNCHER_CHOICES,
+        help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
+    )
     start.add_argument("--permission-mode", default="plan", help="Claude launch permission mode (default: plan)")
     start.add_argument("--force", action="store_true", help="Launch even when the memory guard blocks")
     start.add_argument("--relaunch", action="store_true", help="Launch even if the workstream already has a lead")
@@ -45,20 +49,34 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     discuss = subparsers.add_parser("discuss", help="Open a non-ticket discussion session in this repository")
     discuss.add_argument("topic")
     discuss.add_argument("about", nargs="?", default="", help="Short description")
-    discuss.add_argument("--launcher", default="")
+    discuss.add_argument(
+        "--launcher", default="", choices=launch.LAUNCHER_CHOICES,
+        help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
+    )
     discuss.add_argument("--force", action="store_true")
     runtime.add_session_args(discuss)
 
 
-def memory_guard(context: str, *, force: bool) -> str:
-    """Run `mem-guard.sh check` when present (E10). Returns a blocking message, or '' to proceed."""
-    if force or shutil.which(MEM_GUARD) is None:
+@contextmanager
+def _without_guard_override() -> Iterator[None]:
+    """Prevent spawned agent sessions from inheriting a one-shot `MEM_GUARD_OVERRIDE`."""
+    previous = os.environ.pop("MEM_GUARD_OVERRIDE", None)
+    try:
+        yield
+    finally:
+        if previous is not None:
+            os.environ["MEM_GUARD_OVERRIDE"] = previous
+
+
+def memory_guard(context: str, *, force: bool, launcher: str = "") -> str:
+    """Run the native pre-launch memory guard. Returns a blocking message, or '' to proceed."""
+    if launcher == "none":
         return ""
-    res = ex.run([MEM_GUARD, "check", "--context", context], timeout=30)
-    if res.returncode == MEM_GUARD_BLOCKED:
-        return (res.stdout + res.stderr).strip() or "memory guard blocked the launch"
-    if res.returncode != 0:
-        print(f"warning: {MEM_GUARD} failed ({res.returncode}); continuing")
+    outcome = host_memory.check(context, force=force)
+    if outcome.blocked:
+        return outcome.message or "memory guard blocked the launch"
+    if outcome.message:
+        print(outcome.message, file=sys.stderr)
     return ""
 
 
@@ -89,8 +107,8 @@ def _print_launch(outcome: launch.LaunchOutcome, kickoff: Path, worktree: Path) 
     print(f"launched={'yes' if outcome.result.launched else 'no'}")
     if outcome.session_id:
         print(f"session={outcome.session_id}")
-    if outcome.result.launched and outcome.result.tool == opencode.TOOL and outcome.result.native_id:
-        print(f"open=cd {shlex.quote(str(worktree))} && {opencode.resume_command(outcome.result.native_id)}")
+    if outcome.result.tool == opencode.TOOL and outcome.result.native_id:
+        print(launch.resume_line(worktree, outcome.result.native_id))
     if outcome.result.message:
         print(outcome.result.message)
     if not outcome.result.launched:
@@ -125,7 +143,8 @@ def handle_start(args: argparse.Namespace) -> int:
     wt_name = surface_name("worktree", naming, ctx)
     label = surface_name("session", naming, ctx)
 
-    blocked = memory_guard("fovea start", force=args.force)
+    launcher = _launcher(args, ctx)
+    blocked = memory_guard("fovea start", force=args.force, launcher=launcher)
     if blocked:
         return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
     try:
@@ -163,18 +182,21 @@ def handle_start(args: argparse.Namespace) -> int:
     if existing_lead and not args.relaunch:
         print(f"lead={existing_lead} (already open; pass --relaunch to start another)")
         return 0
-    outcome = launch.launch_session(
-        launcher=_launcher(args, ctx),
-        worktree=worktree,
-        kickoff_path=kickoff,
-        label=label,
-        env=env,
-        workstream_id=record["id"],
-        role="lead",
-        purpose="implement",
-        permission_mode=args.permission_mode,
-    )
+    with _without_guard_override():
+        outcome = launch.launch_session(
+            launcher=launcher,
+            worktree=worktree,
+            kickoff_path=kickoff,
+            label=label,
+            env=env,
+            workstream_id=record["id"],
+            role="lead",
+            purpose="implement",
+            permission_mode=args.permission_mode,
+        )
     _print_launch(outcome, kickoff, worktree)
+    if outcome.result.launcher_name == "none":
+        print("In that session, run `fovea takeover --here` to link it as the workstream lead.")
     return 0 if outcome.result.launched or outcome.result.launcher_name == "none" else 1
 
 
@@ -215,7 +237,8 @@ def handle_discuss(args: argparse.Namespace) -> int:
     ctx = runtime.settings_for(main)
     naming = NamingContext(slug=args.topic.lower(), tags="[TALK]")
     label = surface_name("session", naming, ctx)
-    blocked = memory_guard("fovea discuss", force=args.force)
+    launcher = _launcher(args, ctx)
+    blocked = memory_guard("fovea discuss", force=args.force, launcher=launcher)
     if blocked:
         return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
     gitdir = paths.git_dir(main) or main
@@ -223,10 +246,11 @@ def handle_discuss(args: argparse.Namespace) -> int:
     about = f"\n{args.about}\n" if args.about else ""
     kickoff.write_text(assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about), encoding="utf-8")
     env = runtime.lifecycle_env(main)
-    outcome = launch.launch_session(
-        launcher=_launcher(args, ctx), worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk",
-        permission_mode="default",
-    )
+    with _without_guard_override():
+        outcome = launch.launch_session(
+            launcher=launcher, worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk",
+            permission_mode="default",
+        )
     print(f"dir={main}")
     print(f"kickoff={kickoff}")
     _print_launch(outcome, kickoff, main)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +21,9 @@ REMOVED = "removed"
 UNKNOWN = "unknown"
 
 UNLINKING_PURPOSES = ("talk", "governor")
+# An agent left behind by a finished or dropped workstream keeps the name of the folder it worked in,
+# wherever it goes next.
+CLOSE_REASONS = ("finished", "dropped")
 
 END_REASONS_CLEARING_ATTENTION = {"exit": "session_exit", "clear": "session_clear", "removed": "session_removed"}
 
@@ -186,9 +188,8 @@ def prepare_launch(
         declaration["purpose"] = purpose
     if launch_id:
         declaration["launch_id"] = launch_id
-    terminal = os.environ.get("HC_TERMINAL_ID", "")
-    if herdr or terminal:
-        declaration["herdr"] = herdr or {"terminal": terminal}
+    if herdr:
+        declaration["herdr"] = herdr
     return record_write.write_pending_launch(worktree, declaration, root=env.state_root)
 
 
@@ -445,6 +446,7 @@ def link(session_id: str, workstream_id: str, role: str, *, reason: str, env: Li
             raise RecordError(f"no session record {session_id}")
         rec["workstream_id"] = workstream_id
         rec["role"] = role
+        rec.pop("finished_cwd", None)
         return rec
 
     written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)
@@ -465,6 +467,8 @@ def unlink(session_id: str, *, reason: str, env: LifecycleEnv) -> Record | None:
         before.update(rec)
         rec.pop("workstream_id", None)
         rec.pop("role", None)
+        if reason in CLOSE_REASONS and rec.get("cwd"):
+            rec["finished_cwd"] = rec["cwd"]
         return rec
 
     written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)
@@ -492,6 +496,24 @@ def set_purpose(session_id: str, purpose: str, *, source: str, env: LifecycleEnv
     if written is not None and purpose in UNLINKING_PURPOSES and source != "agent":
         return unlink(session_id, reason="purpose", env=env) or current
     return current
+
+
+def set_summary(session_id: str, text: str, *, source: str, env: LifecycleEnv) -> Record | None:
+    """Returns None, writing nothing, when `source` may not replace the user's own summary."""
+    summary = " ".join(text.split())
+    if not summary:
+        raise ValueError("the summary is empty")
+
+    def mutate(rec: Record | None) -> Record | None:
+        if rec is None:
+            raise RecordError(f"no session record {session_id}")
+        if source != "user" and rec.get("summary_source") == "user":
+            return None
+        rec["summary"] = summary
+        rec["summary_source"] = source
+        return rec
+
+    return record_write.update_session(session_id, mutate, root=env.state_root, now=env.now())
 
 
 def destroy(session_id: str, *, env: LifecycleEnv, tickets: list[dict[str, str]] | None = None) -> Record | None:

@@ -1,6 +1,6 @@
 # Codex backend adapter (M1b)
 
-Fovea's commands are written for Claude Code. On Codex, read the command's `SKILL.md` from the path in your wrapper skill and apply this table. Codex wrappers are installed in M1b.
+Fovea's commands are written for Claude Code. On Codex, your wrapper skill (`${CODEX_HOME:-~/.codex}/skills/<name>/SKILL.md`, written by `fovea install`) points at the command's `SKILL.md`; read that and apply this table.
 
 ## Construct map
 

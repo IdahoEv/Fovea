@@ -17,6 +17,7 @@ PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 EXPECTED_TOP_LEVEL_COMPONENTS: frozenset[str] = frozenset(
     {
         "contracts",
+        "remote_url",
         "record",
         "lifecycle",
         "settings",

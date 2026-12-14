@@ -34,6 +34,19 @@ class RepoFacts:
 
 
 @dataclass(frozen=True)
+class TreeState:
+    """A checkout's local state. `ahead` and `behind` are against `compared_with`, empty when there's nothing to."""
+
+    readable: bool = True
+    branch: str = ""
+    changed: int = 0
+    untracked: int = 0
+    ahead: int = 0
+    behind: int = 0
+    compared_with: str = ""
+
+
+@dataclass(frozen=True)
 class PrFacts:
     number: int
     state: str
@@ -45,6 +58,22 @@ class PrFacts:
     checks_passed: bool | None = None
     approved: bool | None = None
     mergeable_clean: bool | None = None
+    base: str = ""
+
+
+@dataclass(frozen=True)
+class PrStatus:
+    """One read of a PR's merge inputs. `unknown` means GitHub did not say, never that it passed."""
+
+    number: int
+    state: str  # open | merged | closed
+    head: str = ""
+    checks: str = "unknown"  # passing | failing | pending | none | unknown
+    approval: str = "unknown"  # approved | changes_requested | review_required | none | unknown
+    conflicts: str = "unknown"  # clean | conflicting | unknown
+    draft: bool = False
+    merged_at: str = ""
+    url: str = ""
 
 
 @dataclass(frozen=True)
@@ -64,6 +93,10 @@ class AgentSessionFacts:
     previous_native_id: str = ""
 
 
+DISPLAY_HEADLESS = "headless"
+DISPLAY_TERMINAL = "terminal"
+
+
 @dataclass(frozen=True)
 class LaunchSpec:
     tool: str
@@ -78,6 +111,15 @@ class LaunchSpec:
     herdr_terminal: str = ""
     native_id: str = ""
     log_path: str = ""
+    display: str = DISPLAY_HEADLESS
+
+
+@dataclass(frozen=True)
+class DisplayResult:
+    launched: bool
+    pid: int | None = None
+    message: str = ""
+    artifacts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,6 +131,14 @@ class LaunchResult:
     pid: int | None = None
     process_started_at: str = ""
     message: str = ""
+    artifacts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class StopResult:
+    stopped: bool
+    method: str = ""
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -174,3 +224,43 @@ class NamingContext:
     type: str = ""
     tags: str = ""
     provider: str = ""
+
+
+@dataclass(frozen=True)
+class QuotaWindow:
+    used_percent: float
+    resets_at: int | None = None
+
+
+@dataclass(frozen=True)
+class StatusInput:
+    """One agent statusline payload. None or "" means the agent did not say."""
+
+    tool: str
+    native_id: str
+    cwd: str = ""
+    project: str = ""
+    session_name: str = ""
+    model_id: str = ""
+    model: str = ""
+    effort: str = ""
+    context_percent: float | None = None
+    context_tokens: int | None = None
+    cost_usd: float | None = None
+    quota_5h: QuotaWindow | None = None
+    quota_7d: QuotaWindow | None = None
+    pr_number: int | None = None
+    pr_url: str = ""
+    pr_review_state: str = ""
+
+
+@dataclass(frozen=True)
+class TreeSync:
+    """A working tree against its upstream. `readable` is False when git could not say.
+    `tracked` is False when there is no upstream to compare with."""
+
+    readable: bool
+    dirty: bool = False
+    ahead: int = 0
+    behind: int = 0
+    tracked: bool = False

@@ -15,7 +15,7 @@ conduct (reply style, stay in the primary worktree).
 
 ## Gather
 
-Locate the project's governor file with `project-config.sh find governor.md`; if it
+Locate the project's governor file with `fovea project-config find governor.md`; if it
 exits non-zero, say so and stop. Then, in parallel:
 
 - Open tickets from the tracker named there, with body, estimate, dependencies,
