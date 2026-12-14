@@ -23,7 +23,7 @@ argument-hint: "[automatically|quickly|slowly] [--max-rounds N]"
 
 Run `review-unattended.sh active`. Exit 0 means **unattended mode**: this machine opted in with `~/.config/github-review-unattended` and the `reviews.github.enabled` and `reviews.github.request` settings printed by `fovea prompt` are not `false`. Then run `review-unattended.sh next-round`, with `--max <N>`: the user's `--max-rounds <N>` when given, else the `reviews.github.max_rounds` setting printed by `fovea prompt`. It prints `round=<n>`, with `last=1` on the final round; remember whether this round is the last. If it prints `cap=reached`, skip to the stop procedure below with reason "round cap". Any other `next-round` result (an error exit) stops with the error, via the stop procedure. If `active` exits non-zero, behavior is interactive and every step below applies as written.
 
-**Stop procedure (unattended only).** Every stop in this command, including "No PR", a failed commit or push, and each exit below, goes through it. Run `review-unattended.sh reset` and `fovea phase --attn --cause question --request "<stop reason>: review and approve PR #<n>" --session <id>`, then print the final report: one table across every local-review-cycle round and every GitHub round (columns: Cycle = `local` or `github`, Round, Reviewer, Findings, Fixed, Dismissed, Deferred), built from this session's history, followed by the stop reason. Then stop and wait for the user to review and approve the PR. Never merge.
+**Stop procedure (unattended only).** Every stop in this command, including "No PR", a failed commit or push, and each exit below, goes through it. Only acceptance stops — reason "reviewer sign-off" or "no valid fixes" — record the GitHub round accepted first by running the `--review G ok --session <id>` call on the round step 2 started. Any other stop (round cap, failed commit or push, no PR, poll timeout, reviewer unavailable, an error) leaves the round unaccepted: never run `--review G ok` there. Then run `review-unattended.sh reset` and `fovea phase --attn --cause question --request "<stop reason>: review and approve PR #<n>" --session <id>`, print the final report: one table across every local-review-cycle round and every GitHub round (columns: Cycle = `local` or `github`, Round, Reviewer, Findings, Fixed, Dismissed, Deferred), built from this session's history, followed by the stop reason. Then stop and wait for the user to review and approve the PR. Never merge.
 
 ## 1. Identify the PR
 
@@ -60,7 +60,7 @@ Before anything else, whatever the report says (even `Files changed: no`), recor
 
 ## 4. Report
 
-Print the agent's report **unaltered, at top level** (session rules: tables). If it says `Files changed: no` and lists no planned actions, run `fovea phase --review G ok --session <id>`, say the round found nothing to do and polling has stopped, and stop. In unattended mode, use the stop procedure instead, reason "no valid fixes".
+Print the agent's report **unaltered, at top level** (session rules: tables). If it says `Files changed: no` and lists no planned actions, run `fovea phase --review G ok --session <id>`, say the round found nothing to do and polling has stopped, and stop. In unattended mode, use the stop procedure instead, reason "no valid fixes", which records the round accepted.
 
 ## 5. Approve the commit
 
@@ -82,7 +82,7 @@ A typed `execute` commits with the proposed message; `execute <text>` uses `<tex
 1. `git add` exactly the paths the agent listed, commit, and `git push`. If either fails, post nothing, report the error, and stop (unattended: the stop procedure, reason "commit or push failed").
 2. **After the push succeeds**, run the planned actions in order using the `gh api` snippets in the `github-review-procedure` skill's §4d (reactions, Reply, Mark Resolved, including the review-body `[RESOLVED]` edit); `pr-comment` rows go through `gh pr comment`. Skip 4d's conversational steps — the bodies are already final. Post each body exactly as planned. Confirm each resolution through the API. Report every action that fails, and keep going.
 
-If no files changed but there are planned actions (for example, rejections only), post them directly. There's no commit to gate them on. Then run `fovea phase --review G ok --session <id>`, say polling has stopped because nothing was pushed to trigger a new review, and stop (unattended: the stop procedure, reason "no valid fixes"). Skip steps 7 and 8.
+If no files changed but there are planned actions (for example, rejections only), post them directly. There's no commit to gate them on. Then run `fovea phase --review G ok --session <id>`, say polling has stopped because nothing was pushed to trigger a new review, and stop (unattended: the stop procedure, reason "no valid fixes", which records the round accepted). Skip steps 7 and 8.
 
 In unattended mode, if this is the last round (`last=1`), run the stop procedure with reason "round cap" once the actions are posted, and skip steps 7 and 8: another review would never be handled.
 

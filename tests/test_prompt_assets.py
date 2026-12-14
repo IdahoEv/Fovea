@@ -146,6 +146,22 @@ def is_known_doc(ref: str) -> bool:
     return target in PROJECT_DOCS or target.startswith(PROJECT_DOC_PREFIXES) or (ROOT / target).is_file()
 
 
+def test_unattended_stop_accepts_only_sign_off_and_no_valid_fixes() -> None:
+    text = (SKILLS / "github-review-comments" / "SKILL.md").read_text(encoding="utf-8")
+    stop = next(line for line in text.splitlines() if line.startswith("**Stop procedure"))
+    accept_clause = stop.split("Only acceptance stops")[1].split("Any other stop")[0]
+    assert "`--review G ok --session <id>`" in accept_clause
+    assert '"reviewer sign-off"' in accept_clause and '"no valid fixes"' in accept_clause
+    reject_clause = stop.split("Any other stop")[1].split("Then run")[0]
+    for reason in ("round cap", "failed commit or push", "no PR", "poll timeout", "reviewer unavailable"):
+        assert reason in reject_clause, reason
+    assert "never run `--review G ok`" in reject_clause
+    exits = [line for line in text.splitlines() if "stop procedure" in line and "no valid fixes" in line]
+    assert len(exits) == 2, exits
+    for line in exits:
+        assert "records the round accepted" in line
+
+
 def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
     text = (PROMPTS / "backends" / "opencode.md").read_text(encoding="utf-8")
     assert re.search(r"`<fovea_root>/skills/<name>/SKILL\.md` and follow it", text)
