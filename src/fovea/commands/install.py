@@ -66,13 +66,13 @@ def handle_install(args: argparse.Namespace) -> int:
         return 1 if shim_warnings else 0
     interpreter, fallback_warning = shims.wm_interpreter(search_path, sys.executable)
     _warn([fallback_warning] if fallback_warning else [])
-    opencode_dir = oc.config_dir()
+    opencode_dir = oc.config_dir().expanduser().resolve()
     actions = install_plan.plan(
         clone=clone,
         opencode_dir=opencode_dir,
         codex_dir=codex.config_dir(),
         agy_dir=agy.config_dir(args.agy_dir),
-        bin_dir=Path(args.bin_dir).expanduser(),
+        bin_dir=Path(args.bin_dir).expanduser().resolve(),
         interpreter=interpreter,
     )
     if args.dry_run:

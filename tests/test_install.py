@@ -462,6 +462,44 @@ def test_install_refuses_a_file_where_a_skills_directory_belongs(
 
 
 @pytest.mark.parametrize("key", ["codex", "agy"])
+@pytest.mark.parametrize("parts", [("skills",), ("skills", "pick")], ids=["skills", "skill"])
+def test_install_refuses_a_symlinked_ancestor_in_a_skill_tree(
+    key: str,
+    parts: tuple[str, ...],
+    dirs: dict[str, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = tmp_path / "dotfiles-skills"
+    target.mkdir()
+    link = dirs[key].joinpath(*parts)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target, target_is_directory=True)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and f"{link} is a symlink" in out
+    assert list(target.iterdir()) == []
+    assert not (dirs["oc"] / "commands").exists()
+
+
+def test_install_follows_a_symlinked_config_root(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    codex_target = tmp_path / "dotfiles-codex"
+    codex_target.mkdir()
+    dirs["codex"].symlink_to(codex_target, target_is_directory=True)
+    opencode_target = tmp_path / "dotfiles-opencode"
+    opencode_target.mkdir()
+    dirs["oc"].symlink_to(opencode_target, target_is_directory=True)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    assert (codex_target / "skills" / "start" / "SKILL.md").is_file()
+    assert (opencode_target / "commands" / "start.md").is_file()
+    assert run(capsys, "uninstall")[0] == 0
+    assert not (codex_target / "skills").exists()
+    assert not (opencode_target / "commands").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
 def test_install_refuses_a_directory_where_a_wrapper_file_belongs(
     key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:

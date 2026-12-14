@@ -163,6 +163,10 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
         if action.kind == "config":
             continue
         entry = owned.get(action.path)
+        link = _symlink_ancestor(path)
+        if link is not None:
+            found.append(f"{link} is a symlink; cannot write {action.path}")
+            continue
         blocked = _blocked_ancestor(path)
         if blocked is not None:
             found.append(f"{blocked} is not a directory; cannot write {action.path}")
@@ -184,6 +188,16 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
         if entry is None or entry.get("sha256") != sha256(on_disk):
             found.append(f"{action.path} exists and was not written by Fovea")
     return found
+
+
+def _symlink_ancestor(path: Path) -> Path | None:
+    """The nearest existing ancestor when it is a symlink, which would redirect writes outside the tree."""
+    for parent in path.parents:
+        if parent.is_symlink():
+            return parent
+        if parent.exists():
+            return None
+    return None
 
 
 def _blocked_ancestor(path: Path) -> Path | None:
