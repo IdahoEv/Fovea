@@ -276,17 +276,17 @@ def origin_head_branch(cwd: str | Path, remote: str = "origin") -> str:
     return ref.removeprefix(f"{remote}/") if ref.startswith(f"{remote}/") else ""
 
 
-def remote_show_default_branch(cwd: str | Path, remote: str = "origin") -> str:
-    """The default branch `git remote show <remote>` reports, or "" when it cannot say."""
-    res = _git(cwd, "remote", "show", remote)
+def remote_default_branch(cwd: str | Path, remote: str = "origin") -> str:
+    """The branch `<remote>`'s HEAD names, or "" when it cannot say.
+
+    `ls-remote --symref` is machine-readable; `remote show` output is localized.
+    """
+    res = _git(cwd, "ls-remote", "--symref", remote, "HEAD")
     if res.returncode != 0:
         return ""
-    marker = "HEAD branch: "
     for line in res.stdout.splitlines():
-        i = line.rfind(marker)
-        if i != -1:
-            branch = line[i + len(marker):]
-            return branch if branch and branch != "(unknown)" else ""
+        if line.startswith("ref: ") and line.endswith("\tHEAD"):
+            return line.removeprefix("ref: ").removesuffix("\tHEAD").removeprefix("refs/heads/")
     return ""
 
 
@@ -294,11 +294,10 @@ def operation_kind(cwd: str | Path) -> str:
     """The merge/rebase in progress, from git state; "" when none is."""
     if rev_verify(cwd, "MERGE_HEAD"):
         return "merge"
-    if any(
-        _path_under(cwd, _git_out(cwd, "rev-parse", "--git-path", sub)).is_dir()
-        for sub in ("rebase-merge", "rebase-apply")
-    ):
-        return "rebase"
+    for sub in ("rebase-merge", "rebase-apply"):
+        path = _git_out(cwd, "rev-parse", "--git-path", sub)
+        if path and _path_under(cwd, path).is_dir():
+            return "rebase"
     return ""
 
 

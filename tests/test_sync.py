@@ -485,3 +485,46 @@ def test_push_records_only_the_current_pr_head(sync_world: SimpleNamespace) -> N
 def test_missing_dir_is_a_usage_error(tmp_path: Path) -> None:
     args = SimpleNamespace(dir=str(tmp_path / "nonexistent"), finish=False)
     assert sync_handle(args) == 1
+
+
+def test_finish_after_a_rebase_uses_the_rebase_method_when_config_says_merge(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = conflicting_branch(sync_world)
+    set_sync_method("rebase")
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["method"] == "rebase"
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    set_sync_method("merge")
+    before = remote_head(sync_world, "feat")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 1
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert remote_head(sync_world, "feat") != before
+
+
+def test_unresolved_handoff_reports_the_operation_in_progress(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = conflicting_branch(sync_world)
+    sync(wt)
+    set_sync_method("rebase")
+    result, out = sync(wt, "--finish")
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "unresolved"
+    assert out["method"] == "merge"
+
+
+def test_pushed_head_on_a_newer_schema_record_is_ignored(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world, pushed=False)
+    (wt / ".workstream.json").write_text(json.dumps({
+        "schema_version": 999, "id": "ws-0123456789ab", "slug": "sync", "tickets": [],
+        "branch": "feat", "prs": [{"number": 7, "state": "open"}], "stage": "wip",
+        "reviews": [], "attention": [],
+    }), encoding="utf-8")
+    assert pr_lc.record_pushed_head(wt, "0" * 40, env=ENV) is False
+    assert json.loads((wt / ".workstream.json").read_text(encoding="utf-8"))["schema_version"] == 999
+

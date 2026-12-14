@@ -81,7 +81,7 @@ def default_branch(repo: str, *, run: Runner = ex.run, cwd: str | None = None) -
     """The repository's default branch per `gh`, or "" when `gh` cannot say."""
     try:
         res = run(
-            ["gh", "repo", "view", *_repo_args(repo), "--json", "defaultBranchRef",
+            ["gh", "repo", "view", *([repo] if repo else []), "--json", "defaultBranchRef",
              "-q", ".defaultBranchRef.name"],
             cwd=cwd,
             timeout=60,

@@ -27,11 +27,14 @@ Act on the exit code:
   - `conflict` — the merge (or rebase) is left in place. Go to step 2.
   - `push-failed` — the sync is not pushed (usually the remote branch has commits this
     one lacks; a rebase stops before rewriting in that case). Report `detail=`; do not
-    force-push. Once the user reconciles the remote: when this branch already contains
-    `origin/<base>` (merge committed or rebase completed), `fovea sync --finish`
-    (`next=`) retries the push — a plain re-run prints "up to date" without pushing.
-    When a rebase stopped before rewriting (`origin/<base>` not yet in HEAD), run plain
-    `fovea sync` instead; `--finish` refuses.
+    force-push. Once the user reconciles the remote:
+    - a rebase stopped before rewriting (`origin/<base>` not yet in HEAD) — run plain
+      `fovea sync`; `--finish` refuses.
+    - `origin/<branch>` has no remote ref yet or still lacks `origin/<base>` —
+      `fovea sync --finish` (`next=`) retries the push; a plain re-run prints
+      "up to date" without pushing.
+    - `origin/<branch>` already contains `origin/<base>` and HEAD holds the unpushed
+      merge — neither command pushes it; report that and stop.
   - `unresolved` — paths still conflicted after `--finish`, including the next commit of a
     multi-commit rebase; `files=` lists them. Return to step 2.
 

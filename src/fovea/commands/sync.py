@@ -63,7 +63,7 @@ def _resolve_base(worktree: Path) -> str:
             return base
     return (
         git.origin_head_branch(worktree)
-        or git.remote_show_default_branch(worktree)
+        or git.remote_default_branch(worktree)
         or forge.default_branch(git.repo_slug(worktree), cwd=str(worktree))
     )
 
@@ -126,7 +126,7 @@ def handle(args: argparse.Namespace) -> int:
     if args.finish:
         left = git.unmerged_paths(worktree)
         if left:
-            return _handoff("unresolved", "unmerged paths remain", base_ref, method, ",".join(left))
+            return _handoff("unresolved", "unmerged paths remain", base_ref, finish_method, ",".join(left))
         if paused:
             if git.unrelated_changes(worktree):
                 return _usage_error(
