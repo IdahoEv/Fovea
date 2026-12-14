@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from fovea.adapters import exec as ex
-from fovea.contracts import AgentSessionFacts
+from fovea.contracts import AgentSessionFacts, StopResult
 
 TOOL = "claude"
 RUNNING = "running"
@@ -17,6 +19,11 @@ NOT_RUNNING = "not_running"
 UNKNOWN = "unknown"
 
 Runner = Callable[..., ex.CommandResult]
+Killer = Callable[[int, int], None]
+Sleeper = Callable[[float], None]
+_REAL_OS_KILL = os.kill
+_STOP_POLLS = 10
+_STOP_INTERVAL_SECONDS = 0.1
 
 
 def config_dir(env: Mapping[str, str] | None = None) -> Path:
@@ -63,8 +70,12 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def process_start(pid: int, run: Runner = ex.run) -> str:
-    res = run(["ps", "-o", "lstart=", "-p", str(pid)], env={**os.environ, "TZ": "UTC"})
+def process_start(pid: int, run: Runner | None = None) -> str:
+    runner = ex.run if run is None else run
+    try:
+        res = runner(["ps", "-o", "lstart=", "-p", str(pid)], env={**os.environ, "TZ": "UTC"}, timeout=5)
+    except (OSError, TimeoutError):
+        return ""
     return " ".join(res.stdout.split()) if res.returncode == 0 else ""
 
 
@@ -72,9 +83,10 @@ def _same_start(recorded: str, actual: str) -> bool:
     return " ".join(recorded.split()) == " ".join(actual.split())
 
 
-def background_session_ids(run: Runner = ex.run) -> set[str] | None:
+def background_session_ids(run: Runner | None = None) -> set[str] | None:
+    runner = ex.run if run is None else run
     try:
-        res = run(["claude", "agents", "--json"], timeout=15)
+        res = runner(["claude", "agents", "--json"], timeout=15)
     except (OSError, TimeoutError):
         return None
     if res.returncode != 0:
@@ -94,30 +106,126 @@ def running_state(
     pid: int | None = None,
     process_started_at: str = "",
     env: Mapping[str, str] | None = None,
-    run: Runner = ex.run,
+    run: Runner | None = None,
     background: Callable[[Runner], set[str] | None] | None = None,
 ) -> str:
     """`running` when a live Claude process holds the session (PID + start time guard against PID reuse),
     `not_running` when no process does, `unknown` when the evidence conflicts or can't be read."""
+    runner = ex.run if run is None else run
     live = process_for_session(native_id, env)
     if live is not None:
         live_pid, live_start = live
         if pid_alive(live_pid):
-            actual = process_start(live_pid, run)
+            actual = process_start(live_pid, runner)
             if not live_start or not actual or _same_start(live_start, actual):
                 return RUNNING
     pid_unreadable = False
     if pid is not None and pid_alive(pid):
-        actual = process_start(pid, run)
+        actual = process_start(pid, runner)
         if process_started_at and actual and _same_start(process_started_at, actual):
             return RUNNING
         pid_unreadable = not actual
-    bg = (background or background_session_ids)(run)
+    bg = (background or background_session_ids)(runner)
     if bg is not None and native_id in bg:
         return RUNNING
     if pid_unreadable or (bg is None and live is None and pid is None):
         return UNKNOWN
     return NOT_RUNNING
+
+
+def _job_id_for_session(native_id: str, env: Mapping[str, str] | None = None) -> str:
+    for data in process_files(env):
+        job_id = data.get("jobId")
+        if data.get("sessionId") == native_id and isinstance(job_id, str):
+            return job_id.strip()
+    return ""
+
+
+def _candidate_processes(
+    native_id: str,
+    pid: int | None,
+    process_started_at: str,
+    env: Mapping[str, str] | None,
+) -> list[tuple[int, str]]:
+    candidates: list[tuple[int, str]] = []
+    live = process_for_session(native_id, env) if native_id else None
+    if live is not None:
+        live_pid, live_start = live
+        if not live_start and pid == live_pid and process_started_at:
+            live_start = process_started_at
+        candidates.append((live_pid, live_start))
+    if pid is not None and (live is None or pid != live[0]):
+        candidates.append((pid, process_started_at))
+    return candidates
+
+
+def stop_session(
+    native_id: str,
+    *,
+    pid: int | None = None,
+    process_started_at: str = "",
+    env: Mapping[str, str] | None = None,
+    run: Runner | None = None,
+    kill: Killer | None = None,
+    sleep: Sleeper | None = None,
+) -> StopResult:
+    runner = ex.run if run is None else run
+    killer = os.kill if kill is None else kill
+    sleeper = time.sleep if sleep is None else sleep
+
+    if native_id:
+        target = _job_id_for_session(native_id, env) or native_id
+        try:
+            rm_res = runner(["claude", "rm", target], timeout=30)
+        except (OSError, TimeoutError):
+            rm_res = None
+        if rm_res is not None and rm_res.returncode == 0:
+            for attempt in range(_STOP_POLLS + 1):
+                if attempt:
+                    sleeper(_STOP_INTERVAL_SECONDS)
+                if running_state(
+                    native_id, pid=pid, process_started_at=process_started_at, env=env, run=runner
+                ) == NOT_RUNNING:
+                    return StopResult(stopped=True, method="claude_rm")
+
+    detail = "no_pid"
+    for cand_pid, expected_start in _candidate_processes(native_id, pid, process_started_at, env):
+        if isinstance(cand_pid, bool) or cand_pid <= 1 or (killer is _REAL_OS_KILL and cand_pid == os.getpid()):
+            detail = "unverified_pid"
+            continue
+        if not expected_start.strip():
+            detail = "unverified_pid"
+            continue
+        if not pid_alive(cand_pid):
+            continue
+        actual_start = process_start(cand_pid, runner)
+        if not actual_start:
+            detail = "unverified_pid"
+            continue
+        if not _same_start(expected_start, actual_start):
+            detail = "pid_reused"
+            continue
+        try:
+            killer(cand_pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            detail = "permission_denied"
+            continue
+        for attempt in range(_STOP_POLLS + 1):
+            if not pid_alive(cand_pid):
+                break
+            if attempt < _STOP_POLLS:
+                sleeper(_STOP_INTERVAL_SECONDS)
+        if not pid_alive(cand_pid):
+            check_pid = pid if pid is not None else cand_pid
+            check_start = process_started_at if pid is not None else expected_start
+            if running_state(
+                native_id, pid=check_pid, process_started_at=check_start, env=env, run=runner
+            ) == NOT_RUNNING:
+                return StopResult(stopped=True, method="sigterm")
+        detail = "still_running"
+    return StopResult(stopped=False, detail=detail)
 
 
 def parse_hook_payload(text: str) -> dict[str, Any]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,8 +16,8 @@ from fovea.adapters.agent import claude, opencode
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.launcher import claude as claude_launcher
 from fovea.adapters.launcher import opencode as opencode_launcher
-from fovea.commands import launch
-from fovea.contracts import AgentSessionFacts, LaunchResult, LaunchSpec
+from fovea.commands import launch, runtime
+from fovea.contracts import AgentSessionFacts, LaunchResult, LaunchSpec, StopResult
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -259,3 +260,169 @@ def test_claude_running_state_unknown_when_pid_alive_but_start_unreadable(state_
         "x", pid=os.getpid(), process_started_at="Mon Nov 30 10:00:00 2026", env=env, run=run
     )
     assert result == "unknown"
+
+
+def test_claude_stop_session_prefers_claude_rm_before_sigterm(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    sessions = Path(env["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True)
+    proc_file = sessions / "4242.json"
+    proc_file.write_text(
+        json.dumps({
+            "pid": 4242,
+            "sessionId": "b8e3f716-4f92-4dad-a024-32c923107f12",
+            "jobId": "b8e3f716",
+            "kind": "bg",
+            "procStart": "Mon Nov 30 10:00:00 2026",
+        }),
+        encoding="utf-8",
+    )
+    alive = {4242}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p in alive)
+    seen_argv: list[list[str]] = []
+    signals: list[tuple[int, int]] = []
+
+    def run(argv: list[str], **_: Any) -> CommandResult:
+        seen_argv.append(argv)
+        if argv == ["claude", "rm", "b8e3f716"]:
+            alive.discard(4242)
+            proc_file.unlink(missing_ok=True)
+            return ok()
+        if argv[:2] == ["claude", "agents"]:
+            return ok("[]")
+        raise AssertionError(f"unexpected command {argv}")
+
+    res = claude.stop_session(
+        "b8e3f716-4f92-4dad-a024-32c923107f12",
+        pid=4242,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: signals.append((p, s)),
+        sleep=lambda _: None,
+    )
+    assert res == StopResult(stopped=True, method="claude_rm")
+    assert signals == []
+    assert ["claude", "rm", "b8e3f716"] in seen_argv
+
+
+def test_claude_stop_session_falls_back_to_verified_pid_sigterm(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    alive = {5150}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p in alive)
+    signals: list[tuple[int, int]] = []
+
+    def fake_kill(p: int, sig: int) -> None:
+        signals.append((p, sig))
+        if sig == signal.SIGTERM:
+            alive.discard(p)
+
+    run = runner({
+        "claude rm interactive-1": CommandResult(1, "", "No session matching 'interactive-1'"),
+        "ps": ok("Mon  Nov 30 10:00:00 2026\n"),
+        "claude agents": ok("[]"),
+    })
+    res = claude.stop_session(
+        "interactive-1",
+        pid=5150,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=fake_kill,
+        sleep=lambda _: None,
+    )
+    assert res == StopResult(stopped=True, method="sigterm")
+    assert signals == [(5150, signal.SIGTERM)]
+
+
+def test_claude_stop_session_refuses_sigterm_on_pid_reuse_or_unverified_start(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p == 6060)
+    signals: list[tuple[int, int]] = []
+
+    reused_run = runner({
+        "claude rm": CommandResult(1, "", "No session"),
+        "ps": ok("Tue Dec  1 09:00:00 2026\n"),
+    })
+    reused = claude.stop_session(
+        "stale-1",
+        pid=6060,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=reused_run,
+        kill=lambda p, s: signals.append((p, s)),
+        sleep=lambda _: None,
+    )
+    assert not reused.stopped and reused.detail == "pid_reused"
+    assert signals == []
+
+    no_recorded_start = claude.stop_session(
+        "stale-2",
+        pid=6060,
+        process_started_at="",
+        env=env,
+        run=reused_run,
+        kill=lambda p, s: signals.append((p, s)),
+        sleep=lambda _: None,
+    )
+    assert not no_recorded_start.stopped and no_recorded_start.detail == "unverified_pid"
+    assert signals == []
+
+    unreadable_ps = runner({
+        "claude rm": CommandResult(1, "", "No session"),
+        "ps": CommandResult(1, "", "ps failed"),
+    })
+    unreadable = claude.stop_session(
+        "stale-3",
+        pid=6060,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=unreadable_ps,
+        kill=lambda p, s: signals.append((p, s)),
+        sleep=lambda _: None,
+    )
+    assert not unreadable.stopped and unreadable.detail == "unverified_pid"
+    assert signals == []
+
+
+def test_claude_stop_session_reports_still_running_when_sigterm_ignored(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p == 7070)
+    signals: list[tuple[int, int]] = []
+    run = runner({
+        "claude rm": CommandResult(1, "", "No session"),
+        "ps": ok("Mon Nov 30 10:00:00 2026\n"),
+        "claude agents": ok("[]"),
+    })
+    res = claude.stop_session(
+        "stuck",
+        pid=7070,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: signals.append((p, s)),
+        sleep=lambda _: None,
+    )
+    assert not res.stopped and res.detail == "still_running"
+    assert signals == [(7070, signal.SIGTERM)]
+
+
+def test_opencode_stop_session_never_kills_shared_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "kill", lambda *_: (_ for _ in ()).throw(AssertionError("os.kill called")))
+    assert opencode.stop_session("ses_abc") == StopResult(stopped=False, detail="shared_server")
+    probe = runtime.OpenCodeProbe()
+    rec = {
+        "id": "opencode-ses_abc",
+        "tool": "opencode",
+        "native_id": "ses_abc",
+        "process": {"pid": 9999, "started_at": "Mon Nov 30 10:00:00 2026"},
+    }
+    assert probe.stop_session(rec) == StopResult(stopped=False, detail="shared_server")
