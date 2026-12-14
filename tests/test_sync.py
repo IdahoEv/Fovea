@@ -252,7 +252,7 @@ def test_finish_retries_a_push_that_failed_after_a_clean_merge(sync_world: Simpl
     result, out = sync(wt)
     assert result.returncode == 3
     assert out["handoff"] == "push-failed", result.stdout + result.stderr
-    assert out["next"] == "git pull --no-rebase origin feat && fovea sync"
+    assert out["next"] == "git pull --no-rebase origin feat && fovea sync --method merge"
     git(wt, "pull", "-q", "--no-rebase", "--no-edit", "origin", "feat")
     result, _ = sync(wt, "--finish")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -366,7 +366,7 @@ def test_rejected_push_hands_back(sync_world: SimpleNamespace) -> None:
     assert out["handoff"] == "push-failed"
     assert "rejected" in out["detail"]
     assert out["files"] == "elsewhere.txt"
-    assert out["next"] == "git pull --no-rebase origin feat && fovea sync"
+    assert out["next"] == "git pull --no-rebase origin feat && fovea sync --method merge"
 
 
 def test_rebase_method_rewrites_and_force_pushes_with_lease(sync_world: SimpleNamespace) -> None:
@@ -378,6 +378,37 @@ def test_rebase_method_rewrites_and_force_pushes_with_lease(sync_world: SimpleNa
     assert len(parents(wt)) == 1
     assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
     assert "rebase" in result.stdout
+
+
+def test_method_flag_overrides_config_default(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    advance_main(sync_world)
+    result, _ = sync(wt, "--method", "rebase")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 1
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert "rebase" in result.stdout
+
+
+def test_method_flag_merge_overrides_rebase_config(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("rebase")
+    advance_main(sync_world)
+    result, _ = sync(wt, "--method", "merge")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 2
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert "merge" in result.stdout
+
+
+def test_reconcile_command_carries_the_method_override(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    diverge_remote(sync_world)
+    advance_main(sync_world)
+    result, out = sync(wt, "--method", "rebase")
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    assert out["next"] == "git pull --rebase origin feat && fovea sync --method rebase"
 
 
 def test_rebase_conflict_hands_back_then_finishes(sync_world: SimpleNamespace) -> None:
@@ -407,7 +438,7 @@ def test_rebase_does_not_overwrite_commits_pushed_to_the_branch_elsewhere(
     assert result.returncode == 3, result.stdout + result.stderr
     assert out["handoff"] == "push-failed"
     assert out["files"] == "elsewhere.txt"
-    assert out["next"] == "git pull --rebase origin feat && fovea sync"
+    assert out["next"] == "git pull --rebase origin feat && fovea sync --method rebase"
     assert remote_head(sync_world, "feat") == before
 
 
@@ -640,7 +671,7 @@ def test_sync_hands_off_remote_only_commits_when_the_base_is_current(
     assert out["handoff"] == "push-failed"
     assert out["files"] == "elsewhere.txt"
     expected_pull = "git pull --rebase" if method == "rebase" else "git pull --no-rebase"
-    assert out["next"] == f"{expected_pull} origin feat && fovea sync"
+    assert out["next"] == f"{expected_pull} origin feat && fovea sync --method {method}"
     assert git(wt, "rev-parse", "HEAD") == before_head
     assert remote_head(sync_world, "feat") == before_remote
 
@@ -814,7 +845,7 @@ def test_reconcile_command_quotes_a_branch_name_with_shell_metacharacters(
     result, out = sync(wt)
     assert result.returncode == 3, result.stdout + result.stderr
     assert out["handoff"] == "push-failed"
-    assert out["next"] == f"git pull --no-rebase origin '{branch}' && fovea sync"
+    assert out["next"] == f"git pull --no-rebase origin '{branch}' && fovea sync --method merge"
 
 
 @pytest.mark.parametrize("corruption", ["missing_state", "missing_allowlist", "malformed_allowlist"])

@@ -1,6 +1,7 @@
 ---
 name: sync
 description: Brings `origin/<base>` into this feature branch and pushes. Run from the ticket's worktree. The model is needed only when the merge conflicts.
+argument-hint: "[merge|rebase]"
 ---
 
 # Sync the branch with its base
@@ -10,12 +11,15 @@ The model is needed only when the merge conflicts.
 
 **Step 1 — load Fovea context.** Run `fovea prompt sync` (add `--session <id>` when a `session_id:` line is already in this conversation). If it exits non-zero, stop and report its message. Follow the session rules, provider modules, and settings it prints; settings it prints override numbers written below.
 
+The default sync method is a plain merge (`git.sync_method: merge`). A user argument overrides the config setting for this run: `/sync merge` runs `fovea sync --method merge`, `/sync rebase` runs `fovea sync --method rebase`. A rebase rewrites history, so its push force-pushes with a lease.
+
 ## Steps
 
 ### 1. Run
 
 ```bash
-fovea sync
+fovea sync                          # merge or rebase per git.sync_method (default merge)
+fovea sync --method merge|rebase    # when the user passed /sync merge or /sync rebase
 ```
 
 Act on the exit code:

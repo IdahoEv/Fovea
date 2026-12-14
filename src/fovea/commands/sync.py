@@ -35,6 +35,8 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     p = subparsers.add_parser("sync", help="Bring origin/<base> into this branch and push")
     p.add_argument("--finish", action="store_true",
                    help="Complete a resolved merge/rebase, or retry its push")
+    p.add_argument("--method", default="", choices=VALID_SYNC_METHODS,
+                   help="Override git.sync_method for this run (merge|rebase)")
     runtime.add_session_args(p)
 
 
@@ -78,6 +80,9 @@ def _sync_method(worktree: Path, args: argparse.Namespace) -> str | None:
     Resolution silently drops invalid enum values, so the winning layer's raw
     value is checked here to keep a bad method a precondition error.
     """
+    override = getattr(args, "method", "")
+    if override:
+        return str(override)
     try:
         ctx = runtime.settings_for(worktree, calling_tool=runtime.calling_tool(args), worktree=worktree)
     except git.BaseRefError:
@@ -111,7 +116,7 @@ def _summary(branch: str, base_ref: str, method: str, worktree: Path) -> str:
 
 def _reconcile_command(branch: str, method: str) -> str:
     pull = "git pull --rebase" if method == "rebase" else "git pull --no-rebase"
-    return f"{pull} origin {shlex.quote(branch)} && fovea sync"
+    return f"{pull} origin {shlex.quote(branch)} && fovea sync --method {method}"
 
 
 def _diverged_from_remote(worktree: Path, branch: str, method: str) -> bool:
