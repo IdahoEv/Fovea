@@ -567,6 +567,19 @@ def test_dismiss_does_not_auto_stop_calling_session(
     assert query.read_session("claude-self-1") is not None
 
 
+def test_dismiss_guards_the_nearest_host_session_when_both_agents_are_in_env(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session_lc.start(AgentSessionFacts(tool="opencode", native_id="ses_inner", cwd=str(worktree)), env=LifecycleEnv())
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "outer")
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_inner")
+    monkeypatch.setattr("fovea.adapters.agent.detect._nearest_host", lambda *a: "opencode")
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert cli.main(["dismiss", "opencode-ses_inner"]) == 3
+    assert "calling session" in capsys.readouterr().err
+    assert query.read_session("opencode-ses_inner") is not None
+
+
 def test_dismiss_explicit_session_guards_the_calling_session(
     state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

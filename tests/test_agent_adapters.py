@@ -16,7 +16,8 @@ import pytest
 
 from fakes import tab_script_path
 from fovea import cli
-from fovea.adapters.agent import claude, opencode
+from fovea.adapters import exec as ex
+from fovea.adapters.agent import claude, detect, opencode
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.launcher import claude as claude_launcher
 from fovea.adapters.launcher import display
@@ -171,6 +172,96 @@ def test_opencode_launch_sets_pwd_and_tells_the_session_its_id(tmp_path: Path) -
     assert opencode_launcher.assign_native_id().startswith("ses_fovea")
 
 
+BOTH_HOSTS = {
+    "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "c1", "CLAUDE_PID": "200",
+    "OPENCODE": "1", "OPENCODE_SESSION_ID": "ses_o",
+}
+
+
+@pytest.mark.parametrize(
+    "lineage, expected",
+    [
+        ([(300, "/bin/zsh"), (250, "/opt/homebrew/bin/opencode"), (200, "claude")], "opencode"),
+        ([(300, "/bin/zsh"), (200, "claude"), (150, "/bin/zsh"), (100, "opencode")], "claude"),
+        # Claude's process can be named after its version, so CLAUDE_PID identifies it.
+        ([(300, "/bin/zsh"), (200, "2.1.346"), (100, "opencode")], "claude"),
+        ([(300, "/bin/zsh"), (250, "/cache/opencode/bin/opencode-pty"), (1, "launchd")], "opencode"),
+        ([(300, "/bin/zsh"), (250, "/lib/opencode-ai/bin/.opencode"), (200, "claude")], "opencode"),
+        ([(300, "/bin/zsh"), (1, "launchd")], ""),
+        ([], ""),
+    ],
+)
+def test_with_both_hosts_variables_the_nearest_ancestor_host_is_the_caller(
+    lineage: list[tuple[int, str]], expected: str
+) -> None:
+    assert detect.calling_tool(BOTH_HOSTS, lineage=lambda: lineage) == expected
+
+
+def test_one_hosts_variables_need_no_process_lookup() -> None:
+    def lineage() -> list[tuple[int, str]]:
+        raise AssertionError("not needed")
+
+    assert detect.calling_tool({"CLAUDECODE": "1"}, lineage=lineage) == "claude"
+    assert detect.calling_tool({"OPENCODE": "1"}, lineage=lineage) == "opencode"
+    assert detect.calling_tool({}, lineage=lineage) == ""
+
+
+def test_process_lineage_walks_parents_nearest_first() -> None:
+    table = "    1     0 /sbin/launchd\n  10     1 /Apps/Herdr Core.app/hold\n  20    10 opencode\n  30    20 /bin/zsh\n"
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        return CommandResult(0, table, "")
+
+    assert detect.process_lineage(30, run) == [
+        (30, "/bin/zsh"), (20, "opencode"), (10, "/Apps/Herdr Core.app/hold"), (1, "/sbin/launchd"),
+    ]
+    assert detect.process_lineage(30, lambda argv, **kwargs: CommandResult(1, "", "no")) == []
+
+
+@pytest.mark.parametrize("launcher", ["claude", "opencode"])
+def test_launched_agents_do_not_inherit_the_callers_session(
+    launcher: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key, value in {**BOTH_HOSTS, "CLAUDE_CONFIG_DIR": str(tmp_path)}.items():
+        monkeypatch.setenv(key, value)
+    seen = _launch_env(launcher, tmp_path)
+    assert not set(BOTH_HOSTS) & set(seen)
+    assert seen["CLAUDE_CONFIG_DIR"] == str(tmp_path) and seen["PWD"] == str(tmp_path)
+
+
+def test_every_session_id_variable_is_stripped_from_launched_agents() -> None:
+    session_vars = {var for names in detect.SESSION_ENV_VARS.values() for var in names}
+    assert session_vars <= set(ex.CALLER_VARS)
+
+
+@pytest.mark.parametrize("launcher", ["claude", "opencode"])
+def test_detached_launchers_do_not_inherit_the_callers_terminal(
+    launcher: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HC_TERMINAL_ID", "caller-terminal")
+    monkeypatch.setenv("HC_SCOPE", "caller-scope")
+    seen = _launch_env(launcher, tmp_path)
+    assert "HC_TERMINAL_ID" not in seen and "HC_SCOPE" not in seen
+
+
+def _launch_env(launcher: str, tmp_path: Path) -> dict[str, str]:
+    kickoff = tmp_path / "kickoff.md"
+    kickoff.write_text("go", encoding="utf-8")
+    spec = LaunchSpec(tool=launcher, worktree=str(tmp_path), kickoff_path=str(kickoff),
+                      log_path=str(tmp_path / "launch.log"))
+    seen: dict[str, Any] = {}
+
+    def record(argv: list[str], **kwargs: Any) -> Any:
+        seen.update(kwargs["env"])
+        return CommandResult(0, "", "") if launcher == "claude" else SimpleNamespace(pid=42)
+
+    if launcher == "claude":
+        claude_launcher.launch(spec, run=record)
+    else:
+        opencode_launcher.launch(spec, lambda s, argv: display.open(s, argv, spawn=record))
+    return seen
+
+
 def _bin_with_fake_opencode(tmp_path: Path) -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -219,7 +310,7 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> No
     # State and config roots follow the caller, not the tab shell's rc environment.
     assert shlex.quote(str(fake_oc.parent)) in body
     assert f"export XDG_STATE_HOME={shlex.quote(str(tmp_path / 'state'))}" in body
-    assert "HC_TERMINAL_ID" not in body
+    assert "caller-terminal" not in body and "export HC_" not in body
     # Only path-valued keys are exported; credential-shaped variables stay off disk.
     assert "sk-secret" not in body and "FOVEA_TOKEN" not in body and "OPENCODE_API_KEY" not in body
     assert tab_script.parent != tmp_path  # a private temp file, not left in the worktree
@@ -269,6 +360,34 @@ def test_terminal_tab_delivers_untrusted_prompt_via_script_file_not_typed_text(t
     assert Path(recorded["cwd"]) == tmp_path.resolve()  # the script cd's to the worktree itself
     assert not pwned.exists()
     assert not tab_script.exists()  # the script removes itself before exec'ing the agent
+
+
+def test_terminal_tab_does_not_pass_the_tab_shells_caller_variables_to_the_agent(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        seen.update(argv=argv, **kwargs)
+        return CommandResult(0, "", "")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    env_out = tmp_path / "env.json"
+    fake_oc = bin_dir / "opencode"
+    fake_oc.write_text(
+        f"#!{sys.executable}\nimport json, os\n"
+        "json.dump(dict(os.environ), open(os.environ['FAKE_ENV_OUT'], 'w'))\n",
+        encoding="utf-8",
+    )
+    fake_oc.chmod(0o755)
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
+    assert display.open(spec, ["opencode"], run=run, env={"PATH": str(bin_dir)}).launched
+
+    stale = {key: "stale" for key in ex.CALLER_VARS}
+    subprocess.run(
+        [str(_tab_script_path(seen["argv"][2]))],
+        check=True, env={**stale, "FAKE_ENV_OUT": str(env_out), "PATH": "/nonexistent"},
+    )
+    assert not set(ex.CALLER_VARS) & set(json.loads(env_out.read_text(encoding="utf-8")))
 
 
 def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:

@@ -154,12 +154,10 @@ def probe_for(tool: str) -> ClaudeProbe | OpenCodeProbe | None:
 
 
 def env_caller_session_id() -> str:
-    for tool in KNOWN_TOOLS:
-        probe = probe_for(tool)
-        native = probe.env_native_id() if probe is not None else ""
-        if native:
-            return session_lc.session_id_of(tool, native)
-    return ""
+    tool = detect.calling_tool(os.environ)
+    probe = probe_for(tool)
+    native = probe.env_native_id() if probe is not None else ""
+    return session_lc.session_id_of(tool, native) if native else ""
 
 
 def running_check(caller_session_id: str = "") -> session_lc.RunningCheck:

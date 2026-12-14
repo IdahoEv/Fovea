@@ -10,8 +10,10 @@ import pytest
 
 AGENT_ENV_VARS = (
     "HC_TERMINAL_ID",
+    "HC_SCOPE",
     "CLAUDECODE",
     "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_PID",
     "OPENCODE",
     "OPENCODE_SESSION_ID",
 )
