@@ -1,0 +1,175 @@
+"""Quota warnings (group 4) and reading-backed usage values (`ui.quota_warning.<agent>`)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from fovea.record.query import WorkstreamEntry
+from fovea.settings.layers import SettingsContext, load_yaml_with_lines
+from fovea.ui import detail, screens, triage, values
+from fovea.ui.view import standalone_row, workstream_row
+
+NOW = "2026-12-11T12:00:00Z"
+FRESH = "2026-12-11T11:59:00Z"
+STALE = "2026-12-11T11:00:00Z"
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def ctx(user: str = "") -> SettingsContext:
+    defaults = (ROOT / "assets" / "defaults" / "config.yaml").read_text(encoding="utf-8")
+    layers = [load_yaml_with_lines(defaults, "defaults", "D")]
+    if user:
+        layers.append(load_yaml_with_lines(user, "user", "U"))
+    return SettingsContext(layers=tuple(layers))
+
+
+CLAUDE_CTX = 'ui:\n  quota_warning:\n    claude: 80\n'
+
+
+def reading(pct: float, *, read_at: str = FRESH, tool: str = "claude") -> dict:
+    return {
+        "read_at": read_at,
+        "tool": tool,
+        "session_id": "claude-1",
+        "model": {"name": "Opus"},
+        "effort": "high",
+        "context": {"used_percentage": 42},
+        "cost_usd": 1.5,
+        "quota": {"5h": {"used_percentage": pct}, "7d": {"used_percentage": 10}},
+    }
+
+
+def lead(tool: str = "claude") -> dict:
+    return {
+        "id": f"{tool}-1", "tool": tool, "state": "open", "role": "lead", "workstream_id": "ws-1",
+        "activity": {"value": "working", "updated_at": NOW}, "cwd": "/work/x", "repo": "acme/widget",
+    }
+
+
+def entry() -> WorkstreamEntry:
+    record = {"id": "ws-1", "slug": "add widget", "tickets": [{"provider": "github", "id": "7"}]}
+    return WorkstreamEntry("ws-1", "/work/x", "ok", record)
+
+
+def ws_row(read: dict | None, *, settings: SettingsContext | None = None, tool: str = "claude"):
+    readings = {f"{tool}-1": read} if read is not None else {}
+    return workstream_row(
+        entry(), [lead(tool)], {f"{tool}-1": "running"}, settings if settings is not None else ctx(CLAUDE_CTX),
+        NOW, readings=readings,
+    )
+
+
+def quota_alerts(row) -> list:
+    return [a for a in row.alerts if a.cause == "quota"]
+
+
+def test_a_fresh_reading_over_the_threshold_raises_a_group_4_warning() -> None:
+    row = ws_row(reading(96))
+    assert row.group == 4 and "!" in row.tags
+    [alert] = quota_alerts(row)
+    assert "96%" in alert.request and "80%" in alert.request and alert.since == FRESH
+    assert (row.quota_5h_pct, row.quota_7d_pct, row.model, row.effort) == (96, 10, "Opus", "high")
+    assert row.context_percent == 42 and row.cost_usd == 1.5 and not row.quota_stale
+
+
+def test_the_warning_clears_on_a_fresh_reading_below_the_threshold() -> None:
+    row = ws_row(reading(50))
+    assert quota_alerts(row) == [] and row.group != 4 and "!" not in row.tags
+
+
+def test_a_stale_over_threshold_reading_still_warns_but_is_marked_stale() -> None:
+    row = ws_row(reading(96, read_at=STALE))
+    assert row.group == 4 and quota_alerts(row) and row.quota_stale
+
+
+def test_a_stale_below_threshold_reading_does_not_warn() -> None:
+    row = ws_row(reading(50, read_at=STALE))
+    assert quota_alerts(row) == []
+
+
+def test_no_reading_shows_na_and_no_warning() -> None:
+    row = ws_row(None)
+    assert quota_alerts(row) == [] and row.quota_5h_pct is None
+    title_ctx = ctx('ui:\n  templates:\n    simple_list: "5h {quota_5h} cost {cost}"\n')
+    assert screens.render_title("simple_list", row, title_ctx) == "5h NA cost $NA"
+
+
+def test_unset_threshold_means_no_warning_but_values_still_show() -> None:
+    row = ws_row(reading(96), settings=ctx())
+    assert quota_alerts(row) == [] and row.quota_5h_pct == 96
+
+
+def test_the_threshold_is_per_agent() -> None:
+    opencode_reading = reading(96, tool="opencode")
+    row = ws_row(opencode_reading, tool="opencode")  # only claude threshold set
+    assert quota_alerts(row) == [] and row.quota_5h_pct == 96
+    both = ctx("ui:\n  quota_warning:\n    claude: 80\n    opencode: 90\n")
+    assert quota_alerts(ws_row(opencode_reading, settings=both, tool="opencode"))
+
+
+def test_an_ended_session_gets_no_quota_warning() -> None:
+    ended = {**lead(), "state": "ended"}
+    row = workstream_row(entry(), [ended], {"claude-1": "not_running"}, ctx(CLAUDE_CTX), NOW,
+                         readings={"claude-1": reading(96)})
+    assert quota_alerts(row) == []
+
+
+def test_standalone_session_warns_in_group_4() -> None:
+    session = {**lead(), "workstream_id": ""}
+    row = standalone_row(session, "running", NOW, lambda p: True,
+                         reading=reading(99), threshold=80)
+    assert row is not None and row.group == 4 and "!" in row.tags and quota_alerts(row)
+
+
+def test_usage_values_reach_screens_values_and_detail() -> None:
+    row = ws_row(reading(96, read_at=STALE))
+    title_ctx = ctx('ui:\n  templates:\n    simple_list: "{quota_5h} {cost} {context} {model}"\n')
+    assert screens.render_title("simple_list", row, title_ctx) == "96% (stale) $1.50 (stale) 42% (stale) Opus"
+
+    items = values.workstream_items(row, entry().record or {}, ctx(CLAUDE_CTX), None, NOW)
+    assert items["quota_5h"].value.text == "96%" and items["quota_5h"].value.stale
+    assert items["cost"].value.text == "$1.50"
+    missing = values.workstream_items(ws_row(None), entry().record or {}, ctx(CLAUDE_CTX), None, NOW)
+    assert missing["quota_5h"].value.text is None and missing["quota_5h"].value.unavailable == "NA"
+
+    found = detail.workstream_detail(
+        entry(), [lead()], {"claude-1": "running"}, ctx(CLAUDE_CTX), NOW,
+        lambda tool, native: "", readings={"claude-1": reading(96, read_at=STALE)},
+    )
+    text = detail.render_workstream_detail(found)
+    assert "[!] quota:" in text and "96%" in text and "stale" in text
+
+
+def test_detail_shows_na_quota_for_an_agent_without_a_reading() -> None:
+    found = detail.session_detail(lead("opencode"), "running", NOW, lambda t, n: "", reading={})
+    text = detail.render_session_detail(found)
+    assert "quota 5h: NA" in text and "quota 7d: NA" in text
+
+
+def test_quota_warning_sorts_after_ready_and_before_waiting() -> None:
+    from fovea.ui.view import Alert, urgency_group
+
+    quota = Alert(wait_id="", cause="quota", request="5h", since=NOW, scope="session")
+    assert urgency_group([quota], True, "waiting")[0] == 3  # ready to merge outranks quota
+    assert urgency_group([quota], False, "waiting")[0] == 4
+    assert urgency_group([quota], False, "working")[0] == 4
+
+
+def test_triage_list_shows_the_quota_outcome_after_a_reading_snapshot() -> None:
+    snapshot = {
+        "schema_version": 0, "host_id": "h" * 32, "read_at": NOW,
+        "sessions": [lead()], "running_checks": [{"session_id": "claude-1", "state": "running"}],
+        "workstreams": [{"id": "ws-1", "path": "/work/x", "status": "ok", "reason": "", "record": entry().record}],
+        "readings": {"claude-1": reading(96)},
+    }
+    rows = triage.build([snapshot], now=NOW, settings={"ws-1": ctx(CLAUDE_CTX)}, dir_exists=lambda p: True)
+    assert rows[0].group == 4
+    text = triage.render_list(rows, NOW, settings={"ws-1": ctx(CLAUDE_CTX)}, default_settings=ctx(CLAUDE_CTX))
+    assert "quota" in text and "96%" in text
+
+
+@pytest.mark.parametrize("pct,over", [(80, False), (81, True)])
+def test_the_threshold_is_strictly_over(pct: int, over: bool) -> None:
+    assert bool(quota_alerts(ws_row(reading(pct)))) is over

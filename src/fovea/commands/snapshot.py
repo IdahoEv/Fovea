@@ -154,6 +154,7 @@ def _workstream_output(
         entry, _linked(data.host, entry.id), data.running, data.settings.get(entry.id), data.now, resume_command,
         pr_entry, tree=tree,
         project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
+        readings=data.host.readings, settings_fallback=_safe_settings(entry.path) if entry.path else None,
     )
     header = _title_header(found, data.settings.get(entry.id), tree, titled=titled, warned=warned)
     return found, detail.render_workstream_detail(found, shown=shown, header=header)
@@ -170,7 +171,7 @@ def _session_output(
     tree = _tree(cwd, pr_head)
     found = detail.session_detail(
         session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
-        tree=tree, host=host_id,
+        tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", "")), {}),
     )
     ctx = data.settings.get(entry.id) if entry is not None else None
     warned: set[str] = set()
@@ -193,6 +194,7 @@ def _worktree_output(
     tree = _tree(path)
     found = detail.worktree_detail(
         worktree, here, data.running, data.now, resume_command, tree=tree, host=host_id,
+        readings=data.host.readings,
     )
     header = _title_header(found, _safe_settings(path), tree, titled=titled)
     return found, detail.render_worktree_detail(found, header=header)
@@ -244,11 +246,13 @@ def _list(args: argparse.Namespace) -> int:
     projects = _projects(data.host)
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,
+        readings=data.host.readings,
         unlinked_worktrees=discovery.unlinked_worktrees(data.host), projects=projects,
     )
+    default_settings = _safe_settings(".")
     rows = triage.build(
         [snapshot, *query.list_cache_hosts()], now=data.now, settings=data.settings, prs=pr_cache.entries(prs),
-        projects=projects, local_host=host_id,
+        projects=projects, local_host=host_id, settings_fallback=default_settings,
     )
     rows = triage.filter_rows(rows, project=args.project, host=args.host)
     if args.json:
@@ -257,7 +261,6 @@ def _list(args: argparse.Namespace) -> int:
     width = args.width if args.width is not None else (shutil.get_terminal_size().columns if sys.stdout.isatty() else 0)
     color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     errors: list[str] = []
-    default_settings = _safe_settings(".")
     text = triage.render_list(
         rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
         settings=data.settings, default_settings=default_settings, template_errors=errors,

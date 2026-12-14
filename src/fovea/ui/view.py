@@ -11,7 +11,7 @@ from typing import Any
 from fovea.contracts import NamingContext, TicketFact, TreeState
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
-from fovea.settings.resolve import resolve_all
+from fovea.settings.resolve import resolve, resolve_all
 from fovea.ui import tags as tag_rules
 from fovea.ui.names import derive_key, format_text
 
@@ -80,6 +80,14 @@ class Row:
     pr: int = 0
     pr_url: str = ""
     ticket_url: str = ""
+    quota_5h_pct: float | None = None
+    quota_7d_pct: float | None = None
+    quota_read_at: str = ""
+    quota_stale: bool = False
+    model: str = ""
+    effort: str = ""
+    context_percent: float | None = None
+    cost_usd: float | None = None
     helpers: tuple[Row, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
@@ -137,14 +145,122 @@ def _alerts(record: Mapping[str, Any] | None, scope: str, session_id: str = "") 
     ]
 
 
+QUOTA_GROUP = 4
+QUOTA_CAUSE = "quota"
+QUOTA_FRESH_SECONDS = 300
+
+
+def _pct(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _fmt_threshold(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else f"{value:g}"
+
+
+def usage_fields(reading: Mapping[str, Any] | None, now: str) -> dict[str, Any]:
+    """A session reading's usage values as Row fields; empty when there is no reading."""
+    if not isinstance(reading, Mapping) or not reading:
+        return {}
+    fields: dict[str, Any] = {}
+    raw_quota = reading.get("quota")
+    quota: Mapping[str, Any] = raw_quota if isinstance(raw_quota, Mapping) else {}
+    for key, window in (("quota_5h_pct", "5h"), ("quota_7d_pct", "7d")):
+        entry = quota.get(window)
+        pct = _pct(entry.get("used_percentage")) if isinstance(entry, Mapping) else None
+        if pct is not None:
+            fields[key] = pct
+    read_at = str(reading.get("read_at", "") or "")
+    if read_at:
+        fields["quota_read_at"] = read_at
+        old = seconds_old(read_at, now)
+        fields["quota_stale"] = old is None or old > QUOTA_FRESH_SECONDS
+    model = reading.get("model")
+    if isinstance(model, Mapping):
+        model = model.get("name") or model.get("id") or ""
+    if isinstance(model, str) and model:
+        fields["model"] = model
+    if isinstance(reading.get("effort"), str) and reading["effort"]:
+        fields["effort"] = str(reading["effort"])
+    raw_context = reading.get("context")
+    context: Mapping[str, Any] = raw_context if isinstance(raw_context, Mapping) else {}
+    pct = _pct(context.get("used_percentage"))
+    if pct is not None:
+        fields["context_percent"] = pct
+    cost = _pct(reading.get("cost_usd"))
+    if cost is not None:
+        fields["cost_usd"] = cost
+    return fields
+
+
+def quota_threshold(ctx: SettingsContext | None, agent: str) -> float | None:
+    """`ui.quota_warning.<agent>`; unset (or not a number) means no quota warning for that agent."""
+    if ctx is None or not agent:
+        return None
+    return _pct(resolve(f"ui.quota_warning.{agent}", ctx))
+
+
+def quota_alert(
+    reading: Mapping[str, Any] | None, threshold: float | None, session_id: str, now: str
+) -> Alert | None:
+    """Group-4 derived [!] when the latest reading is over the agent's threshold.
+
+    It clears only when a later reading falls to/below the threshold: an over-threshold
+    reading still warns while stale (marked so by its fields), because no fresh
+    below-threshold reading has replaced it."""
+    if not isinstance(reading, Mapping) or threshold is None:
+        return None
+    raw_quota = reading.get("quota")
+    quota: Mapping[str, Any] = raw_quota if isinstance(raw_quota, Mapping) else {}
+    over: list[tuple[str, float]] = []
+    for label, window in (("5h", "5h"), ("7d", "7d")):
+        entry = quota.get(window)
+        pct = _pct(entry.get("used_percentage")) if isinstance(entry, Mapping) else None
+        if pct is not None and pct > threshold:
+            over.append((label, pct))
+    if not over:
+        return None
+    label, pct = max(over, key=lambda item: item[1])
+    return Alert(
+        wait_id="",
+        cause=QUOTA_CAUSE,
+        request=f"{label} quota at {int(pct)}% (warning threshold {_fmt_threshold(threshold)}%)",
+        since=str(reading.get("read_at", "") or now),
+        scope="session",
+        session_id=session_id,
+    )
+
+
+def _stopped(session: Mapping[str, Any] | None, running: str) -> bool:
+    return session is None or session.get("state") == "ended" or running in STOPPED
+
+
+def _with_quota(
+    alerts: list[Alert],
+    session: Mapping[str, Any],
+    running: str,
+    reading: Mapping[str, Any] | None,
+    threshold: float | None,
+    now: str,
+) -> list[Alert]:
+    if _stopped(session, running):
+        return alerts
+    alert = quota_alert(reading, threshold, str(session.get("id", "")), now)
+    return [*alerts, alert] if alert else alerts
+
+
 def urgency_group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
-    """[!] groups 1 (permission or question) and 2 (other alerts), 3 ready to merge, then by status."""
-    if alerts:
-        oldest = min(a.since for a in alerts)
-        urgent = any(a.cause in URGENT_CAUSES for a in alerts)
+    """[!] groups 1 (permission or question) and 2 (other alerts), 3 ready to merge,
+    4 quota warnings, then by status."""
+    real = [a for a in alerts if a.cause != QUOTA_CAUSE]
+    if real:
+        oldest = min(a.since for a in real)
+        urgent = any(a.cause in URGENT_CAUSES for a in real)
         return (1 if urgent else 2), oldest
     if ready:
         return 3, ""
+    if alerts:
+        return QUOTA_GROUP, min(a.since for a in alerts)
     return STATUS_GROUPS.get(status, LATE_GROUP), ""
 
 
@@ -305,16 +421,25 @@ def _agent(session: Mapping[str, Any] | None, running: str) -> str:
     return f"{session.get('tool', '')}?"
 
 
-def helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
+def helper_row(
+    session: Mapping[str, Any],
+    running: str,
+    now: str,
+    *,
+    reading: Mapping[str, Any] | None = None,
+    threshold: float | None = None,
+) -> Row:
     status, note = session_status(session, running, now)
-    alerts = _alerts(session, "session", str(session.get("id", "")))
+    alerts = _with_quota(_alerts(session, "session", str(session.get("id", ""))), session, running,
+                         reading, threshold, now)
     group, since = urgency_group(alerts, False, status)
+    usage = usage_fields(reading, now)
     return Row(
         kind="helper",
         glyph=GLYPHS["helper"],
         agent=_agent(session, running),
         name=session_name(session),
-        tags=tuple(tag_rules.session_tags(dict(session))),
+        tags=tuple(tag_rules.session_tags(dict(session), attention=bool(alerts))),
         status=status,
         group=group,
         since=since,
@@ -326,6 +451,7 @@ def helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
         workstream_id=str(session.get("workstream_id", "")),
         session_id=str(session.get("id", "")),
         path=str(session.get("cwd", "")),
+        **usage,
     )
 
 
@@ -346,6 +472,9 @@ def workstream_row(
     now: str,
     pr_entry: Mapping[str, Any] | None = None,
     project: str = "",
+    *,
+    readings: Mapping[str, Any] | None = None,
+    settings_fallback: SettingsContext | None = None,
 ) -> Row:
     # An unreadable record may be another workstream's, so it supplies nothing.
     record = (entry.record or {}) if entry.status == "ok" else {}
@@ -360,6 +489,12 @@ def workstream_row(
     alerts = _alerts(record, "workstream")
     for session in linked:
         alerts.extend(_alerts(session, "session", str(session.get("id", ""))))
+    ctx = settings_ctx or settings_fallback
+    lead_reading = (readings or {}).get(str(lead.get("id", ""))) if lead else None
+    lead_agent = str((lead_reading or {}).get("tool") or (lead.get("tool", "") if lead else ""))
+    if lead is not None:
+        alerts = _with_quota(alerts, lead, lead_running, lead_reading, quota_threshold(ctx, lead_agent), now)
+    usage = usage_fields(lead_reading, now)
     values = resolve_all(settings_ctx) if settings_ctx is not None and entry.status == "ok" else {}
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
     ready = readiness.ready
@@ -376,7 +511,13 @@ def workstream_row(
         row_tags.append(lead_purpose)
     helpers = [s for s in linked if s is not lead]
     helper_rows = tuple(
-        helper_row(h, running.get(str(h.get("id")), UNKNOWN), now)
+        helper_row(
+            h, running.get(str(h.get("id")), UNKNOWN), now,
+            reading=(readings or {}).get(str(h.get("id", ""))),
+            threshold=quota_threshold(
+                ctx, str(((readings or {}).get(str(h.get("id", ""))) or {}).get("tool") or h.get("tool", ""))
+            ),
+        )
         for h in sorted(helpers, key=lambda s: str(s.get("id", "")))
     )
     return Row(
@@ -407,15 +548,23 @@ def workstream_row(
         pr_url=_current_pr_url(record),
         ticket_url=_ticket_url(record),
         helpers=helper_rows,
+        **usage,
     )
 
 
 def standalone_row(
-    session: Mapping[str, Any], running: str, now: str, dir_exists: DirExists = is_dir
+    session: Mapping[str, Any],
+    running: str,
+    now: str,
+    dir_exists: DirExists = is_dir,
+    *,
+    reading: Mapping[str, Any] | None = None,
+    threshold: float | None = None,
 ) -> Row | None:
     """A session outside any workstream shows while it may be running or holds an open alert,
     unless its directory is gone: once a worktree is removed its sessions have nothing left to do."""
-    alerts = _alerts(session, "session", str(session.get("id", "")))
+    alerts = _with_quota(_alerts(session, "session", str(session.get("id", ""))), session, running,
+                         reading, threshold, now)
     status, note = session_status(session, running, now)
     cwd = str(session.get("cwd", ""))
     if not alerts and (status == "ended" or (cwd and not dir_exists(cwd))):
@@ -426,7 +575,7 @@ def standalone_row(
         glyph=GLYPHS["standalone"],
         agent=_agent(session, running),
         name=session_name(session),
-        tags=tuple(tag_rules.session_tags(dict(session))),
+        tags=tuple(tag_rules.session_tags(dict(session), attention=bool(alerts))),
         status=status,
         group=group,
         since=since,
@@ -437,6 +586,7 @@ def standalone_row(
         project=str(session.get("repo", "")),
         session_id=str(session.get("id", "")),
         path=str(session.get("cwd", "")),
+        **usage_fields(reading, now),
     )
 
 
@@ -481,8 +631,11 @@ def build_rows(
     projects: Mapping[str, str] | None = None,
     dir_exists: DirExists = is_dir,
     unlinked_worktrees: Sequence[Mapping[str, Any]] = (),
+    readings: Mapping[str, Any] | None = None,
+    settings_fallback: SettingsContext | None = None,
 ) -> list[Row]:
     """Entries in urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown/none."""
+    readings_map = readings if readings is not None else getattr(host, "readings", {})
     standalone = unlinked_sessions(host)
     unlinked_ids = {id(s) for s in standalone}
     linked: dict[str, list[dict[str, Any]]] = {}
@@ -493,11 +646,18 @@ def build_rows(
         workstream_row(
             entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id),
             (projects or {}).get(entry.id, ""),
+            readings=readings_map, settings_fallback=settings_fallback,
         )
         for entry in host.workstreams
     ]
     for session in standalone:
-        row = standalone_row(session, running.get(str(session.get("id")), UNKNOWN), now, dir_exists)
+        sid = str(session.get("id", ""))
+        reading = readings_map.get(sid) if isinstance(readings_map, Mapping) else None
+        agent = str((reading or {}).get("tool") or session.get("tool", ""))
+        row = standalone_row(
+            session, running.get(sid, UNKNOWN), now, dir_exists,
+            reading=reading, threshold=quota_threshold(settings_fallback, agent),
+        )
         if row is not None:
             rows.append(row)
     rows.extend(worktree_row(w, standalone) for w in unlinked_worktrees)

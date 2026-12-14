@@ -52,7 +52,12 @@ def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
         for c in snapshot.get("running_checks", [])
         if isinstance(c, dict)
     }
-    return HostState(sessions=sessions, workstreams=workstreams), running
+    carried_readings = snapshot.get("readings")
+    readings = (
+        {str(k): v for k, v in carried_readings.items() if isinstance(v, dict)}
+        if isinstance(carried_readings, dict) else {}
+    )
+    return HostState(sessions=sessions, workstreams=workstreams, readings=readings), running
 
 
 def unreadable(snapshot: Mapping[str, Any]) -> str:
@@ -100,6 +105,7 @@ def build(
     projects: Mapping[str, str] | None = None,
     dir_exists: DirExists = is_dir,
     local_host: str = "",
+    settings_fallback: SettingsContext | None = None,
 ) -> list[Row]:
     """Rows from the newest snapshot of each host, in urgency order, with unsubstantiated hosts' rows last
     as the stale section. Directories are checked only on `local_host` (every host when it is unset)."""
@@ -116,7 +122,10 @@ def build(
         unlinked = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
         carried = snapshot.get("projects")
         known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
-        built = build_rows(host, running, settings or {}, now, prs, known, exists, unlinked)
+        built = build_rows(
+            host, running, settings or {}, now, prs, known, exists, unlinked,
+            readings=host.readings, settings_fallback=settings_fallback,
+        )
         stale = is_stale(snapshot, now)
         rows.extend(_on_host(row, label, stale, read_at) for row in built)
     return sorted(rows, key=lambda r: (r.stale, r.group, r.since or "~", r.name))

@@ -62,13 +62,14 @@ def _workstream_items(entry: WorkstreamEntry, host: HostState, now: str) -> valu
     ctx = runtime.settings_for(entry.path)
     pr_entry = pr_cache.entries(pr_cache.targets(HostState(sessions=(), workstreams=(entry,)))).get(entry.id)
     row = view.workstream_row(
-        entry, linked, running, ctx, now, pr_entry, pr_cache.repo_slug_of(entry.path)
+        entry, linked, running, ctx, now, pr_entry, pr_cache.repo_slug_of(entry.path),
+        readings=host.readings, settings_fallback=ctx,
     )
     return values.workstream_items(row, entry.record, ctx, pr_entry, now)
 
 
-def _session_items(session: dict[str, Any], now: str) -> values.Items:
-    row = view.helper_row(session, runtime.running_check()(session), now)
+def _session_items(session: dict[str, Any], now: str, reading: dict[str, Any] | None = None) -> values.Items:
+    row = view.helper_row(session, runtime.running_check()(session), now, reading=reading)
     if session.get("role") != "helper":
         row = replace(row, kind="standalone", glyph=view.GLYPHS["standalone"])
     return values.session_items(row, session)
@@ -90,7 +91,7 @@ def _live_items(args: argparse.Namespace) -> tuple[values.Items, str] | None:
     now = utc_now()
     if kind == "workstream":
         return _workstream_items(obj, host, now), obj.path
-    return _session_items(obj, now), str(obj.get("cwd") or args.dir)
+    return _session_items(obj, now, host.readings.get(str(obj.get("id", "")))), str(obj.get("cwd") or args.dir)
 
 
 def _missing(lines: list[Line], items: values.Items) -> list[str]:

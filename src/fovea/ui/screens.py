@@ -59,6 +59,15 @@ def _sync_style(glyphs: str) -> str:
     return _AMBER if glyphs else ""
 
 
+def _usage_value(
+    value: float | None, stale: bool, unavailable: str, *, percent: bool = False, money: bool = False
+) -> TemplateValue:
+    if value is None:
+        return TemplateValue(None, unavailable=unavailable)
+    text = f"{int(value)}%" if percent else f"${value:.2f}" if money else f"{int(value)}%"
+    return TemplateValue(text, stale=stale)
+
+
 def entry_values(
     row: Row, tree: TreeState | None = None, *, rich: bool = False
 ) -> dict[str, TemplateValue]:
@@ -80,6 +89,16 @@ def entry_values(
         "ticket": row.ticket,
     }
     values = {key: TemplateValue(text) for key, text in texts.items()}
+    values.update(
+        {
+            "model": TemplateValue(row.model),
+            "effort": TemplateValue(row.effort),
+            "context": _usage_value(row.context_percent, row.quota_stale, "NA"),
+            "cost": _usage_value(row.cost_usd, row.quota_stale, "$NA", money=True),
+            "quota_5h": _usage_value(row.quota_5h_pct, row.quota_stale, "NA", percent=True),
+            "quota_7d": _usage_value(row.quota_7d_pct, row.quota_stale, "NA", percent=True),
+        }
+    )
     if not rich:
         return values
     tags_text = texts["tags"]
