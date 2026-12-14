@@ -247,7 +247,7 @@ def workstream_key(record: Mapping[str, Any], settings_ctx: SettingsContext | No
 
 def workstream_name(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
     key = workstream_key(record, settings_ctx)
-    label = str(record.get("title") or record.get("slug") or record.get("id", ""))
+    label = str(record.get("slug") or record.get("title") or record.get("id", ""))
     return f"{key} {label}".strip()
 
 
@@ -286,7 +286,7 @@ def _agent(session: Mapping[str, Any] | None, running: str) -> str:
     return f"{session.get('tool', '')}?"
 
 
-def _helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
+def helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
     status, note = session_status(session, running, now)
     alerts = _alerts(session, "session", str(session.get("id", "")))
     group, since = urgency_group(alerts, False, status)
@@ -357,7 +357,7 @@ def workstream_row(
         row_tags.append(lead_purpose)
     helpers = [s for s in linked if s is not lead]
     helper_rows = tuple(
-        _helper_row(h, running.get(str(h.get("id")), UNKNOWN), now)
+        helper_row(h, running.get(str(h.get("id")), UNKNOWN), now)
         for h in sorted(helpers, key=lambda s: str(s.get("id", "")))
     )
     return Row(

@@ -15,7 +15,7 @@ from typing import Any
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
-from fovea.commands import discovery, pr_cache, runtime
+from fovea.commands import discovery, pr_cache, runtime, targets
 from fovea.contracts import TreeState
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
@@ -25,9 +25,7 @@ from fovea.settings.layers import SettingsContext
 from fovea.ui import detail, triage, view
 from fovea.ui import snapshot as ui_snapshot
 
-WORKSTREAM_ID_RE = re.compile(r"^ws-[0-9a-f]{12}$")
 SESSION_ID_RE = re.compile(r"^(?:claude|opencode|codex|agy)-[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
-TICKET_RE = re.compile(r"^(?:(?P<prefix>Is|sc-|#)|(?P<provider>[a-z-]+)#)?(?P<id>[0-9]+)$")
 
 
 @dataclass(frozen=True)
@@ -50,8 +48,7 @@ def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
     running = {str(s.get("id")): "unknown" if s.get("state") == "ended" else check(s) for s in host.sessions}
-    settings = {w.id: runtime.settings_for(w.path) for w in host.workstreams if w.status == "ok"}
-    return Gathered(host, running, settings, utc_now())
+    return Gathered(host, running, targets.settings_by_workstream(host), utc_now())
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -75,64 +72,6 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 def _linked(host: HostState, workstream_id: str) -> list[dict[str, Any]]:
     return [s for s in host.sessions if s.get("workstream_id") == workstream_id]
-
-
-def _ticket_matches(entry: WorkstreamEntry, ident: str) -> bool:
-    m = TICKET_RE.match(ident)
-    if m is None or entry.status != "ok" or entry.record is None:
-        return False
-    provider = {"Is": "github", "sc-": "shortcut", "#": ""}.get(m.group("prefix") or "", "") or (m.group("provider") or "")
-    return any(
-        str(t.get("id")) == m.group("id") and (not provider or t.get("provider") == provider)
-        for t in entry.record.get("tickets", [])
-        if isinstance(t, dict)
-    )
-
-
-def _key_matches(entry: WorkstreamEntry, ident: str, settings: SettingsContext | None) -> bool:
-    if entry.status != "ok" or entry.record is None:
-        return False
-    key = view.workstream_key(entry.record, settings)
-    return bool(key) and key == ident
-
-
-def _resolve_target(ident: str, data: Gathered, args: argparse.Namespace) -> tuple[str, Any] | None:
-    host = data.host
-    if WORKSTREAM_ID_RE.match(ident):
-        entry = next((w for w in host.workstreams if w.id == ident), None)
-        return ("workstream", entry) if entry else None
-    session = next((s for s in host.sessions if s.get("id") == ident), None)
-    if session is not None:
-        return "session", session
-    if ident:
-        matches = [
-            w for w in host.workstreams
-            if _ticket_matches(w, ident) or _key_matches(w, ident, data.settings.get(w.id))
-        ]
-        if len(matches) == 1:
-            return "workstream", matches[0]
-        if len(matches) > 1:
-            raise ValueError(f"{ident} matches several workstreams: " + ", ".join(w.id for w in matches))
-        return None
-    worktree = paths.find_worktree_root(Path(args.dir).resolve())
-    if worktree is not None:
-        here = str(worktree.resolve())
-        entry = next((w for w in host.workstreams if str(Path(w.path).resolve()) == here), None)
-        if entry is not None:
-            return "workstream", entry
-        try:
-            read = query.read_workstream(worktree)
-        except query.UnreadableRecord as exc:
-            raise ValueError(f"unreadable workstream record in {here}: {exc.reason}") from exc
-        if read is not None:
-            unindexed = WorkstreamEntry(read.record.get("id", "") or "(unconverted)", here, "ok", read.record)
-            return "workstream", unindexed
-    # The folder outranks the calling agent; an explicit --session still names a session.
-    if args.session or (runtime.calling_tool(args) and not _unlinked_worktree(host, "", args.dir)):
-        env = runtime.lifecycle_env(args.dir)
-        record = runtime.resolve_session(args, env).record
-        return "session", record
-    return None
 
 
 def _unlinked_worktree(host: HostState, ident: str, directory: str) -> dict[str, Any] | None:
@@ -190,8 +129,7 @@ def _workstream_output(
 
 
 def _session_output(session: dict[str, Any], data: Gathered, host_id: str) -> tuple[dict[str, Any], str]:
-    ws_id = str(session.get("workstream_id", ""))
-    entry = next((w for w in data.host.workstreams if w.id == ws_id), None)
+    entry = targets.workstream_of(data.host, session)
     cwd = str(session.get("cwd", ""))
     in_worktree = (entry is not None and bool(entry.path and cwd)
                    and Path(cwd).resolve().is_relative_to(Path(entry.path).resolve()))
@@ -219,7 +157,12 @@ def _worktree_output(worktree: dict[str, Any], data: Gathered, host_id: str) -> 
 
 def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], str] | None:
     host_id = triage.host_label(JsonlSink(paths.telemetry_dir()).host_id())
-    target = _resolve_target(args.id, data, args)
+    # With no id, an unrecorded folder outranks the calling agent; an explicit --session still names a session.
+    if not args.id and not args.session:
+        worktree = _unlinked_worktree(data.host, "", args.dir)
+        if worktree:
+            return _worktree_output(worktree, data, host_id)
+    target = targets.resolve(args.id, data.host, data.settings, args)
     if target is not None:
         kind, obj = target
         render = _workstream_output if kind == "workstream" else _session_output
@@ -227,7 +170,7 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
     unreadable = _unreadable_session(args.id)
     if unreadable is not None:
         return unreadable, detail.render_unreadable_session(unreadable)
-    worktree = _unlinked_worktree(data.host, args.id, args.dir)
+    worktree = _unlinked_worktree(data.host, args.id, args.dir) if args.id else None
     return _worktree_output(worktree, data, host_id) if worktree else None
 
 

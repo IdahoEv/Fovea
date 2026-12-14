@@ -1,11 +1,11 @@
-≋ Fix login redirect  [!][WIP]
+≋ fix login redirect  [!][WIP]
   kind: workstream
   id: ws-aaaaaaaaaaa2
   status: working
   agent: opencode
   project: acme/widget
   host: 4f1c2a9e
-  slug: fix-login-redirect
+  slug: fix login redirect
   title: Fix login redirect
   summary: Send users back to the page they were on after login, including deep links with query strings
   ticket: github#22

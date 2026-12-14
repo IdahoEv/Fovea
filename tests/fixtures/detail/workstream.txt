@@ -1,10 +1,10 @@
-≋ Add slugify helper  [!][L1✓ G2✓][PR]
+≋ add slugify helper  [!][L1✓ G2✓][PR]
   kind: workstream
   id: ws-aaaaaaaaaaa1
   status: ended (idle 1h ago)
   project: acme/widget
   host: 4f1c2a9e
-  slug: add-slugify-helper
+  slug: add slugify helper
   title: Add slugify helper
   summary: Slugify ticket titles for branch and folder names
   ticket: github#21

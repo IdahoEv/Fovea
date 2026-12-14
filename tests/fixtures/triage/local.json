@@ -89,7 +89,7 @@
     {
       "id": "ws-aaaaaaaaaaa1", "path": "/work/Is21-add-slugify-helper", "status": "ok", "reason": "",
       "record": {
-        "schema_version": 0, "id": "ws-aaaaaaaaaaa1", "slug": "add-slugify-helper", "title": "Add slugify helper",
+        "schema_version": 0, "id": "ws-aaaaaaaaaaa1", "slug": "add slugify helper", "title": "Add slugify helper",
         "summary": "Slugify ticket titles for branch and folder names", "summary_source": "ticket",
         "tickets": [{"provider": "github", "id": "21"}], "branch": "Is21-add-slugify-helper",
         "prs": [{"number": 31, "state": "open"}], "stage": "review", "stage_updated_at": "2026-12-11T10:30:00Z",
@@ -103,7 +103,7 @@
     {
       "id": "ws-aaaaaaaaaaa2", "path": "/work/Is22-fix-login-redirect", "status": "ok", "reason": "",
       "record": {
-        "schema_version": 0, "id": "ws-aaaaaaaaaaa2", "slug": "fix-login-redirect", "title": "Fix login redirect",
+        "schema_version": 0, "id": "ws-aaaaaaaaaaa2", "slug": "fix login redirect", "title": "Fix login redirect",
         "summary": "Send users back to the page they were on after login, including deep links with query strings",
         "summary_source": "agent", "tickets": [{"provider": "github", "id": "22"}], "branch": "Is22-fix-login-redirect",
         "prs": [], "stage": "wip", "stage_updated_at": "2026-12-11T10:05:00Z", "reviews": [],
@@ -113,7 +113,7 @@
     {
       "id": "ws-aaaaaaaaaaa3", "path": "/work/Is23-rate-limiter", "status": "ok", "reason": "",
       "record": {
-        "schema_version": 0, "id": "ws-aaaaaaaaaaa3", "slug": "rate-limiter", "title": "Rate limiter",
+        "schema_version": 0, "id": "ws-aaaaaaaaaaa3", "slug": "rate limiter", "title": "Rate limiter",
         "tickets": [{"provider": "github", "id": "23"}], "branch": "Is23-rate-limiter",
         "prs": [{"number": 33, "state": "open"}], "stage": "review", "stage_updated_at": "2026-12-11T11:00:00Z",
         "reviews": [{"source": "local", "status": "accepted", "round": 1, "updated_at": "2026-12-11T11:10:00Z"}],
@@ -123,7 +123,7 @@
     {
       "id": "ws-aaaaaaaaaaa4", "path": "/work/Is24-docs-pass", "status": "ok", "reason": "",
       "record": {
-        "schema_version": 0, "id": "ws-aaaaaaaaaaa4", "slug": "docs-pass", "title": "Docs pass",
+        "schema_version": 0, "id": "ws-aaaaaaaaaaa4", "slug": "docs pass", "title": "Docs pass",
         "tickets": [{"provider": "github", "id": "24"}], "branch": "Is24-docs-pass", "prs": [], "stage": "plan",
         "stage_updated_at": "2026-12-11T11:00:00Z", "reviews": [],
         "created_at": "2026-12-11T11:00:00Z", "updated_at": "2026-12-11T11:45:00Z"

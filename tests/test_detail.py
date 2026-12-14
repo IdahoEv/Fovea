@@ -14,7 +14,7 @@ import pytest
 from conftest import git
 from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
-from fovea.commands import snapshot
+from fovea.commands import targets
 from fovea.contracts import AgentSessionFacts, TreeState
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import session as session_lc
@@ -310,8 +310,8 @@ def test_an_unreadable_record_supplies_no_alerts() -> None:
 def test_show_does_not_find_an_unreadable_record_by_its_ticket_or_key() -> None:
     record = {"slug": "widget", "tickets": [{"provider": "github", "id": "9"}]}
     entry = WorkstreamEntry("ws-000000000001", "/x", "unreadable", record, "record id does not match")
-    assert not snapshot._ticket_matches(entry, "Is9")
-    assert not snapshot._key_matches(entry, "Is9", SettingsContext(layers=()))
+    assert not targets._ticket_matches(entry, "Is9")
+    assert not targets._key_matches(entry, "Is9", SettingsContext(layers=()))
 
 
 def test_tree_state_keeps_a_pr_head_the_upstream_has_not_reached(repo: Path) -> None:

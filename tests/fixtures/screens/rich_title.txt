@@ -3,8 +3,8 @@
 ↳ widget test Is22-fix-login-redirect
 [!] widget implement Is20-old-work
 [!][L1✓ G2✓][PR] widget Is21 add slugify helper PR #31
-[L1✓][PR] widget Is23 rate limiter PR #33
 widget governor widget
+[L1✓][PR] widget Is23 rate limiter PR #33
 [PLAN] docs Is24 docs pass
 [TALK] docs talk docs
 ws-aaaaaaaaaaa5
