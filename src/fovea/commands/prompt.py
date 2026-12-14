@@ -193,11 +193,17 @@ def handle(args: argparse.Namespace) -> int:
             runtime.fail(error, EXIT_MISSING_FEATURE)
         return EXIT_MISSING_FEATURE
 
-    if name == "governor" and record.get("purpose") != "governor":
-        record = session_lc.set_purpose(str(record["id"]), "governor", source="agent", env=env)
-
     ctx = runtime.settings_for(directory, calling_tool=tool)
     values = resolve_all(ctx)
+    if name == "governor" and record.get("purpose") != "governor" and record.get("purpose_source") != "user":
+        try:
+            record = session_lc.set_purpose(str(record["id"]), "governor", source="agent", env=env)
+            # set_purpose never unlinks an agent-sourced purpose; /governor is explicit, so unlink here.
+            if record.get("workstream_id"):
+                record = session_lc.unlink(str(record["id"]), reason="purpose", env=env) or record
+        except (RecordError, query.UnreadableRecord) as exc:
+            return runtime.fail(str(exc))
+        out[1] = session_lc.role_line(record)
     out.append(source_line())
     if name == "kickoff":
         out.extend(_workstream_lines(directory))

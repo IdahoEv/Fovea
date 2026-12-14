@@ -9,12 +9,14 @@ from typing import Any
 import pytest
 
 from fovea import cli
+from fovea.commands import runtime
 from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import attention
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import query
+from fovea.record.schema import RecordError
 
 ENV = LifecycleEnv()
 
@@ -86,12 +88,55 @@ def test_governor_prompt_sets_purpose_and_keeps_a_user_set_one(
     rec = query.read_session(sid)
     assert rec is not None and rec["purpose"] == "governor" and rec["purpose_source"] == "agent"
 
+    linked_sid = session(tool, f"{native}-linked", worktree, ws["id"], "lead")
+    rc, out, err = prompt(capsys, "governor", "--session", linked_sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert out.splitlines()[1] == "role: unlinked"
+    rec = query.read_session(linked_sid)
+    assert rec is not None and rec["purpose"] == "governor"
+    assert "workstream_id" not in rec and "role" not in rec
+
     user_sid = session(tool, f"{native}-user", worktree)
     session_lc.set_purpose(user_sid, "implement", source="user", env=ENV)
     rc, _, err = prompt(capsys, "governor", "--session", user_sid, "--dir", str(worktree))
     assert rc == 0, err
     rec = query.read_session(user_sid)
     assert rec is not None and rec["purpose"] == "implement" and rec["purpose_source"] == "user"
+
+    user_linked_sid = session(tool, f"{native}-user-linked", worktree, ws["id"], "lead")
+    session_lc.set_purpose(user_linked_sid, "implement", source="user", env=ENV)
+    rc, _, err = prompt(capsys, "governor", "--session", user_linked_sid, "--dir", str(worktree))
+    assert rc == 0, err
+    rec = query.read_session(user_linked_sid)
+    assert rec is not None and rec["purpose"] == "implement" and rec["workstream_id"] == ws["id"]
+
+
+def test_governor_prompt_leaves_state_alone_when_settings_fail(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = session("claude", "gov-fail", worktree)
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise runtime.BaseRefError("cannot resolve base branch 'main'")
+
+    monkeypatch.setattr("fovea.commands.prompt.runtime.settings_for", boom)
+    rc, _, err = prompt(capsys, "governor", "--session", sid, "--dir", str(worktree))
+    assert rc == 2 and "cannot resolve base branch" in err
+    rec = query.read_session(sid)
+    assert rec is not None and "purpose" not in rec
+
+
+def test_governor_prompt_reports_purpose_write_errors(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = session("claude", "gov-err", worktree)
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RecordError("no session record")
+
+    monkeypatch.setattr("fovea.lifecycle.session.set_purpose", boom)
+    rc, _, err = prompt(capsys, "governor", "--session", sid, "--dir", str(worktree))
+    assert rc == 1 and err.startswith("error: no session record")
 
 
 def test_missing_required_feature_stops_and_optional_prints_fallback(
