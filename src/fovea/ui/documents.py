@@ -23,8 +23,20 @@ _FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 def slug_from_title(title: str) -> str:
     """2–5 lowercase words distilled from a ticket title (ticket prefixes like `F3:` dropped)."""
     text = re.sub(r"^[A-Za-z]{0,4}\d+[:.)\]-]\s*", "", title.strip())
-    words = [w for w in re.split(r"[^a-z0-9]+", text.lower()) if w and w not in STOPWORDS]
+    words = [w[:30] for w in re.split(r"[^a-z0-9]+", text.lower()) if w and w not in STOPWORDS]
     return " ".join(words[:MAX_SLUG_WORDS])
+
+
+def _indent_columns(line: str) -> int:
+    col = 0
+    for ch in line:
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - col % 4
+        else:
+            break
+    return col
 
 
 def slug_from_body(body: str) -> str:
@@ -45,7 +57,7 @@ def slug_from_body(body: str) -> str:
         if opening is not None and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
             fence = opening.group(1)
             continue
-        if line.startswith(("    ", "\t")):
+        if _indent_columns(line) >= 4:
             continue
         match = _SLUG_LINE_RE.match(line)
         if match is None:

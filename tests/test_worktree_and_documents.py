@@ -56,6 +56,7 @@ def test_bare_layout_keeps_worktrees_inside_the_project(
     [
         ("F3: Implement session launch linking, calling-session resolution", "implement session launch linking calling"),
         ("Add the retry guard to the uploader", "add retry guard uploader"),
+        ("Fix superconductingmagnetometerconfiguration widget", "fix superconductingmagnetometercon widget"),
         ("", ""),
     ],
 )
@@ -83,6 +84,8 @@ def test_slug_from_title(title: str, slug: str) -> None:
         ("~~~\nFovea Workstream Slug: code example\n```\nFovea Workstream Slug: still example\n```\n~~~\nFovea Workstream Slug: widget export\n", "widget export"),
         ("````markdown\n```\nFovea Workstream Slug: nested example\n```\n````\nFovea Workstream Slug: widget export\n", "widget export"),
         ("Example:\n\n    Fovea Workstream Slug: code example\n\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("Example:\n\n \tFovea Workstream Slug: code example\n\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("``` not`fence\nFovea Workstream Slug: widget export\n", "widget export"),
         ("> Fovea Workstream Slug: quoted example\nFovea Workstream Slug: widget export\n", "widget export"),
         ("Fovea Workstream Slug: Fix Login\nFovea Workstream Slug: widget export\n", ""),
         ("Fovea Workstream Slug: first choice\nFovea Workstream Slug: second choice\n", "first choice"),
