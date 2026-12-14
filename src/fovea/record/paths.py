@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+
+from fovea.remote_url import repo_key
 
 WORKSTREAM_FILENAME = ".workstream.json"
 PENDING_LAUNCH_FILENAME = "fovea-pending-launch.json"
@@ -154,27 +155,6 @@ def info_exclude_path(gitdir: Path) -> Path:
     return common_dir(gitdir) / "info" / "exclude"
 
 
-_REPO_KEY_RE = re.compile(r"[^/]+(?:/[^/]+)+")
-
-
-def _repo_key(url: str) -> str:
-    value = url.strip().removesuffix("/").removesuffix(".git")
-    if "://" in value:
-        rest = value.split("://", 1)[1]
-        if "/" not in rest:
-            return ""
-        host, path = rest.split("/", 1)
-        if not host:
-            return ""
-    elif ":" in value:
-        path = value.split(":", 1)[1]
-    else:
-        return ""
-    if not _REPO_KEY_RE.fullmatch(path) or "." in path.split("/") or ".." in path.split("/"):
-        return ""
-    return path
-
-
 def repo_slug(gitdir: Path, remote: str = "origin") -> str:
     """`owner/name` from the remote URL in the git config, else the repository directory name."""
     common = common_dir(gitdir)
@@ -188,7 +168,7 @@ def repo_slug(gitdir: Path, remote: str = "origin") -> str:
         if line.startswith("["):
             in_remote = line == f'[remote "{remote}"]'
         elif in_remote and line.startswith("url") and "=" in line:
-            key = _repo_key(line.split("=", 1)[1].strip())
+            key = repo_key(line.split("=", 1)[1].strip())
             if key:
                 return key
     parent = common.parent if common.name in (".git", ".bare") else common

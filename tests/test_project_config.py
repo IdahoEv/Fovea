@@ -13,6 +13,7 @@ from fovea.adapters.worktree import git as git_adapter
 from fovea.commands.project_config import find_doc, init_overlay
 from fovea.install import assets
 from fovea.record import paths
+from fovea.remote_url import repo_key
 from fovea.settings.layers import load_context
 
 
@@ -40,11 +41,26 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
         ("git@github.com:../widget.git", ""),
         ("https://github.com/acme/./widget.git", ""),
         ("file:///srv/git/widget.git", ""),
+        ("https:///acme/widget.git", ""),
+        (":acme/widget.git", ""),
+        (r"git@github.com:acme/widget\..\other.git", ""),
+        (r"https://github.com/acme/widget\..\other.git", ""),
     ],
 )
 def test_repo_key_parses_remote_urls_and_rejects_unsafe_segments(url: str, key: str) -> None:
     assert git_adapter.repo_key(url) == key
-    assert paths._repo_key(url) == key
+    assert repo_key(url) == key
+
+
+def test_repo_slug_rejects_unsafe_origin_remote_and_falls_back_to_directory(
+    state_root: Path, tmp_path: Path
+) -> None:
+    repo = make_repo(tmp_path / "widget")
+    git(repo, "remote", "set-url", "origin", r"git@github.com:acme\..\widget.git")
+    gitdir = paths.git_dir(repo)
+    assert gitdir is not None
+    assert paths.repo_slug(gitdir) == "widget"
+    assert git_adapter.repo_slug(repo) == ""
 
 
 def test_project_key_matches_slug_and_settings_overlay(
