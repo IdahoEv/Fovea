@@ -231,9 +231,11 @@ def _ctx_for(
     settings: Mapping[str, SettingsContext] | None,
     default: SettingsContext | None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
 ) -> SettingsContext | None:
     ctx = (settings or {}).get(row.workstream_id) if row.workstream_id else None
-    if ctx is None and settings_for is not None and row.path:
+    local = not local_host or row.host == host_label(local_host)
+    if ctx is None and local and settings_for is not None and row.path:
         ctx = settings_for(row.path)
     return ctx or default
 
@@ -275,6 +277,7 @@ def _lines(
     default_settings: SettingsContext | None = None,
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
 ) -> list[str]:
     if settings is None and default_settings is None:
         lines: list[str] = []
@@ -291,7 +294,7 @@ def _lines(
         flat.extend((h, False) for h in row.helpers if show_helpers or h.alerts)
     if not flat:
         return []
-    ctxs = [_ctx_for(row, settings, default_settings, settings_for) for row, _ in flat]
+    ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row, _ in flat]
     fallback_ctx = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
     try:
         templated = render_list_rows([row for row, _ in flat], fallback_ctx, row_contexts=ctxs)
@@ -324,10 +327,12 @@ def _section(
     default_settings: SettingsContext | None = None,
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
 ) -> list[str]:
     if group_by not in GROUP_KEYS:
         return _lines(
-            rows, now, show_helpers, width, color, settings, default_settings, template_errors, settings_for
+            rows, now, show_helpers, width, color, settings, default_settings, template_errors, settings_for,
+            local_host,
         )
     groups: dict[str, list[Row]] = {}
     for row in rows:
@@ -339,7 +344,7 @@ def _section(
             f"  {line}"
             for line in _lines(
                 members, now, show_helpers, max(0, width - 2) if width else 0, color,
-                settings, default_settings, template_errors, settings_for,
+                settings, default_settings, template_errors, settings_for, local_host,
             )
         )
     return out
@@ -357,6 +362,7 @@ def render_list(
     default_settings: SettingsContext | None = None,
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
 ) -> str:
     """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale".
 
@@ -368,7 +374,8 @@ def render_list(
     current = [r for r in rows if not r.stale]
     stale = [r for r in rows if r.stale]
     out = _section(
-        current, now, show_helpers, group_by, width, color, settings, default_settings, template_errors, settings_for
+        current, now, show_helpers, group_by, width, color, settings, default_settings, template_errors,
+        settings_for, local_host,
     )
     if stale:
         out.append(_group_header("Stale", len(stale), width))
@@ -376,7 +383,7 @@ def render_list(
             f"  {line}"
             for line in _lines(
                 stale, now, show_helpers, max(0, width - 2) if width else 0, color,
-                settings, default_settings, template_errors, settings_for,
+                settings, default_settings, template_errors, settings_for, local_host,
             )
         )
     return "\n".join(out)

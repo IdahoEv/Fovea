@@ -184,21 +184,27 @@ def test_usage_values_show_na_without_a_reading() -> None:
     assert screens.render_title("simple_list", helper_row(), ctx) == "NA NA NA NA $NA NA NA"
 
 
-def test_show_rich_title_leaves_room_for_the_kind_glyph(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("kind", "template", "prefix"),
+    [("workstream", "{goal<}", "≋ "), ("helper", "{kind} {goal<}", "↳ ")],
+)
+def test_show_rich_title_fits_with_the_kind_glyph(
+    monkeypatch: pytest.MonkeyPatch, kind: str, template: str, prefix: str
+) -> None:
     from types import SimpleNamespace
 
     from fovea.commands import snapshot
     from fovea.ui import detail, templates
 
-    ctx = settings('ui:\n  templates:\n    rich_title: "{goal<}"\n')
+    ctx = settings('ui:\n  templates:\n    rich_title: "' + template + '"\n')
     monkeypatch.setattr(snapshot, "sys", SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)))
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(snapshot.shutil, "get_terminal_size", lambda *a, **k: os.terminal_size((40, 24)))
-    found: dict[str, Any] = {"kind": "workstream", "name": "x", "goal": "a very long goal that needs shortening"}
+    found: dict[str, Any] = {"kind": kind, "name": "x", "goal": "a very long goal that needs shortening"}
     header = snapshot._title_header(found, ctx, None, titled=True)
     assert header is not None
-    line = detail._titled(header, "workstream", "legacy")
-    assert line.startswith("≋ ") and templates.visible_width(line) <= 40
+    line = detail._titled(header, kind, "legacy")
+    assert line.startswith(prefix) and templates.visible_width(line) == 40
 
 
 def test_title_fits_a_width_by_shortening_the_goal() -> None:

@@ -131,15 +131,20 @@ def _title_header(
         return None
     rich = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     width = shutil.get_terminal_size().columns if rich else 0
-    if rich and width:
-        glyph = view.GLYPHS.get(str(found.get("kind", "session")), view.GLYPHS["standalone"])
-        # `_titled` adds the glyph after rendering; reserve its room so the title stays within the terminal.
-        width = max(1, width - len(glyph) - 1)
-    try:
+
+    def render(budget: int | None) -> str:
         return screens.render_title(
             "rich_title" if rich else "simple_list", detail.header_row(found), ctx,
-            tree=tree, rich=rich, width=width or None,
+            tree=tree, rich=rich, width=budget,
         )
+
+    try:
+        header = render(width or None)
+        glyph = detail.title_glyph(str(found.get("kind", "session")))
+        if rich and width and not header.startswith(glyph):
+            # `_titled` adds the glyph after rendering; reserve its room so the title stays within the terminal.
+            header = render(max(1, width - len(glyph) - 1))
+        return header
     except (screens.ScreenTemplateError, templates.TemplateSyntaxError) as exc:
         if warned is None or str(exc) not in warned:
             print(f"warning: {exc}; using the default heading", file=sys.stderr)
@@ -272,7 +277,7 @@ def _list(args: argparse.Namespace) -> int:
     text = triage.render_list(
         rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
         settings=data.settings, default_settings=default_settings, template_errors=errors,
-        settings_for=_safe_settings,
+        settings_for=_safe_settings, local_host=host_id,
     )
     for error in errors:
         print(f"warning: {error}; that section uses the default row", file=sys.stderr)

@@ -278,6 +278,37 @@ def test_a_local_standalone_list_row_uses_its_own_folder_template() -> None:
     assert "CUSTOM claude" in text
 
 
+def test_render_list_only_uses_folder_settings_for_local_hosts() -> None:
+    local, remote = "l" * 32, "r" * 32
+    session = {**lead(), "workstream_id": "", "cwd": "/repos/B"}
+    custom = ctx('ui:\n  templates:\n    list_row: ["REPO {agent}"]\n')
+    rows = triage.build(
+        [snapshot_for(local, [session]), snapshot_for(remote, [{**session, "id": "claude-9"}])],
+        now=NOW, settings={}, dir_exists=lambda p: True, local_host=local,
+        settings_fallback=ctx(), settings_for=lambda p: custom,
+    )
+    text = triage.render_list(
+        rows, NOW, settings={}, default_settings=ctx(), settings_for=lambda p: custom, local_host=local,
+    )
+    lines = [line for line in text.splitlines() if "REPO " in line]
+    assert len(lines) == 1 and lines[0].startswith("◇")
+
+
+def test_build_skips_folder_lookup_for_workstreams_with_settings() -> None:
+    ws = {"id": "ws-1", "path": "/work/x", "status": "ok", "reason": "", "record": entry().record}
+    calls: list[str] = []
+
+    def lookup(path: str) -> SettingsContext:
+        calls.append(path)
+        return ctx(CLAUDE_CTX)
+
+    rows = triage.build(
+        [snapshot_for("h" * 32, [lead()], [ws])], now=NOW, settings={"ws-1": ctx(CLAUDE_CTX)},
+        dir_exists=lambda p: True, local_host="h" * 32, settings_for=lookup,
+    )
+    assert quota_alerts(rows[0]) and calls == []
+
+
 def test_template_preview_and_screens_agree_when_there_is_no_reading() -> None:
     from fovea.ui.templates import render_line
 

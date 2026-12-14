@@ -274,12 +274,16 @@ def _header(kind: str, name: str, tags: Sequence[str]) -> str:
     return f"{GLYPHS.get(kind, GLYPHS['standalone'])} {name}  {tag_rules.format_tags(list(tags))}".rstrip()
 
 
+def title_glyph(kind: str) -> str:
+    return GLYPHS.get(kind, GLYPHS["standalone"])
+
+
 def header_row(detail: Mapping[str, Any]) -> Row:
     """The entry behind a detail's title line, for the title screen templates."""
     kind = str(detail.get("kind", "session"))
     return Row(
         kind=kind,
-        glyph=GLYPHS.get(kind, GLYPHS["standalone"]),
+        glyph=title_glyph(kind),
         agent=str(detail.get("agent") or detail.get("tool") or ""),
         name=str(detail.get("name") or detail.get("branch") or detail.get("path", "")),
         tags=tuple(detail.get("tags", []) or ()),
@@ -307,7 +311,7 @@ def header_row(detail: Mapping[str, Any]) -> Row:
 def _titled(header: str | None, kind: str, legacy: str) -> str:
     if not header or not header.strip():
         return legacy
-    glyph = GLYPHS.get(kind, GLYPHS["standalone"])
+    glyph = title_glyph(kind)
     return header if header.startswith(glyph) else f"{glyph} {header}".rstrip()
 
 

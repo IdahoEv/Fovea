@@ -655,11 +655,14 @@ def build_rows(
     for session in host.sessions:
         if id(session) not in unlinked_ids:
             linked.setdefault(str(session.get("workstream_id", "")), []).append(session)
+    def entry_ctx(entry: WorkstreamEntry) -> SettingsContext | None:
+        return settings.get(entry.id) or ctx_for(entry.path)
+
     rows = [
         workstream_row(
             entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id),
             (projects or {}).get(entry.id, ""),
-            readings=readings_map, settings_fallback=ctx_for(entry.path),
+            readings=readings_map, settings_fallback=entry_ctx(entry),
         )
         for entry in host.workstreams
     ]
