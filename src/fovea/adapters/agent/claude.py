@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -21,8 +22,10 @@ UNKNOWN = "unknown"
 Runner = Callable[..., ex.CommandResult]
 Killer = Callable[[int, int], None]
 Sleeper = Callable[[float], None]
+Clock = Callable[[], float]
 # `claude rm` usually takes effect within a poll; a process needs longer to exit after SIGTERM.
 _RM_POLLS = 10
+_RM_WAIT_SECONDS = 1.0
 _SIGTERM_POLLS = 30
 _STOP_INTERVAL_SECONDS = 0.1
 
@@ -75,7 +78,7 @@ def process_start(pid: int, run: Runner | None = None) -> str:
     runner = ex.run if run is None else run
     try:
         res = runner(["ps", "-o", "lstart=", "-p", str(pid)], env={**os.environ, "TZ": "UTC"}, timeout=5)
-    except (OSError, TimeoutError):
+    except (OSError, subprocess.TimeoutExpired):
         return ""
     return " ".join(res.stdout.split()) if res.returncode == 0 else ""
 
@@ -88,7 +91,7 @@ def background_session_ids(run: Runner | None = None) -> set[str] | None:
     runner = ex.run if run is None else run
     try:
         res = runner(["claude", "agents", "--json"], timeout=15)
-    except (OSError, TimeoutError):
+    except (OSError, subprocess.TimeoutExpired):
         return None
     if res.returncode != 0:
         return None
@@ -169,20 +172,23 @@ def stop_session(
     run: Runner | None = None,
     kill: Killer | None = None,
     sleep: Sleeper | None = None,
+    clock: Clock | None = None,
 ) -> StopResult:
     runner = ex.run if run is None else run
     killer = os.kill if kill is None else kill
     sleeper = time.sleep if sleep is None else sleep
+    now = time.monotonic if clock is None else clock
 
     rm_succeeded = False
     if native_id:
         target = _job_id_for_session(native_id, env) or native_id
         try:
             rm_res = runner(["claude", "rm", target], timeout=30)
-        except (OSError, TimeoutError):
+        except (OSError, subprocess.TimeoutExpired):
             rm_res = None
         if rm_res is not None and rm_res.returncode == 0:
             rm_succeeded = True
+            deadline = now() + _RM_WAIT_SECONDS
             for attempt in range(_RM_POLLS + 1):
                 if attempt:
                     sleeper(_STOP_INTERVAL_SECONDS)
@@ -190,6 +196,9 @@ def stop_session(
                     native_id, pid=pid, process_started_at=process_started_at, env=env, run=runner
                 ) == NOT_RUNNING:
                     return StopResult(stopped=True, method="claude_rm")
+                # Probes can each cost a command timeout, so the count alone can't bound the wait.
+                if now() >= deadline:
+                    break
 
     detail = "no_pid"
     blocker = ""

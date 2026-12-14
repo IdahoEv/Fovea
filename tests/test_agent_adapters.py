@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -715,3 +716,46 @@ def test_claude_stop_session_waits_past_one_second_for_the_pid_to_die(
         sleep=lambda _: None,
     )
     assert res == StopResult(stopped=True, method="sigterm")
+
+
+def test_claude_stop_session_treats_a_hung_claude_command_as_unverifiable(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p == 4343)
+    signals: list[tuple[int, int]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        if argv[:2] == ["claude", "rm"]:
+            return ok()
+        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout") or 0)
+
+    res = claude.stop_session(
+        "hung",
+        pid=4343,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: signals.append((p, s)),
+        sleep=lambda _: None,
+    )
+    assert res == StopResult(stopped=False, detail="unverified_pid")
+    assert signals == []
+
+
+def test_claude_stop_session_bounds_rm_polling_by_wall_clock(state_root: Path) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    fetches = {"n": 0}
+
+    def run(argv: list[str], **_: Any) -> CommandResult:
+        if argv == ["claude", "rm", "slow-bg"]:
+            return ok()
+        if argv == ["claude", "agents", "--json"]:
+            fetches["n"] += 1
+            return ok(json.dumps([{"sessionId": "slow-bg"}]))
+        raise AssertionError(f"unexpected command {argv}")
+
+    # A probe slower than the wait budget ends the loop instead of repeating.
+    ticks = iter([0.0, 10.0])
+    claude.stop_session("slow-bg", env=env, run=run, sleep=lambda _: None, clock=lambda: next(ticks))
+    assert fetches["n"] == 1
