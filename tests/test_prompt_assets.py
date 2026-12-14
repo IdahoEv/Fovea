@@ -170,6 +170,8 @@ def test_construct_map_is_bidirectional(backend: str) -> None:
 def test_sandboxed_backends_retry_on_eperm(backend: str) -> None:
     text = (PROMPTS / "backends" / f"{backend}.md").read_text(encoding="utf-8")
     assert "EPERM" in text and "EROFS" in text
+    if backend == "agy":
+        assert "ENOENT" in text and "FileNotFoundError" in text
 
 
 def test_shared_prompts_hold_no_personal_or_legacy_references() -> None:

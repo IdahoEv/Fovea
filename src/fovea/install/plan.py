@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from fovea.install import assets, codex, shims
+from fovea.install import agy, assets, codex, shims
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
@@ -56,15 +56,18 @@ def _description(name: str, spec: dict[str, Any], clone: Path) -> str:
     return str(spec.get("description", name))
 
 
-def _codex_wrappers(registry: dict[str, dict[str, Any]], skills_root: Path, clone: Path) -> list[Action]:
+def _skill_wrappers(
+    registry: dict[str, dict[str, Any]], agent: str, skills_root: Path, clone: Path
+) -> list[Action]:
+    wrapper = codex.wrapper_text if agent == "codex" else agy.wrapper_text
     names = sorted(
         n
         for n in registry
-        if "codex" in registry[n].get("agents_m1b", []) and (clone / "skills" / n / "SKILL.md").is_file()
+        if agent in registry[n].get("agents_m1b", []) and (clone / "skills" / n / "SKILL.md").is_file()
     )
     return [
         Action("file", str(skills_root / name / "SKILL.md"),
-               content=codex.wrapper_text(name, clone, _description(name, registry[name], clone)))
+               content=wrapper(name, clone, _description(name, registry[name], clone)))
         for name in names
     ]
 
@@ -74,6 +77,7 @@ def plan(
     clone: Path,
     opencode_dir: Path,
     codex_dir: Path,
+    agy_dir: Path,
     bin_dir: Path,
     interpreter: str,
 ) -> list[Action]:
@@ -90,7 +94,8 @@ def plan(
     for skill_dir in sorted((clone / "assets" / "skills").iterdir()):
         if (skill_dir / "SKILL.md").is_file():
             actions.append(Action("symlink", str(opencode_dir / "skills" / skill_dir.name), target=str(skill_dir)))
-    actions += _codex_wrappers(registry, codex.skills_dir(codex_dir), clone)
+    actions += _skill_wrappers(registry, "codex", codex.skills_dir(codex_dir), clone)
+    actions += _skill_wrappers(registry, "agy", agy.skills_dir(agy_dir), clone)
     actions.append(Action("file", str(bin_dir / "wm"), content=shims.wm_text(interpreter), mode=0o755))
     config_path = oc.config_file(opencode_dir)
     current = oc.read_config(opencode_dir) if config_path.is_file() else {}

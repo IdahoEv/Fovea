@@ -1,6 +1,6 @@
-"""`fovea install` / `fovea uninstall`: OpenCode wrappers and delegation config, Codex skill
-pointers, the `wm` shim, Claude plugin and sandbox guidance — never overwriting a file Fovea
-didn't write."""
+"""`fovea install` / `fovea uninstall`: OpenCode wrappers and delegation config, Codex and agy
+skill pointers, the `wm` shim, Claude plugin and sandbox guidance — never overwriting a file
+Fovea didn't write."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from fovea.commands import runtime
-from fovea.install import assets, codex, shims
+from fovea.install import agy, assets, codex, shims
 from fovea.install import opencode as oc
 from fovea.install import plan as install_plan
 from fovea.record import paths
@@ -20,6 +20,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     inst = subparsers.add_parser("install", help="Write agent wrappers and delegation config, and the wm shim")
     inst.add_argument("--yes", action="store_true", help="Apply OpenCode delegation config changes without asking")
     inst.add_argument("--bin-dir", default=str(Path.home() / ".local" / "bin"), help="Where to write the wm shim")
+    inst.add_argument("--agy-dir", default=None, help="agy config dir (default ~/.gemini/config)")
     inst.add_argument("--dry-run", action="store_true", help="Show what would be written")
     inst.add_argument("--check", action="store_true", help="Only check that entry points avoid version-manager shims")
     uninst = subparsers.add_parser("uninstall", help="Remove exactly what fovea install wrote")
@@ -68,6 +69,7 @@ def handle_install(args: argparse.Namespace) -> int:
         clone=clone,
         opencode_dir=opencode_dir,
         codex_dir=codex.config_dir(),
+        agy_dir=agy.config_dir(args.agy_dir),
         bin_dir=Path(args.bin_dir).expanduser(),
         interpreter=interpreter,
     )

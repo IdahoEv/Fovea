@@ -22,7 +22,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 | Command | Does | Touches |
 | --- | --- | --- |
-| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/`, `codex/` and `bin/` under the root; worktrees and local branches of the scratch repo |
+| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/`, `codex/`, `gemini/config/` and `bin/` under the root; worktrees and local branches of the scratch repo |
 | `env` | Prints `export` lines for `eval "$(scripts/smoke env)"` | Nothing |
 | `seed N` | Opens N issues in the scratch repo | GitHub issues on the scratch repo |
 | `watch [--interval S]` | Logs and prints `fovea list` each time Fovea state changes | `$FOVEA_SMOKE_ROOT/watch.log` |
@@ -31,9 +31,9 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 ### `reset`
 
 1. Refuses, before deleting anything, if the scratch repo holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above it.
-2. Deletes and recreates `state/`, `config/`, `data/`, `claude/`, `codex/` and `bin/` under the root. `watch.log` survives.
+2. Deletes and recreates `state/`, `config/`, `data/`, `claude/`, `codex/`, `gemini/config/` and `bin/` under the root. `watch.log` survives.
 3. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
-4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode and Codex wrappers, config and the `wm` shim all land under the root.
+4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin --agy-dir $FOVEA_SMOKE_ROOT/gemini/config` under the smoke env, so the OpenCode, Codex and agy wrappers, config and the `wm` shim all land under the root.
 5. Removes every worktree of the scratch repo except the main one, switches it to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
 
 ### `env`
@@ -53,6 +53,8 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 | `PATH` | `$FOVEA_SMOKE_ROOT/bin`, then `<checkout>/.venv/bin`, then yours | `wm`, `fovea` and `fovea-hook` come from this checkout |
 
 HOME stays unchanged: Claude can't find its login under a different HOME.
+
+agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_SMOKE_ROOT/gemini/config` to `fovea install`; a manual install in a smoke shell needs the same flag.
 
 ### `seed N`
 

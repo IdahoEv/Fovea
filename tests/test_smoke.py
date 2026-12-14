@@ -150,7 +150,8 @@ def test_reset_installs_into_the_smoke_root(tmp_path: Path, monkeypatch: pytest.
     smoke.reset(c)
     lines = record.read_text(encoding="utf-8").splitlines()
     assert lines == [
-        "install", "--yes", "--bin-dir", str(c.root / "bin"), str(c.root / "config"), str(c.root / "config" / "opencode")
+        "install", "--yes", "--bin-dir", str(c.root / "bin"), "--agy-dir", str(c.root / smoke.AGY_CONFIG),
+        str(c.root / "config"), str(c.root / "config" / "opencode"),
     ]
 
 
