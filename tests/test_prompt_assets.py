@@ -71,6 +71,8 @@ EXTERNAL_HELPER_ALLOWLIST = frozenset({
     "tracker.sh",
     "wf-event.sh",
 })
+# Generic documentation placeholders in lint-command examples; never real scripts, so checked by exact token.
+GENERIC_PLACEHOLDER_REFS = frozenset({"path/to/file.py", "path/to/file.ts", "path/to/other.ts"})
 
 
 def frontmatter(path: Path) -> dict[str, Any]:
@@ -437,7 +439,7 @@ def audit_shipped_script_references(
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             for match in SCRIPT_REF_RE.finditer(line):
                 token = match.group(1)
-                if token.startswith("path/to/"):
+                if token in GENERIC_PLACEHOLDER_REFS:
                     continue
                 if "/" in token:
                     normalized = token
@@ -516,14 +518,15 @@ def test_script_audit_catches_unshipped_scripts_and_stale_allowlist(tmp_path: Pa
     # Unshipped bare names (including sentence-end punctuation), broken plugin paths, and outside paths fail.
     cmd.write_text(
         "Do not call unshipped-tool.sh.\n"
-        "Also avoid `extra-script.py`, `${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/missing.sh`, "
-        "and `~/.local/bin/legacy-ok.sh`.\n",
+        "Also avoid `extra-script.py`, `path/to/legacy-helper.sh`, "
+        "`${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/missing.sh`, and `~/.local/bin/legacy-ok.sh`.\n",
         encoding="utf-8",
     )
     offenders, _ = audit_shipped_script_references(tmp_path, frozenset({"legacy-ok.sh"}))
     assert offenders == [
         "skills/demo/SKILL.md:1: unshipped-tool.sh",
         "skills/demo/SKILL.md:2: extra-script.py",
+        "skills/demo/SKILL.md:2: path/to/legacy-helper.sh",
         "skills/demo/SKILL.md:2: ${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/missing.sh",
         "skills/demo/SKILL.md:2: ~/.local/bin/legacy-ok.sh",
     ]
