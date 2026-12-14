@@ -274,8 +274,15 @@ def test_a_local_standalone_list_row_uses_its_own_folder_template() -> None:
         [snapshot_for("h" * 32, [standalone])], now=NOW, settings={}, dir_exists=lambda p: True,
         local_host="h" * 32, settings_fallback=ctx(), settings_for=lookup,
     )
-    text = triage.render_list(rows, NOW, settings={}, default_settings=ctx(), settings_for=lookup)
+    text = triage.render_list(
+        rows, NOW, settings={}, default_settings=ctx(), settings_for=lookup, local_host="h" * 32,
+    )
     assert "CUSTOM claude" in text
+
+
+def test_render_list_rejects_folder_settings_without_local_host() -> None:
+    with pytest.raises(ValueError, match="local_host"):
+        triage.render_list([], NOW, settings_for=lambda path: ctx(CLAUDE_CTX))
 
 
 def test_render_list_only_uses_folder_settings_for_local_hosts() -> None:

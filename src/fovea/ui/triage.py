@@ -369,6 +369,8 @@ def render_list(
     Given settings, each row's lead segment is its `list_row` template; the status note, summary,
     helper count and outcome (alerts, readiness, notes) still follow it. A template error is
     appended to `template_errors` and that section falls back to the legacy row."""
+    if settings_for is not None and not local_host:
+        raise ValueError("render_list needs local_host when given settings_for")
     if not rows:
         return "No open workstreams, worktrees or sessions."
     current = [r for r in rows if not r.stale]
