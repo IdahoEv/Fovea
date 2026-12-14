@@ -281,7 +281,7 @@ def _lines(
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
 ) -> list[str]:
-    if settings is None and default_settings is None:
+    if settings is None and default_settings is None and settings_for is None:
         lines: list[str] = []
         for row in rows:
             line = render_row(row, now, width=width)

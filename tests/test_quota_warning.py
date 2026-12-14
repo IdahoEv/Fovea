@@ -291,6 +291,17 @@ def test_build_rejects_local_settings_without_local_host() -> None:
             triage.build([snapshot_for("h" * 32, [lead()])], now=NOW, settings={}, **kwargs)
 
 
+def test_render_list_renders_folder_template_with_only_settings_for() -> None:
+    standalone = {**lead(), "workstream_id": "", "cwd": "/repos/B"}
+    custom = ctx('ui:\n  templates:\n    list_row: ["ONLY {agent}"]\n')
+    rows = triage.build(
+        [snapshot_for("h" * 32, [standalone])], now=NOW, settings={}, dir_exists=lambda p: True,
+        local_host="h" * 32, settings_for=lambda p: custom,
+    )
+    text = triage.render_list(rows, NOW, settings_for=lambda p: custom, local_host="h" * 32)
+    assert "ONLY claude" in text
+
+
 def test_render_list_only_uses_folder_settings_for_local_hosts() -> None:
     local, remote = "l" * 32, "r" * 32
     session = {**lead(), "workstream_id": "", "cwd": "/repos/B"}
