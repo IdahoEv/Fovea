@@ -370,12 +370,16 @@ def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
 
 
 def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Template]:
+    """`{run}` in a path becomes the run's stamp, so earlier runs' merged files never satisfy a new ticket."""
     if n < 1:
         raise SmokeError(f"issue count must be positive, got {n}")
     if not templates:
         raise SmokeError("no issue templates")
     return [
-        (f"{templates[i % len(templates)][0]} [smoke {stamp}.{i + 1}]", templates[i % len(templates)][1])
+        (
+            f"{templates[i % len(templates)][0]} [smoke {stamp}.{i + 1}]",
+            templates[i % len(templates)][1].replace("{run}", stamp),
+        )
         for i in range(n)
     ]
 

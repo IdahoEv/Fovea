@@ -66,6 +66,8 @@ HOME stays unchanged: Claude can't find its login under a different HOME.
 
 Opens N issues through `gh issue create`, cycling through `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke HHMMSS.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file, its requirements listed under `## Acceptance criteria`. The criteria require a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
 
+Every run substitutes its `HHMMSS` stamp for the `{run}` placeholder in the templates' paths, so a run stamped `143000` asks for `smoke/slug_143000.py` and `tests/test_slug_143000.py`. Earlier runs' merges stay on the default branch, but their files can never satisfy a freshly seeded ticket: each one needs new code, however many runs came before. That is why the harness never rewinds the default branch, and never force-pushes the scratch repo. Keep `{run}` in the module and test paths of any template you add.
+
 ### `watch`
 
 Polls `$FOVEA_SMOKE_ROOT/state/fovea` every second, or every `--interval` seconds. On each change it appends this block to `watch.log` and prints it to stdout:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -473,6 +474,41 @@ def test_bundled_templates_ask_for_a_module_and_tests() -> None:
         assert title and not title.startswith("#")
         assert ".py" in body and "pytest" in body
         assert "## Acceptance criteria" in body
+
+
+def test_bundled_templates_scope_module_and_test_paths_to_the_run() -> None:
+    for _, body in smoke.load_templates():
+        assert "{run}" in body
+
+
+def test_issue_specs_substitute_the_run_stamp_into_paths() -> None:
+    specs = smoke.issue_specs(1, [("T", "`smoke/slug_{run}.py` and `tests/test_slug_{run}.py`")], stamp="143000")
+    assert specs[0][1] == "`smoke/slug_143000.py` and `tests/test_slug_143000.py`"
+
+
+def _paths(body: str) -> list[str]:
+    return re.findall(r"`((?:smoke|tests)/[^`]+\.py)`", body)
+
+
+def test_a_fresh_ticket_needs_code_earlier_runs_merges_cannot_supply(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    earlier = smoke.issue_specs(1, smoke.load_templates(), stamp="111111")[0][1]
+    for rel in _paths(earlier):
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# earlier run\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "earlier run merged")
+    merged_head = git(repo, "rev-parse", "HEAD")
+
+    bodies: list[str] = []
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.seed(c, 1, run=lambda argv, cwd, body: bodies.append(body) or "url", stamp="222222", emit=lambda url: None)
+    fresh = _paths(bodies[0])
+    assert fresh and fresh != _paths(earlier)
+    assert all((repo / rel).exists() for rel in _paths(earlier))
+    assert not any((repo / rel).exists() for rel in fresh)
+    assert git(repo, "rev-parse", "HEAD") == merged_head
 
 
 def test_seed_creates_issues_with_gh_in_the_scratch_repo(cfg: Any) -> None:
