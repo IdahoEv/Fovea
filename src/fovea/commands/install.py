@@ -44,6 +44,8 @@ def _guidance(clone: Path) -> None:
     print("Claude Code: load the plugin from this clone by adding to ~/.claude/settings.json:")
     print(f'  "env": {{"CLAUDE_CODE_PLUGIN_DIRS": "{clone}"}}')
     print(f"  (or try it once with `claude --plugin-dir={clone}`). Commands appear as /fovea:<name>.")
+    print('Claude Code statusline: add to ~/.claude/settings.json:')
+    print('  "statusLine": {"type": "command", "command": "fovea statusline", "refreshInterval": 5}')
     print(f"Sandboxed agents: allow writes to {state} and to each repo's .git directory so Fovea can")
     print("  record sessions; agents that can't must rerun `fovea` with their sandbox bypass on EPERM/EROFS.")
 

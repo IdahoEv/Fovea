@@ -189,3 +189,43 @@ class NamingContext:
     type: str = ""
     tags: str = ""
     provider: str = ""
+
+
+@dataclass(frozen=True)
+class QuotaWindow:
+    used_percent: float
+    resets_at: int | None = None
+
+
+@dataclass(frozen=True)
+class StatusInput:
+    """One agent statusline payload. None or "" means the agent did not say."""
+
+    tool: str
+    native_id: str
+    cwd: str = ""
+    project: str = ""
+    session_name: str = ""
+    model_id: str = ""
+    model: str = ""
+    effort: str = ""
+    context_percent: float | None = None
+    context_tokens: int | None = None
+    cost_usd: float | None = None
+    quota_5h: QuotaWindow | None = None
+    quota_7d: QuotaWindow | None = None
+    pr_number: int | None = None
+    pr_url: str = ""
+    pr_review_state: str = ""
+
+
+@dataclass(frozen=True)
+class TreeSync:
+    """A working tree against its upstream. `readable` is False when git could not say.
+    `tracked` is False when there is no upstream to compare with."""
+
+    readable: bool
+    dirty: bool = False
+    ahead: int = 0
+    behind: int = 0
+    tracked: bool = False
