@@ -289,6 +289,10 @@ def uninstall(manifest_path: Path) -> Outcome:
     for entry in reversed(manifest["entries"]):
         path = Path(entry["path"])
         if entry["kind"] == "file":
+            if path.is_dir():
+                outcome.skipped.append(f"{path} is a directory; left in place")
+                keep.append(entry)
+                continue
             if not path.exists():
                 continue
             if sha256(path.read_text(encoding="utf-8", errors="replace")) != entry.get("sha256"):

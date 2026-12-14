@@ -516,6 +516,25 @@ def test_uninstall_retries_a_skill_dir_holding_a_kept_file(
 
 
 @pytest.mark.parametrize("key", ["codex", "agy"])
+def test_uninstall_keeps_a_directory_placed_where_a_wrapper_file_was(
+    key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    wrapper = dirs[key] / "skills" / "start" / "SKILL.md"
+    wrapper.unlink()
+    wrapper.mkdir()
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and "is a directory" in out
+    assert wrapper.is_dir()
+    assert not (dirs[key] / "skills" / "pick" / "SKILL.md").exists()
+    assert (dirs["state"] / "install-manifest.json").exists()
+    wrapper.rmdir()
+    assert run(capsys, "uninstall")[0] == 0
+    assert not dirs[key].exists()
+    assert not (dirs["state"] / "install-manifest.json").exists()
+
+
+@pytest.mark.parametrize("key", ["codex", "agy"])
 def test_uninstall_drops_a_recorded_dir_that_is_already_gone(
     key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -525,6 +544,23 @@ def test_uninstall_drops_a_recorded_dir_that_is_already_gone(
     (dirs[key] / "skills" / "start").rmdir()
     assert run(capsys, "uninstall")[0] == 0
     assert not (dirs["state"] / "install-manifest.json").exists()
+
+
+def test_relative_codex_home_uninstalls_from_any_directory(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("CODEX_HOME", "codexcfg")
+    monkeypatch.chdir(work)
+    assert install(capsys, dirs, "--yes")[0] == 0
+    assert (work / "codexcfg" / "skills" / "start" / "SKILL.md").is_file()
+    monkeypatch.chdir(elsewhere)
+    assert run(capsys, "uninstall")[0] == 0
+    assert not (work / "codexcfg").exists()
+    assert not (elsewhere / "codexcfg").exists()
 
 
 @pytest.mark.parametrize("key", ["codex", "agy"])
@@ -538,10 +574,15 @@ def test_reinstall_keeps_generated_wrappers_owned_for_a_clean_uninstall(
     assert not dirs[key].exists()
 
 
-def test_codex_config_dir_follows_codex_home() -> None:
+def test_codex_config_dir_follows_codex_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from fovea.install import codex
 
+    monkeypatch.chdir(tmp_path)
     assert codex.config_dir({"CODEX_HOME": "/opt/codex"}) == Path("/opt/codex")
+    assert codex.config_dir({"CODEX_HOME": "relative"}) == (tmp_path / "relative").resolve()
+    assert codex.config_dir({"CODEX_HOME": "~/.codex-alt"}) == (Path.home() / ".codex-alt").resolve()
     assert codex.config_dir({}) == Path.home() / ".codex"
 
 
