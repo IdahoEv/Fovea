@@ -81,7 +81,7 @@ def test_fovea_list_keeps_title_tickets_and_review_tags_after_open_pr_sh(
     [entry] = json.loads(capsys.readouterr().out)["entries"]
     assert entry["status"] != "unreadable"
     assert entry["workstream_id"] == reviewed["id"]
-    assert "Add a duration parser [smoke 221733.2]" in entry["name"]
+    assert "add duration parser" in entry["name"]
     assert entry["tags"] == ["L2✓ G1", "PR"]
 
 

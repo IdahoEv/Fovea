@@ -48,8 +48,8 @@ Milestone 1 ships in two slices.
 
 Everything the roadmap places in [M2, M3 or later][roadmap-def]: Codex parity and `/handoff` (M2), tmux view (M3), `fovea build`, prompt amendments, command hooks, cloud sessions, packaging for other users.
 
-[roadmap-m1]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#milestone-1
-[roadmap-cmd]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#commands
-[roadmap-def]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#deferred-to-later-milestones
+[roadmap-m1]: ../fovea-roadmap.md#milestone-1
+[roadmap-cmd]: ../fovea-roadmap.md#commands
+[roadmap-def]: ../fovea-roadmap.md#deferred-to-later-milestones
 [ui-ms]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones
 [i289]: https://github.com/IdahoEv/dotfiles/issues/289

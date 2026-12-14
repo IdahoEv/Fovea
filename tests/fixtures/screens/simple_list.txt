@@ -1,0 +1,10 @@
+[!][WIP] Is22 fix login redirect
+↳[!] research Is22-fix-login-redirect
+↳ test Is22-fix-login-redirect
+[!] implement Is20-old-work
+[!][L1✓ G2✓][PR] Is21 add slugify helper
+governor widget
+[L1✓][PR] Is23 rate limiter
+[PLAN] Is24 docs pass
+[TALK] talk docs
+ws-aaaaaaaaaaa5

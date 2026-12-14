@@ -15,6 +15,7 @@ from fakes import install_fakes
 from fovea import cli
 from fovea.adapters import exec as ex
 from fovea.adapters.host import memory as mg
+from fovea.commands import start as cmd_start
 from fovea.contracts import AgentSessionFacts
 from fovea.record import query
 
@@ -431,7 +432,7 @@ def launch_repo(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("FAKE_OC_LOG", str(tmp_path / "oc.log"))
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "opencode-config"))
     monkeypatch.setenv("MEM_GUARD_PS_FIXTURE", str(tmp_path / "no-ps"))
-    monkeypatch.setattr(cli.cmd_start, "UNATTENDED_OPT_IN", tmp_path / "unattended")
+    monkeypatch.setattr(cmd_start, "UNATTENDED_OPT_IN", tmp_path / "unattended")
     origin = tmp_path / "remote" / "widget.git"
     origin.parent.mkdir()
     import subprocess
@@ -494,7 +495,7 @@ def test_start_blocks_with_exit_3_before_worktree_and_overrides_work(
 
     # MEM_GUARD_OVERRIDE=1 also overrides without --force, without leaking into the spawned child.
     seen_child_env: list[str | None] = []
-    real_launch = cli.cmd_start.launch.launch_session
+    real_launch = cmd_start.launch.launch_session
 
     def spy_launch(**kwargs: Any) -> Any:
         import os as _os
@@ -503,7 +504,7 @@ def test_start_blocks_with_exit_3_before_worktree_and_overrides_work(
         return real_launch(**kwargs)
 
     monkeypatch.setenv("MEM_GUARD_OVERRIDE", "1")
-    monkeypatch.setattr(cli.cmd_start.launch, "launch_session", spy_launch)
+    monkeypatch.setattr(cmd_start.launch, "launch_session", spy_launch)
     rc, out, err = run_cli("start", "8", "--tool", "claude", "--launcher", "bg", "--dir", str(launch_repo))
     assert rc == 0, err
     assert "OVERRIDE (fovea start)" in err
