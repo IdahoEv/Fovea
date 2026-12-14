@@ -30,7 +30,7 @@ It prints `worktree=`, `branch=`, `workstream=`, `kickoff=`, `launcher=`, `launc
 
 ### 3. Check the ticket state
 
-Read each ticket back (tracker module: "Fetch a ticket"). If it is not in progress, repair it with the tracker module's "Mark in progress" action; if that fails, say so in the report. When the repo has no `in progress` label, the start comment is enough: never create the label.
+Read each ticket back (tracker module: "Fetch a ticket"). If it is not in progress, repair it with the tracker module's "Mark in progress" action; if that fails, say so in the report.
 
 ### 4. Report
 

@@ -197,11 +197,7 @@ def handle(args: argparse.Namespace) -> int:
     values = resolve_all(ctx)
     if name == "governor" and record.get("purpose_source") != "user":
         try:
-            if record.get("purpose") != "governor":
-                record = session_lc.set_purpose(str(record["id"]), "governor", source="agent", env=env)
-            # set_purpose never unlinks an agent-sourced purpose; /governor is explicit, so unlink here.
-            if record.get("workstream_id"):
-                record = session_lc.unlink(str(record["id"]), reason="purpose", env=env) or record
+            record = session_lc.set_purpose(str(record["id"]), "governor", source="agent", env=env)
         except (RecordError, query.UnreadableRecord) as exc:
             return runtime.fail(str(exc))
         out[1] = session_lc.role_line(record)

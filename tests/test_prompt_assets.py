@@ -184,7 +184,8 @@ def test_start_never_creates_a_missing_in_progress_label() -> None:
     assert "never create the label" in section and "`gh label create`" in section
     skill = (SKILLS / "start" / "SKILL.md").read_text(encoding="utf-8")
     step = next(line for line in skill.splitlines() if "Mark in progress" in line and "Fetch a ticket" in line)
-    assert "start comment is enough" in step and "never create the label" in step
+    assert "tracker module's \"Mark in progress\" action" in step
+    assert "start comment is enough" not in skill and "never create the label" not in skill
     for path in shipped_prompt_files():
         for line in path.read_text(encoding="utf-8").splitlines():
             if "label create" in line:
@@ -195,10 +196,11 @@ def test_unattended_stop_accepts_only_sign_off_and_no_valid_fixes() -> None:
     text = (SKILLS / "github-review-comments" / "SKILL.md").read_text(encoding="utf-8")
     stop = next(line for line in text.splitlines() if line.startswith("**Stop procedure"))
     accept_clause = stop.split("Only acceptance stops")[1].split("Any other stop")[0]
-    assert "`--review G ok --session <id>`" in accept_clause
-    assert "`fovea phase`" in accept_clause
+    assert "`fovea phase --review G ok --session <id>`" in accept_clause
+    assert "`fovea phase --review G next --session <id>`" in accept_clause
     assert '"reviewer sign-off"' in accept_clause and '"no valid fixes"' in accept_clause
-    assert "unless" in accept_clause and "already accepted" in accept_clause
+    assert "if a GitHub round is running" in accept_clause and "if none is running" in accept_clause
+    assert "unless" not in accept_clause and "already accepted" not in accept_clause
     reject_clause = stop.split("Any other stop")[1].split("Then run")[0]
     for reason in ("round cap", "failed commit or push", "no PR", "poll timeout", "reviewer unavailable"):
         assert reason in reject_clause, reason
@@ -216,6 +218,8 @@ def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
     text = (PROMPTS / "backends" / "opencode.md").read_text(encoding="utf-8")
     assert re.search(r"`<fovea_root>/skills/<name>/SKILL\.md` and follow it", text)
     assert re.search(r"Never substitute a same-named command, skill, or script from another source", text)
+    assert "skills directory already links each shipped skill" in text
+    assert "`skills` config already points" not in text
 
 
 def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
@@ -482,7 +486,6 @@ def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> 
     [
         SKILLS / "github-review-comments" / "SKILL.md",
         PROC_SKILLS / "github-review-procedure" / "SKILL.md",
-        PROMPTS / "kickoff" / "unattended.md",
     ],
 )
 def test_github_rounds_start_with_next_before_any_accept(path: Path) -> None:
@@ -670,8 +673,10 @@ def test_unattended_kickoff_handles_first_review_poll_exits() -> None:
     assert "unattended stop procedure" in text
     exits = {line.strip().split("**")[1]: line for line in text.splitlines() if line.strip().startswith("- **")}
     assert "run `/github-review-comments automatically`" in exits["0"]
-    assert "`fovea phase --review G ok --session <id>`" in exits["3"]
+    assert "`fovea phase --review G" not in text
     assert "stop" in exits["3"].lower()
     assert '"reviewer sign-off"' in exits["3"]
+    assert "unattended stop procedure records the round accepted" in exits["3"]
     assert "stop and report" in exits["any other exit"].lower()
+    assert "Then print" not in text and "Do not merge" not in text
     assert "github-review-repair-agent" not in text

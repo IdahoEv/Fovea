@@ -4,7 +4,7 @@ Fovea's commands are written for Claude Code. On OpenCode, read the command's `S
 
 ## Run protocol
 
-1. `<fovea_root>` is the clone named in your wrapper. Read agents from `<fovea_root>/agents/<name>.md` and procedure skills from `<fovea_root>/assets/skills/<name>/SKILL.md` (OpenCode's `skills` config already points at `assets/skills/`).
+1. `<fovea_root>` is the clone named in your wrapper. Read agents from `<fovea_root>/agents/<name>.md` and procedure skills from `<fovea_root>/assets/skills/<name>/SKILL.md` (OpenCode's skills directory already links each shipped skill).
 2. When a kickoff or command names a command as `/<name>` (for example `/local-review-cycle` or `/github-review-comments`), read `<fovea_root>/skills/<name>/SKILL.md` and follow it. That file is the command. Never substitute a same-named command, skill, or script from another source — a global skills directory, a plugin, or an installed skill.
 3. Project `AGENTS.md`, `CLAUDE.md`, kickoff text and test instructions remain authoritative. Report every check as passed, failed, or not run with its reason.
 4. Before governor, groom, or pick selection, run `opencode session list --format json` in each candidate worktree, `git worktree list`, and inspect open PRs (or run `fovea list`). Treat recorded workstreams as taken even if their sessions are absent.
