@@ -16,6 +16,7 @@ import pytest
 
 from fakes import tab_script_path
 from fovea import cli
+from fovea.adapters import exec as ex
 from fovea.adapters.agent import claude, detect, opencode
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.launcher import claude as claude_launcher
@@ -225,6 +226,11 @@ def test_launched_agents_do_not_inherit_the_callers_session(
     seen = _launch_env(launcher, tmp_path)
     assert not set(BOTH_HOSTS) & set(seen)
     assert seen["CLAUDE_CONFIG_DIR"] == str(tmp_path) and seen["PWD"] == str(tmp_path)
+
+
+def test_every_session_id_variable_is_stripped_from_launched_agents() -> None:
+    session_vars = {var for names in detect.SESSION_ENV_VARS.values() for var in names}
+    assert session_vars <= set(ex.CALLER_VARS)
 
 
 def _launch_env(launcher: str, tmp_path: Path) -> dict[str, str]:
