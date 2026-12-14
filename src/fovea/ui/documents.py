@@ -17,6 +17,7 @@ MAX_SLUG_WORDS = 5
 _SLUG_LINE_RE = re.compile(r"^\s*Fovea Workstream Slug:\s*(.*?)\s*$")
 _SUGGESTED_SLUG_RE = re.compile(r"^[a-z0-9]{1,30}(?: [a-z0-9]{1,30}){1,4}$")
 _TICKET_KEY_RE = re.compile(r"^[a-z]{1,4}\d+$")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def slug_from_title(title: str) -> str:
@@ -28,12 +29,23 @@ def slug_from_title(title: str) -> str:
 
 def slug_from_body(body: str) -> str:
     """Suggested slug from the first plain-text `Fovea Workstream Slug:` line, or '' when absent or malformed."""
-    fenced = False
+    fence = ""
     for line in body.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
+        if fence:
+            close = _FENCE_OPEN_RE.match(line)
+            if (
+                close is not None
+                and close.group(1)[0] == fence[0]
+                and len(close.group(1)) >= len(fence)
+                and not close.group(2).strip()
+            ):
+                fence = ""
             continue
-        if fenced:
+        opening = _FENCE_OPEN_RE.match(line)
+        if opening is not None and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+            fence = opening.group(1)
+            continue
+        if line.startswith(("    ", "\t")):
             continue
         match = _SLUG_LINE_RE.match(line)
         if match is None:

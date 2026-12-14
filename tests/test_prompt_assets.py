@@ -400,6 +400,7 @@ def test_ticket_drafting_prompts_include_the_workstream_slug_line() -> None:
     assert "Fovea Workstream Slug: <slug>" in naming
     assert "--slug" in naming and "head ticket" in naming
     assert "later tickets" in naming and "falls back" in naming
+    assert "at most 30 characters" in naming
 
 
 def test_every_attn_call_names_its_cause_and_request() -> None:
