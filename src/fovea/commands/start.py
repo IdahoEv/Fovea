@@ -14,6 +14,7 @@ from typing import Any
 
 from fovea.adapters.agent import opencode
 from fovea.adapters.host import memory as host_memory
+from fovea.adapters.tracker import TrackerError
 from fovea.adapters.tracker import github as gh_tracker
 from fovea.adapters.worktree import git
 from fovea.commands import launch, runtime
@@ -134,7 +135,7 @@ def handle_start(args: argparse.Namespace) -> int:
     repo = git.repo_slug(main)
     try:
         tickets = [gh_tracker.fetch(repo, i, cwd=str(main)) for i in ids]
-    except gh_tracker.TrackerError as exc:
+    except TrackerError as exc:
         return runtime.fail(str(exc))
 
     slug = args.slug or documents.slug_from_title(tickets[0].title) or f"ticket {ids[0]}"

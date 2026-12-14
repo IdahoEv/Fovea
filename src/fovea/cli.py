@@ -21,7 +21,9 @@ def build_parser() -> argparse.ArgumentParser:
         phase,
         pr_cache,
         project_config,
+        project_review,
         prompt,
+        repo_facts,
         session,
         snapshot,
         start,
@@ -29,6 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
         sync,
         takeover,
         template,
+        tracker,
         worktree,
     )
 
@@ -39,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
     for module in (
         config, phase, session, takeover, describe, template, clear, snapshot, pr_cache, project_config, prompt,
-        install, start, open_pr, worktree, statusline, sync,
+        install, start, open_pr, worktree, statusline, sync, tracker, repo_facts, project_review,
     ):
         module.register_parser(subparsers)
     return parser
@@ -55,7 +58,9 @@ def handlers() -> dict[str, Handler]:
         phase,
         pr_cache,
         project_config,
+        project_review,
         prompt,
+        repo_facts,
         session,
         snapshot,
         start,
@@ -63,6 +68,7 @@ def handlers() -> dict[str, Handler]:
         sync,
         takeover,
         template,
+        tracker,
         worktree,
     )
 
@@ -92,6 +98,11 @@ def handlers() -> dict[str, Handler]:
         "sync": sync.handle,
         "worktree": worktree.handle,
         "statusline": statusline.handle,
+        "tracker": tracker.handle,
+        "repo-facts": repo_facts.handle,
+        "pending-actions": project_review.handle_pending,
+        "project-review-config": project_review.handle_config,
+        "project-review-apply": project_review.handle_apply,
     }
 
 
