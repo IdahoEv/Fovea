@@ -192,6 +192,7 @@ def stop_session(
                     return StopResult(stopped=True, method="claude_rm")
 
     detail = "no_pid"
+    blocker = ""
     live_candidate = False
     for cand_pid, expected_start in _candidate_processes(native_id, pid, process_started_at, env):
         if cand_pid <= 1 or cand_pid == os.getpid():
@@ -216,7 +217,7 @@ def stop_session(
         except ProcessLookupError:
             pass
         except PermissionError:
-            detail = "permission_denied"
+            blocker = blocker or "permission_denied"
             continue
         for attempt in range(_SIGTERM_POLLS + 1):
             if not pid_alive(cand_pid):
@@ -230,11 +231,11 @@ def stop_session(
                 native_id, pid=check_pid, process_started_at=check_start, env=env, run=runner
             ) == NOT_RUNNING:
                 return StopResult(stopped=True, method="sigterm")
-        detail = "still_running"
-    if rm_succeeded and not live_candidate and detail in ("no_pid", "pid_reused", "unverified_pid"):
+        blocker = blocker or "still_running"
+    if rm_succeeded and not live_candidate and not blocker:
         # `claude rm` reported success and no live candidate process is left to account for.
         return StopResult(stopped=True, method="claude_rm")
-    return StopResult(stopped=False, detail=detail)
+    return StopResult(stopped=False, detail=blocker or detail)
 
 
 def parse_hook_payload(text: str) -> dict[str, Any]:

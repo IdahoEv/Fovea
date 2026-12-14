@@ -504,6 +504,44 @@ def test_claude_stop_session_sigterms_when_claude_rm_leaves_the_process_running(
     assert ps_calls["n"] <= claude._RM_POLLS + 2
 
 
+def test_claude_stop_session_keeps_a_survivor_after_rm_when_a_later_pid_is_reused(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    sessions = Path(env["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "4243.json").write_text(
+        json.dumps({
+            "pid": 4243,
+            "sessionId": "two-candidates",
+            "procStart": "Mon Nov 30 10:00:00 2026",
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p in {4243, 5150})
+
+    def run(argv: list[str], **_: Any) -> CommandResult:
+        if argv[:2] == ["claude", "rm"]:
+            return ok()
+        if argv[:3] == ["ps", "-o", "lstart="]:
+            start = "Mon Nov 30 10:00:00 2026\n" if argv[-1] == "4243" else "Tue Dec  1 09:00:00 2026\n"
+            return ok(start)
+        if argv[:2] == ["claude", "agents"]:
+            return ok("[]")
+        raise AssertionError(f"unexpected command {argv}")
+
+    res = claude.stop_session(
+        "two-candidates",
+        pid=5150,
+        process_started_at="Tue Dec  1 09:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: None,
+        sleep=lambda _: None,
+    )
+    assert not res.stopped and res.detail == "still_running"
+
+
 def test_claude_stop_session_does_not_trust_claude_rm_over_a_live_uncertain_pid(
     state_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
