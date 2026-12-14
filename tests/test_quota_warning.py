@@ -247,3 +247,52 @@ def test_a_local_standalone_session_warns_from_the_local_threshold() -> None:
         local_host="h" * 32, settings_fallback=ctx(CLAUDE_CTX),
     )
     assert quota_alerts(rows[0]) and rows[0].group == 4
+
+
+def test_a_local_standalone_session_uses_its_own_folder_settings() -> None:
+    standalone = {**lead(), "workstream_id": "", "cwd": "/repos/B"}
+    lookup = {"/repos/B": ctx(CLAUDE_CTX), "/repos/A": ctx()}
+    rows = triage.build(
+        [snapshot_for("h" * 32, [standalone])], now=NOW, settings={}, dir_exists=lambda p: True,
+        local_host="h" * 32, settings_fallback=ctx(), settings_for=lookup.get,
+    )
+    assert quota_alerts(rows[0]) and rows[0].group == 4
+
+    outside = {**standalone, "cwd": "/repos/A"}
+    quiet = triage.build(
+        [snapshot_for("h" * 32, [outside])], now=NOW, settings={}, dir_exists=lambda p: True,
+        local_host="h" * 32, settings_fallback=ctx(CLAUDE_CTX), settings_for=lookup.get,
+    )
+    assert quota_alerts(quiet[0]) == [] and quiet[0].group != 4
+
+
+def test_a_local_standalone_list_row_uses_its_own_folder_template() -> None:
+    standalone = {**lead(), "workstream_id": "", "cwd": "/repos/B"}
+    custom = ctx('ui:\n  templates:\n    list_row: ["CUSTOM {agent}"]\n')
+    lookup = lambda path: custom if path == "/repos/B" else ctx()  # noqa: E731
+    rows = triage.build(
+        [snapshot_for("h" * 32, [standalone])], now=NOW, settings={}, dir_exists=lambda p: True,
+        local_host="h" * 32, settings_fallback=ctx(), settings_for=lookup,
+    )
+    text = triage.render_list(rows, NOW, settings={}, default_settings=ctx(), settings_for=lookup)
+    assert "CUSTOM claude" in text
+
+
+def test_template_preview_and_screens_agree_when_there_is_no_reading() -> None:
+    from fovea.ui.templates import render_line
+
+    row = ws_row(None)
+    template = "{model} {effort} {context} {context.bar} {cost} {quota_5h} {quota_7d}"
+    title_ctx = ctx(f'ui:\n  templates:\n    simple_list: "{template}"\n')
+    screen_text = screens.render_title("simple_list", row, title_ctx)
+    items = values.workstream_items(row, entry().record or {}, ctx(CLAUDE_CTX), None, NOW)
+    preview_text = render_line(template, {key: item.value for key, item in items.items()})
+    assert screen_text == preview_text == "NA NA NA NA $NA NA NA"
+
+
+def test_detail_marks_stale_context_and_cost() -> None:
+    found = detail.session_detail(
+        lead(), "running", NOW, lambda t, n: "", reading=reading(96, read_at=STALE), ctx=ctx(CLAUDE_CTX),
+    )
+    text = detail.render_session_detail(found)
+    assert "context: 42% (stale)" in text and "cost: $1.50 (stale)" in text

@@ -115,6 +115,33 @@ def test_invalid_templates_warn_without_breaking_list_or_show(
     assert rc == 0 and "warning: ui.templates.list_row" in text and "add widget" in text
 
 
+def test_show_on_an_unreadable_workstream_keeps_repo_templates_and_quota_warning(
+    two_agents: dict[str, Any], state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.record.schema import utc_now
+
+    write_user_config(tmp_path, "ui:\n  quota_warning:\n    claude: 80\n")
+    wt_a = Path(two_agents["wt_a"])
+    (wt_a / ".fovea").mkdir(exist_ok=True)
+    (wt_a / ".fovea" / "config.yaml").write_text(
+        'ui:\n  templates:\n    simple_list: "TITLE {goal}"\n',
+        encoding="utf-8",
+    )
+    (wt_a / ".workstream.json").write_text("{not json", encoding="utf-8")
+    readings = state_root / "readings"
+    readings.mkdir(parents=True, exist_ok=True)
+    (readings / f"{two_agents['sid_a']}.json").write_text(
+        json.dumps({
+            "read_at": utc_now(), "tool": "claude", "session_id": two_agents["sid_a"],
+            "quota": {"5h": {"used_percentage": 96}, "7d": {"used_percentage": 10}},
+        }),
+        encoding="utf-8",
+    )
+    rc, out = run_cli(capsys, "show", two_agents["sid_a"])
+    assert rc == 0 and out.splitlines()[0].startswith("◇ TITLE ")
+    assert "[!] quota:" in out and "96%" in out
+
+
 def test_empty_state(state_root: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]) -> None:
     assert list_json(capsys) == []
     rc, out = run_cli(capsys, "list")

@@ -131,6 +131,10 @@ def _title_header(
         return None
     rich = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     width = shutil.get_terminal_size().columns if rich else 0
+    if rich and width:
+        glyph = view.GLYPHS.get(str(found.get("kind", "session")), view.GLYPHS["standalone"])
+        # `_titled` adds the glyph after rendering; reserve its room so the title stays within the terminal.
+        width = max(1, width - len(glyph) - 1)
     try:
         return screens.render_title(
             "rich_title" if rich else "simple_list", detail.header_row(found), ctx,
@@ -150,13 +154,14 @@ def _workstream_output(
 ) -> tuple[dict[str, Any], str]:
     pr_entry = _pr_entry(entry)
     tree = _tree(entry.path, _pr_head(entry, pr_entry))
+    ctx = data.settings.get(entry.id) or (_safe_settings(entry.path) if entry.path else None)
     found = detail.workstream_detail(
-        entry, _linked(data.host, entry.id), data.running, data.settings.get(entry.id), data.now, resume_command,
+        entry, _linked(data.host, entry.id), data.running, ctx, data.now, resume_command,
         pr_entry, tree=tree,
         project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
-        readings=data.host.readings, settings_fallback=_safe_settings(entry.path) if entry.path else None,
+        readings=data.host.readings, settings_fallback=ctx,
     )
-    header = _title_header(found, data.settings.get(entry.id), tree, titled=titled, warned=warned)
+    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
     return found, detail.render_workstream_detail(found, shown=shown, header=header)
 
 
@@ -169,7 +174,8 @@ def _session_output(
                    and Path(cwd).resolve().is_relative_to(Path(entry.path).resolve()))
     pr_head = _pr_head(entry, _pr_entry(entry)) if entry is not None and in_worktree else ""
     tree = _tree(cwd, pr_head)
-    ctx = data.settings.get(entry.id) if entry is not None else _safe_settings(cwd)
+    folder = entry.path if entry is not None and entry.path else cwd
+    ctx = (data.settings.get(entry.id) if entry is not None else None) or _safe_settings(folder)
     found = detail.session_detail(
         session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
         tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", "")), {}),
@@ -193,11 +199,12 @@ def _worktree_output(
     path = str(worktree["path"])
     here = view.open_sessions_in(path, view.unlinked_sessions(data.host))
     tree = _tree(path)
+    ctx = _safe_settings(path)
     found = detail.worktree_detail(
         worktree, here, data.running, data.now, resume_command, tree=tree, host=host_id,
-        readings=data.host.readings, ctx=_safe_settings(path),
+        readings=data.host.readings, ctx=ctx,
     )
-    header = _title_header(found, _safe_settings(path), tree, titled=titled)
+    header = _title_header(found, ctx, tree, titled=titled)
     return found, detail.render_worktree_detail(found, header=header)
 
 
@@ -253,7 +260,7 @@ def _list(args: argparse.Namespace) -> int:
     default_settings = _safe_settings(".")
     rows = triage.build(
         [snapshot, *query.list_cache_hosts()], now=data.now, settings=data.settings, prs=pr_cache.entries(prs),
-        projects=projects, local_host=host_id, settings_fallback=default_settings,
+        projects=projects, local_host=host_id, settings_fallback=default_settings, settings_for=_safe_settings,
     )
     rows = triage.filter_rows(rows, project=args.project, host=args.host)
     if args.json:
@@ -265,6 +272,7 @@ def _list(args: argparse.Namespace) -> int:
     text = triage.render_list(
         rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
         settings=data.settings, default_settings=default_settings, template_errors=errors,
+        settings_for=_safe_settings,
     )
     for error in errors:
         print(f"warning: {error}; that section uses the default row", file=sys.stderr)

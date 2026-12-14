@@ -3,7 +3,7 @@ grouped and fitted to a terminal. Every view reads the same rows."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -106,9 +106,11 @@ def build(
     dir_exists: DirExists = is_dir,
     local_host: str = "",
     settings_fallback: SettingsContext | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
 ) -> list[Row]:
     """Rows from the newest snapshot of each host, in urgency order, with unsubstantiated hosts' rows last
-    as the stale section. Directories are checked only on `local_host` (every host when it is unset)."""
+    as the stale section. Directories are checked only on `local_host` (every host when it is unset).
+    `settings_for` resolves a local folder's settings; other hosts' folders resolve nothing."""
     rows: list[Row] = []
     for snapshot in latest_per_host(snapshots):
         host_id = str(snapshot.get("host_id", ""))
@@ -122,11 +124,13 @@ def build(
         unlinked = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
         carried = snapshot.get("projects")
         known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
+        local = not local_host or host_id == local_host
         built = build_rows(
             host, running, settings or {}, now, prs, known, exists, unlinked,
             readings=host.readings,
             # A threshold resolved from this checkout or cwd says nothing about another host's agents.
-            settings_fallback=settings_fallback if not local_host or host_id == local_host else None,
+            settings_fallback=settings_fallback if local else None,
+            settings_for=settings_for if local else None,
         )
         stale = is_stale(snapshot, now)
         rows.extend(_on_host(row, label, stale, read_at) for row in built)
@@ -223,9 +227,15 @@ def _status_note(row: Row, now: str, *, brief: bool = False) -> str:
 
 
 def _ctx_for(
-    row: Row, settings: Mapping[str, SettingsContext] | None, default: SettingsContext | None
+    row: Row,
+    settings: Mapping[str, SettingsContext] | None,
+    default: SettingsContext | None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
 ) -> SettingsContext | None:
-    return (settings or {}).get(row.workstream_id) or default
+    ctx = (settings or {}).get(row.workstream_id) if row.workstream_id else None
+    if ctx is None and settings_for is not None and row.path:
+        ctx = settings_for(row.path)
+    return ctx or default
 
 
 def _report(errors: list[str] | None, exc: Exception) -> None:
@@ -264,6 +274,7 @@ def _lines(
     settings: Mapping[str, SettingsContext] | None = None,
     default_settings: SettingsContext | None = None,
     template_errors: list[str] | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
 ) -> list[str]:
     if settings is None and default_settings is None:
         lines: list[str] = []
@@ -280,7 +291,7 @@ def _lines(
         flat.extend((h, False) for h in row.helpers if show_helpers or h.alerts)
     if not flat:
         return []
-    ctxs = [_ctx_for(row, settings, default_settings) for row, _ in flat]
+    ctxs = [_ctx_for(row, settings, default_settings, settings_for) for row, _ in flat]
     fallback_ctx = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
     try:
         templated = render_list_rows([row for row, _ in flat], fallback_ctx, row_contexts=ctxs)
@@ -312,9 +323,12 @@ def _section(
     settings: Mapping[str, SettingsContext] | None = None,
     default_settings: SettingsContext | None = None,
     template_errors: list[str] | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
 ) -> list[str]:
     if group_by not in GROUP_KEYS:
-        return _lines(rows, now, show_helpers, width, color, settings, default_settings, template_errors)
+        return _lines(
+            rows, now, show_helpers, width, color, settings, default_settings, template_errors, settings_for
+        )
     groups: dict[str, list[Row]] = {}
     for row in rows:
         groups.setdefault(getattr(row, group_by) or f"(no {group_by})", []).append(row)
@@ -325,7 +339,7 @@ def _section(
             f"  {line}"
             for line in _lines(
                 members, now, show_helpers, max(0, width - 2) if width else 0, color,
-                settings, default_settings, template_errors,
+                settings, default_settings, template_errors, settings_for,
             )
         )
     return out
@@ -342,6 +356,7 @@ def render_list(
     settings: Mapping[str, SettingsContext] | None = None,
     default_settings: SettingsContext | None = None,
     template_errors: list[str] | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
 ) -> str:
     """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale".
 
@@ -352,14 +367,16 @@ def render_list(
         return "No open workstreams, worktrees or sessions."
     current = [r for r in rows if not r.stale]
     stale = [r for r in rows if r.stale]
-    out = _section(current, now, show_helpers, group_by, width, color, settings, default_settings, template_errors)
+    out = _section(
+        current, now, show_helpers, group_by, width, color, settings, default_settings, template_errors, settings_for
+    )
     if stale:
         out.append(_group_header("Stale", len(stale), width))
         out.extend(
             f"  {line}"
             for line in _lines(
                 stale, now, show_helpers, max(0, width - 2) if width else 0, color,
-                settings, default_settings, template_errors,
+                settings, default_settings, template_errors, settings_for,
             )
         )
     return "\n".join(out)

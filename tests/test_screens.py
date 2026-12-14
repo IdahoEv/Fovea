@@ -168,6 +168,39 @@ def test_rich_title_fits_by_visible_width() -> None:
     assert not re.search(r"\x1b(\[[0-9;]*|\][^\a]*)?$", narrow)
 
 
+def test_rows_with_different_list_templates_keep_their_own_separator_and_widths() -> None:
+    separated = settings('ui:\n  templates:\n    list_row: {separator: " | ", lines: [["{ticket}", "{goal}"]]}\n')
+    plain = settings('ui:\n  templates:\n    list_row: {separator: "  ", lines: [["{ticket}", "{goal}"]]}\n')
+    rows = [helper_row(ticket="Is100", goal="one"), helper_row(ticket="Is2", goal="two")]
+    assert screens.render_list_rows(rows, separated, row_contexts=[separated, plain]) == [
+        "Is100 | one", "Is2  two",
+    ]
+
+
+def test_usage_values_show_na_without_a_reading() -> None:
+    ctx = settings(
+        'ui:\n  templates:\n    simple_list: "{model} {effort} {context} {context.bar} {cost} {quota_5h} {quota_7d}"\n'
+    )
+    assert screens.render_title("simple_list", helper_row(), ctx) == "NA NA NA NA $NA NA NA"
+
+
+def test_show_rich_title_leaves_room_for_the_kind_glyph(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from fovea.commands import snapshot
+    from fovea.ui import detail, templates
+
+    ctx = settings('ui:\n  templates:\n    rich_title: "{goal<}"\n')
+    monkeypatch.setattr(snapshot, "sys", SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)))
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(snapshot.shutil, "get_terminal_size", lambda *a, **k: os.terminal_size((40, 24)))
+    found: dict[str, Any] = {"kind": "workstream", "name": "x", "goal": "a very long goal that needs shortening"}
+    header = snapshot._title_header(found, ctx, None, titled=True)
+    assert header is not None
+    line = detail._titled(header, "workstream", "legacy")
+    assert line.startswith("≋ ") and templates.visible_width(line) <= 40
+
+
 def test_title_fits_a_width_by_shortening_the_goal() -> None:
     ctx = settings('ui:\n  templates:\n    simple_list: "{goal<}"\n')
     title = screens.render_title("simple_list", helper_row(goal="a very long goal here"), ctx, width=10)

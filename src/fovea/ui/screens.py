@@ -91,9 +91,10 @@ def entry_values(
     values = {key: TemplateValue(text) for key, text in texts.items()}
     values.update(
         {
-            "model": TemplateValue(row.model),
-            "effort": TemplateValue(row.effort),
+            "model": TemplateValue(row.model or None, unavailable="NA"),
+            "effort": TemplateValue(row.effort or None, unavailable="NA"),
             "context": _usage_value(row.context_percent, row.quota_stale, "NA"),
+            "context.bar": TemplateValue(None, unavailable="NA"),
             "cost": _usage_value(row.cost_usd, row.quota_stale, "$NA", money=True),
             "quota_5h": _usage_value(row.quota_5h_pct, row.quota_stale, "NA", percent=True),
             "quota_7d": _usage_value(row.quota_7d_pct, row.quota_stale, "NA", percent=True),
@@ -140,24 +141,27 @@ def render_list_rows(
     row_contexts: Sequence[SettingsContext | None] | None = None,
 ) -> list[str]:
     """Each entry of the `list_row` template is a column; a column empty on every row is left out."""
-    table: list[list[str]] = []
-    separator = COLUMN_GAP
+    specs: list[tuple[list[str], str]] = []
     for number, row in enumerate(rows, start=1):
         ctx = settings_ctx
         if row_contexts is not None and row_contexts[number - 1] is not None:
             ctx = row_contexts[number - 1]  # type: ignore[assignment]
-        template, row_separator = _line_template("list_row", ctx, COLUMN_GAP)
-        if number == 1:
-            separator = row_separator
+        template, separator = _line_template("list_row", ctx, COLUMN_GAP)
         columns = [template] if isinstance(template, str) else template
         values = {**entry_values(row), "row": TemplateValue(str(number))}
-        table.append([render_line([column], values) for column in columns])
-    if not table:
+        specs.append(([render_line([column], values) for column in columns], separator))
+    if not specs:
         return []
-    widest = max(len(cells) for cells in table)
-    table = [cells + [""] * (widest - len(cells)) for cells in table]
-    widths = [max(map(len, cells)) for cells in zip(*table, strict=True)]
-    return [
-        separator.join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True) if width).rstrip()
-        for cells in table
-    ]
+    # Rows with the same column count and separator share widths, so mixed templates in one table
+    # do not shift each other's columns or borrow another template's separator.
+    widths_by_shape: dict[tuple[int, str], list[int]] = {}
+    for cells, separator in specs:
+        widths = widths_by_shape.setdefault((len(cells), separator), [0] * len(cells))
+        for index, cell in enumerate(cells):
+            widths[index] = max(widths[index], len(cell))
+    lines: list[str] = []
+    for cells, separator in specs:
+        widths = widths_by_shape[(len(cells), separator)]
+        line = separator.join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True) if width).rstrip()
+        lines.append(line)
+    return lines

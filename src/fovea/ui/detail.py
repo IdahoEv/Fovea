@@ -328,11 +328,12 @@ def _usage_lines(detail: Mapping[str, Any]) -> list[tuple[str, str]]:
     stale = bool(detail.get("quota_stale"))
     context = detail.get("context_percent")
     cost = detail.get("cost_usd")
+    note = " (stale)" if stale else ""
     return [
         ("model", str(detail.get("model") or "")),
         ("effort", str(detail.get("effort") or "")),
-        ("context", f"{int(float(context))}%" if context is not None else ""),
-        ("cost", f"${float(cost):.2f}" if cost is not None else ""),
+        ("context", f"{int(float(context))}%{note}" if context is not None else ""),
+        ("cost", f"${float(cost):.2f}{note}" if cost is not None else ""),
         ("quota 5h", _pct_text(detail.get("quota_5h_pct"), stale)),
         ("quota 7d", _pct_text(detail.get("quota_7d_pct"), stale)),
     ]

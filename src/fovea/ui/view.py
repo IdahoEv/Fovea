@@ -637,9 +637,18 @@ def build_rows(
     unlinked_worktrees: Sequence[Mapping[str, Any]] = (),
     readings: Mapping[str, Any] | None = None,
     settings_fallback: SettingsContext | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
 ) -> list[Row]:
     """Entries in urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown/none."""
     readings_map = readings if readings is not None else getattr(host, "readings", {})
+
+    def ctx_for(path: str) -> SettingsContext | None:
+        if settings_for is not None and path:
+            found = settings_for(path)
+            if found is not None:
+                return found
+        return settings_fallback
+
     standalone = unlinked_sessions(host)
     unlinked_ids = {id(s) for s in standalone}
     linked: dict[str, list[dict[str, Any]]] = {}
@@ -650,7 +659,7 @@ def build_rows(
         workstream_row(
             entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id),
             (projects or {}).get(entry.id, ""),
-            readings=readings_map, settings_fallback=settings_fallback,
+            readings=readings_map, settings_fallback=ctx_for(entry.path),
         )
         for entry in host.workstreams
     ]
@@ -659,7 +668,7 @@ def build_rows(
         reading = readings_map.get(sid) if isinstance(readings_map, Mapping) else None
         row = standalone_row(
             session, running.get(sid, UNKNOWN), now, dir_exists,
-            reading=reading, ctx=settings_fallback,
+            reading=reading, ctx=ctx_for(str(session.get("cwd", ""))),
         )
         if row is not None:
             rows.append(row)
