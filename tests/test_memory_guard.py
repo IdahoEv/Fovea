@@ -540,6 +540,23 @@ def test_discuss_blocks_overrides_and_skips_launcher_none(
     assert "launched=yes" in out
 
 
+def test_launch_warns_with_per_session_estimate_from_a_process_snapshot(
+    launch_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ps_fixture = tmp_path / "ps-fixture"
+    ps_fixture.write_text("2147483646 1 5000000 /usr/local/bin/claude\n")
+    monkeypatch.setenv("MEM_GUARD_PS_FIXTURE", str(ps_fixture))
+    monkeypatch.setenv("MEM_GUARD_HOST_FIXTURE", "level=normal free_pct=70")
+    monkeypatch.delenv("MEM_GUARD_OVERRIDE", raising=False)
+
+    rc, out, err = run_cli("discuss", "architecture", "--launcher", "bg", "--dir", str(launch_repo))
+    assert rc == 0, err
+    assert "WARNING (fovea discuss)" in err
+    assert "claude pid 2147483646" in err
+    assert "largest sessions (estimates)" in err
+    assert "launched=yes" in out
+
+
 def test_untracked_workstream_label_supports_v0_and_legacy(tmp_path: Path) -> None:
     v0_wt = tmp_path / "v0" / "sub"
     v0_wt.mkdir(parents=True)
