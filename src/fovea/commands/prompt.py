@@ -193,6 +193,9 @@ def handle(args: argparse.Namespace) -> int:
             runtime.fail(error, EXIT_MISSING_FEATURE)
         return EXIT_MISSING_FEATURE
 
+    if name == "governor" and record.get("purpose") != "governor":
+        record = session_lc.set_purpose(str(record["id"]), "governor", source="agent", env=env)
+
     ctx = runtime.settings_for(directory, calling_tool=tool)
     values = resolve_all(ctx)
     out.append(source_line())

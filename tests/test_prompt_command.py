@@ -76,6 +76,24 @@ def test_kickoff_consumes_pending_launch_on_opencode(
     assert rec is not None and rec["role"] == "lead" and rec["purpose"] == "implement"
 
 
+@pytest.mark.parametrize(("tool", "native"), [("claude", "gov-c"), ("opencode", "gov-o")])
+def test_governor_prompt_sets_purpose_and_keeps_a_user_set_one(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str, native: str
+) -> None:
+    sid = session(tool, native, worktree)
+    rc, _, err = prompt(capsys, "governor", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    rec = query.read_session(sid)
+    assert rec is not None and rec["purpose"] == "governor" and rec["purpose_source"] == "agent"
+
+    user_sid = session(tool, f"{native}-user", worktree)
+    session_lc.set_purpose(user_sid, "implement", source="user", env=ENV)
+    rc, _, err = prompt(capsys, "governor", "--session", user_sid, "--dir", str(worktree))
+    assert rc == 0, err
+    rec = query.read_session(user_sid)
+    assert rec is not None and rec["purpose"] == "implement" and rec["purpose_source"] == "user"
+
+
 def test_missing_required_feature_stops_and_optional_prints_fallback(
     ws: dict[str, Any], worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
