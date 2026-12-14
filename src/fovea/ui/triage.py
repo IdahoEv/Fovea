@@ -272,7 +272,7 @@ def _lines(
     ctxs = [_ctx_for(row, settings, default_settings) for row, _ in flat]
     fallback_ctx = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
     try:
-        templated = render_list_rows([row for row, _ in flat], fallback_ctx, row_contexts=ctxs).splitlines()
+        templated = render_list_rows([row for row, _ in flat], fallback_ctx, row_contexts=ctxs)
     except (ScreenTemplateError, TemplateSyntaxError) as exc:
         _report(template_errors, exc)
         return _lines(rows, now, show_helpers, width, color)

@@ -124,7 +124,8 @@ def _safe_settings(folder: str) -> SettingsContext | None:
 
 
 def _title_header(
-    found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, titled: bool
+    found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, titled: bool,
+    warned: set[str] | None = None,
 ) -> str | None:
     if not titled or ctx is None:
         return None
@@ -136,12 +137,16 @@ def _title_header(
             tree=tree, rich=rich, width=width or None,
         )
     except (screens.ScreenTemplateError, templates.TemplateSyntaxError) as exc:
-        print(f"warning: {exc}; using the default heading", file=sys.stderr)
+        if warned is None or str(exc) not in warned:
+            print(f"warning: {exc}; using the default heading", file=sys.stderr)
+            if warned is not None:
+                warned.add(str(exc))
         return None
 
 
 def _workstream_output(
-    entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = "", *, titled: bool = True
+    entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = "", *, titled: bool = True,
+    warned: set[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
     pr_entry = _pr_entry(entry)
     tree = _tree(entry.path, _pr_head(entry, pr_entry))
@@ -150,7 +155,7 @@ def _workstream_output(
         pr_entry, tree=tree,
         project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
     )
-    header = _title_header(found, data.settings.get(entry.id), tree, titled=titled)
+    header = _title_header(found, data.settings.get(entry.id), tree, titled=titled, warned=warned)
     return found, detail.render_workstream_detail(found, shown=shown, header=header)
 
 
@@ -168,11 +173,12 @@ def _session_output(
         tree=tree, host=host_id,
     )
     ctx = data.settings.get(entry.id) if entry is not None else None
-    header = _title_header(found, ctx or _safe_settings(cwd), tree, titled=titled)
+    warned: set[str] = set()
+    header = _title_header(found, ctx or _safe_settings(cwd), tree, titled=titled, warned=warned)
     text = detail.render_session_detail(found, header=header)
     if entry is not None:
         found["workstream"], ws_text = _workstream_output(
-            entry, data, host_id, str(session.get("id", "")), titled=titled
+            entry, data, host_id, str(session.get("id", "")), titled=titled, warned=warned
         )
         slug = found["workstream"]["slug"]
         text += f"\n  workstream: {entry.id} ({slug or 'unknown'}) at {entry.path}\n{ws_text}"

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,7 @@ def test_default_titles(screen: str) -> None:
 
 
 def test_default_list_row() -> None:
-    assert_golden("list_row.txt", screens.render_list_rows(entries(), settings()))
+    assert_golden("list_row.txt", "\n".join(screens.render_list_rows(entries(), settings())))
 
 
 def helper_row(**fields: Any) -> Row:
@@ -108,7 +109,7 @@ def test_user_setting_overrides_a_title(override: str) -> None:
 def test_user_setting_overrides_the_list_row_columns() -> None:
     ctx = settings('ui:\n  templates:\n    list_row: {separator: " | ", lines: [["{row}", "{agent}", "{goal}"]]}\n')
     rows = [helper_row(), helper_row(agent="opencode", goal="tests")]
-    assert screens.render_list_rows(rows, ctx) == "1 | claude   | check redirects\n2 | opencode | tests"
+    assert "\n".join(screens.render_list_rows(rows, ctx)) == "1 | claude   | check redirects\n2 | opencode | tests"
 
 
 @pytest.mark.parametrize(
@@ -126,7 +127,7 @@ def test_a_template_of_the_wrong_shape_is_rejected(override: str) -> None:
 
 
 def test_an_empty_list_has_no_rows() -> None:
-    assert screens.render_list_rows([], settings()) == ""
+    assert screens.render_list_rows([], settings()) == []
 
 
 def test_rich_title_shows_git_sync_for_a_known_tree() -> None:
@@ -145,6 +146,26 @@ def test_rich_title_shows_color_and_links_only_when_rich() -> None:
     assert "\x1b[" in rich and "\x1b]8;;https://example.test/pr/12\a" in rich
     assert "\x1b]8;;https://example.test/issues/7\a" in rich
     assert "\x1b" not in plain and "https://" not in plain
+
+
+def test_list_row_keeps_a_trailing_empty_row() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: "{ticket}"\n')
+    rows = [helper_row(ticket="Is7"), helper_row()]
+    assert screens.render_list_rows(rows, ctx) == ["Is7", ""]
+
+
+def test_rich_title_fits_by_visible_width() -> None:
+    row = helper_row(
+        kind="workstream", tags=("!", "PR"), project="acme/widget", ticket="Is7", pr=12,
+        pr_url="https://example.test/pr/12", ticket_url="https://example.test/issues/7",
+    )
+    plain = screens.render_title("rich_title", row, settings())
+    rich = screens.render_title("rich_title", row, settings(), rich=True, width=len(plain))
+    strip = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;[^\a]*\a").sub
+    assert strip("", rich) == plain
+    narrow = screens.render_title("rich_title", row, settings(), rich=True, width=10)
+    assert len(strip("", narrow)) <= 10
+    assert not re.search(r"\x1b(\[[0-9;]*|\][^\a]*)?$", narrow)
 
 
 def test_title_fits_a_width_by_shortening_the_goal() -> None:

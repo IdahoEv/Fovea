@@ -10,7 +10,7 @@ from fovea.contracts import TreeState
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve
 from fovea.ui import tags as tag_rules
-from fovea.ui.templates import TemplateValue, render_line
+from fovea.ui.templates import TemplateValue, closed_line, render_line, visible_width
 from fovea.ui.view import Row, sync_glyphs
 
 COLUMN_GAP = "  "
@@ -107,9 +107,11 @@ def render_title(
     width: int | None = None,
 ) -> str:
     template, separator = _line_template(screen, settings_ctx, " ")
-    return render_line(
-        template, entry_values(row, tree, rich=rich), separator=separator, width=width or None
+    line = render_line(
+        template, entry_values(row, tree, rich=rich), separator=separator, width=width or None,
+        measure=visible_width if rich else len, measure_is_monotonic=rich,
     )
+    return closed_line(line) if rich and width else line
 
 
 def render_list_rows(
@@ -117,7 +119,7 @@ def render_list_rows(
     settings_ctx: SettingsContext,
     *,
     row_contexts: Sequence[SettingsContext | None] | None = None,
-) -> str:
+) -> list[str]:
     """Each entry of the `list_row` template is a column; a column empty on every row is left out."""
     table: list[list[str]] = []
     separator = COLUMN_GAP
@@ -132,11 +134,11 @@ def render_list_rows(
         values = {**entry_values(row), "row": TemplateValue(str(number))}
         table.append([render_line([column], values) for column in columns])
     if not table:
-        return ""
+        return []
     widest = max(len(cells) for cells in table)
     table = [cells + [""] * (widest - len(cells)) for cells in table]
     widths = [max(map(len, cells)) for cells in zip(*table, strict=True)]
-    return "\n".join(
+    return [
         separator.join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True) if width).rstrip()
         for cells in table
-    )
+    ]

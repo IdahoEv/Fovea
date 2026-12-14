@@ -18,6 +18,21 @@ _REFERENCE = re.compile(
 )
 _ELLIPSIS = "…"
 STYLE_RESET = "\x1b[0m"
+_LINK_END = "\x1b]8;;\a"
+_ESCAPE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;[^\a]*\a")
+_CUT_ESCAPE = re.compile(r"\x1b(\[[0-9;]*|\][^\a]*)?$")
+
+
+def visible_width(text: str) -> int:
+    # An escape cut off at the end counts as hidden too, so width never shrinks as a line grows.
+    return len(_ESCAPE.sub("", _CUT_ESCAPE.sub("", text)))
+
+
+def closed_line(line: str) -> str:
+    """A width cut can land inside an escape sequence or leave a color or link open."""
+    whole = _CUT_ESCAPE.sub("", line)
+    open_link = whole.count("\x1b]8;;") % 2
+    return whole + (_LINK_END if open_link else "") + (STYLE_RESET if "\x1b" in whole else "")
 
 
 class TemplateSyntaxError(ValueError):
