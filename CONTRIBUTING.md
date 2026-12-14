@@ -42,7 +42,7 @@ The real tool no longer behaves the way Fovea assumes.
 
 ## Smoke runs
 
-`scripts/smoke` runs the real workflow against isolated Fovea, Claude, OpenCode, Codex and agy state, so a smoke run never reads or writes yours. The full manual, covering the env exports, what `reset` deletes, the log format and troubleshooting, is in [docs/smoke-harness.md](docs/smoke-harness.md).
+`scripts/smoke` runs the real workflow against isolated Fovea, Claude, OpenCode and Codex state, and installs agy wrappers under the smoke root with `--agy-dir`, so a smoke run never reads or writes yours. The full manual, covering the env exports, what `reset` deletes, the log format and troubleshooting, is in [docs/smoke-harness.md](docs/smoke-harness.md).
 
 **Prerequisites:** `uv`, `gh` logged in, and `claude` and `opencode` on `PATH`. You also need a scratch GitHub repo cloned **outside `$HOME`**. Claude reads every `CLAUDE.md` above its working directory, including `~/.claude/CLAUDE.md`, and `reset` refuses a repo that would pick one up.
 

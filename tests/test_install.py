@@ -425,6 +425,13 @@ def test_skill_wrappers_skip_registry_entries_without_a_skill(agent: str, tmp_pa
     assert [Path(a.path).parent.name for a in actions] == ["wrapped"]
 
 
+def test_skill_wrappers_reject_an_unregistered_agent(tmp_path: Path) -> None:
+    from fovea.install import plan as install_plan
+
+    with pytest.raises(KeyError):
+        install_plan._skill_wrappers({}, "other", tmp_path / "out", tmp_path)
+
+
 @pytest.mark.parametrize("key", ["codex", "agy"])
 def test_install_reports_a_clash_without_writing_anything(
     key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
@@ -543,3 +550,20 @@ def test_agy_config_dir_defaults_to_gemini_config_with_an_override(tmp_path: Pat
     assert agy.config_dir() == Path.home() / ".gemini" / "config"
     assert agy.config_dir(str(tmp_path / "x")) == tmp_path / "x"
     assert agy.config_dir("") == Path.home() / ".gemini" / "config"
+
+
+def test_relative_agy_dir_uninstalls_from_any_directory(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(work)
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", "agycfg")
+    assert rc == 0, out
+    assert (work / "agycfg" / "skills" / "start" / "SKILL.md").is_file()
+    monkeypatch.chdir(elsewhere)
+    assert run(capsys, "uninstall")[0] == 0
+    assert not (work / "agycfg").exists()
+    assert not (elsewhere / "agycfg").exists()

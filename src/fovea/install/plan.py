@@ -56,10 +56,13 @@ def _description(name: str, spec: dict[str, Any], clone: Path) -> str:
     return str(spec.get("description", name))
 
 
+WRAPPERS = {codex.BACKEND: codex.wrapper_text, agy.BACKEND: agy.wrapper_text}
+
+
 def _skill_wrappers(
     registry: dict[str, dict[str, Any]], agent: str, skills_root: Path, clone: Path
 ) -> list[Action]:
-    wrapper = codex.wrapper_text if agent == "codex" else agy.wrapper_text
+    wrapper = WRAPPERS[agent]
     names = sorted(
         n
         for n in registry
@@ -94,8 +97,8 @@ def plan(
     for skill_dir in sorted((clone / "assets" / "skills").iterdir()):
         if (skill_dir / "SKILL.md").is_file():
             actions.append(Action("symlink", str(opencode_dir / "skills" / skill_dir.name), target=str(skill_dir)))
-    actions += _skill_wrappers(registry, "codex", codex.skills_dir(codex_dir), clone)
-    actions += _skill_wrappers(registry, "agy", agy.skills_dir(agy_dir), clone)
+    actions += _skill_wrappers(registry, codex.BACKEND, codex.skills_dir(codex_dir), clone)
+    actions += _skill_wrappers(registry, agy.BACKEND, agy.skills_dir(agy_dir), clone)
     actions.append(Action("file", str(bin_dir / "wm"), content=shims.wm_text(interpreter), mode=0o755))
     config_path = oc.config_file(opencode_dir)
     current = oc.read_config(opencode_dir) if config_path.is_file() else {}

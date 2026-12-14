@@ -1,6 +1,6 @@
 # Smoke harness manual
 
-`scripts/smoke` runs the real Fovea workflow with Claude and OpenCode against throwaway state. It handles resetting, the environment, scratch issues and the `fovea list` log, which leaves you to drive the agents and judge the results. It never reads or writes your own Fovea, Claude or OpenCode state.
+`scripts/smoke` runs the real Fovea workflow with Claude and OpenCode against throwaway state. It handles resetting, the environment, scratch issues and the `fovea list` log, which leaves you to drive the agents and judge the results. It never reads or writes your own Fovea, Claude, OpenCode, Codex or agy wrapper state.
 
 ## Setup
 
@@ -54,7 +54,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 HOME stays unchanged: Claude can't find its login under a different HOME.
 
-agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_SMOKE_ROOT/gemini/config` to `fovea install`; a manual install in a smoke shell needs the same flag.
+agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_SMOKE_ROOT/gemini/config` to `fovea install`; a manual install in a smoke shell needs the same flag. This isolates only the wrappers `fovea install` writes; an `agy` process started in a smoke shell still uses `~/.gemini/config`.
 
 ### `seed N`
 
