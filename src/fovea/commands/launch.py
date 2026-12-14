@@ -23,6 +23,7 @@ LAUNCHER_TOOLS = {
     "opencode-terminal": "opencode",
     "opencode-headless": "opencode",
 }
+LAUNCHER_CHOICES = ("", *LAUNCHER_TOOLS, "none")
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,14 @@ def tool_for_launcher(launcher: str) -> str:
 
 
 def resume_line(worktree: Path, native_id: str) -> str:
-    return f"open=cd {shlex.quote(str(worktree))} && {opencode_agent.resume_command(native_id)}"
+    resume = opencode_agent.resume_command(native_id)
+    target = str(worktree)
+    if any(char in target for char in "'\\") or any(ord(char) < 0x20 or ord(char) == 0x7F for char in target):
+        # The line is pasted into the owner's shell, whose quoting rules may not be POSIX sh's;
+        # print the resume command without a quoted cd for paths no shell quotes the same way.
+        note = "" if any(ord(char) < 0x20 or ord(char) == 0x7F for char in target) else f"  # in {target}"
+        return f"open={resume}{note}"
+    return f"open=cd {shlex.quote(target)} && {resume}"
 
 
 def _session_visible(worktree: Path, native_id: str) -> bool:
@@ -87,7 +95,7 @@ def launch_session(
             tool="",
             launched=False,
             launcher_name=launcher,
-            message=f"unknown launcher {launcher!r}; use bg, opencode, opencode-terminal, opencode-headless, or none",
+            message=f"unknown launcher {launcher!r}; use {', '.join(choice for choice in LAUNCHER_CHOICES if choice)}",
         )
         return LaunchOutcome(unknown)
     if not tool:
@@ -127,8 +135,12 @@ def launch_session(
     if not result.launched and result.native_id:
         # The session may have linked itself via the pending launch while confirmation was
         # waiting on a session list that stayed unreadable; that is a launched session.
-        linked_rec = query.read_session(f"{tool}-{result.native_id}")
-        if linked_rec is not None and linked_rec.get("workstream_id"):
+        linked_rec = query.read_session(session_lc.session_id_of(tool, result.native_id), env.state_root)
+        matches = linked_rec is not None and (
+            (bool(workstream_id) and linked_rec.get("workstream_id") == workstream_id)
+            or (not workstream_id and bool(purpose) and linked_rec.get("purpose") == purpose)
+        )
+        if linked_rec is not None and matches:
             confirmed = replace(result, launched=True, message="session linked itself before confirmation timed out")
             return LaunchOutcome(confirmed, linked_rec["id"], True)
     if not result.launched:

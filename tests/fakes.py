@@ -108,7 +108,9 @@ if os.environ.get("FAKE_OSASCRIPT_FAIL"):
 # Stand in for the tab's shell starting the TUI: register the session the launch command names.
 # The command rides in a script file now, so search the script text and any .sh file it execs.
 candidates = [script]
-for token in re.findall(r"(/[^\s\"']+\.sh)", script):
+quoted = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", script)
+tokens = [quoted.group(1)] if quoted else re.findall(r"(/[^\s\"']+\.sh)", script)
+for token in tokens:
     try:
         candidates.append(open(token).read())
     except OSError:

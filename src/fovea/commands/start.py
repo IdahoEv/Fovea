@@ -36,7 +36,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     start.add_argument("tickets", help="Ticket id, or a comma-separated chain (12,13)")
     start.add_argument("--slug", default="", help="Workstream slug (default: distilled from the head ticket title)")
     start.add_argument(
-        "--launcher", default="", choices=["", "bg", "opencode", "opencode-terminal", "opencode-headless", "none"],
+        "--launcher", default="", choices=launch.LAUNCHER_CHOICES,
         help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
     )
     start.add_argument("--permission-mode", default="plan", help="Claude launch permission mode (default: plan)")
@@ -48,7 +48,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     discuss.add_argument("topic")
     discuss.add_argument("about", nargs="?", default="", help="Short description")
     discuss.add_argument(
-        "--launcher", default="", choices=["", "bg", "opencode", "opencode-terminal", "opencode-headless", "none"],
+        "--launcher", default="", choices=launch.LAUNCHER_CHOICES,
         help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
     )
     discuss.add_argument("--force", action="store_true")

@@ -178,7 +178,9 @@ def _bin_with_fake_opencode(tmp_path: Path) -> Path:
 
 
 def _tab_script_path(osascript_text: str) -> Path:
-    match = re.search(r"(/[^\s\"']*fovea-tab-[^\s\"']+\.sh)", osascript_text)
+    match = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", osascript_text) or re.search(
+        r"(/[^\s\"']*fovea-tab-[^\s\"']+\.sh)", osascript_text
+    )
     assert match is not None, osascript_text
     return Path(match.group(1))
 
@@ -227,7 +229,8 @@ def test_terminal_tab_delivers_untrusted_prompt_via_script_file_not_typed_text(t
     args_out = tmp_path / "args.json"
     fake_oc = bin_dir / "opencode"
     fake_oc.write_text(
-        f"#!{sys.executable}\nimport json, os, sys\njson.dump(sys.argv[1:], open(os.environ['FAKE_ARGS_OUT'], 'w'))\n",
+        f"#!{sys.executable}\nimport json, os, sys\n"
+        "json.dump({'argv': sys.argv[1:], 'cwd': os.getcwd()}, open(os.environ['FAKE_ARGS_OUT'], 'w'))\n",
         encoding="utf-8",
     )
     fake_oc.chmod(0o755)
@@ -246,8 +249,11 @@ def test_terminal_tab_delivers_untrusted_prompt_via_script_file_not_typed_text(t
     subprocess.run(
         [str(tab_script)], check=True, env={"FAKE_ARGS_OUT": str(args_out), "PATH": "/usr/bin:/bin"}
     )
-    assert json.loads(args_out.read_text(encoding="utf-8")) == ["--prompt", payload]
+    recorded = json.loads(args_out.read_text(encoding="utf-8"))
+    assert recorded["argv"] == ["--prompt", payload]
+    assert Path(recorded["cwd"]) == tmp_path.resolve()  # the script cd's to the worktree itself
     assert not pwned.exists()
+    assert not tab_script.exists()  # the script removes itself before exec'ing the agent
 
 
 def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:
@@ -257,6 +263,51 @@ def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:
         env={"PATH": str(_bin_with_fake_opencode(tmp_path))},
     )
     assert not result.launched and result.message == "could not open Terminal tab: tab denied"
+    assert not list(tmp_path.glob("fovea-tab-*.sh"))  # the launch script is cleaned up on failure
+
+
+def test_terminal_display_refuses_a_script_path_a_tab_shell_cannot_quote(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        calls.append(argv)
+        return CommandResult(0, "", "")
+
+    worktree = tmp_path / "a'b"
+    worktree.mkdir()
+    spec = LaunchSpec(tool="opencode", worktree=str(worktree), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode", "--session", "ses_x"], run=run,
+        env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(_bin_with_fake_opencode(tmp_path))},
+    )
+    assert not result.launched and "quote" in result.message and not calls
+    assert not list(worktree.glob("fovea-tab-*.sh"))
+
+
+def test_terminal_display_handles_a_worktree_path_with_a_space(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        seen.update(argv=argv, **kwargs)
+        return CommandResult(0, "", "")
+
+    worktree = tmp_path / "a b"
+    worktree.mkdir()
+    spec = LaunchSpec(tool="opencode", worktree=str(worktree), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode", "--session", "ses_x"], run=run,
+        env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(_bin_with_fake_opencode(tmp_path))},
+    )
+    assert result.launched and _tab_script_path(seen["argv"][2]).exists()
+
+
+def test_resume_line_never_shell_quotes_a_path_with_a_quote_or_backslash() -> None:
+    assert launch.LAUNCHER_CHOICES == ("", "bg", "opencode", "opencode-terminal", "opencode-headless", "none")
+    assert launch.resume_line(Path("/tmp/plain"), "ses_x") == "cd /tmp/plain && opencode --session ses_x".replace(
+        "cd ", "open=cd "
+    )
+    unsafe = launch.resume_line(Path("/tmp/a'b\\$(x)"), "ses_x")
+    assert unsafe.startswith("open=opencode --session ses_x") and "cd '" not in unsafe
 
 
 def test_terminal_display_missing_binary_fails_without_opening_a_tab(tmp_path: Path) -> None:
@@ -441,6 +492,29 @@ def test_terminal_launch_linked_before_confirmation_counts_as_launched(
     assert outcome.result.launched and outcome.linked and outcome.session_id.startswith("opencode-ses_fovea")
     rec = query.read_session(outcome.session_id)
     assert rec is not None and rec["role"] == "lead" and rec["workstream_id"] == ws["id"]
+
+
+def test_terminal_discuss_launch_linked_before_confirmation_counts_as_launched(
+    worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kickoff = worktree / "kickoff.md"
+    kickoff.write_text("x", encoding="utf-8")
+    env = LifecycleEnv()
+
+    def fake_launch(spec: LaunchSpec, _open_display: Any) -> LaunchResult:
+        session_lc.start_from_pending(
+            AgentSessionFacts(tool="opencode", native_id=spec.native_id, cwd=str(worktree)), env=env
+        )
+        return LaunchResult(tool="opencode", launched=True, launcher_name="opencode", native_id=spec.native_id)
+
+    monkeypatch.setattr(opencode_launcher, "launch", fake_launch)
+    monkeypatch.setattr(launch, "_session_visible", lambda *_args: False)
+    outcome = launch.launch_session(
+        launcher="opencode-terminal", worktree=worktree, kickoff_path=kickoff, label="talk", env=env, purpose="talk",
+    )
+    assert outcome.result.launched and outcome.linked and outcome.session_id.startswith("opencode-ses_fovea")
+    rec = query.read_session(outcome.session_id)
+    assert rec is not None and rec.get("purpose") == "talk" and not rec.get("workstream_id")
 
 
 def test_unknown_launcher_fails_without_a_pending_launch(

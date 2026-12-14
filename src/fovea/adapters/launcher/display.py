@@ -87,17 +87,29 @@ def _terminal_tab(
         return DisplayResult(
             launched=False, message=f"could not open Terminal tab: {argv[0] if argv else ''} not found on PATH"
         )
-    # The argv (which carries untrusted kickoff text) rides in a script file run by /bin/sh; only
-    # file paths are typed into the tab's login shell, whose quoting rules are not POSIX sh's.
+    # The argv (which carries untrusted kickoff text) and the cd ride in a script file run by
+    # /bin/sh; only the script path is typed into the tab's login shell, whose quoting rules are
+    # not POSIX sh's. A path containing ' or \ (or controls) cannot be quoted safely for every
+    # login shell, so fail cleanly instead of typing it.
     script_path = _write_tab_script(spec, [resolved, *argv[1:]])
     if script_path is None:
         return DisplayResult(launched=False, message="could not open Terminal tab: could not write the launch script")
-    command = _typed_safe(f"cd {shlex.quote(spec.worktree)} && exec {shlex.quote(str(script_path))}")
+    if any(char in str(script_path) for char in "'\\") or any(
+        ord(char) < 0x20 or ord(char) == 0x7F for char in str(script_path)
+    ):
+        script_path.unlink(missing_ok=True)
+        return DisplayResult(
+            launched=False,
+            message="could not open Terminal tab: launch script path contains characters a tab shell cannot quote safely",
+        )
+    command = _typed_safe(f"exec {shlex.quote(str(script_path))}")
     try:
         res = run(["osascript", "-e", _terminal_script(command)], cwd=spec.worktree, env=env, timeout=30)
     except (OSError, TimeoutError, subprocess.TimeoutExpired) as exc:
+        script_path.unlink(missing_ok=True)
         return DisplayResult(launched=False, message=f"could not open Terminal tab: {exc}")
     if res.returncode != 0:
+        script_path.unlink(missing_ok=True)
         detail = res.stderr.strip() or res.stdout.strip() or f"osascript exited {res.returncode}"
         return DisplayResult(launched=False, message=f"could not open Terminal tab: {detail}")
     return DisplayResult(launched=True, message="opened Terminal tab")
@@ -109,7 +121,8 @@ def _write_tab_script(spec: LaunchSpec, argv: list[str]) -> Path | None:
         directory.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(dir=directory, prefix="fovea-tab-", suffix=".sh")
         with os.fdopen(fd, "w", encoding="utf-8") as out:
-            out.write(f"#!/bin/sh\nexec {shlex.join(argv)}\n")
+            # The script deletes itself before exec; the shell holds it open on its fd.
+            out.write(f"#!/bin/sh\nrm -f -- \"$0\"\ncd {shlex.quote(spec.worktree)} || exit 126\nexec {shlex.join(argv)}\n")
         os.chmod(name, 0o755)
     except OSError:
         return None
