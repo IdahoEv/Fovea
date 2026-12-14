@@ -1,6 +1,8 @@
-![header](https://capsule-render.vercel.app/api?type=blur&color=auto&height=300&section=header&text=Fovea&fontSize=90)
+# Fovea: An Agentic Dev Workflow
 
-# Fovea: Stay Focused
+<p align="center">
+  <img src="img/logo.png" alt="Fovea logo">
+</p>
 
 ## Human Attention Is Your Bottleneck
 
