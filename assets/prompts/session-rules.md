@@ -32,4 +32,4 @@ These rules apply to every Fovea command and kickoff. `fovea prompt` prints them
 
 ## Transitional tools (M1a)
 
-- Some commands call workflow scripts that still ship outside Fovea during M1a (for example `pr-body.sh`, `finalize-run.sh`, `merge-run.sh`, `request-review.sh`, `review-unattended.sh`, `project-config.sh`). If one is not on `PATH`, stop and report which one; do not improvise its job.
+- Some commands call workflow scripts that still ship outside Fovea during M1a (for example `pr-body.sh`, `finalize-run.sh`, `merge-run.sh`, `request-review.sh`, `review-unattended.sh`). If one is not on `PATH`, stop and report which one; do not improvise its job.

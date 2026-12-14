@@ -57,7 +57,6 @@ EXTERNAL_HELPER_ALLOWLIST = frozenset({
     "migrate-use-when.sh",
     "pending-actions.sh",
     "pr-body.sh",
-    "project-config.sh",
     "project-review-apply.sh",
     "project-review-config.sh",
     "prune-worktrees.sh",
@@ -464,6 +463,16 @@ def audit_shipped_script_references(
 
     stale = set(allowlist) - used_allowlist
     return offenders, stale
+
+
+def test_shipped_files_do_not_name_retired_project_config_script() -> None:
+    named = [
+        f"{path.relative_to(ROOT)}:{lineno}"
+        for path in _shipped_text_files(ROOT)
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if "project-config.sh" in line
+    ]
+    assert named == []
 
 
 def test_shipped_prompts_and_skills_name_only_shipped_or_allowlisted_scripts() -> None:
