@@ -270,13 +270,36 @@ def rebasing_branch(cwd: str | Path) -> str:
     return ""
 
 
-def operation_in_progress(cwd: str | Path, method: str) -> bool:
-    if method == "merge":
-        return rev_verify(cwd, "MERGE_HEAD")
-    return any(
+def origin_head_branch(cwd: str | Path, remote: str = "origin") -> str:
+    """`refs/remotes/<remote>/HEAD`'s branch, unprefixed, or "" when it is not recorded locally."""
+    ref = _git_out(cwd, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD")
+    return ref.removeprefix(f"{remote}/") if ref.startswith(f"{remote}/") else ""
+
+
+def remote_show_default_branch(cwd: str | Path, remote: str = "origin") -> str:
+    """The default branch `git remote show <remote>` reports, or "" when it cannot say."""
+    res = _git(cwd, "remote", "show", remote)
+    if res.returncode != 0:
+        return ""
+    marker = "HEAD branch: "
+    for line in res.stdout.splitlines():
+        i = line.rfind(marker)
+        if i != -1:
+            branch = line[i + len(marker):]
+            return branch if branch and branch != "(unknown)" else ""
+    return ""
+
+
+def operation_kind(cwd: str | Path) -> str:
+    """The merge/rebase in progress, from git state; "" when none is."""
+    if rev_verify(cwd, "MERGE_HEAD"):
+        return "merge"
+    if any(
         _path_under(cwd, _git_out(cwd, "rev-parse", "--git-path", sub)).is_dir()
         for sub in ("rebase-merge", "rebase-apply")
-    )
+    ):
+        return "rebase"
+    return ""
 
 
 def unmerged_paths(cwd: str | Path) -> list[str]:
@@ -351,4 +374,5 @@ def push_branch(cwd: str | Path, branch: str, method: str, remote: str = "origin
     res = _git(cwd, *cmd)
     if res.returncode == 0:
         return ""
-    return (res.stderr.strip().splitlines() or ["git push failed"])[-1]
+    lines = res.stderr.strip().splitlines() or ["git push failed"]
+    return next((line.strip() for line in lines if "[rejected]" in line), lines[-1])

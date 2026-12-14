@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import git, make_repo
+from fovea.commands.sync import handle as sync_handle
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -339,7 +340,7 @@ def test_rebase_finish_keeps_the_pr_base(
     assert "origin/release" in result.stdout
 
 
-@pytest.mark.parametrize("body", [open_pr_body(state="MERGED"), "{not json"])
+@pytest.mark.parametrize("body", [open_pr_body(state="MERGED"), "{not json", "null"])
 def test_non_open_or_failed_pr_lookup_falls_back_to_the_default_base(
     sync_world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, body: str
 ) -> None:
@@ -359,6 +360,7 @@ def test_rejected_push_hands_back(sync_world: SimpleNamespace) -> None:
     result, out = sync(wt)
     assert result.returncode == 3, result.stdout + result.stderr
     assert out["handoff"] == "push-failed"
+    assert "rejected" in out["detail"]
     assert out["next"] == "fovea sync --finish"
 
 
@@ -431,3 +433,55 @@ def test_invalid_sync_method_is_a_usage_error(sync_world: SimpleNamespace) -> No
     result, _ = sync(wt)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "git.sync_method" in result.stderr
+
+
+def test_finish_uses_the_operation_in_progress_not_the_configured_method(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = conflicting_branch(sync_world)
+    sync(wt)
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    set_sync_method("rebase")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 2
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_non_main_default_without_origin_head_is_the_sync_base(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = worktree(sync_world)
+    git(sync_world.repo, "checkout", "-q", "-b", "develop")
+    commit_file(sync_world.repo, "dev-only.txt", "dev\n")
+    git(sync_world.repo, "push", "-q", "origin", "develop")
+    git(sync_world.origin, "symbolic-ref", "HEAD", "refs/heads/develop")
+    git(sync_world.repo, "checkout", "-q", "main")
+    advance_main(sync_world, "main-only")
+    git(wt, "remote", "set-head", "origin", "--delete")
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "origin/develop" in result.stdout
+    assert (wt / "dev-only.txt").exists()
+    assert not (wt / "main-only.txt").exists()
+
+
+def test_push_records_only_the_current_pr_head(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    workstream_lc.create(wt, slug="sync", tickets=[], branch="feat", origin="ticket", env=ENV)
+    pr_lc.record_pr(wt, number=3, state="merged", head="1" * 40, env=ENV)
+    pr_lc.record_pr(wt, number=7, state="open", head="0" * 40, env=ENV)
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    record = json.loads((wt / ".workstream.json").read_text(encoding="utf-8"))
+    by_number = {p["number"]: p for p in record["prs"]}
+    assert by_number[3]["head"] == "1" * 40
+    assert by_number[7]["head"] == git(wt, "rev-parse", "HEAD")
+    assert by_number[7]["head_source"] == "push"
+
+
+def test_missing_dir_is_a_usage_error(tmp_path: Path) -> None:
+    args = SimpleNamespace(dir=str(tmp_path / "nonexistent"), finish=False)
+    assert sync_handle(args) == 1

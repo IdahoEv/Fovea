@@ -22,11 +22,10 @@ from fovea.adapters.worktree import git
 from fovea.commands import runtime
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle.context import settings_for as _lifecycle_settings_for
-from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve
+from fovea.settings.schema import VALID_SYNC_METHODS
 
 EXIT_OK, EXIT_USAGE, EXIT_HANDOFF = 0, 1, 3
-METHODS = ("merge", "rebase")
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -62,7 +61,11 @@ def _resolve_base(worktree: Path) -> str:
         base = forge.open_pr_base(git.repo_slug(worktree), branch, cwd=str(worktree))
         if base:
             return base
-    return git.default_branch(worktree)
+    return (
+        git.origin_head_branch(worktree)
+        or git.remote_show_default_branch(worktree)
+        or forge.default_branch(git.repo_slug(worktree), cwd=str(worktree))
+    )
 
 
 def _sync_method(worktree: Path, args: argparse.Namespace) -> str | None:
@@ -82,14 +85,14 @@ def _sync_method(worktree: Path, args: argparse.Namespace) -> str | None:
             raw = layer.values["git.sync_method"]
             break
     method = str(raw) if raw is not None else str(resolve("git.sync_method", ctx, "merge") or "merge")
-    return method if method in METHODS else None
+    return method if method in VALID_SYNC_METHODS else None
 
 
 def _record_pushed_head(worktree: Path) -> None:
-    """Point each recorded PR's head at HEAD after this worktree pushes; best-effort."""
+    """Point the current recorded PR's head at HEAD after this worktree pushes; best-effort."""
     try:
         pr_lc.record_pushed_head(worktree, git.head_sha(worktree))
-    except (OSError, ValueError, TypeError, RecordError):
+    except (OSError, ValueError, TypeError):
         pass
 
 
@@ -98,6 +101,8 @@ def _summary(branch: str, base_ref: str, method: str, worktree: Path) -> str:
 
 
 def handle(args: argparse.Namespace) -> int:
+    if not Path(args.dir).is_dir():
+        return _usage_error("not inside a git worktree")
     top = git.toplevel(Path(args.dir))
     if not top:
         return _usage_error("not inside a git worktree")
@@ -112,7 +117,9 @@ def handle(args: argparse.Namespace) -> int:
     if not base:
         return _usage_error("cannot resolve the base branch")
     base_ref = f"origin/{base}"
-    paused = git.operation_in_progress(worktree, method) or bool(git.unmerged_paths(worktree))
+    kind = git.operation_kind(worktree)
+    paused = bool(kind) or bool(git.unmerged_paths(worktree))
+    finish_method = kind or method
 
     # A rebase in progress has a detached HEAD, so --finish reads the branch only
     # after the rebase completes.
@@ -126,10 +133,10 @@ def handle(args: argparse.Namespace) -> int:
                     "working tree has uncommitted changes; commit or stash them, "
                     "then run fovea sync --finish again"
                 )
-            result = git.finish_operation(worktree, method)
+            result = git.finish_operation(worktree, finish_method)
             if result.returncode != 0:
                 return _handoff("unresolved", _last_line(result.stderr or result.stdout), base_ref,
-                                method, ",".join(git.unmerged_paths(worktree)))
+                                finish_method, ",".join(git.unmerged_paths(worktree)))
     elif paused:
         return _usage_error(
             "a merge or rebase is already in progress; resolve it, then run fovea sync --finish"
@@ -152,11 +159,11 @@ def handle(args: argparse.Namespace) -> int:
                 "working tree has uncommitted changes; commit or stash them, "
                 "then run fovea sync --finish again"
             )
-        err = git.push_branch(worktree, branch, method)
+        err = git.push_branch(worktree, branch, finish_method)
         if err:
-            return _handoff("push-failed", err, base_ref, method)
+            return _handoff("push-failed", err, base_ref, finish_method)
         _record_pushed_head(worktree)
-        print(_summary(branch, base_ref, method, worktree))
+        print(_summary(branch, base_ref, finish_method, worktree))
         return EXIT_OK
 
     if git.porcelain_status(worktree):

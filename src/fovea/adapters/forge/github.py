@@ -72,9 +72,23 @@ def open_pr_base(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | Non
     """The open PR's base branch for `branch`, or "" when there is none or `gh` cannot say."""
     try:
         facts = find_pr(repo, branch, run=run, cwd=cwd)
-    except (ForgeError, OSError, subprocess.SubprocessError, ValueError):
+    except (ForgeError, OSError, subprocess.SubprocessError, TypeError, ValueError):
         return ""
     return facts.base if facts is not None and facts.state == "open" else ""
+
+
+def default_branch(repo: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:
+    """The repository's default branch per `gh`, or "" when `gh` cannot say."""
+    try:
+        res = run(
+            ["gh", "repo", "view", *_repo_args(repo), "--json", "defaultBranchRef",
+             "-q", ".defaultBranchRef.name"],
+            cwd=cwd,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return res.stdout.strip() if res.returncode == 0 else ""
 
 
 def _checks(rollup: object) -> str:

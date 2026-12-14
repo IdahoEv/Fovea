@@ -25,11 +25,13 @@ Act on the exit code:
   already in progress, bad `git.sync_method`): relay stderr and stop.
 - **3** — `handoff=<reason>`, with `files=`, `base=`, `method=`, `next=`:
   - `conflict` — the merge (or rebase) is left in place. Go to step 2.
-  - `push-failed` — the merge is committed locally but not pushed (usually the remote
-    branch has commits this one lacks; a rebase stops before rewriting in that case).
-    Report `detail=` and the files in `files=` if any; do not force-push. Once the user
-    reconciles the remote, `fovea sync --finish` (`next=`) retries the push; a plain
-    re-run prints "up to date" without pushing.
+  - `push-failed` — the sync is not pushed (usually the remote branch has commits this
+    one lacks; a rebase stops before rewriting in that case). Report `detail=`; do not
+    force-push. Once the user reconciles the remote: when this branch already contains
+    `origin/<base>` (merge committed or rebase completed), `fovea sync --finish`
+    (`next=`) retries the push — a plain re-run prints "up to date" without pushing.
+    When a rebase stopped before rewriting (`origin/<base>` not yet in HEAD), run plain
+    `fovea sync` instead; `--finish` refuses.
   - `unresolved` — paths still conflicted after `--finish`, including the next commit of a
     multi-commit rebase; `files=` lists them. Return to step 2.
 

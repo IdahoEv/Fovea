@@ -10,6 +10,7 @@ from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import query as record_query
 from fovea.record import write as record_write
+from fovea.record.schema import RecordError
 from fovea.record.write import Record
 
 
@@ -67,7 +68,7 @@ def record_pushed_head(
     *,
     env: LifecycleEnv | None = None,
 ) -> bool:
-    """Point each recorded PR at `head` after a push; False when no record or PR is recorded."""
+    """Point the current recorded PR at `head` after a push; False when no record or current PR is recorded."""
     env = env or LifecycleEnv()
     try:
         read = record_query.read_workstream(worktree)
@@ -75,18 +76,30 @@ def record_pushed_head(
         return False
     if read is None:
         return False
-    if not any(isinstance(p, dict) and p.get("number") for p in read.record.get("prs", [])):
+    if not _current_pr(read.record.get("prs", [])):
         return False
 
     def mutate(rec: Record) -> Record:
-        for entry in rec.get("prs", []):
-            if isinstance(entry, dict) and entry.get("number"):
-                entry["head"] = head
-                entry["head_source"] = "push"
+        entry = _current_pr(rec.get("prs", []))
+        if entry is not None:
+            entry["head"] = head
+            entry["head_source"] = "push"
         return rec
 
-    record_write.update_workstream(worktree, mutate, root=env.state_root, now=env.now())
+    try:
+        record_write.update_workstream(worktree, mutate, root=env.state_root, now=env.now())
+    except RecordError:
+        return False
     return True
+
+
+def _current_pr(prs: object) -> dict[str, Any] | None:
+    if not isinstance(prs, list):
+        return None
+    for entry in reversed(prs):
+        if isinstance(entry, dict) and entry.get("number") and entry.get("state") not in ("merged", "closed"):
+            return entry
+    return None
 
 
 def latest(record: Record) -> dict[str, Any] | None:
