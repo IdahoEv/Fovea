@@ -1,6 +1,6 @@
 # ADR-0005: Running check, exit, resume, and attention lifecycle
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 lifecycle and schema attention rows, §5 scenarios 2–3, B4, B8
 - **Sources:** [#274][i274]+[#275][i275] / PR #278 ([lifecycle §End and destroy][lifecycle-end], [schema §Attention][schema-attn]), [#279][i279] / PR #285, [#281][i281] / PR #287 ([UI §Attention][ui-attn]), B4, B8

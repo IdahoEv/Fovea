@@ -12,7 +12,7 @@ from fovea.adapters import exec as ex
 from fovea.contracts import PrFacts, PrStatus
 
 Runner = Callable[..., ex.CommandResult]
-FIELDS = "number,state,url,title,headRefOid,mergedAt"
+FIELDS = "number,state,url,title,headRefOid,mergedAt,baseRefName"
 
 
 class ForgeError(Exception):
@@ -46,6 +46,7 @@ def _facts(data: dict[str, object]) -> PrFacts:
         head=str(data.get("headRefOid", "") or ""),
         head_source="remote",
         merged_at=str(data.get("mergedAt", "") or ""),
+        base=str(data.get("baseRefName", "") or ""),
     )
 
 
@@ -65,6 +66,29 @@ def find_pr(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = N
     open_items = [i for i in items if str(i.get("state", "")).lower() == "open"]
     chosen = (open_items or items)[:1]
     return _facts(chosen[0]) if chosen else None
+
+
+def open_pr_base(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:
+    """The open PR's base branch for `branch`, or "" when there is none or `gh` cannot say."""
+    try:
+        facts = find_pr(repo, branch, run=run, cwd=cwd)
+    except (ForgeError, OSError, subprocess.SubprocessError, TypeError, ValueError):
+        return ""
+    return facts.base if facts is not None and facts.state == "open" else ""
+
+
+def default_branch(repo: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:
+    """The repository's default branch per `gh`, or "" when `gh` cannot say."""
+    try:
+        res = run(
+            ["gh", "repo", "view", *([repo] if repo else []), "--json", "defaultBranchRef",
+             "-q", ".defaultBranchRef.name"],
+            cwd=cwd,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return res.stdout.strip() if res.returncode == 0 else ""
 
 
 def _checks(rollup: object) -> str:

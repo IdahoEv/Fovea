@@ -53,7 +53,6 @@ SCRIPT_REF_RE = re.compile(
 EXTERNAL_HELPER_ALLOWLIST = frozenset({
     "finalize-check.sh",
     "finalize-run.sh",
-    "mem-guard.sh",
     "merge-run.sh",
     "migrate-use-when.sh",
     "pending-actions.sh",
@@ -66,7 +65,6 @@ EXTERNAL_HELPER_ALLOWLIST = frozenset({
     "review-unattended.sh",
     "session-label.sh",
     "sync-gate.sh",
-    "sync-run.sh",
     "tracker.sh",
     "wf-event.sh",
 })

@@ -1,6 +1,6 @@
 # ADR-0002: Code layout and layer boundaries
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 code-layout row, §3, B1, B2, B3, B8, B10–B12, B15, E8, E9
 - **Sources:** [#280][i280] / PR #286 ([code layout][layout]), amended by [#289][i289] ([effects on other issues][agents-effects]), B1–B3, B8, B10–B12, B15

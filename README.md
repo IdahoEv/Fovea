@@ -29,7 +29,7 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 - Easy-to-read summaries always visible in all session lists
 - Tooling to bring the most urgent session to your attention
 - Tooling to help you initiate parallel work without generating time-consuming conflicts
-- Switch between agents. Out of claude tokens? Continue sessions in Opencode, Codex, or Antigravity with an uninterrupted process
+- Switch between agents (planned). Out of claude tokens? Continue sessions in Opencode, Codex, or Antigravity with an uninterrupted process
 
 ## Glossary
 
