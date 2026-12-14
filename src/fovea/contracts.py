@@ -79,6 +79,10 @@ class AgentSessionFacts:
     previous_native_id: str = ""
 
 
+DISPLAY_HEADLESS = "headless"
+DISPLAY_TERMINAL = "terminal"
+
+
 @dataclass(frozen=True)
 class LaunchSpec:
     tool: str
@@ -93,6 +97,15 @@ class LaunchSpec:
     herdr_terminal: str = ""
     native_id: str = ""
     log_path: str = ""
+    display: str = DISPLAY_HEADLESS
+
+
+@dataclass(frozen=True)
+class DisplayResult:
+    launched: bool
+    pid: int | None = None
+    message: str = ""
+    artifacts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,6 +117,7 @@ class LaunchResult:
     pid: int | None = None
     process_started_at: str = ""
     message: str = ""
+    artifacts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
