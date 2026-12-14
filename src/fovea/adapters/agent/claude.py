@@ -174,6 +174,7 @@ def stop_session(
     killer = os.kill if kill is None else kill
     sleeper = time.sleep if sleep is None else sleep
 
+    rm_succeeded = False
     if native_id:
         target = _job_id_for_session(native_id, env) or native_id
         try:
@@ -181,6 +182,7 @@ def stop_session(
         except (OSError, TimeoutError):
             rm_res = None
         if rm_res is not None and rm_res.returncode == 0:
+            rm_succeeded = True
             for attempt in range(_RM_POLLS + 1):
                 if attempt:
                     sleeper(_STOP_INTERVAL_SECONDS)
@@ -226,6 +228,9 @@ def stop_session(
             ) == NOT_RUNNING:
                 return StopResult(stopped=True, method="sigterm")
         detail = "still_running"
+    if rm_succeeded and detail in ("no_pid", "pid_reused", "unverified_pid"):
+        # `claude rm` reported success and no live process we could verify is left behind.
+        return StopResult(stopped=True, method="claude_rm")
     return StopResult(stopped=False, detail=detail)
 
 

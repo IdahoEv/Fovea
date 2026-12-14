@@ -504,6 +504,34 @@ def test_claude_stop_session_sigterms_when_claude_rm_leaves_the_process_running(
     assert ps_calls["n"] <= 12
 
 
+def test_claude_stop_session_accepts_claude_rm_when_the_process_exits_after_the_budget(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    alive = {"checks": 0}
+
+    def exiting(pid: int) -> bool:
+        if pid != 4243:
+            return False
+        alive["checks"] += 1
+        return alive["checks"] <= 11
+
+    monkeypatch.setattr(claude, "pid_alive", exiting)
+    signals: list[tuple[int, int]] = []
+    run = runner({"claude rm": ok(), "ps": ok("Mon Nov 30 10:00:00 2026\n")})
+    res = claude.stop_session(
+        "slow-rm",
+        pid=4243,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: signals.append((p, s)),
+        sleep=lambda _: None,
+    )
+    assert res == StopResult(stopped=True, method="claude_rm")
+    assert signals == []
+
+
 def test_claude_stop_session_rereads_background_sessions_while_polling(
     state_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
