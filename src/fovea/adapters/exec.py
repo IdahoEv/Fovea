@@ -9,8 +9,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-# These identify the calling session, which a launched agent must not take as its own.
-CALLER_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "OPENCODE", "OPENCODE_SESSION_ID")
+# These identify the calling session and terminal, which a launched agent must not take as its own.
+CALLER_VARS = (
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_PID",
+    "OPENCODE",
+    "OPENCODE_SESSION_ID",
+    "HC_TERMINAL_ID",
+    "HC_SCOPE",
+)
 
 
 def env_at(directory: str, source: Mapping[str, str] | None = None) -> dict[str, str]:

@@ -234,6 +234,16 @@ def test_every_session_id_variable_is_stripped_from_launched_agents() -> None:
     assert session_vars <= set(ex.CALLER_VARS)
 
 
+@pytest.mark.parametrize("launcher", ["claude", "opencode"])
+def test_detached_launchers_do_not_inherit_the_callers_terminal(
+    launcher: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HC_TERMINAL_ID", "caller-terminal")
+    monkeypatch.setenv("HC_SCOPE", "caller-scope")
+    seen = _launch_env(launcher, tmp_path)
+    assert "HC_TERMINAL_ID" not in seen and "HC_SCOPE" not in seen
+
+
 def _launch_env(launcher: str, tmp_path: Path) -> dict[str, str]:
     kickoff = tmp_path / "kickoff.md"
     kickoff.write_text("go", encoding="utf-8")
