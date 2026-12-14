@@ -145,8 +145,9 @@ def _write_tab_script(spec: LaunchSpec, argv: list[str], env: Mapping[str, str])
         # it when the launch fails, so exported values never sit in the worktree.
         fd, name = tempfile.mkstemp(prefix="fovea-tab-", suffix=".sh")
         with os.fdopen(fd, "w", encoding="utf-8") as out:
+            # The tab shell has its own environment, which the launcher's stripped one never reaches.
             out.write(
-                f"#!/bin/sh\n/bin/rm -f -- \"$0\"\n{_tab_env_exports(env)}"
+                f"#!/bin/sh\n/bin/rm -f -- \"$0\"\nunset {' '.join(ex.CALLER_VARS)}\n{_tab_env_exports(env)}"
                 f"cd {shlex.quote(spec.worktree)} || exit 126\nexec {shlex.join(argv)}\n"
             )
         os.chmod(name, 0o700)

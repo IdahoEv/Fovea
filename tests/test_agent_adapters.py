@@ -310,7 +310,7 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path) -> No
     # State and config roots follow the caller, not the tab shell's rc environment.
     assert shlex.quote(str(fake_oc.parent)) in body
     assert f"export XDG_STATE_HOME={shlex.quote(str(tmp_path / 'state'))}" in body
-    assert "HC_TERMINAL_ID" not in body
+    assert "caller-terminal" not in body and "export HC_" not in body
     # Only path-valued keys are exported; credential-shaped variables stay off disk.
     assert "sk-secret" not in body and "FOVEA_TOKEN" not in body and "OPENCODE_API_KEY" not in body
     assert tab_script.parent != tmp_path  # a private temp file, not left in the worktree
@@ -360,6 +360,34 @@ def test_terminal_tab_delivers_untrusted_prompt_via_script_file_not_typed_text(t
     assert Path(recorded["cwd"]) == tmp_path.resolve()  # the script cd's to the worktree itself
     assert not pwned.exists()
     assert not tab_script.exists()  # the script removes itself before exec'ing the agent
+
+
+def test_terminal_tab_does_not_pass_the_tab_shells_caller_variables_to_the_agent(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        seen.update(argv=argv, **kwargs)
+        return CommandResult(0, "", "")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    env_out = tmp_path / "env.json"
+    fake_oc = bin_dir / "opencode"
+    fake_oc.write_text(
+        f"#!{sys.executable}\nimport json, os\n"
+        "json.dump(dict(os.environ), open(os.environ['FAKE_ENV_OUT'], 'w'))\n",
+        encoding="utf-8",
+    )
+    fake_oc.chmod(0o755)
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
+    assert display.open(spec, ["opencode"], run=run, env={"PATH": str(bin_dir)}).launched
+
+    stale = {key: "stale" for key in ex.CALLER_VARS}
+    subprocess.run(
+        [str(_tab_script_path(seen["argv"][2]))],
+        check=True, env={**stale, "FAKE_ENV_OUT": str(env_out), "PATH": "/nonexistent"},
+    )
+    assert not set(ex.CALLER_VARS) & set(json.loads(env_out.read_text(encoding="utf-8")))
 
 
 def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:
