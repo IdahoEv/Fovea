@@ -19,8 +19,10 @@ def host_snapshot(
     readings: Mapping[str, Any] | None = None,
     unlinked_worktrees: list[dict[str, Any]] | None = None,
     projects: Mapping[str, str] | None = None,
+    herdr_core_id: str = "",
 ) -> dict[str, Any]:
     return {
+        **({"herdr_core_id": herdr_core_id} if herdr_core_id else {}),
         "schema_version": SCHEMA_VERSION,
         "host_id": host_id,
         "read_at": read_at,

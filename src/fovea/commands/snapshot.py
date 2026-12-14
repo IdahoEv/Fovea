@@ -14,14 +14,15 @@ from typing import Any
 
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
+from fovea.adapters.ui import herdr
 from fovea.adapters.worktree import git
-from fovea.commands import discovery, pr_cache, runtime, targets
+from fovea.commands import collect, discovery, pr_cache, runtime, targets
 from fovea.contracts import TreeState
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
-from fovea.settings.layers import SettingsContext
+from fovea.settings.layers import SettingsContext, load_context
 from fovea.ui import detail, screens, templates, triage, view
 from fovea.ui import snapshot as ui_snapshot
 
@@ -47,7 +48,10 @@ def resume_command(tool: str, native_id: str) -> str:
 def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
-    running = {str(s.get("id")): "unknown" if s.get("state") == "ended" else check(s) for s in host.sessions}
+    running = {
+        str(s.get("id")): "unknown" if s.get("state") == "ended" or query.newer_schema(s) else check(s)
+        for s in host.sessions
+    }
     return Gathered(host, running, targets.settings_by_workstream(host), utc_now())
 
 
@@ -55,7 +59,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst = subparsers.add_parser("list", help="Workstreams, worktrees and sessions across hosts, most urgent first")
     lst.add_argument("--json", action="store_true")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
-    lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR state without reading GitHub")
+    lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR and host state")
     lst.add_argument("--project", default="", help="Only entries of this owner/repo")
     lst.add_argument("--host", default="", help="Only entries of the host whose ID starts with this")
     lst.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
@@ -256,6 +260,11 @@ def _list(args: argparse.Namespace) -> int:
     if not args.no_refresh and pr_cache.refresh(prs, now=data.now).settled:
         data = gather()
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
+    hosts = collect.configured_hosts(load_context())
+    if not args.no_refresh:
+        collect.collect(hosts, now=data.now, local_host_id=host_id)
+    for machine, why in collect.errors(hosts):
+        print(f"warning: {machine}: {why}", file=sys.stderr)
     projects = _projects(data.host)
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,
@@ -296,6 +305,7 @@ def _snapshot(args: argparse.Namespace) -> int:
         readings=query.list_readings(),
         unlinked_worktrees=discovery.unlinked_worktrees(data.host),
         projects=_projects(data.host),
+        herdr_core_id=herdr.local_core_id(),
     )
     print(json.dumps(payload, indent=2))
     return 0

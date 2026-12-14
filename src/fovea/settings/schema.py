@@ -151,6 +151,8 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^ui\.currency$"), _layers("UP"), "str"),
     KeySpec(re.compile(r"^ui\.quota_warning\.([A-Za-z0-9_-]+)$"), _layers("UPW"), "percent"),
     KeySpec(re.compile(r"^ui\.herdr\.footer$"), _layers("UP"), "bool"),
+    KeySpec(re.compile(r"^hosts\.([A-Za-z0-9_-]+)\.(command|path)$"), _layers("U"), "str"),
+    KeySpec(re.compile(r"^hosts\.([A-Za-z0-9_-]+)\.timeout$"), _layers("U"), "int_ge_1"),
     KeySpec(re.compile(r"^telemetry\.enabled$"), _layers("URP"), "bool"),
     KeySpec(re.compile(r"^telemetry\.log_path$"), _layers("UP"), "str"),
     KeySpec(re.compile(r"^telemetry\.pool$"), _layers("UP"), "str"),
