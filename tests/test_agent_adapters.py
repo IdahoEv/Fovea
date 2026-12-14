@@ -135,8 +135,13 @@ def test_display_target_selection() -> None:
     assert display.target_for("opencode-headless", env=gui, platform="darwin") == DISPLAY_HEADLESS
     assert display.target_for("opencode-terminal", env={}, platform="linux") == DISPLAY_TERMINAL
     assert display.target_for("opencode", env=gui, platform="darwin") == DISPLAY_TERMINAL
+    assert display.target_for("opencode", env={"TERM_PROGRAM": "Apple_Terminal"}, platform="darwin") == DISPLAY_TERMINAL
     assert display.target_for("opencode", env={}, platform="darwin") == DISPLAY_HEADLESS
     assert display.target_for("opencode", env=gui, platform="linux") == DISPLAY_HEADLESS
+    # tmux/vscode panes are not plain GUI terminals the tab scripts can drive; auto stays headless there.
+    assert display.target_for("opencode", env={"TERM_PROGRAM": "tmux"}, platform="darwin") == DISPLAY_HEADLESS
+    assert display.target_for("opencode", env={"TERM_PROGRAM": "vscode"}, platform="darwin") == DISPLAY_HEADLESS
+    assert display.target_for("opencode-terminal", env={"TERM_PROGRAM": "tmux"}, platform="darwin") == DISPLAY_TERMINAL
 
 
 def test_opencode_launch_sets_pwd_and_tells_the_session_its_id(tmp_path: Path) -> None:
@@ -160,6 +165,15 @@ def test_opencode_launch_sets_pwd_and_tells_the_session_its_id(tmp_path: Path) -
     assert opencode_launcher.assign_native_id().startswith("ses_fovea")
 
 
+def _bin_with_fake_opencode(tmp_path: Path) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    fake = bin_dir / "opencode"
+    fake.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake.chmod(0o755)
+    return bin_dir
+
+
 @pytest.mark.parametrize("term_program", ["iTerm.app", "ghostty"])
 def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path, term_program: str) -> None:
     seen: dict[str, Any] = {}
@@ -168,28 +182,84 @@ def test_terminal_display_opens_a_tab_with_the_tui_command(tmp_path: Path, term_
         seen.update(argv=argv, **kwargs)
         return CommandResult(0, "", "")
 
+    fake_oc = _bin_with_fake_opencode(tmp_path) / "opencode"
     spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
     result = display.open(
         spec, ["opencode", "--session", "ses_x", "--prompt", "line 1\nline 2"],
-        run=run, env={"TERM_PROGRAM": term_program},
+        run=run, env={"TERM_PROGRAM": term_program, "PATH": str(fake_oc.parent)},
     )
 
     assert result.launched
     script = seen["argv"][2]
     assert seen["argv"][:2] == ["osascript", "-e"] and seen["env"]["PWD"] == str(tmp_path)
     assert str(tmp_path) in script and "--session ses_x" in script and "line 1\\nline 2" in script
+    # The tab shell's PATH can differ from the caller's, so the script carries the resolved absolute path.
+    assert str(fake_oc) in script
     if term_program == "iTerm.app":
         assert 'tell application "iTerm"' in script and "create tab with default profile" in script
     else:
         assert 'tell application "Terminal"' in script and 'keystroke "t" using command down' in script
+        assert "count of tabs of frontWindow" in script and "in last tab of frontWindow" in script
+        assert "delay 0.2" not in script
 
 
 def test_terminal_display_failure_is_clean(tmp_path: Path) -> None:
     spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
     result = display.open(
-        spec, ["opencode"], run=runner({"osascript": CommandResult(1, "", "tab denied")}), env={},
+        spec, ["opencode"], run=runner({"osascript": CommandResult(1, "", "tab denied")}),
+        env={"PATH": str(_bin_with_fake_opencode(tmp_path))},
     )
     assert not result.launched and result.message == "could not open Terminal tab: tab denied"
+
+
+def test_terminal_display_missing_binary_fails_without_opening_a_tab(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        calls.append(argv)
+        return CommandResult(0, "", "")
+
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode", "--session", "ses_x"], run=run,
+        env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(empty)},
+    )
+    assert not result.launched and not calls and "opencode" in result.message
+
+
+def test_terminal_command_strips_line_editor_control_characters(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
+
+    def run(argv: list[str], **kwargs: Any) -> CommandResult:
+        seen.update(argv=argv, **kwargs)
+        return CommandResult(0, "", "")
+
+    payload = "start'" + "\x7f\x15\x1b\t" + ";touch /tmp/pwned;echo '"
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display=DISPLAY_TERMINAL)
+    result = display.open(
+        spec, ["opencode", "--prompt", payload], run=run,
+        env={"TERM_PROGRAM": "Apple_Terminal", "PATH": str(_bin_with_fake_opencode(tmp_path))},
+    )
+    assert result.launched
+    script = seen["argv"][2]
+    # DEL/Ctrl-U/ESC/tab would be read by the interactive line editor (delete, kill-line,
+    # escape, completion) before the shell parser sees the quoting.
+    for char in ("\x7f", "\x15", "\x1b", "\t"):
+        assert char not in script
+
+
+def test_unknown_display_target_fails_clean(tmp_path: Path) -> None:
+    def forbidden_run(argv: list[str], **kwargs: Any) -> CommandResult:
+        raise AssertionError(f"run called for unknown display: {argv}")
+
+    def forbidden_spawn(argv: list[str], **kwargs: Any) -> Any:
+        raise AssertionError(f"spawn called for unknown display: {argv}")
+
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display="herdr")
+    result = display.open(spec, ["opencode"], run=forbidden_run, spawn=forbidden_spawn, env={})
+    assert not result.launched and "herdr" in result.message
 
 
 @pytest.fixture

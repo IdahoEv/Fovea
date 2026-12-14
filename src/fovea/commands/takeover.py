@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 from pathlib import Path
 from typing import Any
 
+from fovea.adapters.agent import opencode
 from fovea.commands import launch, runtime
 from fovea.lifecycle import lead
 from fovea.lifecycle import session as session_lc
@@ -106,6 +108,8 @@ def handle(args: argparse.Namespace) -> int:
     )
     if not outcome.result.launched:
         print(outcome.result.message)
+        if outcome.result.tool == opencode.TOOL and outcome.result.native_id:
+            print(f"open=cd {shlex.quote(str(worktree))} && {opencode.resume_command(outcome.result.native_id)}")
         print(f"kickoff: {kickoff}")
         return 0 if launcher == "none" else 1
     print(f"launched: {outcome.result.launcher_name}" + (f" {outcome.session_id}" if outcome.session_id else ""))

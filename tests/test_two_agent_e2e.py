@@ -219,6 +219,19 @@ def test_opencode_terminal_launch_and_failed_tab(world: dict[str, Path]) -> None
     assert gitdir is not None and not (gitdir / "fovea-pending-launch.json").exists()
 
 
+def test_takeover_failed_tab_prints_open_fallback(world: dict[str, Path]) -> None:
+    rc, out = fovea("start", "13", "--launcher", "opencode-terminal", cwd=world["repo"])
+    assert rc == 0, out
+    wt = Path(kv(out)["worktree"])
+
+    rc, out = fovea(
+        "takeover", "--launcher", "opencode-terminal", "--yes", cwd=wt,
+        env={"FAKE_OSASCRIPT_FAIL": "1"},
+    )
+    assert rc == 1, out
+    assert f"open=cd {wt} && opencode --session ses_fovea" in out
+
+
 def test_launcher_none_hand_started_sessions_link_as_lead(world: dict[str, Path]) -> None:
     runs: dict[str, dict[str, str]] = {}
     for tool, ticket in (("claude", "9"), ("opencode", "10")):
