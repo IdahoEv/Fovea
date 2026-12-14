@@ -11,7 +11,14 @@
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FOVEA_SMOKE_ROOT` | `~/fovea-smoke` | Holds all smoke state. `reset` refuses `/`, `$HOME` and any directory that contains this checkout |
-| `FOVEA_SMOKE_REPO` | none; `reset`, `seed` and `check` need it | The scratch repo's main clone. Must not be this repo |
+| `FOVEA_SMOKE_REPO` | none; `reset`, `seed` and `check` need it | The scratch repo: a plain clone, or a bare layout's root or default-branch checkout. Must not be this repo |
+
+Two scratch repo layouts are supported:
+
+- **Plain clone** — `<repo>/.git` plus the checkout at `<repo>`, the way `git clone` leaves it. Point `FOVEA_SMOKE_REPO` at `<repo>`.
+- **Bare layout** — `<repo>/.git` is a bare repository and the checkouts, including `<repo>/main` (or whatever the default branch is called), sit beside it. Set it up with `git clone --bare <url> <repo>/.git` then `git -C <repo>/.git worktree add <repo>/main main`. Point `FOVEA_SMOKE_REPO` at `<repo>` or at `<repo>/main`; both name the same repo. The default-branch checkout survives `reset`, every other worktree goes, and `seed` and `check` run in that checkout. The root's own `CLAUDE.md` counts as inherited instructions, because every worktree under it would load it.
+
+Anything else — a bare repository with no default-branch checkout, or a non-default worktree of a bare layout — is refused before `reset` deletes anything.
 
 4. Run `scripts/smoke reset`, then log Claude in under the smoke config: `eval "$(scripts/smoke env)"; claude auth login`. Every `reset` wipes that login, so repeat it after each one.
 5. Run `scripts/smoke check`. It must print `clean` for both agents before you trust a run.
@@ -30,11 +37,12 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 ### `reset`
 
-1. Refuses, before deleting anything, if the scratch repo holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above it.
-2. Deletes and recreates `state/`, `config/`, `data/`, `claude/`, `codex/`, `gemini/config/` and `bin/` under the root. `watch.log` survives.
-3. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
-4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin --agy-dir $FOVEA_SMOKE_ROOT/gemini/config` under the smoke env, so the OpenCode, Codex and agy wrappers, config and the `wm` shim all land under the root.
-5. Removes every worktree of the scratch repo except the main one, switches it to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
+1. Refuses, before deleting anything, if the scratch repo is a layout it can't clean, holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above any of its worktrees.
+2. Stops the smoke profile's Claude daemon with `claude daemon stop --any` under the smoke env, which also terminates its background sessions, and reports the daemon PID and session count, or that nothing was running. Only the smoke profile is affected: your own daemon and sessions keep running. A missing `claude` binary or a daemon that isn't running is fine; any other stop failure aborts `reset` before anything is deleted.
+3. Deletes and recreates `state/`, `config/`, `data/`, `claude/`, `codex/`, `gemini/config/` and `bin/` under the root. `watch.log` survives.
+4. Writes `claude/.claude.json`, with onboarding done and the default-branch checkout's parent directory trusted, because Fovea creates worktrees beside that checkout.
+5. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin --agy-dir $FOVEA_SMOKE_ROOT/gemini/config` under the smoke env, so the OpenCode, Codex and agy wrappers, config and the `wm` shim all land under the root.
+6. Removes every worktree of the scratch repo except the default-branch checkout, switches that checkout to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
 
 ### `env`
 
@@ -48,6 +56,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 | `CODEX_HOME` | `$FOVEA_SMOKE_ROOT/codex` | Codex skill pointer wrappers, isolated from your `~/.codex` |
 | `GH_CONFIG_DIR` | Your real gh config dir | Keeps gh logged in |
 | `OPENCODE_DISABLE_CLAUDE_CODE` | `1` | OpenCode otherwise loads `~/.claude/CLAUDE.md`, commands and skills |
+| `DISABLE_AUTOUPDATER` | `1` | Claude's native updater installs under `XDG_DATA_HOME` and repoints your real `~/.local/bin/claude` there; `reset` wipes `data/`, leaving that symlink dangling |
 | `FOVEA_CHECKOUT`, `CLAUDE_CODE_PLUGIN_DIRS` | This checkout | Claude loads Fovea's plugin from it |
 | `FOVEA_SMOKE_ROOT`, `FOVEA_SMOKE_REPO` | As configured | `scripts/smoke` behaves the same in every smoke shell |
 | `PATH` | `$FOVEA_SMOKE_ROOT/bin`, then `<checkout>/.venv/bin`, then yours | `wm`, `fovea` and `fovea-hook` come from this checkout |
@@ -58,7 +67,9 @@ agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_
 
 ### `seed N`
 
-Opens N issues through `gh issue create`, cycling through `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke HHMMSS.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file, its requirements listed under `## Acceptance criteria`. The criteria require a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
+Opens N issues through `gh issue create`, cycling through `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke <stamp>.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file, its requirements listed under `## Acceptance criteria`. The criteria require a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
+
+Every run generates a unique `HHMMSS`-and-UUID stamp. Each issue substitutes that stamp plus its 1-based ordinal for `{run}` in the templates' paths, so stamp `143000` gives the first issue `smoke/slug_143000_1.py` and `tests/test_slug_143000_1.py`. Earlier runs' merges stay on the default branch, but neither their files nor a sibling ticket's files can satisfy a freshly seeded ticket: each one needs new code. That is why the harness never rewinds the default branch, and never force-pushes the scratch repo. Keep `{run}` in the module and test paths of any template you add.
 
 ### `watch`
 
@@ -72,6 +83,8 @@ Polls `$FOVEA_SMOKE_ROOT/state/fovea` every second, or every `--interval` second
 Stop it with Ctrl-C.
 
 ### `check`
+
+Fails first, with a hint to run `reset`, if a Claude daemon for the smoke profile is still running from before the last `reset`: it answers `claude daemon status` under the smoke env, but the `daemon.json` that `reset` wiped is still gone. Such a daemon holds the wiped login, so anything launched through it fails with `EAUTH`.
 
 Takes the longest line of your real `~/.claude/CLAUDE.md` as a canary. It then asks `claude -p --model haiku` and `opencode run`, in the scratch repo under the smoke env, whether that text is in their instructions. Each agent's result prints as one of:
 
@@ -110,5 +123,7 @@ When you're done, close the seeded issues on GitHub if you like. The next `reset
 | `refusing scratch repo …: it holds this checkout` | `FOVEA_SMOKE_REPO` points at the Fovea repo; point it at the scratch repo |
 | `fovea install exited 1` with `clash:` lines | A file under the smoke root wasn't written by Fovea. Delete it and rerun `reset` |
 | Claude says `Not logged in` or `Login expired` | Run `claude auth login` in a smoke shell |
+| `fovea start` fails with `EAUTH` from `claude --bg`, even after `claude auth login` | A Claude daemon from before the last `reset` still holds the wiped login. Run `scripts/smoke reset` to stop it, then `claude auth login` again |
+| `claude: command not found` after `reset`, outside smoke shells | An auto-update from a smoke shell moved `claude` into the wiped `data/`. Repoint it: `ln -sfn ~/.local/share/claude/versions/<ver> ~/.local/bin/claude` |
 | gh asks you to log in | `GH_CONFIG_DIR` is wrong. Run `scripts/smoke env` in a non-smoke shell and check it |
 | Your own `/commands` appear in OpenCode | Run `scripts/smoke check` and confirm the shell ran `eval "$(scripts/smoke env)"` |
