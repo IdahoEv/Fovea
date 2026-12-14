@@ -590,34 +590,32 @@ def test_dismiss_explicit_session_guards_the_calling_session(
     assert query.read_session("claude-self-2") is not None
 
 
-def test_dismiss_reads_background_sessions_once(
+def test_dismiss_confirms_a_background_session_that_claude_rm_removed(
     state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = LifecycleEnv()
     session_lc.start(
-        AgentSessionFacts(tool="claude", native_id="bgcount", cwd=str(worktree), pid=4400,
+        AgentSessionFacts(tool="claude", native_id="bgdone", cwd=str(worktree), pid=4500,
                           process_started_at="Mon Nov 30 10:00:00 2026"),
         env=env,
     )
-    calls = {"agents": 0, "rm": 0}
+    fetches = {"n": 0}
 
     def fake_run(argv: list[str], **_: Any) -> CommandResult:
         if argv == ["claude", "agents", "--json"]:
-            calls["agents"] += 1
-            return CommandResult(0, json.dumps([{"sessionId": "bgcount"}]), "")
+            fetches["n"] += 1
+            listed = [{"sessionId": "bgdone"}] if fetches["n"] == 1 else []
+            return CommandResult(0, json.dumps(listed), "")
         if argv[:2] == ["claude", "rm"]:
-            calls["rm"] += 1
-            return CommandResult(1, "", "No session")
+            return CommandResult(0, "", "")
         raise AssertionError(f"unexpected {argv}")
 
     monkeypatch.setattr("fovea.adapters.agent.claude.ex.run", fake_run)
     monkeypatch.setattr("fovea.adapters.agent.claude.pid_alive", lambda p: False)
-    monkeypatch.setattr("sys.stdin", io.StringIO(""))
 
-    assert cli.main(["dismiss", "claude-bgcount"]) == 3
-    assert calls == {"agents": 1, "rm": 1}
-    assert query.read_session("claude-bgcount") is not None
-    capsys.readouterr()
+    assert cli.main(["dismiss", "claude-bgdone"]) == 0
+    assert "dismissed: claude-bgdone" in capsys.readouterr().out
+    assert query.read_session("claude-bgdone") is None
 
 
 def test_dismiss_manual_stop_prompt_names_the_stop_failure(

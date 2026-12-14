@@ -21,8 +21,9 @@ UNKNOWN = "unknown"
 Runner = Callable[..., ex.CommandResult]
 Killer = Callable[[int, int], None]
 Sleeper = Callable[[float], None]
-# Claude can take a second or two to exit after `claude rm` or SIGTERM; poll for up to 3 s.
-_STOP_POLLS = 30
+# `claude rm` usually takes effect within a poll; a process needs longer to exit after SIGTERM.
+_RM_POLLS = 10
+_SIGTERM_POLLS = 30
 _STOP_INTERVAL_SECONDS = 0.1
 
 
@@ -168,7 +169,6 @@ def stop_session(
     run: Runner | None = None,
     kill: Killer | None = None,
     sleep: Sleeper | None = None,
-    background: Callable[[Runner], set[str] | None] | None = None,
 ) -> StopResult:
     runner = ex.run if run is None else run
     killer = os.kill if kill is None else kill
@@ -181,16 +181,11 @@ def stop_session(
         except (OSError, TimeoutError):
             rm_res = None
         if rm_res is not None and rm_res.returncode == 0:
-            for attempt in range(_STOP_POLLS + 1):
+            for attempt in range(_RM_POLLS + 1):
                 if attempt:
                     sleeper(_STOP_INTERVAL_SECONDS)
                 if running_state(
-                    native_id,
-                    pid=pid,
-                    process_started_at=process_started_at,
-                    env=env,
-                    run=runner,
-                    background=background,
+                    native_id, pid=pid, process_started_at=process_started_at, env=env, run=runner
                 ) == NOT_RUNNING:
                     return StopResult(stopped=True, method="claude_rm")
 
@@ -218,21 +213,16 @@ def stop_session(
         except PermissionError:
             detail = "permission_denied"
             continue
-        for attempt in range(_STOP_POLLS + 1):
+        for attempt in range(_SIGTERM_POLLS + 1):
             if not pid_alive(cand_pid):
                 break
-            if attempt < _STOP_POLLS:
+            if attempt < _SIGTERM_POLLS:
                 sleeper(_STOP_INTERVAL_SECONDS)
         if not pid_alive(cand_pid):
             check_pid = pid if pid is not None else cand_pid
             check_start = process_started_at if pid is not None else expected_start
             if running_state(
-                native_id,
-                pid=check_pid,
-                process_started_at=check_start,
-                env=env,
-                run=runner,
-                background=background,
+                native_id, pid=check_pid, process_started_at=check_start, env=env, run=runner
             ) == NOT_RUNNING:
                 return StopResult(stopped=True, method="sigterm")
         detail = "still_running"

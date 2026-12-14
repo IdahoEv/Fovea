@@ -206,10 +206,10 @@ def ensure_stopped(
     herdr_stop: HerdrStop | None = None,
 ) -> int:
     sid = str(record.get("id", ""))
-    check = runtime.running_check(caller_id)
 
     def check_state() -> str:
-        return check(record)
+        # Stopping must be judged on a fresh read, so no probe or background snapshot survives between checks.
+        return runtime.running_check(caller_id)(record)
 
     state = check_state()
     if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):

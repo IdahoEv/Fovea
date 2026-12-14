@@ -478,11 +478,18 @@ def test_claude_stop_session_sigterms_when_claude_rm_leaves_the_process_running(
     alive = {4243}
     monkeypatch.setattr(claude, "pid_alive", lambda p: p in alive)
     signals: list[tuple[int, int]] = []
-    run = runner({
-        "claude rm job9": ok(),
-        "ps": ok("Mon Nov 30 10:00:00 2026\n"),
-        "claude agents": ok("[]"),
-    })
+    ps_calls = {"n": 0}
+
+    def run(argv: list[str], **_: Any) -> CommandResult:
+        if argv == ["claude", "rm", "job9"]:
+            return ok()
+        if argv[:3] == ["ps", "-o", "lstart="]:
+            ps_calls["n"] += 1
+            return ok("Mon Nov 30 10:00:00 2026\n")
+        if argv[:2] == ["claude", "agents"]:
+            return ok("[]")
+        raise AssertionError(f"unexpected command {argv}")
+
     res = claude.stop_session(
         "bg-survivor",
         pid=4243,
@@ -494,6 +501,35 @@ def test_claude_stop_session_sigterms_when_claude_rm_leaves_the_process_running(
     )
     assert res == StopResult(stopped=True, method="sigterm")
     assert signals == [(4243, signal.SIGTERM)]
+    assert ps_calls["n"] <= 12
+
+
+def test_claude_stop_session_rereads_background_sessions_while_polling(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: False)
+    fetches = {"n": 0}
+
+    def run(argv: list[str], **_: Any) -> CommandResult:
+        if argv == ["claude", "rm", "bg-done"]:
+            return ok()
+        if argv == ["claude", "agents", "--json"]:
+            fetches["n"] += 1
+            listed = [{"sessionId": "bg-done"}] if fetches["n"] == 1 else []
+            return ok(json.dumps(listed))
+        raise AssertionError(f"unexpected command {argv}")
+
+    res = claude.stop_session(
+        "bg-done",
+        pid=4400,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: (_ for _ in ()).throw(AssertionError("must not signal a removed session")),
+        sleep=lambda _: None,
+    )
+    assert res == StopResult(stopped=True, method="claude_rm")
 
 
 def test_claude_stop_session_reports_permission_denied(state_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
