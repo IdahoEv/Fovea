@@ -1,6 +1,6 @@
 # ADR-0004: Session identity, launch, linking, and takeover
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 lifecycle rows, §4 (`/start`, `/discuss`), §5 scenario 1, B1, B2, B4
 - **Sources:** [#274][i274]+[#275][i275] / PR #278 ([lifecycle][lifecycle]), [#280][i280] / PR #286, [#281][i281] / PR #287 ([UI §Identity][ui-id]), B1, B2, B4

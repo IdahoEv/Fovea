@@ -1,6 +1,6 @@
 # ADR-0009: Agent capability contract, fallbacks, and subagent question routing
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 agents row, §4 command support table, §6 M1a criterion 4, B1–B5, B7, B9, B13, B14, E10
 - **Sources:** [#289][i289] / PR #293 ([agents §Missing features][agents-feat], [agents §Feature inventory][agents-inv]), [`opencode-local.md`][oc-local], B1–B5, B7, B9, B13, B14
