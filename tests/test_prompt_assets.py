@@ -200,6 +200,11 @@ def test_construct_map_is_bidirectional(backend: str) -> None:
     assert not unused, f"{backend} rows for constructs no prompt uses: {sorted(unused)}"
 
 
+def test_agy_adapter_does_not_hardcode_the_default_wrapper_dir() -> None:
+    text = (PROMPTS / "backends" / "agy.md").read_text(encoding="utf-8")
+    assert "~/.gemini/config" not in text
+
+
 @pytest.mark.parametrize("backend", ["codex", "agy"])
 def test_sandboxed_backends_retry_on_eperm(backend: str) -> None:
     text = (PROMPTS / "backends" / f"{backend}.md").read_text(encoding="utf-8")

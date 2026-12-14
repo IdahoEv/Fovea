@@ -1,6 +1,6 @@
 # agy backend adapter (M1b)
 
-Fovea's commands are written for Claude Code. On agy, your wrapper skill (`~/.gemini/config/skills/<name>/SKILL.md`, written by `fovea install`) points at the command's `SKILL.md`; read that and apply this table.
+Fovea's commands are written for Claude Code. On agy, your wrapper skill (`skills/<name>/SKILL.md` under agy's config directory, written by `fovea install`) points at the command's `SKILL.md`; read that and apply this table.
 
 ## Construct map
 

@@ -449,6 +449,16 @@ def test_install_reports_a_clash_without_writing_anything(
     assert not (dirs["bin"] / "wm").exists()
 
 
+def test_install_rejects_overlapping_codex_and_agy_config_dirs(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", str(dirs["codex"]))
+    assert rc == 1 and "planned more than once" in out
+    assert not dirs["codex"].exists()
+    assert not (dirs["oc"] / "commands").exists()
+    assert not (dirs["bin"] / "wm").exists()
+
+
 @pytest.mark.parametrize("key", ["codex", "agy"])
 def test_install_refuses_a_file_where_a_skills_directory_belongs(
     key: str, dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]

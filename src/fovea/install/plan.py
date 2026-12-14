@@ -158,10 +158,15 @@ def _set(data: dict[str, Any], dotted: str, value: Any) -> None:
 def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     owned = _owned(manifest)
     found: list[str] = []
+    seen: set[str] = set()
     for action in actions:
         path = Path(action.path)
         if action.kind == "config":
             continue
+        if action.path in seen:
+            found.append(f"{action.path} is planned more than once; Codex and agy config dirs overlap")
+            continue
+        seen.add(action.path)
         entry = owned.get(action.path)
         link = _symlink_ancestor(path)
         if link is not None:
