@@ -1,0 +1,63 @@
+≋ fix login redirect  [!][WIP]
+  kind: workstream
+  id: ws-aaaaaaaaaaa2
+  status: working
+  agent: opencode
+  project: acme/widget
+  host: 4f1c2a9e
+  slug: fix login redirect
+  title: Fix login redirect
+  summary: Send users back to the page they were on after login, including deep links with query strings
+  ticket: github#22
+  branch: Is22-fix-login-redirect
+  path: /work/Is22-fix-login-redirect
+  tree: *↓1↑2 (2 changed, 1 untracked; ahead 2, behind 1 of PR head abc1234)
+  stage: wip since 2026-12-11T10:05:00Z (1h ago)
+  created: 2026-12-11T10:00:00Z (2h ago)
+  updated: 2026-12-11T11:50:00Z (10m ago)
+  session opencode-ses_login  (lead, open)
+    agent: opencode
+    status: working
+    running: running
+    model: NA
+    effort: NA
+    context: NA
+    cost: $NA
+    quota 5h: NA
+    quota 7d: NA
+    purpose: implement
+    cwd: /work/Is22-fix-login-redirect
+    started: 2026-12-11T10:00:00Z (2h ago)
+    updated: 2026-12-11T11:57:00Z (3m ago)
+    resume: opencode --resume ses_login
+  session claude-login-helper  (helper, open)
+    agent: claude
+    status: waiting
+    running: running
+    model: NA
+    effort: NA
+    context: NA
+    cost: $NA
+    quota 5h: NA
+    quota 7d: NA
+    purpose: research
+    cwd: /work/Is22-fix-login-redirect
+    started: 2026-12-11T11:00:00Z (1h ago)
+    updated: 2026-12-11T11:50:00Z (10m ago)
+    resume: claude --resume login-helper
+    [!] question: 'Which redirect URL should logout use?' since 2026-12-11T11:50:00Z (OPEN)
+  session opencode-ses_tests  (helper, open)
+    agent: opencode
+    status: working
+    running: running
+    model: NA
+    effort: NA
+    context: NA
+    cost: $NA
+    quota 5h: NA
+    quota 7d: NA
+    purpose: test
+    cwd: /work/Is22-fix-login-redirect
+    started: 2026-12-11T11:10:00Z (50m ago)
+    updated: 2026-12-11T11:55:00Z (5m ago)
+    resume: opencode --resume ses_tests

@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from fovea.adapters import exec as ex
-from fovea.contracts import RepoFacts, WorktreeFacts
+from fovea.contracts import RepoFacts, TreeState, TreeSync, WorktreeFacts
 
+_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _REMOTE_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
 
 
@@ -23,6 +28,27 @@ def _git_out(cwd: str | Path, *args: str) -> str:
 def slug_from_remote_url(url: str) -> str:
     m = _REMOTE_SLUG_RE.search(url.strip())
     return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def tree_sync(cwd: str | Path, *, timeout: float = 2.0) -> TreeSync:
+    """One `git status` call, without taking the index lock other git commands may be waiting for."""
+    try:
+        res = ex.run(
+            ["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch"],
+            cwd=str(cwd), timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return TreeSync(readable=False)
+    if res.returncode != 0:
+        return TreeSync(readable=False)
+    dirty, ahead, behind, tracked = False, 0, 0, False
+    for line in res.stdout.splitlines():
+        if line.startswith("# branch.ab "):
+            _, _, plus, minus = line.split()
+            ahead, behind, tracked = int(plus), -int(minus), True
+        elif not line.startswith("#"):
+            dirty = True
+    return TreeSync(readable=True, dirty=dirty, ahead=ahead, behind=behind, tracked=tracked)
 
 
 def toplevel(cwd: str | Path) -> str:
@@ -81,6 +107,45 @@ def repo_facts(cwd: str | Path) -> RepoFacts | None:
     )
 
 
+def changed_paths(cwd: str | Path) -> list[str] | None:
+    """Uncommitted and untracked paths, or None when git can't say."""
+    res = _git(cwd, "status", "--porcelain", "--untracked-files=all")
+    if res.returncode != 0:
+        return None
+    return [line[3:] for line in res.stdout.splitlines() if len(line) > 3]
+
+
+def _outdated_by(cwd: str | Path, sha: str, upstream: str, branch: str) -> bool:
+    """Whether this branch's own remote has moved past `sha`, by new commits or a rewrite."""
+    if not branch or not upstream.endswith(f"/{branch}"):
+        return False
+    return _git(cwd, "merge-base", "--is-ancestor", upstream, sha).returncode != 0
+
+
+def tree_state(cwd: str | Path, pr_head: str = "") -> TreeState | None:
+    """None outside a git checkout. Compares with the PR head when it's known locally, else the upstream."""
+    if not toplevel(cwd):
+        return None
+    status = _git(cwd, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+    if status.returncode != 0:
+        return TreeState(readable=False)
+    lines = status.stdout.splitlines()
+    untracked = sum(line.startswith("??") for line in lines)
+    state = TreeState(branch=_git_out(cwd, "branch", "--show-current"), changed=len(lines) - untracked,
+                      untracked=untracked)
+    upstream = _git_out(cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    known = bool(_SHA_RE.match(pr_head)) and _git(
+        cwd, "rev-parse", "--verify", "--quiet", f"{pr_head}^{{commit}}").returncode == 0
+    if known and not _outdated_by(cwd, pr_head, upstream, state.branch):
+        ref, label = pr_head, f"PR head {pr_head[:7]}"
+    else:
+        ref = label = upstream
+    counts = _git_out(cwd, "rev-list", "--left-right", "--count", f"{ref}...HEAD").split() if ref else []
+    if len(counts) != 2:
+        return state
+    return replace(state, behind=int(counts[0]), ahead=int(counts[1]), compared_with=label)
+
+
 def head_sha(cwd: str | Path, ref: str = "HEAD") -> str:
     return _git_out(cwd, "rev-parse", ref)
 
@@ -116,8 +181,9 @@ def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path) -> int | Non
     return checkouts[0]
 
 
-def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
-    """Checkouts only: a bare repository's own entry is not a worktree anyone works in."""
+def list_worktrees(cwd: str | Path, *, git_dirs: bool = True) -> tuple[WorktreeFacts, ...]:
+    """Checkouts only: a bare repository's own entry is not a worktree anyone works in. Without `git_dirs`
+    each entry's `git_dir` is left empty, saving one `git` call per worktree."""
     common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     entries = _worktree_entries(cwd)
     primary = _primary(entries, cwd)
@@ -125,7 +191,7 @@ def list_worktrees(cwd: str | Path) -> tuple[WorktreeFacts, ...]:
     for index, (path, branch, bare) in enumerate(entries):
         if bare:
             continue
-        git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if Path(path).is_dir() else ""
+        git_dir = _git_out(path, "rev-parse", "--absolute-git-dir") if git_dirs and Path(path).is_dir() else ""
         facts.append(
             WorktreeFacts(path=path, branch=branch, git_dir=git_dir, common_dir=common, is_main=index == primary)
         )
@@ -178,3 +244,312 @@ def push(cwd: str | Path, branch: str, remote: str = "origin") -> None:
     res = _git(cwd, "push", "--set-upstream", remote, f"HEAD:refs/heads/{branch}")
     if res.returncode != 0:
         raise GitError(f"git push failed: {res.stderr.strip() or res.stdout.strip()}")
+
+
+def current_branch(cwd: str | Path) -> str:
+    return _git_out(cwd, "symbolic-ref", "--short", "-q", "HEAD")
+
+
+def rev_verify(cwd: str | Path, rev: str) -> bool:
+    return _git(cwd, "rev-parse", "-q", "--verify", rev).returncode == 0
+
+
+def is_ancestor(cwd: str | Path, ancestor: str, descendant: str = "HEAD") -> bool:
+    return _git(cwd, "merge-base", "--is-ancestor", ancestor, descendant).returncode == 0
+
+
+def _path_under(cwd: str | Path, rel: str) -> Path:
+    path = Path(rel)
+    return path if path.is_absolute() else Path(cwd) / path
+
+
+def rebasing_branch(cwd: str | Path) -> str:
+    """The branch a rebase in progress will land on, or "" when no rebase is running."""
+    for sub in ("rebase-merge", "rebase-apply"):
+        path = _path_under(cwd, _git_out(cwd, "rev-parse", "--git-path", f"{sub}/head-name"))
+        if path.is_file():
+            return path.read_text(encoding="utf-8").strip().removeprefix("refs/heads/")
+    return ""
+
+
+def origin_head_branch(cwd: str | Path, remote: str = "origin") -> str:
+    """`refs/remotes/<remote>/HEAD`'s branch, unprefixed, or "" when it is not recorded locally."""
+    ref = _git_out(cwd, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD")
+    return ref.removeprefix(f"{remote}/") if ref.startswith(f"{remote}/") else ""
+
+
+def remote_default_branch(cwd: str | Path, remote: str = "origin") -> str:
+    """The branch `<remote>`'s HEAD names, or "" when it cannot say.
+
+    `ls-remote --symref` is machine-readable; `remote show` output is localized.
+    """
+    res = _git(cwd, "ls-remote", "--symref", remote, "HEAD")
+    if res.returncode != 0:
+        return ""
+    for line in res.stdout.splitlines():
+        if line.startswith("ref: ") and line.endswith("\tHEAD"):
+            return line.removeprefix("ref: ").removesuffix("\tHEAD").removeprefix("refs/heads/")
+    return ""
+
+
+def operation_kind(cwd: str | Path) -> str:
+    """The merge/rebase in progress, from git state; "" when none is."""
+    if rev_verify(cwd, "MERGE_HEAD"):
+        return "merge"
+    for sub in ("rebase-merge", "rebase-apply"):
+        path = _git_out(cwd, "rev-parse", "--git-path", sub)
+        if path and _path_under(cwd, path).is_dir():
+            return "rebase"
+    return ""
+
+
+def unmerged_paths(cwd: str | Path) -> list[str]:
+    return [line for line in _git_out(cwd, "diff", "--name-only", "--diff-filter=U").splitlines() if line]
+
+
+def porcelain_status(cwd: str | Path) -> str:
+    # Raw stdout: stripping would eat the leading space of an unstaged (" M") first line.
+    res = _git(cwd, "status", "--porcelain")
+    return res.stdout if res.returncode == 0 else ""
+
+
+def _staged_paths(cwd: str | Path) -> list[str]:
+    res = _git(cwd, "diff", "--cached", "--name-only", "--no-renames", "-z")
+    if res.returncode != 0:
+        return []
+    return [path for path in res.stdout.split("\0") if path]
+
+
+def unrelated_changes(cwd: str | Path, allowed_staged: set[str] | None = None) -> bool:
+    """Untracked or unstaged edits; with `allowed_staged`, staged paths outside it.
+
+    A merge or rebase stages its clean changes alongside the unmerged conflicts, so callers
+    pass the paths that were staged when the operation paused.
+    """
+    for line in porcelain_status(cwd).splitlines():
+        if line[:2] == "??" or (len(line) > 1 and line[1] != " "):
+            return True
+    if allowed_staged is None:
+        return False
+    return any(path not in allowed_staged for path in _staged_paths(cwd))
+
+
+_SYNC_STATE_FILE = "fovea-sync-state.json"
+
+
+def _sync_state_path(cwd: str | Path) -> Path | None:
+    git_dir = _git_out(cwd, "rev-parse", "--absolute-git-dir")
+    return Path(git_dir) / _SYNC_STATE_FILE if git_dir else None
+
+
+def read_sync_state(cwd: str | Path) -> dict[str, Any]:
+    """The sync state recorded in this worktree's git dir, or {} when absent or unreadable."""
+    path = _sync_state_path(cwd)
+    if path is None or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_sync_state(cwd: str | Path, state: dict[str, Any]) -> None:
+    path = _sync_state_path(cwd)
+    if path is not None:
+        path.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+
+
+def start_sync_state(
+    cwd: str | Path,
+    *,
+    branch: str,
+    method: str,
+    base_ref: str,
+    lease_oid: str | None = None,
+) -> None:
+    state: dict[str, Any] = {"branch": branch, "method": method, "base_ref": base_ref}
+    if lease_oid is not None:
+        state["lease_oid"] = lease_oid
+    _write_sync_state(cwd, state)
+
+
+def record_conflict_state(cwd: str | Path, conflict_paths: list[str]) -> None:
+    state = read_sync_state(cwd)
+    state["conflict_paths"] = sorted(set(conflict_paths))
+    state["allowed_staged"] = sorted(set(conflict_paths) | set(_staged_paths(cwd)))
+    _write_sync_state(cwd, state)
+
+
+def clear_conflict_state(cwd: str | Path) -> None:
+    state = read_sync_state(cwd)
+    if "conflict_paths" not in state and "allowed_staged" not in state:
+        return
+    state.pop("conflict_paths", None)
+    state.pop("allowed_staged", None)
+    if state:
+        _write_sync_state(cwd, state)
+    else:
+        clear_sync_state(cwd)
+
+
+def mark_pending_push(cwd: str | Path, head: str) -> None:
+    state = read_sync_state(cwd)
+    state["pending_head"] = head
+    _write_sync_state(cwd, state)
+
+
+def clear_sync_state(cwd: str | Path) -> None:
+    path = _sync_state_path(cwd)
+    if path is None:
+        return
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def unpushed_sync(cwd: str | Path, branch: str, base_ref: str) -> bool:
+    """A completed sync result on `branch` that `origin/<branch>` does not have yet.
+
+    A branch with no remote ref counts: its first push may be the one that failed. A
+    recorded pending push proves the local sync result was never published, even when
+    another writer integrated the same base into `origin/<branch>`.
+    """
+    state = read_sync_state(cwd)
+    pending = state.get("pending_head")
+    if (
+        state.get("branch") == branch
+        and isinstance(pending, str)
+        and pending
+        and is_ancestor(cwd, pending, "HEAD")
+    ):
+        return True
+    remote = f"refs/remotes/origin/{branch}"
+    if not is_ancestor(cwd, base_ref, "HEAD"):
+        return False
+    return not rev_verify(cwd, remote) or not is_ancestor(cwd, base_ref, remote)
+
+
+def fetch_base(cwd: str | Path, base: str, remote: str = "origin") -> bool:
+    """Fetch one base branch by explicit refspec, so a bare-worktree layout (no `remote.origin.fetch`)
+    still leaves `origin/<base>` current."""
+    return _git(cwd, "fetch", "-q", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}").returncode == 0
+
+
+def fetch_branch(cwd: str | Path, branch: str, remote: str = "origin") -> str:
+    """Fetch `branch`'s own remote ref, so a divergence check sees commits pushed since the last fetch.
+
+    Returns "ok", "absent" when the remote has no such branch (a stale local tracking ref is ignored),
+    or "error" when the fetch failed for any other reason.
+    """
+    ref = f"refs/heads/{branch}"
+    if _git(cwd, "fetch", "-q", remote, f"+{ref}:refs/remotes/{remote}/{branch}").returncode == 0:
+        return "ok"
+    probe = _git(cwd, "ls-remote", "--exit-code", "--heads", remote, ref)
+    return "absent" if probe.returncode == 2 else "error"
+
+
+def forget_remote_branch(cwd: str | Path, branch: str, remote: str = "origin") -> None:
+    """Drop a stale local tracking ref once the remote branch is confirmed gone."""
+    _git(cwd, "update-ref", "-d", f"refs/remotes/{remote}/{branch}")
+
+
+def unseen_remote_commits(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
+    """Commits on `origin/<branch>` that HEAD lacks, ignoring a rewrite of this branch's own commits.
+
+    Patch-equivalence is what separates a rebase of work already pushed from someone else's work.
+    An unreadable count counts as unseen so a rewrite never runs on unknown remote state.
+    """
+    remote_ref = f"refs/remotes/{remote}/{branch}"
+    if not rev_verify(cwd, remote_ref):
+        return False
+    out = _git_out(cwd, "rev-list", "--cherry-pick", "--left-only", "--count", f"{remote}/{branch}...HEAD")
+    return out != "0"
+
+
+def remote_only_changed_paths(
+    cwd: str | Path, branch: str, remote: str = "origin", *, ignore_cherry_picks: bool = False
+) -> list[str]:
+    """Paths changed by commits on `origin/<branch>` that HEAD lacks.
+
+    With `ignore_cherry_picks`, commits patch-equivalent to HEAD's own commits are skipped,
+    matching `unseen_remote_commits`.
+    """
+    remote_ref = f"refs/remotes/{remote}/{branch}"
+    if not rev_verify(cwd, remote_ref):
+        return []
+    args = ["log", "--format=", "--name-only", "--no-renames"]
+    if ignore_cherry_picks:
+        args += ["--cherry-pick", "--left-only"]
+        rev = f"{remote}/{branch}...HEAD"
+    else:
+        rev = f"HEAD..{remote}/{branch}"
+    out = _git_out(cwd, *args, rev)
+    return sorted({line for line in out.splitlines() if line})
+
+
+def merge_ref(cwd: str | Path, ref: str) -> ex.CommandResult:
+    return _git(cwd, "merge", "--no-edit", ref)
+
+
+def rebase_ref(cwd: str | Path, ref: str) -> ex.CommandResult:
+    return _git(cwd, "rebase", ref)
+
+
+def abort_operation(cwd: str | Path, method: str) -> ex.CommandResult:
+    return _git(cwd, "merge", "--abort") if method == "merge" else _git(cwd, "rebase", "--abort")
+
+
+def finish_operation(cwd: str | Path, method: str) -> ex.CommandResult:
+    if method == "merge":
+        return _git(cwd, "commit", "--no-edit")
+    return _git(cwd, "-c", "core.editor=true", "rebase", "--continue")
+
+
+def short_head(cwd: str | Path) -> str:
+    return _git_out(cwd, "rev-parse", "--short", "HEAD")
+
+
+def remote_branch_absent(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
+    """Whether `remote` no longer has `branch`, so a lease against its tracking ref is meaningless."""
+    res = _git(cwd, "ls-remote", "--exit-code", "--heads", remote, f"refs/heads/{branch}")
+    return res.returncode == 2
+
+
+def push_branch(
+    cwd: str | Path,
+    branch: str,
+    method: str,
+    remote: str = "origin",
+    *,
+    expected_oid: str | None = None,
+) -> str:
+    """Push `HEAD` to `branch` (never a foreign upstream); "" on success, else the failure text.
+
+    Rebase pushes with `--force-with-lease=<branch ref>[:<expected_oid>]`; merge pushes never
+    force. With `expected_oid`, the lease is checked against that OID ("" requires the branch to
+    be absent) rather than a tracking ref that a fetch could have refreshed. A lease that rejects
+    because the remote branch was deleted is retried once as a create.
+    """
+    ref = f"refs/heads/{branch}"
+    owns_upstream = _git(cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").returncode == 0
+
+    def command(lease: str | None) -> list[str]:
+        cmd = ["push"]
+        if method == "rebase":
+            suffix = f":{lease}" if lease is not None else ""
+            cmd.append(f"--force-with-lease={ref}{suffix}")
+        if not owns_upstream:
+            cmd.append("-u")
+        cmd += [remote, f"HEAD:{ref}"]
+        return cmd
+
+    res = _git(cwd, *command(expected_oid))
+    if res.returncode != 0 and "stale info" in res.stderr and remote_branch_absent(cwd, branch, remote):
+        forget_remote_branch(cwd, branch, remote)
+        res = _git(cwd, *command(""))
+    if res.returncode == 0:
+        return ""
+    lines = res.stderr.strip().splitlines() or ["git push failed"]
+    return next((line.strip() for line in lines if "[rejected]" in line), lines[-1])

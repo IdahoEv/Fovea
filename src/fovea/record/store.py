@@ -22,6 +22,10 @@ def write_cache_host(host_id: str, data: dict[str, Any], root: Path | None = Non
     return path
 
 
+def remove_cache_file(path: Path) -> None:
+    path.unlink(missing_ok=True)
+
+
 def write_cache_pr(owner: str, repo: str, number: int, data: dict[str, Any], root: Path | None = None) -> Path:
     """Written as given: a failed refresh keeps the last successful `read_at`, so this must not stamp one."""
     path = paths.cache_pr_path(owner, repo, number, root)

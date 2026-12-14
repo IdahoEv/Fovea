@@ -1,7 +1,8 @@
 # Command registry (ADR-0009). Each command's step 1 runs `fovea prompt <command>`, which enforces
 # `required` features for the calling agent, prints notices for missing `optional` ones, and prints
 # the listed provider modules, default fragments and settings (prefixes match every key below them).
-# `agents` is the M1a target set; `agents_m1b` lists agents added in M1b (no wrappers yet).
+# `agents` is the M1a target set; `agents_m1b` lists agents added in M1b, whose wrappers install per
+# command that has a skill directory.
 
 kickoff:
   source: assets/prompts/kickoff/session.md

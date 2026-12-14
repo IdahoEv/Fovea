@@ -500,6 +500,24 @@ def set_purpose(session_id: str, purpose: str, *, source: str, env: LifecycleEnv
     return current
 
 
+def set_summary(session_id: str, text: str, *, source: str, env: LifecycleEnv) -> Record | None:
+    """Returns None, writing nothing, when `source` may not replace the user's own summary."""
+    summary = " ".join(text.split())
+    if not summary:
+        raise ValueError("the summary is empty")
+
+    def mutate(rec: Record | None) -> Record | None:
+        if rec is None:
+            raise RecordError(f"no session record {session_id}")
+        if source != "user" and rec.get("summary_source") == "user":
+            return None
+        rec["summary"] = summary
+        rec["summary_source"] = source
+        return rec
+
+    return record_write.update_session(session_id, mutate, root=env.state_root, now=env.now())
+
+
 def destroy(session_id: str, *, env: LifecycleEnv, tickets: list[dict[str, str]] | None = None) -> Record | None:
     """Delete a session record after `session.destroyed` is logged (kept on disk if logging fails)."""
 

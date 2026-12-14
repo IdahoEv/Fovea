@@ -1,6 +1,6 @@
 # ADR-0004: Session identity, launch, linking, and takeover
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 lifecycle rows, §4 (`/start`, `/discuss`), §5 scenario 1, B1, B2, B4
 - **Sources:** [#274][i274]+[#275][i275] / PR #278 ([lifecycle][lifecycle]), [#280][i280] / PR #286, [#281][i281] / PR #287 ([UI §Identity][ui-id]), B1, B2, B4
@@ -18,7 +18,21 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 |---|---|
 | Launcher knows or assigns `native_id` before spawn | The launching command (`/start`, `/discuss`, `fovea takeover`) calls `lifecycle.session.start` immediately and writes `<state-root>/sessions/<tool>-<native_id>.json` with the declared `workstream_id` (none for `/discuss`), `role` (`lead` for `/start` and `takeover`), and `purpose` (`purpose_source: "launcher"`). |
 | Launcher lacks `native_id` before spawn | **Before** `adapters/launcher/<agent>.py` spawns the child process, `lifecycle.session.prepare_launch` writes `fovea-pending-launch.json` (`<state-root>/worktrees/<hash>/fovea-pending-launch.json` in M1b; `<git-dir>/fovea-pending-launch.json` in M1a; `{tool, workstream_id, role, purpose, purpose_source: "launcher", created_at, launch_id?, herdr?}`, 60 s TTL, E2, B9) under `with_record_lock`. `prepare_launch` **never** captures ambient `os.environ["HC_TERMINAL_ID"]` (which belongs to the launching/governor terminal, not the spawned child); `herdr: {terminal, core_id}` is populated only when a herdr launcher explicitly supplies the new terminal's address or when the spawned child's own `SessionStart` hook / `fovea prompt` captures `HC_TERMINAL_ID` + `core_id` (excluding `claude` `kind: "bg"` warm spares, which inherit stale terminal IDs). The first `SessionStart` hook (`fovea-hook`) or step-1 `fovea prompt kickoff` (or `fovea prompt <command>`) in that worktree for that `tool` within 60 s atomically consumes (reads and deletes) the file and creates the linked session record; expired files are deleted without linking. |
-| Hand-started session in any directory (including a worktree) | When no pending-launch file applies, its start hook or first `fovea prompt` creates an unlinked record (`workstream_id` and `role` unset). It stays standalone until told otherwise. |
+| Hand-started session in any directory (including a worktree) | When no pending-launch file applies, its start hook or first `fovea prompt` creates an unlinked record (`workstream_id` and `role` unset). It stays standalone until told otherwise. `fovea start --launcher none` prints `fovea takeover --here` as the final instruction; running it in the hand-started session links that session as lead without extending the 60 s pending-launch TTL. |
+
+### OpenCode display targets
+
+The agent adapter builds the launch command; a display target runs it. `adapters/launcher/opencode.py` chooses between the TUI and headless CLI arguments, while `adapters/launcher/display.py` owns detached execution and terminal-tab opening. The construction/display split can serve the Claude launcher and future herdr panes or tmux windows; agent-specific confirmation (currently OpenCode's session-list check) stays with the launching command in `commands/launch.py`, the one layer allowed to import both adapter domains.
+
+| `launch.launcher` / `--launcher` | Display target |
+|---|---|
+| `opencode` | Auto: a Terminal.app tab when `TERM_PROGRAM` is `Apple_Terminal` or `iTerm.app`, otherwise headless. Once herdr and tmux targets exist, detection of `HC_TERMINAL_ID` and `TMUX` precedes this plain-terminal fallback. |
+| `opencode-terminal` | Explicit tab in Terminal.app, the one macOS terminal with a stable AppleScript tab API; the tab always opens there whatever terminal called Fovea. Failure to open the tab, or a tab whose session never appears, is a failed launch. |
+| `opencode-headless` | Explicit detached `opencode run`, with the launch log; this remains the CI and e2e target. |
+
+The terminal target runs `opencode --session <fovea-chosen-id> --prompt <kickoff>` from a self-deleting `/bin/sh` script (owner-only temp file, deleted when a launch fails). The script carries `cd` and the caller's `PATH`, `HOME`, and path-valued state/config variables (`XDG_*_HOME`, `OPENCODE_CONFIG_DIR`, `FOVEA_STATE_DIR`, `CLAUDE_CONFIG_DIR`) so the tab uses the same agent roots; credential-shaped variables are never exported. Only the script path is typed into the tab's login shell. The headless target keeps `opencode run --session <id> --title <label> <kickoff>`. OpenCode v2.3.2 was verified on 2026-12-13 to create a previously unknown session ID when the TUI is opened with `--prompt`; no headless-seeding fallback is needed. Opening the TUI without `--prompt` did not create the session before input, so the prompt is part of the launch contract.
+
+Fovea assigns `native_id` before opening the target. After a tab opens it confirms the session appears in `opencode session list` for the worktree (up to 20 s) before linking, so a tab that never starts its TUI cannot leave a half-linked record. If tab opening or confirmation fails, it discards the pending declaration, writes no session record, and prints `launched=no` plus `open=cd <worktree> && opencode --session <id>`. The launch message tells the kickoff which approval rule applies: an interactive session uses the `question` tool; a headless session raises `[!]` with `fovea phase --attn` and ends its turn.
 
 ### Calling-session ID resolution and propagation in CLI commands (E1)
 
@@ -69,4 +83,4 @@ Starting a session never runs `lifecycle.lead.check` (B2). The lead check runs w
 [i281]: https://github.com/IdahoEv/dotfiles/issues/281
 [lifecycle]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-lifecycle.md
 [ui-id]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#identity
-[roadmap-m2]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#milestone-2
+[roadmap-m2]: ../fovea-roadmap.md#milestone-2

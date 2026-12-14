@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +128,19 @@ def read_projects(root: Path | None = None) -> dict[str, Any]:
     return data or {"schema_version": 0, "projects": {}}
 
 
+def known_repos(host: HostState, root: Path | None = None) -> list[str]:
+    """Git common dirs to scan for worktrees: registered projects plus repos the records point into."""
+    repos = {str(k) for k in read_projects(root).get("projects", {})}
+    places = [w.path for w in host.workstreams if w.path]
+    places += [str(s["cwd"]) for s in host.sessions if isinstance(s.get("cwd"), str) and s["cwd"]]
+    for place in places:
+        worktree = paths.find_worktree_root(place) if Path(place).exists() else None
+        gitdir = paths.git_dir(worktree) if worktree is not None else None
+        if gitdir is not None:
+            repos.add(str(paths.common_dir(gitdir)))
+    return sorted(repos)
+
+
 def _read_optional(path: Path) -> dict[str, Any] | None:
     try:
         return _read_object(path)
@@ -154,6 +167,19 @@ def read_cache_host(host_id: str, root: Path | None = None) -> dict[str, Any] | 
     return _read_optional(paths.cache_host_path(host_id, root))
 
 
+def list_cache_host_files(root: Path | None = None) -> list[tuple[Path, dict[str, Any]]]:
+    """Each cached host snapshot with its file. An unreadable file stays as its bare host ID so the host
+    shows as unknown."""
+    directory = (root or paths.state_root()) / "cache" / "hosts"
+    if not directory.is_dir():
+        return []
+    return [(file, _read_optional(file) or {"host_id": file.stem}) for file in sorted(directory.glob("*.json"))]
+
+
+def list_cache_hosts(root: Path | None = None) -> list[dict[str, Any]]:
+    return [snapshot for _, snapshot in list_cache_host_files(root)]
+
+
 def read_cache_pr(owner: str, repo: str, number: int, root: Path | None = None) -> dict[str, Any] | None:
     return _read_optional(paths.cache_pr_path(owner, repo, number, root))
 
@@ -171,6 +197,7 @@ class WorkstreamEntry:
 class HostState:
     sessions: tuple[dict[str, Any], ...]
     workstreams: tuple[WorkstreamEntry, ...]
+    readings: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _read_workstream_retrying(path: str) -> WorkstreamRead | None:
@@ -216,4 +243,6 @@ def load_host(root: Path | None = None) -> HostState:
             continue
         if data is not None:
             workstreams.append(load_workstream_entry(data))
-    return HostState(sessions=tuple(list_sessions(root)), workstreams=tuple(workstreams))
+    return HostState(
+        sessions=tuple(list_sessions(root)), workstreams=tuple(workstreams), readings=list_readings(root)
+    )
