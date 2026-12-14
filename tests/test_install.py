@@ -472,6 +472,7 @@ def test_uninstall_retries_a_skill_dir_holding_a_kept_file(
     wrapper.write_text(installed, encoding="utf-8")
     assert run(capsys, "uninstall")[0] == 0
     assert not (dirs["codex"] / "skills" / "start").exists()
+    assert not dirs["codex"].exists()
     assert not (dirs["state"] / "install-manifest.json").exists()
 
 
