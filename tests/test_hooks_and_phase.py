@@ -567,6 +567,87 @@ def test_dismiss_does_not_auto_stop_calling_session(
     assert query.read_session("claude-self-1") is not None
 
 
+def test_dismiss_explicit_session_guards_the_calling_session(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="self-2", cwd=str(worktree), pid=5150,
+                          process_started_at="Mon Nov 30 10:00:00 2026"),
+        env=env,
+    )
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
+    monkeypatch.setattr("sys.stdin", _FakeTty("y\n"))
+    monkeypatch.setattr(
+        "fovea.adapters.agent.claude.stop_session",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not stop calling session")),
+    )
+    assert cli.main(["dismiss", "claude-self-2", "--session", "claude-self-2"]) == 3
+    err = capsys.readouterr().err
+    assert "calling session" in err
+    assert "Stop it manually" not in err
+    assert query.read_session("claude-self-2") is not None
+
+
+def test_dismiss_reads_background_sessions_once(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="bgcount", cwd=str(worktree), pid=4400,
+                          process_started_at="Mon Nov 30 10:00:00 2026"),
+        env=env,
+    )
+    calls = {"agents": 0, "rm": 0}
+
+    def fake_run(argv: list[str], **_: Any) -> CommandResult:
+        if argv == ["claude", "agents", "--json"]:
+            calls["agents"] += 1
+            return CommandResult(0, json.dumps([{"sessionId": "bgcount"}]), "")
+        if argv[:2] == ["claude", "rm"]:
+            calls["rm"] += 1
+            return CommandResult(1, "", "No session")
+        raise AssertionError(f"unexpected {argv}")
+
+    monkeypatch.setattr("fovea.adapters.agent.claude.ex.run", fake_run)
+    monkeypatch.setattr("fovea.adapters.agent.claude.pid_alive", lambda p: False)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+
+    assert cli.main(["dismiss", "claude-bgcount"]) == 3
+    assert calls == {"agents": 1, "rm": 1}
+    assert query.read_session("claude-bgcount") is not None
+    capsys.readouterr()
+
+
+def test_dismiss_manual_stop_prompt_names_the_stop_failure(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="p1", cwd=str(worktree)), env=env)
+    monkeypatch.setattr(
+        "fovea.adapters.agent.claude.stop_session", lambda *a, **kw: StopResult(stopped=False, detail="permission_denied")
+    )
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller="": (lambda rec: "running"))
+    monkeypatch.setattr("sys.stdin", _FakeTty("n\n"))
+
+    assert cli.main(["dismiss", "claude-p1"]) == 3
+    assert "permission denied" in capsys.readouterr().err
+    assert query.read_session("claude-p1") is not None
+
+
+def test_dismiss_help_describes_the_stop_cascade(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as top:
+        cli.main(["--help"])
+    assert top.value.code == 0
+    assert "Stop the session if needed, then destroy its record" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as own:
+        cli.main(["dismiss", "--help"])
+    assert own.value.code == 0
+    assert "Skip the manual-stop prompt" in capsys.readouterr().out
+
+
 def stub_pr_lookup(monkeypatch: pytest.MonkeyPatch, result: PrFacts | None | Exception) -> list[tuple[str, str]]:
     calls: list[tuple[str, str]] = []
 

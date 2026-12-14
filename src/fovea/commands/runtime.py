@@ -102,6 +102,7 @@ class ClaudeProbe:
             str(record.get("native_id", "")),
             pid=pid,
             process_started_at=str(proc.get("started_at", "")),
+            background=self._background_ids,
         )
 
 

@@ -426,3 +426,142 @@ def test_opencode_stop_session_never_kills_shared_server(monkeypatch: pytest.Mon
         "process": {"pid": 9999, "started_at": "Mon Nov 30 10:00:00 2026"},
     }
     assert probe.stop_session(rec) == StopResult(stopped=False, detail="shared_server")
+
+
+def test_claude_stop_session_sigterms_a_process_known_only_from_its_session_file(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    sessions = Path(env["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "6262.json").write_text(
+        json.dumps({
+            "pid": 6262,
+            "sessionId": "interactive-fallback",
+            "procStart": "Mon Nov 30 10:00:00 2026",
+        }),
+        encoding="utf-8",
+    )
+    alive = {6262}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p in alive)
+    signals: list[tuple[int, int]] = []
+
+    def fake_kill(pid: int, sig: int) -> None:
+        signals.append((pid, sig))
+        alive.discard(pid)
+
+    run = runner({
+        "claude rm": CommandResult(1, "", "No session matching"),
+        "ps": ok("Mon Nov 30 10:00:00 2026\n"),
+        "claude agents": ok("[]"),
+    })
+    res = claude.stop_session("interactive-fallback", env=env, run=run, kill=fake_kill, sleep=lambda _: None)
+    assert res == StopResult(stopped=True, method="sigterm")
+    assert signals == [(6262, signal.SIGTERM)]
+
+
+def test_claude_stop_session_sigterms_when_claude_rm_leaves_the_process_running(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    sessions = Path(env["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "4243.json").write_text(
+        json.dumps({
+            "pid": 4243,
+            "sessionId": "bg-survivor",
+            "jobId": "job9",
+            "procStart": "Mon Nov 30 10:00:00 2026",
+        }),
+        encoding="utf-8",
+    )
+    alive = {4243}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p in alive)
+    signals: list[tuple[int, int]] = []
+    run = runner({
+        "claude rm job9": ok(),
+        "ps": ok("Mon Nov 30 10:00:00 2026\n"),
+        "claude agents": ok("[]"),
+    })
+    res = claude.stop_session(
+        "bg-survivor",
+        pid=4243,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: (signals.append((p, s)), alive.discard(p)),
+        sleep=lambda _: None,
+    )
+    assert res == StopResult(stopped=True, method="sigterm")
+    assert signals == [(4243, signal.SIGTERM)]
+
+
+def test_claude_stop_session_reports_permission_denied(state_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: p == 6161)
+    run = runner({
+        "claude rm": CommandResult(1, "", "No session"),
+        "ps": ok("Mon Nov 30 10:00:00 2026\n"),
+        "claude agents": ok("[]"),
+    })
+
+    def denied(_: int, __: int) -> None:
+        raise PermissionError
+
+    res = claude.stop_session(
+        "denied",
+        pid=6161,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=denied,
+        sleep=lambda _: None,
+    )
+    assert not res.stopped and res.detail == "permission_denied"
+
+
+def test_claude_stop_session_never_signals_its_own_pid(state_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    monkeypatch.setattr(claude, "pid_alive", lambda p: True)
+    signals: list[tuple[int, int]] = []
+    res = claude.stop_session(
+        "me",
+        pid=os.getpid(),
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=runner({"claude rm": CommandResult(1, "", "No session")}),
+        kill=lambda p, s: signals.append((p, s)),
+        sleep=lambda _: None,
+    )
+    assert not res.stopped and res.detail == "unverified_pid"
+    assert signals == []
+
+
+def test_claude_stop_session_waits_past_one_second_for_the_pid_to_die(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}
+    alive = {"value": True, "polls": 0}
+
+    def slow_exit(pid: int) -> bool:
+        if pid != 5151 or not alive["value"]:
+            return False
+        alive["polls"] += 1
+        return alive["polls"] <= 20
+
+    monkeypatch.setattr(claude, "pid_alive", slow_exit)
+    run = runner({
+        "claude rm": CommandResult(1, "", "No session"),
+        "ps": ok("Mon Nov 30 10:00:00 2026\n"),
+        "claude agents": ok("[]"),
+    })
+    res = claude.stop_session(
+        "slow",
+        pid=5151,
+        process_started_at="Mon Nov 30 10:00:00 2026",
+        env=env,
+        run=run,
+        kill=lambda p, s: None,
+        sleep=lambda _: None,
+    )
+    assert res == StopResult(stopped=True, method="sigterm")

@@ -21,8 +21,8 @@ UNKNOWN = "unknown"
 Runner = Callable[..., ex.CommandResult]
 Killer = Callable[[int, int], None]
 Sleeper = Callable[[float], None]
-_REAL_OS_KILL = os.kill
-_STOP_POLLS = 10
+# Claude can take a second or two to exit after `claude rm` or SIGTERM; poll for up to 3 s.
+_STOP_POLLS = 30
 _STOP_INTERVAL_SECONDS = 0.1
 
 
@@ -168,6 +168,7 @@ def stop_session(
     run: Runner | None = None,
     kill: Killer | None = None,
     sleep: Sleeper | None = None,
+    background: Callable[[Runner], set[str] | None] | None = None,
 ) -> StopResult:
     runner = ex.run if run is None else run
     killer = os.kill if kill is None else kill
@@ -184,13 +185,18 @@ def stop_session(
                 if attempt:
                     sleeper(_STOP_INTERVAL_SECONDS)
                 if running_state(
-                    native_id, pid=pid, process_started_at=process_started_at, env=env, run=runner
+                    native_id,
+                    pid=pid,
+                    process_started_at=process_started_at,
+                    env=env,
+                    run=runner,
+                    background=background,
                 ) == NOT_RUNNING:
                     return StopResult(stopped=True, method="claude_rm")
 
     detail = "no_pid"
     for cand_pid, expected_start in _candidate_processes(native_id, pid, process_started_at, env):
-        if isinstance(cand_pid, bool) or cand_pid <= 1 or (killer is _REAL_OS_KILL and cand_pid == os.getpid()):
+        if cand_pid <= 1 or cand_pid == os.getpid():
             detail = "unverified_pid"
             continue
         if not expected_start.strip():
@@ -221,7 +227,12 @@ def stop_session(
             check_pid = pid if pid is not None else cand_pid
             check_start = process_started_at if pid is not None else expected_start
             if running_state(
-                native_id, pid=check_pid, process_started_at=check_start, env=env, run=runner
+                native_id,
+                pid=check_pid,
+                process_started_at=check_start,
+                env=env,
+                run=runner,
+                background=background,
             ) == NOT_RUNNING:
                 return StopResult(stopped=True, method="sigterm")
         detail = "still_running"

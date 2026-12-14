@@ -54,9 +54,12 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     )
     runtime.add_session_args(finish)
 
-    dismiss = subparsers.add_parser("dismiss", help="Destroy a session record now")
+    dismiss = subparsers.add_parser("dismiss", help="Stop the session if needed, then destroy its record")
     dismiss.add_argument("id", help="Session ID (<tool>-<native_id>)")
-    dismiss.add_argument("--force", action="store_true", help="Destroy even if the session may be running")
+    dismiss.add_argument("--session", default="", help="Calling session ID (<tool>-<native_id>)")
+    dismiss.add_argument(
+        "--force", action="store_true", help="Skip the manual-stop prompt (the automatic stop is still attempted)"
+    )
 
 
 def _show(args: argparse.Namespace) -> int:
@@ -175,12 +178,13 @@ def _herdr_stop_seam(record: dict[str, Any]) -> StopResult:
     return StopResult(stopped=False)
 
 
-def _confirm_manual_stop(record: dict[str, Any], state: str) -> bool:
+def _confirm_manual_stop(record: dict[str, Any], state: str, detail: str = "") -> bool:
     sid = str(record.get("id", ""))
     tool = str(record.get("tool", ""))
     native = str(record.get("native_id", ""))
     if state == session_lc.RUNNING:
-        lead_in = f"Could not stop {sid} automatically."
+        why = f" ({detail.replace('_', ' ')})" if detail else ""
+        lead_in = f"Could not stop {sid} automatically{why}."
     elif tool == "opencode" and native:
         lead_in = f"{sid} is possibly running (can't tell; `opencode session delete {native}` removes it)."
     else:
@@ -202,33 +206,42 @@ def ensure_stopped(
     herdr_stop: HerdrStop | None = None,
 ) -> int:
     sid = str(record.get("id", ""))
+    check = runtime.running_check(caller_id)
 
     def check_state() -> str:
-        return runtime.running_check(caller_id)(record)
+        return check(record)
 
     state = check_state()
     if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):
         return 0
 
-    stop_herdr = _herdr_stop_seam if herdr_stop is None else herdr_stop
+    detail = ""
     if sid != caller_id:
-        if stop_herdr(record).stopped:
+        stop_herdr = _herdr_stop_seam if herdr_stop is None else herdr_stop
+        herdr = stop_herdr(record)
+        detail = herdr.detail
+        if herdr.stopped:
             state = check_state()
             if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):
                 return 0
         probe = runtime.probe_for(str(record.get("tool", "")))
         if probe is not None:
-            probe.stop_session(record)
+            stopped = probe.stop_session(record)
+            detail = stopped.detail
             state = check_state()
             if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):
                 return 0
 
     if force:
         return 0
+    if sid == caller_id:
+        return runtime.fail(
+            f"{sid} is running (this is the calling session); pass --force to destroy its record", code=3
+        )
     if not sys.stdin.isatty():
         label = "running" if state == session_lc.RUNNING else "possibly running (can't tell)"
         return runtime.fail(f"{sid} is {label}; stop it first or pass --force", code=3)
-    if not _confirm_manual_stop(record, state):
+    if not _confirm_manual_stop(record, state, detail):
         return runtime.fail(f"{sid} was not dismissed", code=3)
 
     state = check_state()
@@ -244,7 +257,11 @@ def handle_dismiss(args: argparse.Namespace) -> int:
     record = query.read_session(args.id)
     if record is None:
         return runtime.fail(f"no session record {args.id}")
-    rc = ensure_stopped(record, caller_id=runtime.env_caller_session_id(), force=args.force)
+    rc = ensure_stopped(
+        record,
+        caller_id=str(args.session or runtime.env_caller_session_id()),
+        force=args.force,
+    )
     if rc != 0:
         return rc
     rec_cwd = record.get("cwd")
