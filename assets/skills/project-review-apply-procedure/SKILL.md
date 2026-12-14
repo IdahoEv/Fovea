@@ -47,6 +47,7 @@ Split the report: the findings block (the fenced `project-review-findings` JSON)
 
 - `.actions` is `null` (no § Actions): report-only. Skip to §4.
 - Otherwise run `project-review-apply.sh "${TMPDIR:-/tmp}/pr-findings.json" "${TMPDIR:-/tmp}/pr-config.json"` and append its tab-separated output to the report under `## Actions taken`. A non-zero exit is reported, not retried; delivery still happens.
+- Every ticket body includes a `Fovea Workstream Slug: <slug>` line following the workstream naming default: 2–5 lowercase words, no ticket key, no filler.
 - With `github-mcp`, the script cannot file: it writes each request to `$TRACKER_MCP_DIR/create/<n>.json` (`{title,body,labels}`) and queues the finding. Create each request as an issue with `mcp__github__issue_write` (labels that don't exist: retry without), list the URLs under `## Actions taken`, and delete the request file. Each ticket body already carries its `project-review-key`, so the next run dedups.
 - `doc_pr` true and § Review state has paths: one PR from a new branch (named after the ticket branch or `<N>-slug` in a cloud session) editing only those paths (backlog/archive/pending-actions) using this run's results; never edit anything else. `fovea open-pr`; never push the default branch. A failure here is reported under `## Actions taken` and does not block delivery.
 

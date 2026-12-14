@@ -15,4 +15,6 @@ argument-hint: "[--force] [--window N]"
 
 The scheduled-run entry point: a scheduler's stored prompt is this command alone. All logic lives in `project-review-apply-procedure`; this session is the launcher.
 
+Every ticket filed includes a `Fovea Workstream Slug: <slug>` line in its body, following the workstream naming default printed in step 1 (2–5 lowercase words, no ticket key, no filler).
+
 Load the `project-review-apply-procedure` skill and follow it with the arguments given. In a cloud session, run the host adapter's run protocol first (`workflow/adapters/claude-cloud.md`) so the workflow tools and the `gh` shim are on `PATH`.

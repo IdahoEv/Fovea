@@ -21,7 +21,7 @@ governor:
   required: []
   optional: [session-list, phase-display]
   providers: [tracker]
-  defaults: [style]
+  defaults: [naming, style]
   settings: [pick.max_chains, groom.sibling_threshold, workflow]
 
 pick:
@@ -41,7 +41,7 @@ groom:
   required: []
   optional: [ask-user, session-launch]
   providers: [tracker]
-  defaults: [style]
+  defaults: [naming, style]
   settings: [groom.sibling_threshold]
 
 remind:
@@ -181,7 +181,7 @@ project-review-apply:
   required: [subagent, nested-subagent]
   optional: [parallel-subagents]
   providers: [tracker]
-  defaults: [style]
+  defaults: [naming, style]
   settings: []
 
 prompt-audit:

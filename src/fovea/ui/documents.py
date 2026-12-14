@@ -14,6 +14,9 @@ STOPWORDS = frozenset(
      "is", "be", "it", "this", "that", "update", "misc"}
 )
 MAX_SLUG_WORDS = 5
+_SLUG_LINE_RE = re.compile(r"^\s*Fovea Workstream Slug:\s*(.*?)\s*$")
+_SUGGESTED_SLUG_RE = re.compile(r"^[a-z0-9]+(?: [a-z0-9]+){1,4}$")
+_TICKET_KEY_RE = re.compile(r"^[a-z]{1,4}\d+$")
 
 
 def slug_from_title(title: str) -> str:
@@ -21,6 +24,24 @@ def slug_from_title(title: str) -> str:
     text = re.sub(r"^[A-Za-z]{0,4}\d+[:.)\]-]\s*", "", title.strip())
     words = [w for w in re.split(r"[^a-z0-9]+", text.lower()) if w and w not in STOPWORDS]
     return " ".join(words[:MAX_SLUG_WORDS])
+
+
+def slug_from_body(body: str) -> str:
+    """Suggested slug from a `Fovea Workstream Slug:` line, or '' when absent, empty or malformed."""
+    for line in body.splitlines():
+        match = _SLUG_LINE_RE.match(line)
+        if match is None:
+            continue
+        slug = match.group(1)
+        if not _SUGGESTED_SLUG_RE.fullmatch(slug):
+            continue
+        if any(
+            word in STOPWORDS or word.isdigit() or _TICKET_KEY_RE.fullmatch(word)
+            for word in slug.split()
+        ):
+            continue
+        return slug
+    return ""
 
 
 @dataclass(frozen=True)

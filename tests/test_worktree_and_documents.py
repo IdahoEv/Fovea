@@ -63,6 +63,27 @@ def test_slug_from_title(title: str, slug: str) -> None:
     assert documents.slug_from_title(title) == slug
 
 
+@pytest.mark.parametrize(
+    ("body", "slug"),
+    [
+        ("Details\nFovea Workstream Slug: widget export\nMore", "widget export"),
+        ("  Fovea Workstream Slug: add retry guard  \n", "add retry guard"),
+        ("No slug line", ""),
+        ("Fovea Workstream Slug:\n", ""),
+        ("Fovea Workstream Slug: \n", ""),
+        ("Fovea Workstream Slug: onlyone\n", ""),
+        ("Fovea Workstream Slug: one two three four five six\n", ""),
+        ("Fovea Workstream Slug: Fix Login\n", ""),
+        ("Fovea Workstream Slug: update the widget\n", ""),
+        ("Fovea Workstream Slug: Is134 widget\n", ""),
+        ("Fovea Workstream Slug: 2026 widget\n", ""),
+        ("Fovea Workstream Slug: widget-export\n", ""),
+    ],
+)
+def test_slug_from_body(body: str, slug: str) -> None:
+    assert documents.slug_from_body(body) == slug
+
+
 def test_pr_body_sections_and_closing_lines() -> None:
     body = documents.render_pr_body(
         documents.PrBodyInputs(
