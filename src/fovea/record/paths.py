@@ -160,8 +160,12 @@ _REPO_KEY_RE = re.compile(r"[^/]+(?:/[^/]+)+")
 def _repo_key(url: str) -> str:
     value = url.strip().removesuffix("/").removesuffix(".git")
     if "://" in value:
-        path = value.split("://", 1)[1]
-        path = path.split("/", 1)[1] if "/" in path else path
+        rest = value.split("://", 1)[1]
+        if "/" not in rest:
+            return ""
+        host, path = rest.split("/", 1)
+        if not host:
+            return ""
     elif ":" in value:
         path = value.split(":", 1)[1]
     else:

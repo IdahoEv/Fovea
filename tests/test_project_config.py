@@ -39,10 +39,12 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
         ("/srv/git/widget.git", ""),
         ("git@github.com:../widget.git", ""),
         ("https://github.com/acme/./widget.git", ""),
+        ("file:///srv/git/widget.git", ""),
     ],
 )
 def test_repo_key_parses_remote_urls_and_rejects_unsafe_segments(url: str, key: str) -> None:
     assert git_adapter.repo_key(url) == key
+    assert paths._repo_key(url) == key
 
 
 def test_project_key_matches_slug_and_settings_overlay(
@@ -55,6 +57,7 @@ def test_project_key_matches_slug_and_settings_overlay(
     gitdir = paths.git_dir(repo)
     assert gitdir is not None
     assert paths.repo_slug(gitdir) == "group/sub/widget"
+    assert git_adapter.repo_slug(repo) == "group/sub/widget"
     init_overlay(repo)
     found = find_doc(repo, "governor.md")
     assert found is not None
@@ -84,6 +87,7 @@ def test_project_config_overlay_matches_settings_with_rewritten_origin(
     (ov / "config.yaml").write_text("telemetry:\n  pool: work\n", encoding="utf-8")
     gitdir = paths.git_dir(repo)
     assert gitdir is not None
+    assert git_adapter.repo_slug(repo) == "acme/widget"
     ctx = load_context(
         worktree=repo,
         repo_slug=paths.repo_slug(gitdir),

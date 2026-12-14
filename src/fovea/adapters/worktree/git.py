@@ -56,8 +56,12 @@ def repo_key(url: str) -> str:
     """`owner/repo` (including nested groups) from a remote URL, or "" when unparseable or unsafe."""
     value = url.strip().removesuffix("/").removesuffix(".git")
     if "://" in value:
-        path = value.split("://", 1)[1]
-        path = path.split("/", 1)[1] if "/" in path else path
+        rest = value.split("://", 1)[1]
+        if "/" not in rest:
+            return ""
+        host, path = rest.split("/", 1)
+        if not host:
+            return ""
     elif ":" in value:
         path = value.split(":", 1)[1]
     else:
@@ -68,7 +72,7 @@ def repo_key(url: str) -> str:
 
 
 def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
-    return slug_from_remote_url(_git_out(cwd, "remote", "get-url", remote))
+    return slug_from_remote_url(_git_out(cwd, "config", "--get", f"remote.{remote}.url"))
 
 
 def default_branch(cwd: str | Path, remote: str = "origin") -> str:

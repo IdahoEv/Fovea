@@ -49,7 +49,7 @@ report.
 ## Load the project's context
 
 Run `fovea project-config find governor.md`. It prints `<path><TAB><repo|overlay>`: the
-repo's `.claude/governor.md` if committed, else the per-machine overlay copy (kept outside
+repo's `.claude/governor.md` if present, else the per-machine overlay copy (kept outside
 the checkout, for repos whose config can't be committed). Read that file and **say which
 one you loaded** ("Loaded governor.md from the overlay: <path>"). It carries the facts
 this command can't know: the people involved, the planning docs, the tracker, the sibling
