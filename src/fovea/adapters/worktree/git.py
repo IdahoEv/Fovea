@@ -389,10 +389,17 @@ def short_head(cwd: str | Path) -> str:
     return _git_out(cwd, "rev-parse", "--short", "HEAD")
 
 
+def remote_branch_absent(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
+    """Whether `remote` no longer has `branch`, so a lease against its tracking ref is meaningless."""
+    res = _git(cwd, "ls-remote", "--exit-code", "--heads", remote, f"refs/heads/{branch}")
+    return res.returncode == 2
+
+
 def push_branch(cwd: str | Path, branch: str, method: str, remote: str = "origin") -> str:
     """Push `HEAD` to `branch` (never a foreign upstream); "" on success, else the failure text.
 
-    Rebase pushes with `--force-with-lease=<branch ref>`; merge pushes never force.
+    Rebase pushes with `--force-with-lease=<branch ref>`; merge pushes never force. A lease that
+    rejects because the remote branch was deleted is retried once as a create.
     """
     ref = f"refs/heads/{branch}"
     cmd = ["push"]
@@ -402,6 +409,9 @@ def push_branch(cwd: str | Path, branch: str, method: str, remote: str = "origin
         cmd.append("-u")
     cmd += [remote, f"HEAD:{ref}"]
     res = _git(cwd, *cmd)
+    if res.returncode != 0 and "stale info" in res.stderr and remote_branch_absent(cwd, branch, remote):
+        forget_remote_branch(cwd, branch, remote)
+        res = _git(cwd, *cmd)
     if res.returncode == 0:
         return ""
     lines = res.stderr.strip().splitlines() or ["git push failed"]

@@ -466,6 +466,18 @@ def test_rebase_stops_when_the_branch_fetch_fails(
     assert git(wt, "rev-parse", "HEAD") == before
 
 
+def test_finish_recreates_the_branch_when_the_remote_deleted_it(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    set_sync_method("rebase")
+    sync(wt)
+    git(sync_world.origin, "update-ref", "-d", "refs/heads/feat")
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
 def test_rebase_finish_reports_files_when_the_next_commit_conflicts(sync_world: SimpleNamespace) -> None:
     wt = worktree(sync_world, pushed=False)
     set_sync_method("rebase")
