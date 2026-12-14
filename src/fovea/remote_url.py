@@ -19,8 +19,15 @@ def repo_key(url: str) -> str:
         host, path = value.split(":", 1)
     else:
         return ""
-    if not host or "/" in host:
+    if not host or "/" in host or not _hostname(host):
         return ""
     if not _REPO_KEY_RE.fullmatch(path) or "." in path.split("/") or ".." in path.split("/"):
         return ""
     return path
+
+
+def _hostname(authority: str) -> str:
+    host = authority.rsplit("@", 1)[-1]
+    if host.startswith("["):
+        return host.split("]", 1)[0].removeprefix("[")
+    return host.split(":", 1)[0]

@@ -42,7 +42,10 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
         ("https://github.com/acme/./widget.git", ""),
         ("file:///srv/git/widget.git", ""),
         ("https:///acme/widget.git", ""),
+        ("https://:443/acme/widget.git", ""),
+        ("https://user@:443/acme/widget.git", ""),
         (":acme/widget.git", ""),
+        ("git@:acme/widget.git", ""),
         (r"git@github.com:acme/widget\..\other.git", ""),
         (r"https://github.com/acme/widget\..\other.git", ""),
     ],
@@ -61,6 +64,19 @@ def test_repo_slug_rejects_unsafe_origin_remote_and_falls_back_to_directory(
     assert gitdir is not None
     assert paths.repo_slug(gitdir) == "widget"
     assert git_adapter.repo_slug(repo) == ""
+
+
+def test_repo_slug_reads_first_parseable_origin_url_like_record_paths(
+    state_root: Path, tmp_path: Path
+) -> None:
+    repo = make_repo(tmp_path / "widget")
+    git(repo, "remote", "set-url", "origin", "/srv/git/widget.git")
+    git(repo, "remote", "set-url", "--add", "origin", "git@github.com:acme/widget.git")
+    git(repo, "remote", "set-url", "--add", "origin", "git@github.com:acme/second.git")
+    gitdir = paths.git_dir(repo)
+    assert gitdir is not None
+    assert paths.repo_slug(gitdir) == "acme/widget"
+    assert git_adapter.repo_slug(repo) == "acme/widget"
 
 
 def test_project_key_matches_slug_and_settings_overlay(

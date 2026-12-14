@@ -53,7 +53,11 @@ def toplevel(cwd: str | Path) -> str:
 
 
 def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
-    return slug_from_remote_url(_git_out(cwd, "config", "--get", f"remote.{remote}.url"))
+    for url in _git_out(cwd, "config", "--get-all", f"remote.{remote}.url").splitlines():
+        key = slug_from_remote_url(url)
+        if key:
+            return key
+    return ""
 
 
 def default_branch(cwd: str | Path, remote: str = "origin") -> str:
