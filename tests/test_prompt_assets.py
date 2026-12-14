@@ -496,6 +496,25 @@ def test_github_rounds_start_with_next_before_any_accept(path: Path) -> None:
     assert not re.search(r"--review G <n>", text)
 
 
+def test_ticket_drafting_prompts_include_the_workstream_slug_line() -> None:
+    drafting = [
+        SKILLS / "governor" / "SKILL.md",
+        SKILLS / "groom" / "SKILL.md",
+        SKILLS / "project-review-apply" / "SKILL.md",
+        PROC_SKILLS / "project-review-apply-procedure" / "SKILL.md",
+    ]
+    for path in drafting:
+        assert "Fovea Workstream Slug: <slug>" in path.read_text(encoding="utf-8"), path
+    for name in ("governor", "groom", "project-review-apply"):
+        assert "naming" in REGISTRY[name]["defaults"], name
+
+    naming = (PROMPTS / "defaults" / "naming.md").read_text(encoding="utf-8")
+    assert "Fovea Workstream Slug: <slug>" in naming
+    assert "--slug" in naming and "head ticket" in naming
+    assert "later tickets" in naming and "falls back" in naming
+    assert "at most 30 characters" in naming
+
+
 def test_every_attn_call_names_its_cause_and_request() -> None:
     calls = [
         (path, call)

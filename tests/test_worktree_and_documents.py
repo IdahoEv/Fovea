@@ -56,11 +56,43 @@ def test_bare_layout_keeps_worktrees_inside_the_project(
     [
         ("F3: Implement session launch linking, calling-session resolution", "implement session launch linking calling"),
         ("Add the retry guard to the uploader", "add retry guard uploader"),
+        ("Fix superconductingmagnetometerconfiguration widget", "fix superconductingmagnetometercon widget"),
         ("", ""),
     ],
 )
 def test_slug_from_title(title: str, slug: str) -> None:
     assert documents.slug_from_title(title) == slug
+
+
+@pytest.mark.parametrize(
+    ("body", "slug"),
+    [
+        ("Details\nFovea Workstream Slug: widget export\nMore", "widget export"),
+        ("  Fovea Workstream Slug: add retry guard  \n", "add retry guard"),
+        ("No slug line", ""),
+        ("Fovea Workstream Slug:\n", ""),
+        ("Fovea Workstream Slug: \n", ""),
+        ("Fovea Workstream Slug: onlyone\n", ""),
+        ("Fovea Workstream Slug: one two three four five six\n", ""),
+        ("Fovea Workstream Slug: Fix Login\n", ""),
+        ("Fovea Workstream Slug: update the widget\n", ""),
+        ("Fovea Workstream Slug: Is134 widget\n", ""),
+        ("Fovea Workstream Slug: 2026 widget\n", ""),
+        ("Fovea Workstream Slug: widget-export\n", ""),
+        ("Fovea Workstream Slug: " + "a" * 300 + " widget\n", ""),
+        ("```\nFovea Workstream Slug: code example\n```\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("~~~\nFovea Workstream Slug: code example\n```\nFovea Workstream Slug: still example\n```\n~~~\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("````markdown\n```\nFovea Workstream Slug: nested example\n```\n````\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("Example:\n\n    Fovea Workstream Slug: code example\n\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("Example:\n\n \tFovea Workstream Slug: code example\n\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("``` not`fence\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("> Fovea Workstream Slug: quoted example\nFovea Workstream Slug: widget export\n", "widget export"),
+        ("Fovea Workstream Slug: Fix Login\nFovea Workstream Slug: widget export\n", ""),
+        ("Fovea Workstream Slug: first choice\nFovea Workstream Slug: second choice\n", "first choice"),
+    ],
+)
+def test_slug_from_body(body: str, slug: str) -> None:
+    assert documents.slug_from_body(body) == slug
 
 
 def test_pr_body_sections_and_closing_lines() -> None:
