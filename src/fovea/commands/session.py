@@ -12,6 +12,7 @@ from fovea.adapters.forge import github as forge
 from fovea.adapters.worktree import git
 from fovea.commands import runtime
 from fovea.lifecycle import attention, lead
+from fovea.lifecycle import finish as finish_lc
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import session as session_lc
@@ -115,6 +116,14 @@ def handle_finish(args: argparse.Namespace) -> int:
     if worktree is None or record is None:
         print("no workstream record here; nothing to close")
         return 0
+    blocker = cleanup_blocker(worktree)
+    if blocker:
+        _refresh_pr(worktree, record, env)
+        reviews_lc.finish_stage(worktree, env=env)
+        finish_lc.hold(worktree, blocker, env=env)
+        print(f"blocked: {blocker}; the workstream stays listed with [!] until a retry finds the worktree clean")
+        return BLOCKED
+    finish_lc.release(worktree, env=env)
     report = session_lc.release_for_close(
         record["id"],
         outcome="finished",
@@ -128,6 +137,22 @@ def handle_finish(args: argparse.Namespace) -> int:
     workstream_lc.close(worktree, outcome="finished", env=env, pr_state=pr_state)
     print(f"closed: {record['id']}")
     return 0
+
+
+BLOCKED = 4
+BLOCKER_PATHS_SHOWN = 3
+
+
+def cleanup_blocker(worktree: Path) -> str:
+    """What would stop the worktree's removal, in the words the alert shows; "" when nothing would."""
+    changed = git.changed_paths(worktree)
+    if changed is None:
+        return "git cannot read the worktree's status"
+    if not changed:
+        return ""
+    shown = ", ".join(changed[:BLOCKER_PATHS_SHOWN])
+    more = f" (+{len(changed) - BLOCKER_PATHS_SHOWN} more)" if len(changed) > BLOCKER_PATHS_SHOWN else ""
+    return f"uncommitted or untracked files: {shown}{more}"
 
 
 def _refresh_pr(worktree: Path, record: dict[str, object], env: LifecycleEnv) -> str:

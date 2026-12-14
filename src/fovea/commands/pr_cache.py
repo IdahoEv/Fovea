@@ -5,21 +5,24 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from fovea.adapters.forge import github as forge
+from fovea.commands import runtime
 from fovea.contracts import PrStatus
+from fovea.lifecycle import pr as pr_lc
 from fovea.record import paths, query, store
 from fovea.record.query import HostState
-from fovea.record.schema import utc_now
+from fovea.record.schema import RecordError, utc_now
 
 FRESH_FOR = 60
 RATE_LIMIT_BACKOFF = 300
 
 Fetch = Callable[[str, int], PrStatus]
+SETTLED = ("merged", "closed")
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,7 @@ class Target:
     workstream_id: str
     repo: str
     number: int
+    worktree: str = field(default="", compare=False)
 
     @property
     def label(self) -> str:
@@ -46,6 +50,7 @@ class RefreshReport:
     read: list[Target] = field(default_factory=list)
     failed: list[tuple[Target, str]] = field(default_factory=list)
     deferred: list[Target] = field(default_factory=list)
+    settled: list[Target] = field(default_factory=list)
     rate_limited: bool = False
 
 
@@ -91,7 +96,7 @@ def targets(host: HostState) -> list[Target]:
         open_prs = [p for p in entry.record.get("prs", []) if isinstance(p, dict) and p.get("state") == "open"]
         slug = repo_slug_of(entry.path) if open_prs else ""
         if open_prs and slug.count("/") == 1:
-            found.append(Target(entry.id, slug, int(open_prs[-1]["number"])))
+            found.append(Target(entry.id, slug, int(open_prs[-1]["number"]), entry.path))
     return found
 
 
@@ -146,7 +151,23 @@ def refresh(
             continue
         target.write(_read_into(target, status, now), root)
         report.read.append(target)
+        if status.state in SETTLED and _record_outcome(target, status, root):
+            report.settled.append(target)
     return report
+
+
+def _record_outcome(target: Target, status: PrStatus, root: Path | None) -> bool:
+    """A PR merged or closed on GitHub updates the workstream record, which turns a merged entry `DONE`.
+    A failed write is left for the next refresh, which still sees the PR open in the record."""
+    if not target.worktree:
+        return False
+    env = runtime.lifecycle_env(target.worktree)
+    try:
+        pr_lc.record_pr(target.worktree, number=target.number, state=status.state, url=status.url,
+                        merged_at=status.merged_at, env=replace(env, state_root=root) if root else env)
+    except (OSError, ValueError, RecordError):
+        return False
+    return True
 
 
 def entries(found: list[Target], root: Path | None = None) -> dict[str, dict[str, Any]]:

@@ -72,12 +72,12 @@ def test_grouped_headers_fit_the_width(snapshot: dict[str, Any], prs: dict[str, 
 def test_urgency_order(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
     order = [(r.name, r.group) for r in rows_of(snapshot, prs=prs)]
     assert order == [
-        ("Fix login redirect", 1),        # question, oldest
+        ("fix login redirect", 1),        # question, oldest
         ("implement Is20-old-work", 1),   # permission, newer
-        ("Add slugify helper", 3),        # ready to merge, no agent running
-        ("Rate limiter", 7),              # idle; GitHub unavailable so not ready
+        ("add slugify helper", 3),        # ready to merge, no agent running
         ("governor widget", 7),
-        ("Docs pass", 8),                 # unknown, never idle
+        ("rate limiter", 7),              # idle; GitHub unavailable so not ready
+        ("docs pass", 8),                 # unknown, never idle
         ("talk docs", 8),
         ("ws-aaaaaaaaaaa5", 8),           # worktree gone
     ]
@@ -85,7 +85,7 @@ def test_urgency_order(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
 
 def test_unknown_is_never_shown_as_idle(snapshot: dict[str, Any]) -> None:
     by_name = {r.name: r for r in rows_of(snapshot)}
-    for name in ("Docs pass", "talk docs"):
+    for name in ("docs pass", "talk docs"):
         assert by_name[name].status == "unknown" and by_name[name].agent.endswith("?")
         assert by_name[name].last_activity.startswith("idle")
 
@@ -93,17 +93,17 @@ def test_unknown_is_never_shown_as_idle(snapshot: dict[str, Any]) -> None:
 def test_without_a_github_read_nothing_is_ready(snapshot: dict[str, Any]) -> None:
     ready = [r for r in rows_of(snapshot) if r.ready_to_merge]
     assert ready == []
-    slugify = next(r for r in rows_of(snapshot) if r.name == "Add slugify helper")
+    slugify = next(r for r in rows_of(snapshot) if r.name == "add slugify helper")
     assert slugify.remaining == ("GitHub state not read yet",) and slugify.group == 8
 
 
 def test_entries_carry_summary_project_and_host(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
     by_name = {r.name: r for r in rows_of(snapshot, prs=prs)}
-    assert by_name["Add slugify helper"].summary == "Slugify ticket titles for branch and folder names"
+    assert by_name["add slugify helper"].summary == "Slugify ticket titles for branch and folder names"
     assert by_name["governor widget"].summary == "Grooming the M1b backlog"
-    assert (by_name["Docs pass"].project, by_name["talk docs"].project) == ("acme/docs", "acme/docs")
+    assert (by_name["docs pass"].project, by_name["talk docs"].project) == ("acme/docs", "acme/docs")
     assert {r.host for r in by_name.values()} == {"4f1c2a9e"}
-    assert all(h.host == "4f1c2a9e" for h in by_name["Fix login redirect"].helpers)
+    assert all(h.host == "4f1c2a9e" for h in by_name["fix login redirect"].helpers)
 
 
 def test_workstream_project_prefers_the_caller_mapping(snapshot: dict[str, Any]) -> None:
@@ -124,7 +124,7 @@ def test_filter_by_project_and_host(snapshot: dict[str, Any]) -> None:
     rows = rows_of(snapshot, second_host(snapshot))
     docs = triage.filter_rows(rows, project="acme/docs")
     assert sorted((r.name, r.host) for r in docs) == [
-        ("Docs pass", "4f1c2a9e"), ("Docs pass", "9b8a7c6d"), ("talk docs", "4f1c2a9e"),
+        ("docs pass", "4f1c2a9e"), ("docs pass", "9b8a7c6d"), ("talk docs", "4f1c2a9e"),
     ]
     assert {r.host for r in triage.filter_rows(rows, host="9b8a")} == {"9b8a7c6d"}
     assert {r.host for r in triage.filter_rows(rows, host="9b8a7c6d5e4f30211203f4e5d6c7b8a9")} == {"9b8a7c6d"}
@@ -143,3 +143,61 @@ def test_snapshot_round_trips_to_host_state(snapshot: dict[str, Any]) -> None:
     assert running["claude-docs"] == "unknown"
     gone = next(w for w in host.workstreams if w.id == "ws-aaaaaaaaaaa5")
     assert (gone.status, gone.reason, gone.record) == ("gone", "worktree is missing", None)
+
+
+def every_source(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """The local host with a forgotten worktree, a host whose last report is old, and one in a newer format."""
+    local = copy.deepcopy(snapshot)
+    local["unlinked_worktrees"] = [
+        {"path": "/work/Is30-forgotten", "branch": "Is30-forgotten", "project": "acme/widget"}
+    ]
+    local["sessions"].append(
+        {"id": "claude-stray", "tool": "claude", "state": "open", "cwd": "/work/Is30-forgotten", "goal": "Stray fix"}
+    )
+    old = second_host(snapshot)
+    old["read_at"] = "2026-12-11T11:45:00Z"
+    newer = {"schema_version": 99, "host_id": "7e6d5c4b3a2910f8e7d6c5b4a3928170", "read_at": "2026-12-11T11:58:00Z"}
+    return [local, old, newer]
+
+
+@pytest.mark.parametrize(
+    ("golden", "options"),
+    [
+        ("hosts-wide.txt", {}),
+        ("hosts-narrow.txt", {"width": 60}),
+        ("hosts-by-host.txt", {"group_by": "host", "width": 100}),
+    ],
+)
+def test_every_source_renders(
+    snapshot: dict[str, Any], prs: dict[str, Any], golden: str, options: dict[str, Any]
+) -> None:
+    assert_golden(golden, triage.render_list(rows_of(*every_source(snapshot), prs=prs), NOW, **options))
+
+
+@pytest.mark.parametrize("group_by", ["", "project", "host"])
+@pytest.mark.parametrize("width", [40, 60, 100])
+def test_every_source_fits_the_width(
+    snapshot: dict[str, Any], prs: dict[str, Any], group_by: str, width: int
+) -> None:
+    rows = rows_of(*every_source(snapshot), prs=prs)
+    text = triage.render_list(rows, NOW, width=width, group_by=group_by, show_helpers=True)
+    assert max(len(line) for line in text.splitlines()) <= width
+
+
+def test_helpers_stay_collapsed_unless_they_need_you_or_are_expanded(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    login = next(r for r in rows_of(snapshot, prs=prs) if r.name == "fix login redirect")
+    needs_you = [h for h in login.helpers if h.alerts]
+    assert needs_you and len(needs_you) < len(login.helpers)
+
+    def helper_lines(**options: Any) -> list[str]:
+        return [line for line in triage.render_list([login], NOW, **options).splitlines() if "↳" in line]
+
+    assert len(helper_lines()) == len(needs_you)
+    assert f"(+{len(login.helpers) - len(needs_you)} helper" in triage.render_list([login], NOW)
+    assert len(helper_lines(show_helpers=True)) == len(login.helpers)
+
+
+def test_an_empty_list_says_so() -> None:
+    assert triage.render_list([], NOW) == "No open workstreams, worktrees or sessions."
