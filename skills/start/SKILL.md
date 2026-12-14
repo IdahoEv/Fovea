@@ -24,7 +24,7 @@ Run `fovea start <group> --session <id>` from the repository (any checkout of it
 - renders the kickoff (step 1 of which runs `fovea prompt kickoff`) into the worktree's git dir;
 - writes the pending-launch file, then launches the session as the workstream's lead with the launcher for your agent (`launch.launcher`; `bg` on Claude Code on macOS, `opencode` on OpenCode, `none` elsewhere).
 
-Useful flags: `--slug "<2-5 words>"` when the head title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard (`mem-guard.sh`) can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
+Useful flags: `--slug "<2-5 words>"` when the head title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
 
 It prints `worktree=`, `branch=`, `workstream=`, `kickoff=`, `launcher=`, `launched=` and, when known, `session=`.
 
