@@ -134,6 +134,13 @@ class LaunchResult:
 
 
 @dataclass(frozen=True)
+class StopResult:
+    stopped: bool
+    method: str = ""
+    detail: str = ""
+
+
+@dataclass(frozen=True)
 class WorktreeFacts:
     path: str
     branch: str

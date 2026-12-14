@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.adapters import exec as ex
+from fovea.contracts import StopResult
 
 TOOL = "opencode"
 RUNNING = "running"
@@ -104,6 +105,11 @@ def running_state(
     if ids is None:
         return UNKNOWN
     return REMOVED if native_id not in ids else UNKNOWN
+
+
+def stop_session(native_id: str) -> StopResult:
+    # OpenCode sessions share one background server; never signal any PID for a single session.
+    return StopResult(stopped=False, detail="shared_server")
 
 
 def resume_command(native_id: str) -> str:
