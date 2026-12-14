@@ -1,0 +1,433 @@
+"""Tests for `fovea sync`. Fixtures are throwaway repos with a bare local origin, driven through
+the real CLI with a stub `gh` and no dotfiles helpers on PATH."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from conftest import git, make_repo
+from fovea.lifecycle import pr as pr_lc
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+ENV = LifecycleEnv()
+
+GH_STUB = '''#!{py}
+import os, sys
+args = sys.argv[1:]
+if args[:2] == ["pr", "list"]:
+    path = os.environ.get("GH_PR_LIST_JSON", "")
+    if path and os.path.exists(path):
+        print(open(path).read())
+        sys.exit(0)
+sys.exit(1)
+'''
+
+
+@pytest.fixture
+def sync_world(
+    state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> SimpleNamespace:
+    bin_dir = tmp_path / "stub-bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("FOVEA_SYNC_TEST_BIN", str(bin_dir))
+    gh = bin_dir / "gh"
+    gh.write_text(GH_STUB.replace("{py}", sys.executable), encoding="utf-8")
+    gh.chmod(0o755)
+    origin = tmp_path / "remote" / "widget.git"
+    origin.parent.mkdir()
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    repo = make_repo(tmp_path / "projects" / "widget")
+    git(repo, "remote", "set-url", "origin", str(origin))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    git(repo, "fetch", "-q", "origin")
+    git(repo, "remote", "set-head", "origin", "main")
+    return SimpleNamespace(repo=repo, origin=origin, tmp=tmp_path, bin=bin_dir)
+
+
+def sync(wt: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    stub_bin = os.environ.get("FOVEA_SYNC_TEST_BIN", "/nonexistent")
+    env = {
+        **os.environ,
+        "PATH": os.pathsep.join([stub_bin, "/usr/bin", "/bin", "/opt/homebrew/bin"]),
+        "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "fovea.cli", "sync", "--dir", str(wt), *args],
+        cwd=wt, env=env, capture_output=True, text=True, timeout=120,
+    )
+    kv = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    return result, kv
+
+
+def commit_file(cwd: Path, name: str, content: str, message: str | None = None) -> None:
+    (cwd / name).write_text(content, encoding="utf-8")
+    git(cwd, "add", "-A")
+    git(cwd, "commit", "-qm", message or name)
+
+
+def advance_main(world: SimpleNamespace, name: str = "upstream", content: str | None = None) -> None:
+    commit_file(world.repo, f"{name}.txt", content or name)
+    git(world.repo, "push", "-q", "origin", "main")
+
+
+def remote_head(world: SimpleNamespace, branch: str) -> str:
+    return git(world.origin, "rev-parse", f"refs/heads/{branch}")
+
+
+def parents(wt: Path) -> list[str]:
+    return git(wt, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+
+
+def worktree(world: SimpleNamespace, branch: str = "feat", *, pushed: bool = True) -> Path:
+    wt = world.tmp / f"wt-{branch}"
+    git(world.repo, "worktree", "add", "-q", "-b", branch, str(wt))
+    commit_file(wt, f"{branch}.txt", f"{branch} work\n")
+    if pushed:
+        git(wt, "push", "-q", "-u", "origin", branch)
+    return wt
+
+
+def conflicting_branch(world: SimpleNamespace) -> Path:
+    wt = worktree(world, pushed=False)
+    commit_file(wt, "shared.txt", "branch side\n", "branch shared")
+    git(wt, "push", "-q", "-u", "origin", "feat")
+    advance_main(world, "shared", "main side\n")
+    return wt
+
+
+def diverge_remote(world: SimpleNamespace) -> None:
+    other = world.tmp / "other-clone"
+    git(world.tmp, "clone", "-q", str(world.origin), str(other))
+    git(other, "config", "user.email", "t@example.com")
+    git(other, "config", "user.name", "T")
+    git(other, "checkout", "-q", "feat")
+    commit_file(other, "elsewhere.txt", "elsewhere\n")
+    git(other, "push", "-q", "origin", "feat")
+
+
+def set_sync_method(value: str) -> None:
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "fovea" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f"git:\n  sync_method: {value}\n", encoding="utf-8")
+
+
+def stub_pr_list(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    path = world.tmp / "pr-list.json"
+    path.write_text(body, encoding="utf-8")
+    monkeypatch.setenv("GH_PR_LIST_JSON", str(path))
+
+
+def open_pr_body(**overrides: object) -> str:
+    pr = {"number": 7, "state": "OPEN", "baseRefName": "release",
+          "url": "https://example.invalid/pr/7", "title": "t", "headRefOid": "", "mergedAt": None}
+    pr.update(overrides)
+    return json.dumps([pr])
+
+
+def test_up_to_date_prints_one_line_and_pushes_nothing(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    before = remote_head(sync_world, "feat")
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(result.stdout.strip().splitlines()) == 1
+    assert "up to date" in result.stdout
+    assert remote_head(sync_world, "feat") == before
+
+
+def test_clean_merge_is_committed_and_pushed(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 2
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert len(result.stdout.strip().splitlines()) == 1
+    assert (wt / "upstream.txt").exists()
+
+
+def test_branch_without_upstream_is_pushed_with_tracking(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world, pushed=False)
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert git(wt, "rev-parse", "--abbrev-ref", "@{u}") == "origin/feat"
+
+
+def test_push_records_the_pr_head(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    workstream_lc.create(wt, slug="sync", tickets=[], branch="feat", origin="ticket", env=ENV)
+    pr_lc.record_pr(wt, number=7, state="open", head="0" * 40, env=ENV)
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    record = json.loads((wt / ".workstream.json").read_text(encoding="utf-8"))
+    assert record["prs"][0]["head"] == git(wt, "rev-parse", "HEAD")
+    assert record["prs"][0]["head_source"] == "push"
+
+
+def test_push_without_a_record_writes_no_record(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (wt / ".workstream.json").exists()
+
+
+def test_conflict_hands_back_with_files_and_pushes_nothing(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    before = remote_head(sync_world, "feat")
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "conflict"
+    assert out["files"] == "shared.txt"
+    assert out["base"] == "origin/main"
+    assert out["next"] == "fovea sync --finish"
+    assert git(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+    assert remote_head(sync_world, "feat") == before
+
+
+def test_finish_commits_the_resolution_and_pushes(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    sync(wt)
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 2
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_finish_with_unresolved_paths_hands_back_and_pushes_nothing(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    before = remote_head(sync_world, "feat")
+    sync(wt)
+    result, out = sync(wt, "--finish")
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "unresolved"
+    assert "shared.txt" in out["files"]
+    assert remote_head(sync_world, "feat") == before
+
+
+def test_finish_without_an_operation_in_progress_is_refused(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    commit_file(wt, "local.txt", "x")
+    before = remote_head(sync_world, "feat")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == before
+
+
+def test_finish_with_unrelated_dirty_files_is_refused(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    before = remote_head(sync_world, "feat")
+    sync(wt)
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    (wt / "README.md").write_text("stray edit\n", encoding="utf-8")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert git(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+    assert remote_head(sync_world, "feat") == before
+
+
+def test_finish_retries_a_push_that_failed_after_a_clean_merge(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    diverge_remote(sync_world)
+    advance_main(sync_world)
+    result, out = sync(wt)
+    assert result.returncode == 3
+    assert out["handoff"] == "push-failed", result.stdout + result.stderr
+    assert out["next"] == "fovea sync --finish"
+    git(wt, "pull", "-q", "--no-rebase", "--no-edit", "origin", "feat")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_finish_pushes_a_branch_that_has_no_remote_ref_yet(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world, pushed=False)
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_push_targets_the_feature_branch_not_a_foreign_upstream(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    git(wt, "branch", "--set-upstream-to=origin/main")
+    advance_main(sync_world)
+    before = remote_head(sync_world, "main")
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert remote_head(sync_world, "main") == before
+
+
+def test_rerun_during_merge_in_progress_is_refused(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    sync(wt)
+    result, _ = sync(wt)
+    assert result.returncode == 1
+
+
+def test_dirty_tree_is_refused(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    advance_main(sync_world)
+    (wt / "scratch.txt").write_text("wip", encoding="utf-8")
+    result, _ = sync(wt)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "uncommitted" in result.stderr
+    assert "upstream.txt" not in os.listdir(wt)
+
+
+def test_detached_head_is_refused(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    git(wt, "checkout", "-q", "--detach")
+    result, _ = sync(wt)
+    assert result.returncode == 1
+    assert "detached" in result.stderr
+
+
+def test_base_branch_is_refused(sync_world: SimpleNamespace) -> None:
+    advance_main(sync_world)
+    result, _ = sync(sync_world.repo)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "base branch" in result.stderr
+
+
+def test_open_pr_base_other_than_default_is_the_sync_base(
+    sync_world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_pr_list(sync_world, monkeypatch, open_pr_body())
+    git(sync_world.repo, "checkout", "-q", "-b", "release")
+    advance_main(sync_world, "rel-only")
+    git(sync_world.repo, "push", "-q", "origin", "release")
+    git(sync_world.repo, "checkout", "-q", "main")
+    git(sync_world.repo, "reset", "-q", "--hard", "origin/main")
+    wt = worktree(sync_world)
+    advance_main(sync_world, "main-only")
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "origin/release" in result.stdout
+    assert (wt / "rel-only.txt").exists()
+    assert not (wt / "main-only.txt").exists()
+
+
+def test_rebase_finish_keeps_the_pr_base(
+    sync_world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_pr_list(sync_world, monkeypatch, open_pr_body())
+    wt = conflicting_branch(sync_world)
+    git(sync_world.repo, "push", "-q", "origin", "main:release")
+    set_sync_method("rebase")
+    result, out = sync(wt)
+    assert result.returncode == 3
+    assert out["base"] == "origin/release", result.stdout + result.stderr
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "origin/release" in result.stdout
+
+
+@pytest.mark.parametrize("body", [open_pr_body(state="MERGED"), "{not json"])
+def test_non_open_or_failed_pr_lookup_falls_back_to_the_default_base(
+    sync_world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, body: str
+) -> None:
+    stub_pr_list(sync_world, monkeypatch, body)
+    git(sync_world.repo, "push", "-q", "origin", "main:release")
+    wt = worktree(sync_world)
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "origin/main" in result.stdout
+
+
+def test_rejected_push_hands_back(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    diverge_remote(sync_world)
+    advance_main(sync_world)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    assert out["next"] == "fovea sync --finish"
+
+
+def test_rebase_method_rewrites_and_force_pushes_with_lease(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("rebase")
+    advance_main(sync_world)
+    result, _ = sync(wt)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 1
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+    assert "rebase" in result.stdout
+
+
+def test_rebase_conflict_hands_back_then_finishes(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    set_sync_method("rebase")
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "conflict"
+    assert out["method"] == "rebase"
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(parents(wt)) == 1
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_rebase_does_not_overwrite_commits_pushed_to_the_branch_elsewhere(
+    sync_world: SimpleNamespace,
+) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("rebase")
+    diverge_remote(sync_world)
+    before = remote_head(sync_world, "feat")
+    advance_main(sync_world)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "push-failed"
+    assert remote_head(sync_world, "feat") == before
+
+
+def test_rebase_finish_reports_files_when_the_next_commit_conflicts(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world, pushed=False)
+    set_sync_method("rebase")
+    for name in ("a", "b"):
+        commit_file(wt, f"{name}.txt", f"branch {name}\n")
+    git(wt, "push", "-q", "-u", "origin", "feat")
+    advance_main(sync_world, "a", "main a\n")
+    advance_main(sync_world, "b", "main b\n")
+    result, out = sync(wt)
+    assert result.returncode == 3
+    assert out["files"] == "a.txt", result.stdout + result.stderr
+    (wt / "a.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "a.txt")
+    result, out = sync(wt, "--finish")
+    assert result.returncode == 3
+    assert out["files"] == "b.txt", result.stdout + result.stderr
+    (wt / "b.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "b.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert remote_head(sync_world, "feat") == git(wt, "rev-parse", "HEAD")
+
+
+def test_invalid_sync_method_is_a_usage_error(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    set_sync_method("yolo")
+    result, _ = sync(wt)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "git.sync_method" in result.stderr

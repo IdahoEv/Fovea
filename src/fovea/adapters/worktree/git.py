@@ -242,3 +242,113 @@ def push(cwd: str | Path, branch: str, remote: str = "origin") -> None:
     res = _git(cwd, "push", "--set-upstream", remote, f"HEAD:refs/heads/{branch}")
     if res.returncode != 0:
         raise GitError(f"git push failed: {res.stderr.strip() or res.stdout.strip()}")
+
+
+def current_branch(cwd: str | Path) -> str:
+    return _git_out(cwd, "symbolic-ref", "--short", "-q", "HEAD")
+
+
+def rev_verify(cwd: str | Path, rev: str) -> bool:
+    return _git(cwd, "rev-parse", "-q", "--verify", rev).returncode == 0
+
+
+def is_ancestor(cwd: str | Path, ancestor: str, descendant: str = "HEAD") -> bool:
+    return _git(cwd, "merge-base", "--is-ancestor", ancestor, descendant).returncode == 0
+
+
+def _path_under(cwd: str | Path, rel: str) -> Path:
+    path = Path(rel)
+    return path if path.is_absolute() else Path(cwd) / path
+
+
+def rebasing_branch(cwd: str | Path) -> str:
+    """The branch a rebase in progress will land on, or "" when no rebase is running."""
+    for sub in ("rebase-merge", "rebase-apply"):
+        path = _path_under(cwd, _git_out(cwd, "rev-parse", "--git-path", f"{sub}/head-name"))
+        if path.is_file():
+            return path.read_text(encoding="utf-8").strip().removeprefix("refs/heads/")
+    return ""
+
+
+def operation_in_progress(cwd: str | Path, method: str) -> bool:
+    if method == "merge":
+        return rev_verify(cwd, "MERGE_HEAD")
+    return any(
+        _path_under(cwd, _git_out(cwd, "rev-parse", "--git-path", sub)).is_dir()
+        for sub in ("rebase-merge", "rebase-apply")
+    )
+
+
+def unmerged_paths(cwd: str | Path) -> list[str]:
+    return [line for line in _git_out(cwd, "diff", "--name-only", "--diff-filter=U").splitlines() if line]
+
+
+def porcelain_status(cwd: str | Path) -> str:
+    # Raw stdout: stripping would eat the leading space of an unstaged (" M") first line.
+    res = _git(cwd, "status", "--porcelain")
+    return res.stdout if res.returncode == 0 else ""
+
+
+def unrelated_changes(cwd: str | Path) -> bool:
+    """Untracked or unstaged edits; staged paths are the resolved conflicts."""
+    return any(
+        line[:2] == "??" or (len(line) > 1 and line[1] != " ")
+        for line in porcelain_status(cwd).splitlines()
+    )
+
+
+def unpushed_sync(cwd: str | Path, branch: str, base_ref: str) -> bool:
+    """A completed merge/rebase of `base_ref` that `origin/<branch>` does not have yet.
+
+    A branch with no remote ref counts: its first push may be the one that failed.
+    """
+    remote = f"refs/remotes/origin/{branch}"
+    if not is_ancestor(cwd, base_ref, "HEAD"):
+        return False
+    return not rev_verify(cwd, remote) or not is_ancestor(cwd, base_ref, remote)
+
+
+def fetch_base(cwd: str | Path, base: str, remote: str = "origin") -> bool:
+    """Fetch one base branch by explicit refspec, so a bare-worktree layout (no `remote.origin.fetch`)
+    still leaves `origin/<base>` current."""
+    return _git(cwd, "fetch", "-q", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}").returncode == 0
+
+
+def merge_ref(cwd: str | Path, ref: str) -> ex.CommandResult:
+    return _git(cwd, "merge", "--no-edit", ref)
+
+
+def rebase_ref(cwd: str | Path, ref: str) -> ex.CommandResult:
+    return _git(cwd, "rebase", ref)
+
+
+def abort_operation(cwd: str | Path, method: str) -> ex.CommandResult:
+    return _git(cwd, "merge", "--abort") if method == "merge" else _git(cwd, "rebase", "--abort")
+
+
+def finish_operation(cwd: str | Path, method: str) -> ex.CommandResult:
+    if method == "merge":
+        return _git(cwd, "commit", "--no-edit")
+    return _git(cwd, "-c", "core.editor=true", "rebase", "--continue")
+
+
+def short_head(cwd: str | Path) -> str:
+    return _git_out(cwd, "rev-parse", "--short", "HEAD")
+
+
+def push_branch(cwd: str | Path, branch: str, method: str, remote: str = "origin") -> str:
+    """Push `HEAD` to `branch` (never a foreign upstream); "" on success, else the failure text.
+
+    Rebase pushes with `--force-with-lease=<branch ref>`; merge pushes never force.
+    """
+    ref = f"refs/heads/{branch}"
+    cmd = ["push"]
+    if method == "rebase":
+        cmd.append(f"--force-with-lease={ref}")
+    if _git(cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").returncode != 0:
+        cmd.append("-u")
+    cmd += [remote, f"HEAD:{ref}"]
+    res = _git(cwd, *cmd)
+    if res.returncode == 0:
+        return ""
+    return (res.stderr.strip().splitlines() or ["git push failed"])[-1]

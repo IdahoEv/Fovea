@@ -8,6 +8,7 @@ from typing import Any
 from fovea.lifecycle import attention
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import query as record_query
 from fovea.record import write as record_write
 from fovea.record.write import Record
 
@@ -58,6 +59,34 @@ def record_pr(
     ctx = workstream_lc.telemetry_context(written, workstream_lc.repo_of(worktree))
     attention.emit_closed(env, cleared, cleared_by="subject_changed", resolution="unknown", context=ctx)
     return written
+
+
+def record_pushed_head(
+    worktree: str | Path,
+    head: str,
+    *,
+    env: LifecycleEnv | None = None,
+) -> bool:
+    """Point each recorded PR at `head` after a push; False when no record or PR is recorded."""
+    env = env or LifecycleEnv()
+    try:
+        read = record_query.read_workstream(worktree)
+    except record_query.UnreadableRecord:
+        return False
+    if read is None:
+        return False
+    if not any(isinstance(p, dict) and p.get("number") for p in read.record.get("prs", [])):
+        return False
+
+    def mutate(rec: Record) -> Record:
+        for entry in rec.get("prs", []):
+            if isinstance(entry, dict) and entry.get("number"):
+                entry["head"] = head
+                entry["head_source"] = "push"
+        return rec
+
+    record_write.update_workstream(worktree, mutate, root=env.state_root, now=env.now())
+    return True
 
 
 def latest(record: Record) -> dict[str, Any] | None:

@@ -1,0 +1,192 @@
+"""`fovea sync` (`/sync`): fetch `origin/<base>`, merge or rebase it in, push.
+
+Exit 0   up to date (one line, nothing changed) or synced and pushed (one line).
+Exit 3   hand back: `handoff=<conflict|unresolved|push-failed>`, `detail=`, `files=`,
+         `base=`, `method=`, `next=fovea sync --finish`.
+Exit 1   precondition error: not a repo, detached HEAD, on the base branch, dirty
+         tree or a merge/rebase already in progress, invalid `git.sync_method`.
+
+`--finish` completes the merge/rebase the caller resolved, then pushes; it also
+retries a push that failed after a clean sync while `origin/<branch>` still lacks
+the base. Nothing is force-pushed except a rebase push with `--force-with-lease`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from fovea.adapters.forge import github as forge
+from fovea.adapters.worktree import git
+from fovea.commands import runtime
+from fovea.lifecycle import pr as pr_lc
+from fovea.lifecycle.context import settings_for as _lifecycle_settings_for
+from fovea.record.schema import RecordError
+from fovea.settings.resolve import resolve
+
+EXIT_OK, EXIT_USAGE, EXIT_HANDOFF = 0, 1, 3
+METHODS = ("merge", "rebase")
+
+
+def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = subparsers.add_parser("sync", help="Bring origin/<base> into this branch and push")
+    p.add_argument("--finish", action="store_true",
+                   help="Complete a resolved merge/rebase, or retry its push")
+    runtime.add_session_args(p)
+
+
+def _usage_error(message: str) -> int:
+    print(f"sync: {message}", file=sys.stderr)
+    return EXIT_USAGE
+
+
+def _handoff(reason: str, detail: str, base_ref: str, method: str, files: str = "") -> int:
+    print(f"handoff={reason}")
+    print(f"detail={detail}")
+    print(f"files={files}")
+    print(f"base={base_ref}")
+    print(f"method={method}")
+    print("next=fovea sync --finish")
+    return EXIT_HANDOFF
+
+
+def _last_line(text: str) -> str:
+    return (text.strip().splitlines() or ["unknown error"])[-1]
+
+
+def _resolve_base(worktree: Path) -> str:
+    """The open PR's base branch, else the repo default (no PR, `gh` unavailable, mid-rebase)."""
+    branch = git.current_branch(worktree) or git.rebasing_branch(worktree)
+    if branch:
+        base = forge.open_pr_base(git.repo_slug(worktree), branch, cwd=str(worktree))
+        if base:
+            return base
+    return git.default_branch(worktree)
+
+
+def _sync_method(worktree: Path, args: argparse.Namespace) -> str | None:
+    """The winning `git.sync_method`, or None when its raw value is invalid.
+
+    Resolution silently drops invalid enum values, so the winning layer's raw
+    value is checked here to keep a bad method a precondition error.
+    """
+    try:
+        ctx = runtime.settings_for(worktree, calling_tool=runtime.calling_tool(args), worktree=worktree)
+    except git.BaseRefError:
+        # No resolvable base config yet; the fetch below can still create origin/<base>.
+        ctx = _lifecycle_settings_for(worktree, calling_tool=runtime.calling_tool(args), worktree=worktree)
+    raw: object = None
+    for layer in reversed(ctx.layers):
+        if "git.sync_method" in layer.values:
+            raw = layer.values["git.sync_method"]
+            break
+    method = str(raw) if raw is not None else str(resolve("git.sync_method", ctx, "merge") or "merge")
+    return method if method in METHODS else None
+
+
+def _record_pushed_head(worktree: Path) -> None:
+    """Point each recorded PR's head at HEAD after this worktree pushes; best-effort."""
+    try:
+        pr_lc.record_pushed_head(worktree, git.head_sha(worktree))
+    except (OSError, ValueError, TypeError, RecordError):
+        pass
+
+
+def _summary(branch: str, base_ref: str, method: str, worktree: Path) -> str:
+    return f"Synced {branch} with {base_ref} ({method}); pushed {git.short_head(worktree)}"
+
+
+def handle(args: argparse.Namespace) -> int:
+    top = git.toplevel(Path(args.dir))
+    if not top:
+        return _usage_error("not inside a git worktree")
+    worktree = Path(top)
+    try:
+        method = _sync_method(worktree, args)
+    except git.BaseRefError as exc:
+        return _usage_error(str(exc))
+    if method is None:
+        return _usage_error("git.sync_method is not one of merge, rebase")
+    base = _resolve_base(worktree)
+    if not base:
+        return _usage_error("cannot resolve the base branch")
+    base_ref = f"origin/{base}"
+    paused = git.operation_in_progress(worktree, method) or bool(git.unmerged_paths(worktree))
+
+    # A rebase in progress has a detached HEAD, so --finish reads the branch only
+    # after the rebase completes.
+    if args.finish:
+        left = git.unmerged_paths(worktree)
+        if left:
+            return _handoff("unresolved", "unmerged paths remain", base_ref, method, ",".join(left))
+        if paused:
+            if git.unrelated_changes(worktree):
+                return _usage_error(
+                    "working tree has uncommitted changes; commit or stash them, "
+                    "then run fovea sync --finish again"
+                )
+            result = git.finish_operation(worktree, method)
+            if result.returncode != 0:
+                return _handoff("unresolved", _last_line(result.stderr or result.stdout), base_ref,
+                                method, ",".join(git.unmerged_paths(worktree)))
+    elif paused:
+        return _usage_error(
+            "a merge or rebase is already in progress; resolve it, then run fovea sync --finish"
+        )
+
+    branch = git.current_branch(worktree)
+    if not branch:
+        return _usage_error("detached HEAD; check out the feature branch")
+    if branch == base:
+        return _usage_error(f"on the base branch ({base}); run /sync from a feature worktree")
+
+    if args.finish:
+        if not paused and not git.unpushed_sync(worktree, branch, base_ref):
+            return _usage_error(
+                "--finish needs a merge or rebase in progress or an unpushed sync; "
+                "run fovea sync without it"
+            )
+        if not paused and git.porcelain_status(worktree):
+            return _usage_error(
+                "working tree has uncommitted changes; commit or stash them, "
+                "then run fovea sync --finish again"
+            )
+        err = git.push_branch(worktree, branch, method)
+        if err:
+            return _handoff("push-failed", err, base_ref, method)
+        _record_pushed_head(worktree)
+        print(_summary(branch, base_ref, method, worktree))
+        return EXIT_OK
+
+    if git.porcelain_status(worktree):
+        return _usage_error("working tree has uncommitted changes; commit or stash them first")
+    if not git.fetch_base(worktree, base):
+        return _usage_error(f"git fetch origin {base} failed")
+    if git.is_ancestor(worktree, base_ref, "HEAD"):
+        print(f"{branch} is up to date with {base_ref}")
+        return EXIT_OK
+
+    if method == "merge":
+        result = git.merge_ref(worktree, base_ref)
+    else:
+        remote_branch = f"refs/remotes/origin/{branch}"
+        if git.rev_verify(worktree, remote_branch) and not git.is_ancestor(worktree, remote_branch, "HEAD"):
+            return _handoff(
+                "push-failed",
+                f"origin/{branch} has commits this branch lacks; rebasing would overwrite them",
+                base_ref, method,
+            )
+        result = git.rebase_ref(worktree, base_ref)
+    if result.returncode != 0:
+        files = git.unmerged_paths(worktree)
+        if not files:
+            git.abort_operation(worktree, method)
+            return _usage_error(f"git {method} {base_ref} failed: {_last_line(result.stderr or result.stdout)}")
+        return _handoff("conflict", f"{method} of {base_ref} conflicts", base_ref, method, ",".join(files))
+    err = git.push_branch(worktree, branch, method)
+    if err:
+        return _handoff("push-failed", err, base_ref, method)
+    _record_pushed_head(worktree)
+    print(_summary(branch, base_ref, method, worktree))
+    return EXIT_OK

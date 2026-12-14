@@ -67,7 +67,6 @@ EXTERNAL_HELPER_ALLOWLIST = frozenset({
     "review-unattended.sh",
     "session-label.sh",
     "sync-gate.sh",
-    "sync-run.sh",
     "tracker.sh",
     "wf-event.sh",
 })

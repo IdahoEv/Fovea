@@ -15,20 +15,21 @@ The model is needed only when the merge conflicts.
 ### 1. Run
 
 ```bash
-sync-run.sh
+fovea sync
 ```
 
 Act on the exit code:
 
 - **0** — relay the printed line and stop. Write no report.
 - **1** — precondition failed (dirty tree, detached HEAD, on the base branch, a merge
-  already in progress, bad `sync_method`): relay stderr and stop.
-- **3** — `handoff=<reason>`, with `files=`, `base=`, `method=`:
+  already in progress, bad `git.sync_method`): relay stderr and stop.
+- **3** — `handoff=<reason>`, with `files=`, `base=`, `method=`, `next=`:
   - `conflict` — the merge (or rebase) is left in place. Go to step 2.
   - `push-failed` — the merge is committed locally but not pushed (usually the remote
     branch has commits this one lacks; a rebase stops before rewriting in that case).
-    Report `detail=`; do not force-push. Once the user reconciles the remote, `sync-run.sh --finish`
-    retries the push; a plain re-run prints "up to date" without pushing.
+    Report `detail=` and the files in `files=` if any; do not force-push. Once the user
+    reconciles the remote, `fovea sync --finish` (`next=`) retries the push; a plain
+    re-run prints "up to date" without pushing.
   - `unresolved` — paths still conflicted after `--finish`, including the next commit of a
     multi-commit rebase; `files=` lists them. Return to step 2.
 
@@ -43,7 +44,7 @@ Read each file in `files=`, resolve it, and `git add` it. Judge each resolution:
 If you cannot resolve a file with confidence, or the tests fail, stop: leave the merge state
 as it is, describe it (files, what each side did, the failing test), and push nothing.
 
-Otherwise run `sync-run.sh --finish`; it completes the merge and pushes.
+Otherwise run `fovea sync --finish`; it completes the merge and pushes.
 
 ### 3. Report (conflict path only)
 

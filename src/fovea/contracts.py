@@ -58,6 +58,7 @@ class PrFacts:
     checks_passed: bool | None = None
     approved: bool | None = None
     mergeable_clean: bool | None = None
+    base: str = ""
 
 
 @dataclass(frozen=True)
