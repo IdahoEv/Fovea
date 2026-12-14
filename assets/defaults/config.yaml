@@ -116,8 +116,14 @@ ui:
   herdr:
     footer: true
   templates:
+    claude_statusline:
+      separator: " | "
+      lines:
+        - ["{attention}", "{project}", "{goal<}", "{tags?}", "{pr?}", "{git.sync?}", "{reviews.long?}"]
+        - ["{model}", "effort {effort?}", "{context.bar} {context}", "{cost}", "5h {quota_5h}", "7d {quota_7d}", "last {last_output.clock?}", "turn {turn.duration?}"]
     simple_list: "{kind.helper}{attention}{tags} {ticket?} {goal<}"
     rich_title: "{kind.helper}{attention}{tags} {project?} {ticket?} {goal<} {pr?} {git.sync?}"
+    list_row: ["{row}", "{ticket}", "{attention}{tags}", "{status}", "{memory}", "{goal<}", "{last_output.text<}"]
 
 telemetry:
   enabled: true

@@ -1,21 +1,21 @@
-"""Single-host list and detail views built on demand from local records (M1a `fovea list` / `fovea show`)."""
+"""Single-host list and list rows built on demand from local records."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fovea.contracts import NamingContext, TicketFact
+from fovea.contracts import NamingContext, TicketFact, TreeState
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve_all
 from fovea.ui import tags as tag_rules
-from fovea.ui.names import derive_key
+from fovea.ui.names import derive_key, format_text
 
-GLYPHS = {"workstream": "≋", "standalone": "◇", "helper": "↳"}
+GLYPHS = {"workstream": "≋", "standalone": "◇", "helper": "↳", "worktree": "○", "host": "?"}
 URGENT_CAUSES = ("permission", "question")
 STATUS_GROUPS = {"waiting": 5, "working": 6, "idle": 7}
 LATE_GROUP = 8
@@ -25,6 +25,16 @@ UNKNOWN = "unknown"
 STOPPED = ("not_running", "removed")
 
 ResumeCommand = Callable[[str, str], str]
+DirExists = Callable[[str], bool]
+
+
+def is_dir(path: str) -> bool:
+    return Path(path).is_dir()
+
+
+def activity_since(session: Mapping[str, Any] | None) -> str:
+    activity = session.get("activity") if session else None
+    return str(activity.get("updated_at", "")) if isinstance(activity, dict) else ""
 
 
 @dataclass(frozen=True)
@@ -52,9 +62,22 @@ class Row:
     last_activity: str = ""
     alerts: tuple[Alert, ...] = ()
     ready_to_merge: bool = False
+    remaining: tuple[str, ...] = ()
+    waiting_on_teammate: bool = False
+    summary: str = ""
+    status_since: str = ""
+    project: str = ""
+    host: str = ""
     workstream_id: str = ""
     session_id: str = ""
     path: str = ""
+    done: bool = False
+    note: str = ""
+    stale: bool = False
+    read_at: str = ""
+    ticket: str = ""
+    goal: str = ""
+    pr: int = 0
     helpers: tuple[Row, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
@@ -112,7 +135,8 @@ def _alerts(record: Mapping[str, Any] | None, scope: str, session_id: str = "") 
     ]
 
 
-def _group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
+def urgency_group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
+    """[!] groups 1 (permission or question) and 2 (other alerts), 3 ready to merge, then by status."""
     if alerts:
         oldest = min(a.since for a in alerts)
         urgent = any(a.cause in URGENT_CAUSES for a in alerts)
@@ -122,15 +146,30 @@ def _group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
     return STATUS_GROUPS.get(status, LATE_GROUP), ""
 
 
-def merge_ready(record: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
-    """Every enabled review accepted, required conditions known to pass, and a PR open.
+READINESS_MAX_AGE = 300
+TEAMMATE_APPROVAL = "teammate approval"
+CONDITION_GAPS = {
+    "checks": ("passing", {"failing": "checks failing", "pending": "checks pending", "none": "no checks reported"}),
+    "clean": ("clean", {"conflicting": "merge conflicts"}),
+    "approval": ("approved", {"changes_requested": "changes requested", "review_required": TEAMMATE_APPROVAL,
+                              "none": TEAMMATE_APPROVAL}),
+}
+CONDITION_FIELDS = {"checks": "checks", "clean": "conflicts", "approval": "approval"}
 
-    M1a has no PR check/approval cache, so a required condition is unknown and never counts as passed."""
-    if tag_rules.open_pr(dict(record)) is None:
-        return False
-    for cond in ("checks", "approval", "clean"):
-        if values.get(f"merge.conditions.{cond}.required") is True:
-            return False
+
+@dataclass(frozen=True)
+class Readiness:
+    ready: bool
+    remaining: tuple[str, ...] = ()
+    waiting_on_teammate: bool = False
+
+
+def seconds_old(since: str, now: str) -> int | None:
+    start, end = _parse(since), _parse(now)
+    return None if start is None or end is None else int((end - start).total_seconds())
+
+
+def _reviews_remaining(record: Mapping[str, Any], values: Mapping[str, Any]) -> list[str]:
     reviews = tag_rules.effective_reviews(dict(record))
     names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
     enabled = [
@@ -139,12 +178,60 @@ def merge_ready(record: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
         if values.get(f"reviews.{n}.enabled", True) is not False
     ]
     if not enabled:
-        return bool(reviews) and all(r.get("status") == "accepted" for r in reviews)
+        if not reviews:
+            return ["a review"]
+        pending = sorted({str(r.get("source", "")) for r in reviews if r.get("status") != "accepted"})
+        return [f"{source} review" for source in pending]
+    missing: list[str] = []
     for source, reviewer in enabled:
         matches = [r for r in reviews if r.get("source") == source and (not reviewer or r.get("reviewer") == reviewer)]
         if not matches or any(r.get("status") != "accepted" for r in matches):
-            return False
-    return True
+            missing.append(f"{source}{'/' + reviewer if reviewer else ''} review")
+    return missing
+
+
+def current_github(pr_entry: Mapping[str, Any] | None, now: str) -> tuple[Mapping[str, Any] | None, str]:
+    """The cached PR state if it can stand for now, else why not. A failed refresh makes older values history.
+
+    The record's PR head is not compared: it is written only when the PR is opened, and later pushes don't
+    update it, so a mismatch is normal and says nothing about the cache."""
+    if not pr_entry:
+        return None, "GitHub state not read yet"
+    read_at = str(pr_entry.get("read_at", ""))
+    if pr_entry.get("error"):
+        last = f"last read {age(read_at, now)} ago" if read_at else "never read"
+        return None, f"GitHub refresh failed ({pr_entry['error']}); {last}"
+    pr = pr_entry.get("pr")
+    old = seconds_old(read_at, now)
+    if not isinstance(pr, dict) or old is None:
+        return None, "GitHub state not read yet"
+    if old > READINESS_MAX_AGE:
+        return None, f"GitHub state {age(read_at, now)} old"
+    return pr, ""
+
+
+def merge_readiness(
+    record: Mapping[str, Any], values: Mapping[str, Any], pr_entry: Mapping[str, Any] | None, now: str
+) -> Readiness:
+    """Every enabled review accepted, the PR confirmed open on GitHub, and each required condition passed
+    on a current read. An unknown or outdated result never counts as passed."""
+    open_pr = tag_rules.open_pr(dict(record))
+    if open_pr is None:
+        return Readiness(False, ("open a PR",))
+    remaining = _reviews_remaining(record, values)
+    github, why_not = current_github(pr_entry, now)
+    if github is None:
+        remaining.append(why_not)
+    elif github.get("state") != "open":
+        remaining.append(f"PR {github.get('state')} on GitHub")
+    else:
+        if github.get("draft"):
+            remaining.append("PR is a draft")
+        for cond, (passing, gaps) in CONDITION_GAPS.items():
+            value = str(github.get(CONDITION_FIELDS[cond], "unknown"))
+            if values.get(f"merge.conditions.{cond}.required") is True and value != passing:
+                remaining.append(gaps.get(value, f"{cond if cond != 'clean' else 'conflicts'} unknown"))
+    return Readiness(not remaining, tuple(remaining), remaining == [TEAMMATE_APPROVAL])
 
 
 def workstream_key(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
@@ -160,16 +247,34 @@ def workstream_key(record: Mapping[str, Any], settings_ctx: SettingsContext | No
 
 def workstream_name(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
     key = workstream_key(record, settings_ctx)
-    label = str(record.get("title") or record.get("slug") or record.get("id", ""))
+    label = str(record.get("slug") or record.get("title") or record.get("id", ""))
     return f"{key} {label}".strip()
+
+
+def current_pr_number(record: Mapping[str, Any]) -> int:
+    """The open PR, or the merged one while the work is done; a closed or superseded PR isn't current."""
+    pr = tag_rules.open_pr(dict(record))
+    if pr is None and tag_rules.is_done(dict(record)):
+        latest = tag_rules.latest_pr(dict(record))
+        pr = latest if latest and latest.get("state") == "merged" else None
+    return int(pr.get("number", 0) or 0) if pr else 0
+
+
+def sync_glyphs(tree: TreeState) -> str:
+    """Empty when the tree is clean but there was nothing to compare with: `≡` claims it's in sync."""
+    if not tree.readable:
+        return "git NA"
+    glyphs = "*" if tree.changed or tree.untracked else ""
+    glyphs += (f"↓{tree.behind}" if tree.behind else "") + (f"↑{tree.ahead}" if tree.ahead else "")
+    return glyphs or ("≡" if tree.compared_with else "")
 
 
 def session_name(session: Mapping[str, Any]) -> str:
     if session.get("goal"):
         return str(session["goal"])
-    cwd = str(session.get("cwd", ""))
+    named_from = str(session.get("finished_cwd") or session.get("cwd", ""))
     purpose = str(session.get("purpose", ""))
-    where = Path(cwd).name if cwd else ""
+    where = Path(named_from).name if named_from else ""
     return " ".join(p for p in (purpose, where) if p) or str(session.get("id", ""))
 
 
@@ -181,10 +286,10 @@ def _agent(session: Mapping[str, Any] | None, running: str) -> str:
     return f"{session.get('tool', '')}?"
 
 
-def _helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
+def helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
     status, note = session_status(session, running, now)
     alerts = _alerts(session, "session", str(session.get("id", "")))
-    group, since = _group(alerts, False, status)
+    group, since = urgency_group(alerts, False, status)
     return Row(
         kind="helper",
         glyph=GLYPHS["helper"],
@@ -196,6 +301,9 @@ def _helper_row(session: Mapping[str, Any], running: str, now: str) -> Row:
         since=since,
         last_activity=note,
         alerts=tuple(alerts),
+        summary=str(session.get("summary", "")),
+        status_since=activity_since(session),
+        project=str(session.get("repo", "")),
         workstream_id=str(session.get("workstream_id", "")),
         session_id=str(session.get("id", "")),
         path=str(session.get("cwd", "")),
@@ -217,8 +325,11 @@ def workstream_row(
     running: Mapping[str, str],
     settings_ctx: SettingsContext | None,
     now: str,
+    pr_entry: Mapping[str, Any] | None = None,
+    project: str = "",
 ) -> Row:
-    record = entry.record or {}
+    # An unreadable record may be another workstream's, so it supplies nothing.
+    record = (entry.record or {}) if entry.status == "ok" else {}
     lead = _lead_of(linked)
     lead_running = running.get(str(lead.get("id")), UNKNOWN) if lead else ""
     if entry.status != "ok":
@@ -231,19 +342,22 @@ def workstream_row(
     for session in linked:
         alerts.extend(_alerts(session, "session", str(session.get("id", ""))))
     values = resolve_all(settings_ctx) if settings_ctx is not None and entry.status == "ok" else {}
-    ready = entry.status == "ok" and merge_ready(record, values)
-    group, since = _group(alerts, ready, status)
-    if entry.status != "ok":
+    readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
+    ready = readiness.ready
+    done = entry.status == "ok" and tag_rules.is_done(record)
+    group, since = urgency_group(alerts, ready, status)
+    if entry.status != "ok" or done:
         group = LATE_GROUP if not alerts else group
-    row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready) if record else (
-        ["!"] if alerts else []
-    )
+    if record:
+        row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready)
+    else:
+        row_tags = ["!"] if alerts else []
     lead_purpose = tag_rules.PURPOSE_TAGS.get(str(lead.get("purpose", ""))) if lead else None
     if lead_purpose:
         row_tags.append(lead_purpose)
     helpers = [s for s in linked if s is not lead]
     helper_rows = tuple(
-        _helper_row(h, running.get(str(h.get("id")), UNKNOWN), now)
+        helper_row(h, running.get(str(h.get("id")), UNKNOWN), now)
         for h in sorted(helpers, key=lambda s: str(s.get("id", "")))
     )
     return Row(
@@ -258,22 +372,34 @@ def workstream_row(
         last_activity=note,
         alerts=tuple(sorted(alerts, key=lambda a: a.since)),
         ready_to_merge=ready,
+        remaining=readiness.remaining if tag_rules.open_pr(record) else (),
+        waiting_on_teammate=readiness.waiting_on_teammate,
+        summary=str(record.get("summary", "")),
+        status_since=activity_since(lead) if entry.status == "ok" else "",
+        project=project or next((str(s["repo"]) for s in linked if s.get("repo")), ""),
         workstream_id=entry.id,
         session_id=str(lead.get("id", "")) if lead else "",
         path=entry.path,
+        done=done,
+        ticket=workstream_key(record, settings_ctx or SettingsContext(layers=())),
+        goal=(format_text(str(record.get("slug", "")), "words") or str(record.get("title", ""))
+              if entry.status == "ok" else entry.id),
+        pr=current_pr_number(record),
         helpers=helper_rows,
     )
 
 
-def standalone_row(session: Mapping[str, Any], running: str, now: str) -> Row | None:
+def standalone_row(
+    session: Mapping[str, Any], running: str, now: str, dir_exists: DirExists = is_dir
+) -> Row | None:
     """A session outside any workstream shows while it may be running or holds an open alert,
     unless its directory is gone: once a worktree is removed its sessions have nothing left to do."""
     alerts = _alerts(session, "session", str(session.get("id", "")))
     status, note = session_status(session, running, now)
     cwd = str(session.get("cwd", ""))
-    if not alerts and (status == "ended" or (cwd and not Path(cwd).is_dir())):
+    if not alerts and (status == "ended" or (cwd and not dir_exists(cwd))):
         return None
-    group, since = _group(alerts, False, status)
+    group, since = urgency_group(alerts, False, status)
     return Row(
         kind="standalone",
         glyph=GLYPHS["standalone"],
@@ -285,8 +411,43 @@ def standalone_row(session: Mapping[str, Any], running: str, now: str) -> Row | 
         since=since,
         last_activity=note,
         alerts=tuple(alerts),
+        summary=str(session.get("summary", "")),
+        status_since=activity_since(session),
+        project=str(session.get("repo", "")),
         session_id=str(session.get("id", "")),
         path=str(session.get("cwd", "")),
+    )
+
+
+def _inside(cwd: str, folder: str) -> bool:
+    return bool(cwd and folder) and (cwd == folder or cwd.startswith(folder.rstrip("/") + "/"))
+
+
+def unlinked_sessions(host: HostState) -> list[dict[str, Any]]:
+    known = {w.id for w in host.workstreams}
+    return [s for s in host.sessions if str(s.get("workstream_id", "")) not in known]
+
+
+def open_sessions_in(folder: str, sessions: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return [s for s in sessions if s.get("state") != "ended" and _inside(str(s.get("cwd", "")), folder)]
+
+
+def worktree_row(worktree: Mapping[str, Any], unlinked_sessions: Sequence[Mapping[str, Any]]) -> Row:
+    """A worktree no record covers, noting any open session working in its folder without a link."""
+    path = str(worktree.get("path", ""))
+    here = [session_name(s) for s in open_sessions_in(path, unlinked_sessions)]
+    note = f"unlinked session{'s' if len(here) > 1 else ''} here: {', '.join(here)}" if here else ""
+    return Row(
+        kind="worktree",
+        glyph=GLYPHS["worktree"],
+        agent="",
+        name=str(worktree.get("branch") or Path(path).name),
+        tags=(),
+        status="none",
+        group=LATE_GROUP,
+        project=str(worktree.get("project", "")),
+        path=path,
+        note=note,
     )
 
 
@@ -295,175 +456,28 @@ def build_rows(
     running: Mapping[str, str],
     settings: Mapping[str, SettingsContext],
     now: str,
+    prs: Mapping[str, Mapping[str, Any]] | None = None,
+    projects: Mapping[str, str] | None = None,
+    dir_exists: DirExists = is_dir,
+    unlinked_worktrees: Sequence[Mapping[str, Any]] = (),
 ) -> list[Row]:
-    """Entries in M1 urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown."""
-    known = {w.id for w in host.workstreams}
+    """Entries in urgency order: [!] groups (oldest first), then waiting, working, idle, ended/unknown/none."""
+    standalone = unlinked_sessions(host)
+    unlinked_ids = {id(s) for s in standalone}
     linked: dict[str, list[dict[str, Any]]] = {}
-    standalone: list[dict[str, Any]] = []
     for session in host.sessions:
-        ws_id = str(session.get("workstream_id", ""))
-        if ws_id and ws_id in known:
-            linked.setdefault(ws_id, []).append(session)
-        else:
-            standalone.append(session)
+        if id(session) not in unlinked_ids:
+            linked.setdefault(str(session.get("workstream_id", "")), []).append(session)
     rows = [
-        workstream_row(entry, linked.get(entry.id, []), running, settings.get(entry.id), now)
+        workstream_row(
+            entry, linked.get(entry.id, []), running, settings.get(entry.id), now, (prs or {}).get(entry.id),
+            (projects or {}).get(entry.id, ""),
+        )
         for entry in host.workstreams
     ]
     for session in standalone:
-        row = standalone_row(session, running.get(str(session.get("id")), UNKNOWN), now)
+        row = standalone_row(session, running.get(str(session.get("id")), UNKNOWN), now, dir_exists)
         if row is not None:
             rows.append(row)
+    rows.extend(worktree_row(w, standalone) for w in unlinked_worktrees)
     return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))
-
-
-LIST_REQUEST_CHARS = 80
-
-
-def _clip(text: str, limit: int = LIST_REQUEST_CHARS) -> str:
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
-def _alert_text(alert: Alert, now: str) -> str:
-    request = f' "{_clip(alert.request)}"' if alert.request else ""
-    waited = age(alert.since, now)
-    return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
-
-
-def render_row(row: Row, now: str, *, indent: str = "") -> str:
-    tag_text = tag_rules.format_tags(list(row.tags))
-    status = row.status + (f" ({row.last_activity})" if row.last_activity and row.status in ("unknown", "ended") else "")
-    parts = [f"{indent}{row.glyph}", f"{row.agent or '':<9}", row.name, tag_text, status]
-    if row.alerts:
-        parts.append("· " + "; ".join(_alert_text(a, now) for a in row.alerts))
-    elif row.ready_to_merge:
-        parts.append("· ready to merge")
-    hidden = [h for h in row.helpers if not h.alerts]
-    if hidden:
-        parts.append(f"(+{len(hidden)} helper{'s' if len(hidden) > 1 else ''})")
-    return "  ".join(p for p in parts if p)
-
-
-def render_list(rows: list[Row], now: str, *, show_helpers: bool = False) -> str:
-    if not rows:
-        return "No open workstreams or sessions on this host."
-    lines: list[str] = []
-    for row in rows:
-        lines.append(render_row(row, now))
-        for helper in row.helpers:
-            if show_helpers or helper.alerts:
-                lines.append(render_row(helper, now, indent="  "))
-    return "\n".join(lines)
-
-
-def session_detail(
-    session: Mapping[str, Any], running: str, now: str, resume_command: ResumeCommand
-) -> dict[str, Any]:
-    status, note = session_status(session, running, now)
-    return {
-        "id": session.get("id"),
-        "tool": session.get("tool"),
-        "native_id": session.get("native_id"),
-        "role": session.get("role", ""),
-        "workstream_id": session.get("workstream_id", ""),
-        "purpose": session.get("purpose", ""),
-        "state": session.get("state"),
-        "end_reason": session.get("end_reason", ""),
-        "running": running,
-        "status": status,
-        "last_activity": note,
-        "cwd": session.get("cwd", ""),
-        "repo": session.get("repo", ""),
-        "started_at": session.get("started_at", ""),
-        "updated_at": session.get("updated_at", ""),
-        "transcript_path": session.get("transcript_path", ""),
-        "previous_id": session.get("previous_id", ""),
-        "resume": resume_command(str(session.get("tool", "")), str(session.get("native_id", ""))),
-        "attention": list(session.get("attention", [])),
-    }
-
-
-def workstream_detail(
-    entry: WorkstreamEntry,
-    linked: list[dict[str, Any]],
-    running: Mapping[str, str],
-    settings_ctx: SettingsContext | None,
-    now: str,
-    resume_command: ResumeCommand,
-) -> dict[str, Any]:
-    row = workstream_row(entry, linked, running, settings_ctx, now)
-    record = entry.record or {}
-    return {
-        "id": entry.id,
-        "path": entry.path,
-        "status": entry.status,
-        "reason": entry.reason,
-        "name": row.name,
-        "slug": record.get("slug", ""),
-        "title": record.get("title", ""),
-        "summary": record.get("summary", ""),
-        "branch": record.get("branch", ""),
-        "tickets": record.get("tickets", []),
-        "stage": record.get("stage", ""),
-        "stage_updated_at": record.get("stage_updated_at", ""),
-        "tags": list(row.tags),
-        "ready_to_merge": row.ready_to_merge,
-        "reviews": tag_rules.effective_reviews(record) if record else [],
-        "prs": record.get("prs", []),
-        "attention": list(record.get("attention", [])),
-        "open_alerts": [asdict(a) for a in row.alerts],
-        "created_at": record.get("created_at", ""),
-        "updated_at": record.get("updated_at", ""),
-        "sessions": [
-            session_detail(s, running.get(str(s.get("id")), UNKNOWN), now, resume_command)
-            for s in sorted(linked, key=lambda s: (s.get("role") != "lead", str(s.get("id", ""))))
-        ],
-    }
-
-
-def render_session_detail(detail: Mapping[str, Any], *, indent: str = "") -> str:
-    lines = [f"{indent}session {detail['id']}  ({detail.get('role') or 'unlinked'}, {detail['state']})"]
-    fields = [
-        ("status", detail["status"] + (f" ({detail['last_activity']})" if detail.get("last_activity") else "")),
-        ("running", detail["running"]),
-        ("purpose", detail.get("purpose", "")),
-        ("end_reason", detail.get("end_reason", "")),
-        ("cwd", detail.get("cwd", "")),
-        ("resume", detail.get("resume", "")),
-        ("transcript", detail.get("transcript_path", "")),
-        ("previous", detail.get("previous_id", "")),
-    ]
-    lines.extend(f"{indent}  {k}: {v}" for k, v in fields if v)
-    for alert in detail.get("attention", []):
-        state = f"cleared {alert['cleared_at']}" if alert.get("cleared_at") else "OPEN"
-        lines.append(f"{indent}  [!] {alert.get('cause')}: {alert.get('request', '')!r} since {alert.get('since')} ({state})")
-    return "\n".join(lines)
-
-
-def render_workstream_detail(detail: Mapping[str, Any]) -> str:
-    lines = [
-        f"≋ {detail['name']}  {tag_rules.format_tags(list(detail['tags']))}",
-        f"  id: {detail['id']}",
-        f"  path: {detail['path']}" + (f"  ({detail['status']}: {detail['reason']})" if detail["status"] != "ok" else ""),
-    ]
-    for key in ("branch", "stage", "summary"):
-        if detail.get(key):
-            lines.append(f"  {key}: {detail[key]}")
-    tickets = ", ".join(f"{t.get('provider')}#{t.get('id')}" for t in detail.get("tickets", []))
-    if tickets:
-        lines.append(f"  tickets: {tickets}")
-    for review in detail.get("reviews", []):
-        who = review.get("source", "") + (f"/{review['reviewer']}" if review.get("reviewer") else "")
-        lines.append(f"  review {who}: {review.get('status')} round {review.get('round')} ({review.get('updated_at')})")
-    for pr in detail.get("prs", []):
-        lines.append(f"  PR #{pr.get('number')}: {pr.get('state')} {pr.get('url', '')}".rstrip())
-    if detail.get("ready_to_merge"):
-        lines.append("  [!] ready to merge")
-    for alert in detail.get("attention", []):
-        state = f"cleared {alert['cleared_at']}" if alert.get("cleared_at") else "OPEN"
-        lines.append(f"  [!] {alert.get('cause')}: {alert.get('request', '')!r} since {alert.get('since')} ({state})")
-    if not detail.get("sessions"):
-        lines.append("  no linked sessions")
-    for session in detail.get("sessions", []):
-        lines.append(render_session_detail(session, indent="  "))
-    return "\n".join(lines)

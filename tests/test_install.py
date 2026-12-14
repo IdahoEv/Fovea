@@ -84,6 +84,7 @@ def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], c
     assert config["experimental"]["subagent_depth"] == 2
     assert "workflow-manager" in config["agents"]
     assert "CLAUDE_CODE_PLUGIN_DIRS" in out and str(dirs["state"]) in out
+    assert '"command": "fovea statusline"' in out
 
     rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out

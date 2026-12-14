@@ -1,0 +1,147 @@
+"""Default templates for one-line titles and the list row, rendered from the Triage List fixtures.
+
+Set FOVEA_UPDATE_GOLDEN=1 to rewrite the expected renders after an intended change, then review the diff."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fovea.contracts import TreeState
+from fovea.record.query import WorkstreamEntry
+from fovea.settings.layers import SettingsContext, load_yaml_with_lines
+from fovea.ui import screens, triage
+from fovea.ui.view import Row, current_pr_number, workstream_row
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = Path(__file__).parent / "fixtures"
+NOW = "2026-12-11T12:00:00Z"
+
+
+def settings(user: str = "") -> SettingsContext:
+    defaults = (ROOT / "assets" / "defaults" / "config.yaml").read_text(encoding="utf-8")
+    layers = [load_yaml_with_lines(defaults, "defaults", "D")]
+    if user:
+        layers.append(load_yaml_with_lines(user, "user", "U"))
+    return SettingsContext(layers=tuple(layers))
+
+
+def entries() -> list[Row]:
+    load = lambda name: json.loads((FIXTURES / "triage" / name).read_text(encoding="utf-8"))  # noqa: E731
+    rows = triage.build([load("local.json")], now=NOW, prs=load("local-prs.json"), dir_exists=lambda p: True)
+    return [entry for row in rows for entry in (row, *row.helpers)]
+
+
+def assert_golden(name: str, text: str) -> None:
+    path = FIXTURES / "screens" / name
+    if os.environ.get("FOVEA_UPDATE_GOLDEN"):
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text + "\n", encoding="utf-8")
+    assert text + "\n" == path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("screen", ["rich_title", "simple_list"])
+def test_default_titles(screen: str) -> None:
+    ctx = settings()
+    assert_golden(f"{screen}.txt", "\n".join(screens.render_title(screen, row, ctx) for row in entries()))
+
+
+def test_default_list_row() -> None:
+    assert_golden("list_row.txt", screens.render_list_rows(entries(), settings()))
+
+
+def helper_row(**fields: Any) -> Row:
+    base: dict[str, Any] = dict(
+        kind="helper", glyph="↳", agent="claude", name="check redirects", tags=("!", "TALK"), status="idle", group=7,
+        goal="check redirects",
+    )
+    return Row(**{**base, **fields})
+
+
+def test_titles_mark_helpers_and_attention() -> None:
+    assert screens.render_title("simple_list", helper_row(), settings()) == "↳[!][TALK] check redirects"
+
+
+def test_rich_title_adds_project_and_pr() -> None:
+    row = helper_row(kind="workstream", tags=("PR",), project="acme/widget", ticket="Is7", pr=12)
+    assert screens.render_title("rich_title", row, settings()) == "[PR] widget Is7 check redirects PR #12"
+
+
+MERGED = {"number": 4, "state": "merged", "merged_at": "2026-12-10T00:00:00Z"}
+CLOSED = {"number": 5, "state": "closed"}
+OPEN = {"number": 6, "state": "open"}
+
+
+@pytest.mark.parametrize(
+    ("stage", "stage_updated_at", "prs", "number"),
+    [
+        ("wip", "2026-12-09T00:00:00Z", [OPEN, CLOSED], 6),
+        ("wip", "2026-12-09T00:00:00Z", [CLOSED], 0),
+        ("done", "2026-12-09T00:00:00Z", [CLOSED], 0),
+        ("done", "2026-12-09T00:00:00Z", [MERGED], 4),
+        ("review", "2026-12-09T00:00:00Z", [MERGED], 4),
+        ("wip", "2026-12-11T00:00:00Z", [MERGED], 0),
+    ],
+)
+def test_only_the_current_pr_is_numbered(stage: str, stage_updated_at: str, prs: list[dict[str, Any]], number: int) -> None:
+    record = {"stage": stage, "stage_updated_at": stage_updated_at, "prs": prs}
+    assert current_pr_number(record) == number
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        'simple_list: "{goal} [{status}]"',
+        'simple_list: ["{goal}", "[{status}]"]',
+        'simple_list: {separator: " ", lines: [["{goal}", "[{status}]"]]}',
+    ],
+)
+def test_user_setting_overrides_a_title(override: str) -> None:
+    ctx = settings(f"ui:\n  templates:\n    {override}\n")
+    assert screens.render_title("simple_list", helper_row(), ctx) == "check redirects [idle]"
+
+
+def test_user_setting_overrides_the_list_row_columns() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: {separator: " | ", lines: [["{row}", "{agent}", "{goal}"]]}\n')
+    rows = [helper_row(), helper_row(agent="opencode", goal="tests")]
+    assert screens.render_list_rows(rows, ctx) == "1 | claude   | check redirects\n2 | opencode | tests"
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "simple_list: {}",
+        'simple_list: {lines: ["{goal}", "{status}"]}',
+        "simple_list: [1, 2]",
+    ],
+)
+def test_a_template_of_the_wrong_shape_is_rejected(override: str) -> None:
+    ctx = settings(f"ui:\n  templates:\n    {override}\n")
+    with pytest.raises(screens.ScreenTemplateError, match="ui.templates.simple_list"):
+        screens.render_title("simple_list", helper_row(), ctx)
+
+
+def test_an_empty_list_has_no_rows() -> None:
+    assert screens.render_list_rows([], settings()) == ""
+
+
+def test_rich_title_shows_git_sync_for_a_known_tree() -> None:
+    tree = TreeState(changed=1, ahead=2, compared_with="origin/x")
+    title = screens.render_title("rich_title", helper_row(), settings(), tree=tree)
+    assert title == "↳[!][TALK] check redirects *↑2"
+
+
+def test_an_unreadable_record_supplies_no_identity_to_screens() -> None:
+    record = {
+        "slug": "someone-elses-work", "summary": "theirs", "tickets": [{"provider": "github", "id": "9"}],
+        "prs": [{"number": 9, "state": "open"}],
+        "attention": [{"cause": "question", "request": "which?", "since": NOW}],
+    }
+    entry = WorkstreamEntry("ws-000000000001", "/x", "unreadable", record, "record id does not match")
+    row = workstream_row(entry, [], {}, None, NOW)
+    assert (row.ticket, row.goal, row.pr, row.summary) == ("", entry.id, 0, "")
+    assert (row.name, row.alerts, row.tags) == (entry.id, (), ())

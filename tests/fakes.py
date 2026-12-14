@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -98,9 +100,61 @@ sys.exit(f"fake opencode: unsupported {args}")
 '''
 
 
+OSASCRIPT = r'''#!{py}
+import json, os, re, sys, time
+script = "\n".join(sys.argv[1:])
+open(os.environ["FAKE_OSASCRIPT_LOG"], "a").write(script + "\n")
+if os.environ.get("FAKE_OSASCRIPT_FAIL"):
+    print("tab denied", file=sys.stderr)
+    sys.exit(1)
+# Stand in for the tab's shell starting the TUI: register the session the launch command names.
+# The command rides in a script file now, so search the script text and any .sh file it execs.
+# The do-script string is JSON-quoted; decode it first so paths with " or spaces extract whole.
+candidates = [script]
+decoded = script
+found = re.search(r'do script ("(?:\\.|[^"\\])*")', script)
+if found:
+    try:
+        decoded = json.loads(found.group(1))
+        candidates.append(decoded)
+    except ValueError:
+        pass
+quoted = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", decoded)
+tokens = [quoted.group(1)] if quoted else re.findall(r"(/[^\s\"']+\.sh)", decoded)
+for token in tokens:
+    try:
+        candidates.append(open(token).read())
+    except OSError:
+        pass
+match = next((m for text in candidates if (m := re.search(r"--session (\S+)", text))), None)
+if match:
+    state_path = os.environ["FAKE_OC_STATE"]
+    state = json.load(open(state_path)) if os.path.exists(state_path) else {"sessions": []}
+    now = int(time.time() * 1000)
+    state["sessions"].append({"id": match.group(1), "directory": os.path.realpath(os.environ["PWD"]),
+                              "created": now, "updated": now})
+    json.dump(state, open(state_path, "w"))
+'''
+
+
+def tab_script_path(osascript_text: str) -> Path | None:
+    """The launch script a Terminal AppleScript execs, decoded from its JSON-quoted do-script string."""
+    match = re.search(r'do script ("(?:\\.|[^"\\])*")', osascript_text)
+    decoded = osascript_text
+    if match:
+        try:
+            decoded = json.loads(match.group(1))
+        except ValueError:
+            pass
+    found = re.search(r"'([^']*fovea-tab-[^']*\.sh)'", decoded) or re.search(
+        r"(/[^\s\"']*fovea-tab-[^\s\"']+\.sh)", decoded
+    )
+    return Path(found.group(1)) if found else None
+
+
 def install_fakes(bin_dir: Path) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
-    for name, body in (("gh", GH), ("claude", CLAUDE), ("opencode", OPENCODE)):
+    for name, body in (("gh", GH), ("claude", CLAUDE), ("opencode", OPENCODE), ("osascript", OSASCRIPT)):
         path = bin_dir / name
         path.write_text(body.replace("{py}", PY), encoding="utf-8")
         path.chmod(0o755)
