@@ -52,10 +52,6 @@ def toplevel(cwd: str | Path) -> str:
     return _git_out(cwd, "rev-parse", "--show-toplevel")
 
 
-def origin_url(cwd: str | Path, remote: str = "origin") -> str:
-    return _git_out(cwd, "remote", "get-url", remote)
-
-
 def repo_key(url: str) -> str:
     """`owner/repo` (including nested groups) from a remote URL, or "" when unparseable or unsafe."""
     value = url.strip().removesuffix("/").removesuffix(".git")

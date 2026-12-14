@@ -9,7 +9,8 @@ from pathlib import Path
 from fovea.adapters.worktree import git
 from fovea.commands import runtime
 from fovea.install import assets
-from fovea.settings.layers import config_root
+from fovea.record import paths
+from fovea.settings.layers import project_dir
 
 KINDS = ("agents", "commands", "skills")
 
@@ -32,10 +33,13 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def _overlay_root(directory: Path) -> Path | None:
-    key = git.repo_key(git.origin_url(directory))
-    if not key:
+    top = git.toplevel(directory)
+    if not top:
         return None
-    return config_root() / "projects" / Path(*key.split("/"))
+    gitdir = paths.git_dir(top)
+    if gitdir is None:
+        return None
+    return project_dir(paths.repo_slug(gitdir))
 
 
 def _require_overlay(directory: Path) -> Path:
@@ -58,8 +62,9 @@ def find_doc(directory: Path, name: str) -> tuple[Path, str] | None:
     rel = _safe_name(name)
     top = git.toplevel(directory)
     if top:
+        root = Path(top).resolve()
         candidate = Path(top) / ".claude" / rel
-        if candidate.is_file():
+        if candidate.is_file() and candidate.resolve().is_relative_to(root):
             return candidate, "repo"
     overlay = _overlay_root(directory)
     if overlay is not None:
@@ -148,9 +153,10 @@ def handle(args: argparse.Namespace) -> int:
             print(f"{path}\t{source}")
             return 0
         if args.project_config_cmd == "list":
-            overlay = _require_overlay(directory)
-            for path in list_overlay_files(overlay, args.kind or ""):
-                print(path)
+            overlay = _overlay_root(directory)
+            if overlay is not None:
+                for path in list_overlay_files(overlay, args.kind or ""):
+                    print(path)
             return 0
         for status, path in init_overlay(directory):
             print(f"{status:<8} {path}")

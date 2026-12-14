@@ -10,6 +10,7 @@ import pytest
 from conftest import git, make_repo
 from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
+from fovea.commands.project_config import find_doc, init_overlay
 from fovea.install import assets
 from fovea.record import paths
 from fovea.settings.layers import load_context
@@ -54,9 +55,35 @@ def test_project_key_matches_slug_and_settings_overlay(
     gitdir = paths.git_dir(repo)
     assert gitdir is not None
     assert paths.repo_slug(gitdir) == "group/sub/widget"
-    ov = overlay("group/sub/widget")
-    ov.mkdir(parents=True)
+    init_overlay(repo)
+    found = find_doc(repo, "governor.md")
+    assert found is not None
+    ov = found[0].parent
+    assert ov == overlay("group/sub/widget")
     (ov / "config.yaml").write_text("telemetry:\n  pool: work\n", encoding="utf-8")
+    ctx = load_context(
+        worktree=repo,
+        repo_slug=paths.repo_slug(gitdir),
+        xdg_config_home=os.environ["XDG_CONFIG_HOME"],
+    )
+    p_layers = [layer for layer in ctx.layers if layer.code == "P"]
+    assert [layer.file for layer in p_layers] == [str(ov / "config.yaml")]
+
+
+def test_project_config_overlay_matches_settings_with_rewritten_origin(
+    state_root: Path, tmp_path: Path
+) -> None:
+    repo = make_repo(tmp_path / "rewritten", slug="acme/widget")
+    git(repo, "remote", "set-url", "origin", "gh:acme/widget")
+    git(repo, "config", "url.https://example.com/other/.insteadOf", "gh:")
+    init_overlay(repo)
+    found = find_doc(repo, "governor.md")
+    assert found is not None
+    ov = found[0].parent
+    assert ov == overlay("acme/widget")
+    (ov / "config.yaml").write_text("telemetry:\n  pool: work\n", encoding="utf-8")
+    gitdir = paths.git_dir(repo)
+    assert gitdir is not None
     ctx = load_context(
         worktree=repo,
         repo_slug=paths.repo_slug(gitdir),
@@ -89,6 +116,19 @@ def test_find_prefers_repo_file_then_overlay(
     assert rc == 0 and out == f"{repo_doc}\trepo\n"
 
     rc, out, err = run(capsys, "project-config", "find", "missing.md", "--dir", str(repo))
+    assert rc == 1 and out == "" and err == ""
+
+
+def test_find_rejects_repo_symlink_escaping_checkout(
+    state_root: Path, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret\n", encoding="utf-8")
+    claude = repo / ".claude"
+    claude.mkdir()
+    (claude / "governor.md").symlink_to(secret)
+
+    rc, out, err = run(capsys, "project-config", "find", "governor.md", "--dir", str(repo))
     assert rc == 1 and out == "" and err == ""
 
 
@@ -142,6 +182,36 @@ def test_list_prints_overlay_assets_and_nothing_when_empty(
         str(ov / "agents" / "dep.md"),
         str(ov / "agents" / "nested" / "extra.md"),
     ]
+
+
+def test_list_reads_legacy_claude_overlay_layout(
+    state_root: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ov = overlay()
+    expected: list[str] = []
+    for rel in (
+        "claude/agents/legacy.md",
+        "claude/commands/legacy.md",
+        "claude/skills/legacy/SKILL.md",
+    ):
+        path = ov / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+        expected.append(str(path))
+
+    rc, out, err = run(capsys, "project-config", "list", "--dir", str(repo))
+    assert rc == 0 and err == ""
+    assert out.splitlines() == expected
+
+
+def test_list_prints_nothing_without_an_origin_remote(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = make_repo(tmp_path / "no-origin")
+    git(repo, "remote", "remove", "origin")
+
+    rc, out, err = run(capsys, "project-config", "list", "--dir", str(repo))
+    assert rc == 0 and out == "" and err == ""
 
 
 def test_init_scaffolds_templates_without_overwriting_or_touching_checkout(
