@@ -11,7 +11,14 @@
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FOVEA_SMOKE_ROOT` | `~/fovea-smoke` | Holds all smoke state. `reset` refuses `/`, `$HOME` and any directory that contains this checkout |
-| `FOVEA_SMOKE_REPO` | none; `reset`, `seed` and `check` need it | The scratch repo's main clone. Must not be this repo |
+| `FOVEA_SMOKE_REPO` | none; `reset`, `seed` and `check` need it | The scratch repo: a plain clone, or a bare layout's root or default-branch checkout. Must not be this repo |
+
+Two scratch repo layouts are supported:
+
+- **Plain clone** — `<repo>/.git` plus the checkout at `<repo>`, the way `git clone` leaves it. Point `FOVEA_SMOKE_REPO` at `<repo>`.
+- **Bare layout** — `<repo>/.git` is a bare repository and the checkouts, including `<repo>/main` (or whatever the default branch is called), sit beside it. Set it up with `git clone --bare <url> <repo>/.git` then `git -C <repo>/.git worktree add <repo>/main main`. Point `FOVEA_SMOKE_REPO` at `<repo>` or at `<repo>/main`; both name the same repo. The default-branch checkout survives `reset`, every other worktree goes, and `seed` and `check` run in that checkout. The root's own `CLAUDE.md` counts as inherited instructions, because every worktree under it would load it.
+
+Anything else — a bare repository with no default-branch checkout, or a non-default worktree of a bare layout — is refused before `reset` deletes anything.
 
 4. Run `scripts/smoke reset`, then log Claude in under the smoke config: `eval "$(scripts/smoke env)"; claude auth login`. Every `reset` wipes that login, so repeat it after each one.
 5. Run `scripts/smoke check`. It must print `clean` for both agents before you trust a run.
@@ -30,12 +37,12 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 ### `reset`
 
-1. Refuses, before deleting anything, if the scratch repo holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above it.
+1. Refuses, before deleting anything, if the scratch repo is a layout it can't clean, holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above any of its worktrees.
 2. Stops the smoke profile's Claude daemon with `claude daemon stop --any` under the smoke env, which also terminates its background sessions, and reports the daemon PID and session count, or that nothing was running. Only the smoke profile is affected: your own daemon and sessions keep running. A missing `claude` binary or a daemon that isn't running is fine; any other stop failure aborts `reset` before anything is deleted.
 3. Deletes and recreates `state/`, `config/`, `data/`, `claude/` and `bin/` under the root. `watch.log` survives.
-4. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
+4. Writes `claude/.claude.json`, with onboarding done and the default-branch checkout's parent directory trusted, because Fovea creates worktrees beside that checkout.
 5. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode wrappers, config and the `wm` shim all land under the root.
-6. Removes every worktree of the scratch repo except the main one, switches it to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
+6. Removes every worktree of the scratch repo except the default-branch checkout, switches that checkout to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
 
 ### `env`
 

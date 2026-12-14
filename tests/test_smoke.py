@@ -134,6 +134,96 @@ def test_clean_scratch_removes_worktrees_and_branches(tmp_path: Path) -> None:
     assert removed == [f"worktree {(tmp_path / 'Is1-a').resolve()}", "branch Is1-a", "branch Is2-b", "branch Is3-c"]
 
 
+@pytest.mark.parametrize("from_root", [True, False])
+def test_clean_scratch_supports_a_bare_layout_from_root_or_main(tmp_path: Path, from_root: bool) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(main, "worktree", "add", "-q", "-b", "Is1-a", str(project / "Is1-a"))
+    git(main, "branch", "Is2-b")
+    removed = smoke.clean_scratch(project if from_root else main)
+    assert main.exists()
+    assert not (project / "Is1-a").exists()
+    assert git(main, "worktree", "list", "--porcelain").count("worktree ") == 2  # the bare entry and main
+    assert git(main, "branch", "--format=%(refname:short)").split() == ["main"]
+    assert removed == [f"worktree {(project / 'Is1-a').resolve()}", "branch Is1-a", "branch Is2-b"]
+
+
+def test_clean_scratch_refuses_a_bare_repo_with_no_default_checkout(tmp_path: Path) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(project / ".git", "worktree", "remove", "--force", str(main))
+    git(project / ".git", "worktree", "add", "-q", "-b", "Is1-a", str(project / "Is1-a"))
+    with pytest.raises(smoke.SmokeError, match="no main checkout"):
+        smoke.clean_scratch(project)
+    assert (project / "Is1-a").exists()
+    assert "Is1-a" in git(project / ".git", "branch", "--format=%(refname:short)")
+
+
+def test_reset_refuses_a_non_default_bare_worktree_before_wiping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(main, "worktree", "add", "-q", "-b", "Is1-a", str(project / "Is1-a"))
+    c = smoke.Config(root=tmp_path / "smoke", repo=project / "Is1-a", checkout=_fake_checkout(tmp_path))
+    with pytest.raises(smoke.SmokeError, match="FOVEA_SMOKE_REPO"):
+        smoke.reset(c)
+    assert not c.root.exists()
+    assert (project / "Is1-a").exists() and main.exists()
+
+
+@pytest.mark.parametrize("from_root", [True, False])
+def test_reset_cleans_a_bare_layout_and_trusts_its_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_root: bool
+) -> None:
+    project, main = _bare_layout(tmp_path)
+    git(main, "worktree", "add", "-q", "-b", "Is1-a", str(project / "Is1-a"))
+    monkeypatch.setenv("SMOKE_RECORD", str(tmp_path / "record"))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    c = smoke.Config(root=tmp_path / "smoke", repo=project if from_root else main, checkout=_fake_checkout(tmp_path))
+    smoke.reset(c)
+    assert main.exists() and not (project / "Is1-a").exists()
+    assert git(main, "branch", "--format=%(refname:short)").split() == ["main"]
+    state = json.loads((c.root / "claude" / ".claude.json").read_text(encoding="utf-8"))
+    assert state["projects"][str(main.parent)]["hasTrustDialogAccepted"] is True
+
+
+@pytest.mark.parametrize("from_root", [True, False])
+def test_inherited_instructions_cover_the_bare_layout_root(tmp_path: Path, from_root: bool) -> None:
+    project, main = _bare_layout(tmp_path)
+    (project / "CLAUDE.md").write_text("x", encoding="utf-8")
+    (main / "CLAUDE.md").write_text("the checkout's own", encoding="utf-8")
+    assert smoke.inherited_instructions(project if from_root else main) == [project / "CLAUDE.md"]
+
+
+def test_reset_refuses_a_bare_layout_root_with_instructions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, main = _bare_layout(tmp_path)
+    (project / "CLAUDE.md").write_text("x", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=main, checkout=_fake_checkout(tmp_path))
+    with pytest.raises(smoke.SmokeError, match="CLAUDE.md"):
+        smoke.reset(c)
+    assert not c.root.exists()
+    assert main.exists()
+
+
+def test_seed_and_check_run_in_the_bare_layouts_default_checkout(tmp_path: Path) -> None:
+    project, main = _bare_layout(tmp_path)
+    c = smoke.Config(root=tmp_path / "smoke", repo=project, checkout=ROOT)
+    created: list[Path] = []
+    smoke.seed(c, 1, run=lambda argv, cwd, body: created.append(cwd) or "url", templates=[("T", "B")], stamp="1", emit=lambda url: None)
+    assert created == [main]
+
+    def probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+        assert cwd == main
+        return 0, "NO"
+
+    assert smoke.check(c, "line", run=probe, environ={"HOME": "/h"}) == {"claude": False, "opencode": False}
+
+
+def _bare_layout(tmp_path: Path) -> tuple[Path, Path]:
+    """`<project>/.git` bare, with the default-branch checkout at `<project>/main`."""
+    source = make_repo(tmp_path / "source")
+    project = tmp_path / "project"
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(project / ".git"))
+    git(project / ".git", "worktree", "add", "-q", str(project / "main"), "main")
+    return project, project / "main"
+
+
 def _fake_checkout(tmp_path: Path) -> Path:
     checkout = tmp_path / "checkout"
     fovea = checkout / ".venv" / "bin" / "fovea"

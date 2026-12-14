@@ -132,18 +132,19 @@ def wipe_targets(cfg: Config) -> list[Path]:
     return targets
 
 
-def wipe_state(cfg: Config) -> None:
+def wipe_state(cfg: Config, trust: Path | None = None) -> None:
     for target in wipe_targets(cfg):
         shutil.rmtree(target, ignore_errors=True)
         target.mkdir(parents=True)
-    _seed_claude(cfg)
+    _seed_claude(cfg, trust)
 
 
-def _seed_claude(cfg: Config) -> None:
-    """Skip onboarding and trust the scratch repo's parent, where its sibling worktrees land."""
+def _seed_claude(cfg: Config, trust: Path | None = None) -> None:
+    """Skip onboarding and trust the main checkout's parent, where its sibling worktrees land."""
     projects = {}
     if cfg.repo is not None:
-        for p in {cfg.repo.parent, cfg.repo.parent.resolve()}:
+        parent = trust if trust is not None else cfg.repo.parent
+        for p in {parent, parent.resolve()}:
             projects[str(p)] = {"hasTrustDialogAccepted": True}
     state = {"hasCompletedOnboarding": True, "projects": projects}
     (cfg.root / "claude" / ".claude.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
@@ -173,6 +174,58 @@ def _worktrees(repo: Path) -> list[Path]:
     return [Path(line.removeprefix("worktree ")).resolve() for line in lines if line.startswith("worktree ")]
 
 
+@dataclass(frozen=True)
+class _Worktree:
+    path: Path
+    branch: str
+    bare: bool
+
+
+def _worktree_entries(repo: Path) -> list[_Worktree]:
+    entries: list[_Worktree] = []
+    path, branch, bare = None, "", False
+    for line in [*_git(repo, "worktree", "list", "--porcelain").splitlines(), ""]:
+        if line.startswith("worktree "):
+            path = Path(line.removeprefix("worktree ")).resolve()
+        elif line.startswith("branch "):
+            branch = line.removeprefix("branch refs/heads/")
+        elif line == "bare":
+            bare = True
+        elif not line and path is not None:
+            entries.append(_Worktree(path, branch, bare))
+            path, branch, bare = None, "", False
+    return entries
+
+
+@dataclass(frozen=True)
+class Layout:
+    """The scratch repo's shape. `main` is the default-branch checkout, which reset always keeps."""
+
+    kind: str  # "plain" | "bare"
+    repo: Path
+    main: Path
+
+    @property
+    def work_dir(self) -> Path:
+        return self.repo if self.kind == "plain" else self.main
+
+
+def resolve_layout(repo: Path) -> Layout:
+    """Accept a plain clone, or a bare layout (`<repo>/.git` bare with `<repo>/<default>` beside the other
+    worktrees) named by its root or its default-branch checkout. Refuse anything else up front."""
+    entries = _worktree_entries(repo)
+    bare = [e for e in entries if e.bare]
+    if not bare:
+        return Layout("plain", repo, Path(_git(repo, "rev-parse", "--show-toplevel")).resolve())
+    default = _default_branch(repo)
+    main = next((e.path for e in entries if not e.bare and e.branch == default), None)
+    if main is None:
+        raise SmokeError(f"refusing scratch repo {repo}: its bare repository has no {default} checkout")
+    if repo.resolve() not in {bare[0].path, main}:
+        raise SmokeError(f"refusing scratch repo {repo}: point FOVEA_SMOKE_REPO at {bare[0].path} or {main}")
+    return Layout("bare", repo, main)
+
+
 def refuse_checkout_repo(repo: Path, checkout: Path) -> None:
     # Ancestry, not equality: `clean_scratch` force-removes whole worktree directories.
     here = checkout.resolve()
@@ -188,16 +241,20 @@ def refuse_repo_in_wipe_targets(cfg: Config, repo: Path) -> None:
 
 
 def inherited_instructions(repo: Path) -> list[Path]:
-    """Instruction files Claude would load from above the scratch repo and its sibling worktrees.
+    """Instruction files Claude would load from above any of the scratch repo's worktrees.
 
+    A bare layout's root is not a checkout, so its own CLAUDE.md is inherited by every worktree under it.
     Under $HOME this includes ~/.claude/CLAUDE.md: once CLAUDE_CONFIG_DIR moves, Claude no longer treats it
     as user memory but still finds it walking up from the working directory."""
-    return [
-        d / name
-        for d in [repo.resolve().parent, *repo.resolve().parent.parents]
-        for name in INSTRUCTION_FILES
-        if (d / name).is_file()
-    ]
+    found: list[Path] = []
+    for entry in _worktree_entries(repo):
+        start = entry.path if entry.bare else entry.path.parent
+        for d in [start, *start.parents]:
+            for name in INSTRUCTION_FILES:
+                candidate = d / name
+                if candidate.is_file() and candidate not in found:
+                    found.append(candidate)
+    return found
 
 
 def refuse_inherited_instructions(repo: Path) -> None:
@@ -208,17 +265,17 @@ def refuse_inherited_instructions(repo: Path) -> None:
 
 
 def clean_scratch(repo: Path) -> list[str]:
-    """Remove every worktree but the main one and every local branch but the default; return what went."""
+    """Remove every worktree but the default-branch checkout and every local branch but the default."""
     removed: list[str] = []
-    main = Path(_git(repo, "rev-parse", "--show-toplevel")).resolve()
-    for path in _worktrees(repo):
-        if path != main:
-            _git(repo, "worktree", "remove", "--force", str(path))
-            removed.append(f"worktree {path}")
+    main = resolve_layout(repo).main
+    for entry in _worktree_entries(repo):
+        if not entry.bare and entry.path != main:
+            _git(repo, "worktree", "remove", "--force", str(entry.path))
+            removed.append(f"worktree {entry.path}")
     _git(repo, "worktree", "prune")
     default = _default_branch(repo)
-    if _git(repo, "branch", "--show-current") != default:
-        _git(repo, "switch", "-q", default)
+    if _git(main, "branch", "--show-current") != default:
+        _git(main, "switch", "-q", default)
     for branch in _git(repo, "branch", "--format=%(refname:short)").split():
         if branch != default:
             _git(repo, "branch", "-D", branch)
@@ -287,11 +344,12 @@ def stale_daemon(cfg: Config, environ: Mapping[str, str], run: DaemonRunner | No
 
 def reset(cfg: Config) -> None:
     repo = cfg.require_repo()
+    layout = resolve_layout(repo)
     refuse_checkout_repo(repo, cfg.checkout)
     refuse_repo_in_wipe_targets(cfg, repo)
     refuse_inherited_instructions(repo)
     stop_claude_daemon(cfg, os.environ)
-    wipe_state(cfg)
+    wipe_state(cfg, trust=layout.main.parent)
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
     res = subprocess.run([str(fovea), "install", "--yes", "--bin-dir", str(cfg.root / BIN)], env=env)
@@ -339,9 +397,10 @@ def seed(
 ) -> None:
     """Emit each URL as soon as its issue exists, so a mid-run failure still shows what was created."""
     repo = cfg.require_repo()
+    cwd = resolve_layout(repo).work_dir
     specs = issue_specs(n, load_templates() if templates is None else templates, stamp or time.strftime("%H%M%S"))
     for title, body in specs:
-        emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], repo, body))
+        emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], cwd, body))
 
 
 SCAN_IGNORED = ("cache/",)
@@ -430,6 +489,7 @@ def check(
 
     Without the plugin dir, so the probe's own session never lands in the smoke state."""
     repo = cfg.require_repo()
+    cwd = resolve_layout(repo).work_dir
     env = apply_env(cfg, os.environ if environ is None else environ)
     for name in (*AGENT_SESSION_VARS, "CLAUDE_CODE_PLUGIN_DIRS"):
         env.pop(name, None)
@@ -440,7 +500,7 @@ def check(
     probes = {"claude": ["claude", "-p", question, "--model", "haiku"], "opencode": ["opencode", "run", question]}
     results: dict[str, bool | None] = {}
     for agent, argv in probes.items():
-        code, output = run(argv, repo, env)
+        code, output = run(argv, cwd, env)
         results[agent] = verdict(output) if code == 0 else None
     return results
 
