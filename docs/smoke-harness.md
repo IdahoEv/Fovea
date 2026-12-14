@@ -1,6 +1,6 @@
 # Smoke harness manual
 
-`scripts/smoke` runs the real Fovea workflow with Claude and OpenCode against throwaway state. It handles resetting, the environment, scratch issues and the `fovea list` log, which leaves you to drive the agents and judge the results. It never reads or writes your own Fovea, Claude or OpenCode state.
+`scripts/smoke` runs the real Fovea workflow with Claude and OpenCode against throwaway state. It handles resetting, the environment, scratch issues and the `fovea list` log, which leaves you to drive the agents and judge the results. It never reads or writes your own Fovea, Claude, OpenCode, Codex or agy wrapper state.
 
 ## Setup
 
@@ -22,7 +22,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 | Command | Does | Touches |
 | --- | --- | --- |
-| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/` and `bin/` under the root; worktrees and local branches of the scratch repo |
+| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/`, `codex/`, `gemini/config/` and `bin/` under the root; worktrees and local branches of the scratch repo |
 | `env` | Prints `export` lines for `eval "$(scripts/smoke env)"` | Nothing |
 | `seed N` | Opens N issues in the scratch repo | GitHub issues on the scratch repo |
 | `watch [--interval S]` | Logs and prints `fovea list` each time Fovea state changes | `$FOVEA_SMOKE_ROOT/watch.log` |
@@ -31,9 +31,9 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 ### `reset`
 
 1. Refuses, before deleting anything, if the scratch repo holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above it.
-2. Deletes and recreates `state/`, `config/`, `data/`, `claude/` and `bin/` under the root. `watch.log` survives.
+2. Deletes and recreates `state/`, `config/`, `data/`, `claude/`, `codex/`, `gemini/config/` and `bin/` under the root. `watch.log` survives.
 3. Writes `claude/.claude.json`, with onboarding done and the scratch repo's parent directory trusted, because Fovea creates worktrees beside the repo.
-4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin` under the smoke env, so the OpenCode wrappers, config and the `wm` shim all land under the root.
+4. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin --agy-dir $FOVEA_SMOKE_ROOT/gemini/config` under the smoke env, so the OpenCode, Codex and agy wrappers, config and the `wm` shim all land under the root.
 5. Removes every worktree of the scratch repo except the main one, switches it to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
 
 ### `env`
@@ -45,6 +45,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 | `XDG_CONFIG_HOME` | `$FOVEA_SMOKE_ROOT/config` | Fovea settings and OpenCode's global config |
 | `OPENCODE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/config/opencode` | Overrides any you export, which OpenCode would load as well |
 | `CLAUDE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/claude` | Claude settings, sessions and login |
+| `CODEX_HOME` | `$FOVEA_SMOKE_ROOT/codex` | Codex skill pointer wrappers, isolated from your `~/.codex` |
 | `GH_CONFIG_DIR` | Your real gh config dir | Keeps gh logged in |
 | `OPENCODE_DISABLE_CLAUDE_CODE` | `1` | OpenCode otherwise loads `~/.claude/CLAUDE.md`, commands and skills |
 | `FOVEA_CHECKOUT`, `CLAUDE_CODE_PLUGIN_DIRS` | This checkout | Claude loads Fovea's plugin from it |
@@ -52,6 +53,8 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 | `PATH` | `$FOVEA_SMOKE_ROOT/bin`, then `<checkout>/.venv/bin`, then yours | `wm`, `fovea` and `fovea-hook` come from this checkout |
 
 HOME stays unchanged: Claude can't find its login under a different HOME.
+
+agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_SMOKE_ROOT/gemini/config` to `fovea install`; a manual install in a smoke shell needs the same flag. This isolates only the wrappers `fovea install` writes; an `agy` process started in a smoke shell still uses `~/.gemini/config`.
 
 ### `seed N`
 
