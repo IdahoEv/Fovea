@@ -493,7 +493,7 @@ def set_purpose(session_id: str, purpose: str, *, source: str, env: LifecycleEnv
     written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)
     current = written or query.read_session(session_id, env.state_root)
     assert current is not None
-    if written is not None and purpose in UNLINKING_PURPOSES and source != "agent":
+    if written is not None and purpose in UNLINKING_PURPOSES:
         return unlink(session_id, reason="purpose", env=env) or current
     return current
 

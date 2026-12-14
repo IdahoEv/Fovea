@@ -374,6 +374,15 @@ def test_talk_purpose_unlinks_but_agent_guess_never_overrides_user(
     assert rec["purpose"] == "talk"
 
 
+def test_agent_governor_purpose_unlinks_a_linked_session(
+    env: LifecycleEnv, worktree: Path, ws: dict[str, Any]
+) -> None:
+    sid = _linked(env, worktree, ws, "claude", "gov-agent", "helper")
+    rec = session_lc.set_purpose(sid, "governor", source="agent", env=env)
+    assert rec["purpose"] == "governor" and rec["purpose_source"] == "agent"
+    assert "workstream_id" not in rec and "role" not in rec
+
+
 # --- /clear and fork carry-over ------------------------------------------------------------------
 
 

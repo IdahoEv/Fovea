@@ -14,7 +14,7 @@ Issue numbers (`22`). The key prefix is the `naming.provider.github.brief` setti
 
 ## Mark in progress
 
-`fovea start` comments on the issue and adds the `in progress` label when it exists. Verify with `gh issue view <n> --json labels`.
+`fovea start` comments on the issue and adds the `in progress` label when it exists. Verify with `gh issue view <n> --json labels`. When the repo has no `in progress` label, the start comment is enough: never create the label (`gh label create`).
 
 ## Comment
 
