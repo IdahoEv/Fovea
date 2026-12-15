@@ -484,6 +484,31 @@ def test_show_session_json_includes_transcript_path(
     assert rc == 0 and json.loads(out)["transcript_path"] == "/t/c-t.jsonl"
 
 
+def test_default_show_title_includes_session_memory(
+    state_root: Path, repo: Path, running: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fovea.contracts import MemorySample
+
+    sid = str(session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="c-default-mem", cwd=str(repo), pid=4321), env=ENV
+    ).record["id"])
+    session_lc.set_purpose(sid, "default memory", source="user", env=ENV)
+    running[sid] = "running"
+
+    def fake_sample(_sessions: Any, **_kwargs: Any) -> MemorySample:
+        return MemorySample(
+            pressure_state="ok", available_mb=100, total_agent_rss_mb=630,
+            per_session_rss_mb={sid: 630},
+        )
+
+    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", fake_sample)
+    rc, out = run_cli(capsys, "show", sid)
+    assert rc == 0 and out.splitlines()[0].endswith("~630 MB")
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0 and "~630 MB" in text
+
+
 def test_list_and_show_use_one_memory_sample_per_command(
     two_agents: dict[str, Any], repo: Path, tmp_path: Path, running: dict[str, str],
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],

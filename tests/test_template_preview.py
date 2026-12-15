@@ -103,8 +103,8 @@ def test_a_named_screen_uses_the_configured_template(
 ) -> None:
     rc, line, missing = preview(capsys, "simple_list", ws["id"])
     assert rc == 0, line
-    assert line == "[PLAN] Is7 add widget"
-    assert [m.split(":")[0] for m in missing] == ["kind.helper", "attention"]
+    assert line == "[PLAN] Is7 add widget NA"
+    assert [m.split(":")[0] for m in missing] == ["kind.helper", "attention", "memory"]
 
 
 def test_the_default_screen_is_the_plain_title(ws: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:

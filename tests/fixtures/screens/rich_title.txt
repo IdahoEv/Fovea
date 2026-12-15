@@ -1,10 +1,10 @@
-[!][WIP] widget Is22 fix login redirect
-↳[!] widget research Is22-fix-login-redirect
-↳ widget test Is22-fix-login-redirect
-[!] widget implement Is20-old-work
-[!][L1✓ G2✓][PR] widget Is21 add slugify helper PR #31
-widget governor widget
-[L1✓][PR] widget Is23 rate limiter PR #33
-[PLAN] docs Is24 docs pass
-[TALK] docs talk docs
-ws-aaaaaaaaaaa5
+[!][WIP] widget Is22 fix login redirect NA
+↳[!] widget research Is22-fix-login-redirect NA
+↳ widget test Is22-fix-login-redirect NA
+[!] widget implement Is20-old-work NA
+[!][L1✓ G2✓][PR] widget Is21 add slugify helper NA PR #31
+widget governor widget NA
+[L1✓][PR] widget Is23 rate limiter NA PR #33
+[PLAN] docs Is24 docs pass NA
+[TALK] docs talk docs NA
+ws-aaaaaaaaaaa5 NA
