@@ -607,11 +607,15 @@ def test_sessions_without_a_recorded_pid_are_na_without_sampling(
     session_lc.set_purpose(sid, "no pid", source="user", env=ENV)
     running[sid] = "running"
 
-    def unexpected_sample(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("sample_memory must not run when no session has a PID")
+    calls: list[Any] = []
 
-    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", unexpected_sample)
+    def record_sample(*args: Any, **_kwargs: Any) -> Any:
+        calls.append(args)
+        raise AssertionError("unexpected sample")
+
+    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", record_sample)
     rc, out = run_cli(capsys, "show", sid, "--json")
     assert rc == 0 and json.loads(out)["memory"] == "NA"
     entries = {entry["session_id"]: entry for entry in list_json(capsys) if entry.get("session_id")}
     assert entries[sid]["memory"] == "NA"
+    assert calls == []
