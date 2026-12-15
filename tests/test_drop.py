@@ -399,3 +399,21 @@ def test_a_failed_worktree_drop_does_not_promise_a_retry(
 
     err = capsys.readouterr().err
     assert "could not delete the local branch" in err and "stays listed" not in err and "again" not in err
+
+
+def test_a_save_failure_on_a_loose_worktree_leaves_it_safe_to_rerun(
+    state_root: Path, repo: Path, tmp_path: Path, world: World, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = tmp_path / "loose"
+    git(repo, "worktree", "add", "-q", "-b", "loose", str(wt))
+    answer(monkeypatch, "y")
+
+    def broken(*_: Any, **__: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("fovea.lifecycle.drop.save", broken)
+
+    assert cli.main(["drop", "loose", "--dir", str(repo)]) == 4
+
+    assert wt.is_dir() and "by hand" not in capsys.readouterr().err

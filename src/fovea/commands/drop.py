@@ -391,7 +391,7 @@ def _execute(facts: Facts, env: LifecycleEnv, caller_id: str) -> int:
             leftovers = [s.left for s in steps[index:] if s.left]
             print(f"error: could not {step.label}: {problem}", file=sys.stderr)
             print("left in place: " + "; ".join(leftovers), file=sys.stderr)
-            if facts.kind == "worktree":
+            if facts.kind == "worktree" and index > 0:
                 print(f"Finish the leftovers by hand; {facts.key} is not a listed entry to retry.", file=sys.stderr)
                 return INCOMPLETE
             kept = (
