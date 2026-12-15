@@ -27,6 +27,7 @@ from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.record.query import WorkstreamEntry
 from fovea.record.schema import RecordError
+from fovea.telemetry.events import TelemetryError
 from fovea.ui import triage
 
 REFUSED = 3
@@ -182,7 +183,7 @@ def _gather_for(
 
 def _digest(facts: Facts) -> str:
     material = {
-        "kind": facts.kind, "key": facts.key, "path": facts.path, "branch": facts.branch,
+        "kind": facts.kind, "key": facts.key, "name": facts.name, "path": facts.path, "branch": facts.branch,
         "problem": facts.problem, "changed": facts.changed, "unpushed": facts.unpushed,
         "sessions": [[s.get("id"), state, s.get("state")] for s, state in facts.sessions],
         "pr": [facts.pr.number, facts.pr.state] if facts.pr else None, "pr_known": facts.pr_known,
@@ -336,7 +337,7 @@ def _finish_records(facts: Facts, env: LifecycleEnv) -> str:
     pr_state = "refreshed" if facts.pr_known else "stale"
     try:
         workstream_lc.close_removed(facts.key, facts.record, repo=facts.repo, env=env, pr_state=pr_state)
-    except (RecordError, OSError) as exc:
+    except (RecordError, OSError, TelemetryError) as exc:
         return str(exc)
     return ""
 
@@ -392,6 +393,7 @@ def _execute(facts: Facts, env: LifecycleEnv, caller_id: str) -> int:
             print(f"error: could not {step.label}: {problem}", file=sys.stderr)
             print("left in place: " + "; ".join(leftovers), file=sys.stderr)
             if facts.kind == "worktree" and index > 0:
+                drop_lc.discard(facts.key, env)
                 print(f"Finish the leftovers by hand; {facts.key} is not a listed entry to retry.", file=sys.stderr)
                 return INCOMPLETE
             kept = (
