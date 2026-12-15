@@ -87,7 +87,7 @@ Stop it with Ctrl-C.
 
 Fails first, with a hint to run `reset`, if a Claude daemon for the smoke profile is still running from before the last `reset`: it answers `claude daemon status` under the smoke env, but the `daemon.json` that `reset` wiped is still gone. Such a daemon holds the wiped login, so anything launched through it fails with `EAUTH`.
 
-Takes the longest line of your real `~/.claude/CLAUDE.md` as a canary, and the name of the first skill in your real `~/.agents/skills` when one exists. It then asks `claude -p --model haiku` and `opencode run`, in the scratch repo under the smoke env, whether that text is in their instructions and whether that skill is among their available skills. Each agent's result prints per probe; the `~/.agents` probe names the skill:
+Takes the longest line of your real `~/.claude/CLAUDE.md` as a canary, and the ID of a model-visible skill in your real `~/.agents/skills` that Fovea does not itself install, when one exists. It then asks `claude -p --model haiku` and `opencode run`, in the scratch repo under the smoke env, whether that text is in their instructions and whether that skill is among their available skills. Each agent's result prints per probe; the `~/.agents` probe names the skill:
 
 | Result | Meaning |
 | --- | --- |
@@ -96,7 +96,7 @@ Takes the longest line of your real `~/.claude/CLAUDE.md` as a canary, and the n
 | `LOADS ~/.agents/skills/<name>` | OpenCode can discover your `~/.agents` skill; confirm the shell ran `eval "$(scripts/smoke env)"` |
 | `probe failed (logged in?)` | The agent exited non-zero or gave no YES/NO answer. Usually Claude isn't logged in after a `reset` |
 
-If neither `~/.claude/CLAUDE.md` nor an `~/.agents` skill exists, there is nothing to probe. The probes run without Fovea's plugin, so they add no session to the smoke state.
+If neither `~/.claude/CLAUDE.md` nor an eligible `~/.agents` skill exists, there is nothing to probe. The probes run without Fovea's plugin, so they add no session to the smoke state.
 
 ## A typical session
 

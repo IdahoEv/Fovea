@@ -735,18 +735,53 @@ def test_canary_of_a_missing_file_is_none(tmp_path: Path) -> None:
     assert smoke.canary(tmp_path / "nope.md") is None
 
 
+def write_owner_skill(path: Path, extra: str = "") -> None:
+    name = path.stem if path.suffix == ".md" else path.parent.name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = f"---\nname: {name}\ndescription: An owner skill\n{extra}---\n"
+    path.write_text(text, encoding="utf-8")
+
+
 def test_agents_skill_names_a_skill_in_the_owners_directory(tmp_path: Path) -> None:
     skill = tmp_path / ".agents" / "skills" / "owner-skill"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("x", encoding="utf-8")
+    write_owner_skill(skill / "SKILL.md")
     assert smoke.agents_skill(tmp_path) == "owner-skill"
 
 
 def test_agents_skill_accepts_a_top_level_markdown_skill(tmp_path: Path) -> None:
     skills = tmp_path / ".agents" / "skills"
     skills.mkdir(parents=True)
-    (skills / "owner-skill.md").write_text("x", encoding="utf-8")
+    write_owner_skill(skills / "owner-skill.md")
     assert smoke.agents_skill(tmp_path) == "owner-skill"
+
+
+def test_agents_skill_finds_a_nested_skill(tmp_path: Path) -> None:
+    write_owner_skill(tmp_path / ".agents" / "skills" / "teams" / "release" / "SKILL.md")
+    assert smoke.agents_skill(tmp_path) == "release"
+
+
+def test_agents_skill_skips_unadvertised_skills(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    (skills / "alpha").mkdir(parents=True)
+    (skills / "alpha" / "SKILL.md").write_text("---\nname: alpha\n---\n", encoding="utf-8")
+    write_owner_skill(skills / "beta" / "SKILL.md")
+    write_owner_skill(skills / "zeta" / "SKILL.md")
+    assert smoke.agents_skill(tmp_path) == "beta"
+
+
+def test_agents_skill_skips_model_hidden_skills(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    write_owner_skill(skills / "alpha" / "SKILL.md", "metadata:\n  opencode/autoinvoke: false\n")
+    write_owner_skill(skills / "beta" / "SKILL.md", "disable-model-invocation: true\n")
+    write_owner_skill(skills / "gamma" / "SKILL.md")
+    assert smoke.agents_skill(tmp_path) == "gamma"
+
+
+def test_agents_skill_skips_excluded_names(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    write_owner_skill(skills / "alpha" / "SKILL.md")
+    write_owner_skill(skills / "beta" / "SKILL.md")
+    assert smoke.agents_skill(tmp_path, exclude={"alpha"}) == "beta"
 
 
 def test_agents_skill_is_none_without_a_skill(tmp_path: Path) -> None:
@@ -885,9 +920,7 @@ def test_run_check_probes_an_agents_skill_alongside_the_claude_md(
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
     (home / ".claude" / "CLAUDE.md").write_text("a distinctive line\n", encoding="utf-8")
-    skill = home / ".agents" / "skills" / "owner-skill"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("x", encoding="utf-8")
+    write_owner_skill(home / ".agents" / "skills" / "owner-skill" / "SKILL.md")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
     monkeypatch.setattr(smoke, "check", lambda cfg, line: {"claude": False, "opencode": False})
@@ -907,13 +940,30 @@ def test_run_check_probes_an_agents_skill_without_a_claude_md(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
-    skill = home / ".agents" / "skills" / "owner-skill"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("x", encoding="utf-8")
+    write_owner_skill(home / ".agents" / "skills" / "owner-skill" / "SKILL.md")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
     probed: list[str] = []
     monkeypatch.setattr(smoke, "check", lambda cfg, line: pytest.fail("probed"))
+    monkeypatch.setattr(
+        smoke,
+        "check_skill",
+        lambda cfg, name: probed.append(name) or {"claude": False, "opencode": False},
+    )
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == 0
+    assert probed == ["owner-skill"]
+
+
+def test_run_check_skips_owner_skills_fovea_also_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    write_owner_skill(home / ".agents" / "skills" / "github-review-procedure" / "SKILL.md")
+    write_owner_skill(home / ".agents" / "skills" / "owner-skill" / "SKILL.md")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    probed: list[str] = []
     monkeypatch.setattr(
         smoke,
         "check_skill",

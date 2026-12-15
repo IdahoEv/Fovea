@@ -16,10 +16,12 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+import yaml
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "smoke_templates"
 # XDG_DATA_HOME holds OpenCode's session database; its login lives elsewhere and survives a reset.
@@ -531,20 +533,80 @@ def canary(path: Path) -> str | None:
     return longest[:CANARY_MAX] or None
 
 
-def agents_skill(home: Path) -> str | None:
-    """Name of a skill in the owner's ~/.agents/skills, if one exists to probe for."""
+def _advertised_skill(path: Path) -> bool:
+    """Whether OpenCode would list this skill for the model to discover."""
     try:
-        entries = sorted((home / ".agents" / "skills").iterdir())
-    except OSError:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    match = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
+    if match is None:
+        return False
+    try:
+        meta = yaml.safe_load(match.group(1))
+    except yaml.YAMLError:
+        return False
+    if not isinstance(meta, dict):
+        return False
+    description = meta.get("description")
+    if not isinstance(description, str) or not description.strip():
+        return False
+    metadata = meta.get("metadata")
+    autoinvoke = metadata.get("opencode/autoinvoke") if isinstance(metadata, dict) else None
+    if autoinvoke is None:
+        autoinvoke = meta.get("opencode/autoinvoke")
+    if autoinvoke is not None:
+        return autoinvoke is not False
+    return meta.get("disable-model-invocation") is not True
+
+
+def _skill_files(root: Path) -> list[tuple[str, Path]]:
+    """Skill IDs and entry files OpenCode discovers under a skills root."""
+    found: list[tuple[str, Path]] = []
+
+    def walk(directory: Path, depth: int) -> None:
+        try:
+            entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
+        except OSError:
+            return
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name == "node_modules":
+                continue
+            if entry.is_file():
+                if depth == 0 and entry.suffix == ".md":
+                    found.append((entry.stem, entry))
+                continue
+            skill = entry / "SKILL.md"
+            if skill.is_file():
+                found.append((entry.name, skill))
+            elif depth < 5:
+                walk(entry, depth + 1)
+
+    walk(root, 0)
+    return sorted(found, key=lambda item: (item[0], str(item[1])))
+
+
+def agents_skill(home: Path, exclude: Collection[str] = ()) -> str | None:
+    """ID of an owner skill in ~/.agents/skills to probe for, skipping names Fovea provides."""
+    root = home / ".agents" / "skills"
+    if not root.is_dir():
         return None
-    for entry in entries:
-        if entry.name.startswith("."):
+    for name, path in _skill_files(root):
+        if name in exclude:
             continue
-        if entry.is_dir() and (entry / "SKILL.md").is_file():
-            return entry.name
-        if entry.is_file() and entry.suffix == ".md":
-            return entry.stem
+        if _advertised_skill(path):
+            return name
     return None
+
+
+def _fovea_skill_names(checkout: Path) -> set[str]:
+    """Skill names `fovea install` exposes to OpenCode, which would collide with owner skills."""
+    skills = checkout / "assets" / "skills"
+    try:
+        entries = list(skills.iterdir())
+    except OSError:
+        return set()
+    return {entry.name for entry in entries if (entry / "SKILL.md").is_file()}
 
 
 def verdict(output: str) -> bool | None:
@@ -628,7 +690,7 @@ def run_check(cfg: Config) -> int:
         return 1
     home = Path.home()
     line = canary(home / ".claude" / "CLAUDE.md")
-    skill = agents_skill(home)
+    skill = agents_skill(home, _fovea_skill_names(cfg.checkout))
     if line is None and skill is None:
         print("no ~/.claude/CLAUDE.md or ~/.agents skill to leak; nothing to probe")
         return 0
