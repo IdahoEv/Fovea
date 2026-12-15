@@ -46,6 +46,7 @@ def settings_for(
     base_config_path: str | None = None,
     xdg_config_home: str | Path | None = None,
     worktree: Path | None = None,
+    base_ref: str = "",
 ) -> SettingsContext:
     wt = worktree if worktree is not None else paths.find_worktree_root(cwd)
     gitdir = paths.git_dir(wt) if wt is not None else None
@@ -58,7 +59,7 @@ def settings_for(
         base_yaml = bp.read_text(encoding="utf-8")
         base_file = f"{bp} (base branch)"
     elif wt is not None and gitdir is not None and (paths.common_dir(gitdir) / "objects").is_dir():
-        ref = git.base_ref(wt)
+        ref = base_ref or git.base_ref(wt)
         base_yaml = git.show_file(wt, ref, ".fovea/config.yaml")
         base_file = f"{ref}:.fovea/config.yaml (base branch)"
     return _hook_settings_for(

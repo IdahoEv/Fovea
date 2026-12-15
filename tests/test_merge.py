@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from conftest import git, make_repo
+from fovea.commands import merge as merge_cmd
 from fovea.lifecycle import merge as merge_lc
 from fovea.lifecycle import sync_gate as sg
 from fovea.lifecycle import workstream as workstream_lc
@@ -174,6 +175,7 @@ def view(
     checks: str = "passing",
     approval: str = "approved",
     head: str | None = None,
+    base: str = "main",
 ) -> str:
     resolved_head = head or git(world.wt, "rev-parse", f"refs/heads/{branch}")
     (world.pr_dir / "ref-sha").write_text(resolved_head, encoding="utf-8")
@@ -197,7 +199,7 @@ def view(
         "isDraft": draft,
         "mergeable": mergeable,
         "headRefOid": resolved_head,
-        "baseRefName": "main",
+        "baseRefName": base,
         "url": f"https://github.example/acme/widget/pull/{number}",
         "title": "PR title",
         "mergedAt": "",
@@ -422,6 +424,11 @@ def test_merging_updates_the_workstream_pr_record(merge_world: SimpleNamespace) 
     after = json.loads((merge_world.wt / ".workstream.json").read_text(encoding="utf-8"))
     assert after["prs"][-1]["state"] == "merged"
     assert after["prs"][-1]["merged_at"]
+
+
+def test_record_merged_ignores_unreadable_workstream(tmp_path: Path) -> None:
+    (tmp_path / ".workstream.json").write_text("{bad", encoding="utf-8")
+    merge_cmd._record_merged(tmp_path, None)
 
 
 def test_detached_head_is_usage_error_even_with_branch_flag(merge_world: SimpleNamespace) -> None:
@@ -752,6 +759,25 @@ def test_base_branch_required_check_blocks_even_when_worktree_removes_it(
     git(merge_world.wt, "commit", "-qm", "remove config on feature")
     record_with_reviews(merge_world, [])
     view(merge_world)
+    result = run_merge(merge_world)
+    assert result.returncode == 2
+    assert "blocked by reviews.audit.required" in result.stdout
+    assert "base branch" in result.stdout
+    assert "pr merge" not in gh_calls(merge_world)
+
+
+def test_pr_base_branch_required_check_is_loaded_instead_of_default_branch(
+    merge_world: SimpleNamespace,
+) -> None:
+    git(merge_world.repo, "checkout", "-q", "-b", "release")
+    cfg_release = merge_world.repo / ".fovea" / "config.yaml"
+    cfg_release.parent.mkdir(parents=True)
+    cfg_release.write_text(REQUIRED_CONFIG, encoding="utf-8")
+    git(merge_world.repo, "add", ".")
+    git(merge_world.repo, "commit", "-qm", "require audit on release")
+    git(merge_world.repo, "checkout", "-q", "main")
+    record_with_reviews(merge_world, [])
+    view(merge_world, base="release")
     result = run_merge(merge_world)
     assert result.returncode == 2
     assert "blocked by reviews.audit.required" in result.stdout

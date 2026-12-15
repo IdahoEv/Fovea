@@ -155,8 +155,26 @@ def _record_merged(worktree: Path, status: forge.MergePrStatus | None) -> None:
             merged_at=env.now(),
             env=env,
         )
-    except (OSError, ValueError, TypeError, RecordError):
+    except (OSError, ValueError, TypeError, RecordError, query.UnreadableRecord):
         pass
+
+
+def _settings(
+    worktree: Path, tool: str, *, base_ref: str = ""
+) -> tuple[SettingsContext | None, int]:
+    try:
+        ctx = runtime.settings_for(worktree, calling_tool=tool, base_ref=base_ref)
+    except git.GitError as exc:
+        return None, _usage_error(str(exc))
+    config_errors = [issue for issue in validate_context(ctx) if issue.severity == "error"]
+    if config_errors:
+        for issue in config_errors:
+            print(
+                f"merge: {issue.file}:{issue.line} [{issue.layer}] {issue.key}: {issue.message}",
+                file=sys.stderr,
+            )
+        return None, EXIT_USAGE
+    return ctx, EXIT_OK
 
 
 def handle(args: argparse.Namespace) -> int:
@@ -177,21 +195,20 @@ def handle(args: argparse.Namespace) -> int:
     repo = git.repo_slug(worktree)
     repo_arg = repo if "/" in repo else ""
     tool = runtime.calling_tool(args)
-    try:
-        ctx = runtime.settings_for(worktree, calling_tool=tool)
-    except git.GitError as exc:
-        return _usage_error(str(exc))
-    config_errors = [issue for issue in validate_context(ctx) if issue.severity == "error"]
-    if config_errors:
-        for issue in config_errors:
-            print(
-                f"merge: {issue.file}:{issue.line} [{issue.layer}] {issue.key}: {issue.message}",
-                file=sys.stderr,
-            )
-        return EXIT_USAGE
-    configured = _configured_method(ctx)
+    ctx, error_code = _settings(worktree, tool)
+    if ctx is None:
+        return error_code
 
     facts, status = _facts(worktree, branch, repo_arg)
+    if status is not None and status.base:
+        try:
+            base_ref = git.branch_ref(worktree, status.base)
+        except git.GitError as exc:
+            return _usage_error(str(exc))
+        ctx, error_code = _settings(worktree, tool, base_ref=base_ref)
+        if ctx is None:
+            return error_code
+    configured = _configured_method(ctx)
     verdict, reason = sync_gate.choose_verdict(facts)
     if verdict != "ready":
         if status is not None and verdict in ("conflict", "mergeable-unknown"):
