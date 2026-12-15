@@ -282,6 +282,12 @@ def test_apply_rejects_non_object_entries(
     assert "project-review-apply" in err
 
 
+def test_apply_skips_a_finding_missing_required_fields(apply: Apply, gh: FakeGh) -> None:
+    rc, lines = apply([{"title": "A"}])
+    assert (rc, lines) == (0, [])
+    assert gh.issues() == []
+
+
 def test_upsert_into_an_empty_file_has_no_leading_blank_line(repo: Path, tmp_path: Path) -> None:
     file = tmp_path / "pending.md"
     file.write_text("")

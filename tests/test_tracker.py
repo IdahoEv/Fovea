@@ -175,6 +175,13 @@ def test_repo_facts_default_branch_prefers_origin_head(repo: Path, capsys: pytes
     assert run(capsys, "repo-facts", "default-branch")[:2] == (0, "development\n")
 
 
+def test_repo_facts_fails_when_no_default_branch_resolves(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    git(repo, "branch", "-m", "develop")
+    rc, out, err = run(capsys, "repo-facts")
+    assert (rc, out) == (1, "")
+    assert "default branch" in err
+
+
 def test_repo_facts_outside_a_repo_exits_one(
     state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

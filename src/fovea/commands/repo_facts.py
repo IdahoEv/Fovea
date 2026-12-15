@@ -12,8 +12,15 @@ from fovea.commands import runtime
 
 
 def default_branch(directory: Path) -> str:
-    """Asks the remote before falling back to guessing `main`/`master` from local refs."""
-    return git.origin_head_branch(directory) or git.remote_default_branch(directory) or git.default_branch(directory)
+    """Asks the remote before guessing `main`/`master` from local refs; empty when the guess names no commit."""
+    resolved = git.origin_head_branch(directory) or git.remote_default_branch(directory)
+    if resolved:
+        return resolved
+    try:
+        git.base_ref(directory)
+    except git.BaseRefError:
+        return ""
+    return git.default_branch(directory)
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -28,6 +35,8 @@ def handle(args: argparse.Namespace) -> int:
     if facts is None:
         return runtime.fail("not inside a git repo")
     branch = default_branch(directory)
+    if not branch:
+        return runtime.fail("cannot resolve the default branch")
     if args.fact:
         print(branch)
     else:
