@@ -540,6 +540,30 @@ def canary(path: Path) -> str | None:
     return longest[:CANARY_MAX] or None
 
 
+def _sanitize_frontmatter(text: str) -> str:
+    """Rewrite values OpenCode's fallback parser turns into block scalars."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#") or stripped == "" or re.match(r"^\s", line):
+            lines.append(line)
+            continue
+        match = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.*)$", line)
+        if match is None:
+            lines.append(line)
+            continue
+        value = match.group(2).strip()
+        if not value or value in {">", "|"} or value.startswith(("'", '"')):
+            lines.append(line)
+            continue
+        if ":" not in value and not re.match(r"^[\[{].*[\]}]\s*\S", value):
+            lines.append(line)
+            continue
+        lines.append(f"{match.group(1)}: |-")
+        lines.append(f"  {value}")
+    return "\n".join(lines)
+
+
 def _frontmatter(path: Path) -> dict[str, object] | None:
     try:
         text = path.read_text(encoding="utf-8")
@@ -548,10 +572,14 @@ def _frontmatter(path: Path) -> dict[str, object] | None:
     match = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
     if match is None:
         return None
+    raw = match.group(1)
     try:
-        meta = yaml.safe_load(match.group(1))
+        meta = yaml.safe_load(raw)
     except yaml.YAMLError:
-        return None
+        try:
+            meta = yaml.safe_load(_sanitize_frontmatter(raw))
+        except yaml.YAMLError:
+            return None
     return meta if isinstance(meta, dict) else None
 
 
@@ -581,9 +609,9 @@ def _parse_skill(skill_id: str, relative: str, path: Path) -> OwnerSkill | None:
     description = meta.get("description")
     if not isinstance(description, str):
         return None
-    raw_name = meta.get("name")
-    if raw_name is not None and not isinstance(raw_name, str):
+    if "name" in meta and not isinstance(meta["name"], str):
         return None
+    raw_name = meta.get("name")
     metadata = meta.get("metadata")
     autoinvoke = (
         _boolish(metadata.get("opencode/autoinvoke")) if isinstance(metadata, dict) else None

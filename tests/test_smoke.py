@@ -784,6 +784,23 @@ def test_agents_skill_accepts_an_empty_description(tmp_path: Path) -> None:
     assert owner_skill_id(tmp_path) == "alpha"
 
 
+@pytest.mark.parametrize("description", ["Use when: reviewing PRs", "[Tag] reviewing PRs"])
+def test_agents_skill_parses_frontmatter_opencode_sanitizes(
+    tmp_path: Path, description: str
+) -> None:
+    path = tmp_path / ".agents" / "skills" / "alpha" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"---\nname: alpha\ndescription: {description}\n---\n", encoding="utf-8")
+    assert owner_skill_id(tmp_path) == "alpha"
+
+
+def test_agents_skill_rejects_a_null_frontmatter_name(tmp_path: Path) -> None:
+    path = tmp_path / ".agents" / "skills" / "alpha" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nname:\ndescription: An owner skill\n---\n", encoding="utf-8")
+    assert owner_skill_id(tmp_path) is None
+
+
 @pytest.mark.parametrize(
     ("extra", "advertised"),
     [
