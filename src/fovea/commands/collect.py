@@ -82,7 +82,7 @@ def _fetch(host: HostConfig, machine: HerdrMachine) -> dict[str, Any]:
     except ValueError as exc:
         raise CollectError("no snapshot in the reply") from exc
     version = data.get("schema_version") if isinstance(data, dict) else None
-    if not isinstance(version, int):
+    if not isinstance(version, int) or isinstance(version, bool):
         raise CollectError("no snapshot in the reply")
     if version > SCHEMA_VERSION:
         raise CollectError(f"snapshot format v{version} is newer than this fovea reads")

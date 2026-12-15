@@ -113,6 +113,8 @@ def test_a_collected_snapshot_is_cached_with_the_collectors_read_time(hc: FakeHc
         ("[1]", "no snapshot"),
         (payload(sessions=None), "no snapshot"),
         (payload(schema_version=99), "v99 is newer"),
+        (payload(schema_version=True), "no snapshot"),
+        (payload(schema_version=False), "no snapshot"),
         (payload(herdr_core_id="ffff"), "core ID"),
         (payload(herdr_core_id=None), "core ID"),
         (payload(host_id=LOCAL), "this host"),
