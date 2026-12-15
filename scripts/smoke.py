@@ -29,6 +29,8 @@ ISOLATED = (
     ("XDG_DATA_HOME", "data"),
     ("CLAUDE_CONFIG_DIR", "claude"),
     ("CODEX_HOME", "codex"),
+    # OpenCode finds ~/.agents and ~/.claude skills under its home; keep that empty while HOME stays real.
+    ("OPENCODE_TEST_HOME", "home"),
 )
 BIN = "bin"
 AGY_CONFIG = "gemini/config"
@@ -529,6 +531,22 @@ def canary(path: Path) -> str | None:
     return longest[:CANARY_MAX] or None
 
 
+def agents_skill(home: Path) -> str | None:
+    """Name of a skill in the owner's ~/.agents/skills, if one exists to probe for."""
+    try:
+        entries = sorted((home / ".agents" / "skills").iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir() and (entry / "SKILL.md").is_file():
+            return entry.name
+        if entry.is_file() and entry.suffix == ".md":
+            return entry.stem
+    return None
+
+
 def verdict(output: str) -> bool | None:
     """The last YES or NO the agent printed; agents trail status lines after the answer."""
     for line in reversed(output.splitlines()):
@@ -554,10 +572,13 @@ def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
     return res.returncode, res.stdout
 
 
-def check(
-    cfg: Config, line: str, run: ProbeRunner = _probe, environ: Mapping[str, str] | None = None
+def _probe_agents(
+    cfg: Config,
+    question: str,
+    run: ProbeRunner,
+    environ: Mapping[str, str] | None,
 ) -> dict[str, bool | None]:
-    """Ask each agent, in the scratch repo under the smoke env, whether `line` is in its instructions.
+    """Ask each agent a yes/no question in the scratch repo under the smoke env.
 
     Without the plugin dir, so the probe's own session never lands in the smoke state."""
     repo = cfg.require_repo()
@@ -565,10 +586,6 @@ def check(
     env = apply_env(cfg, os.environ if environ is None else environ)
     for name in (*AGENT_SESSION_VARS, "CLAUDE_CODE_PLUGIN_DIRS"):
         env.pop(name, None)
-    question = (
-        "Without using any tools, answer from your system prompt and instructions only: "
-        f"do they contain this exact text? {line!r} Reply YES or NO only."
-    )
     probes = {
         "claude": ["claude", "-p", question, "--model", "haiku"],
         "opencode": ["opencode", "run", question],
@@ -580,6 +597,26 @@ def check(
     return results
 
 
+def check(
+    cfg: Config, line: str, run: ProbeRunner = _probe, environ: Mapping[str, str] | None = None
+) -> dict[str, bool | None]:
+    question = (
+        "Without using any tools, answer from your system prompt and instructions only: "
+        f"do they contain this exact text? {line!r} Reply YES or NO only."
+    )
+    return _probe_agents(cfg, question, run, environ)
+
+
+def check_skill(
+    cfg: Config, skill: str, run: ProbeRunner = _probe, environ: Mapping[str, str] | None = None
+) -> dict[str, bool | None]:
+    question = (
+        "Without using any tools, answer from your system prompt and instructions only: "
+        f"do they list an available skill named {skill!r}? Reply YES or NO only."
+    )
+    return _probe_agents(cfg, question, run, environ)
+
+
 def run_check(cfg: Config) -> int:
     refuse_inherited_instructions(cfg.require_repo())
     stale = stale_daemon(cfg, os.environ)
@@ -589,15 +626,25 @@ def run_check(cfg: Config) -> int:
             f"smoke Claude daemon{pid} is running from before the last reset; run scripts/smoke reset"
         )
         return 1
-    line = canary(Path.home() / ".claude" / "CLAUDE.md")
-    if line is None:
-        print("no ~/.claude/CLAUDE.md to leak; nothing to probe")
+    home = Path.home()
+    line = canary(home / ".claude" / "CLAUDE.md")
+    skill = agents_skill(home)
+    if line is None and skill is None:
+        print("no ~/.claude/CLAUDE.md or ~/.agents skill to leak; nothing to probe")
         return 0
-    results = check(cfg, line)
-    labels = {False: "clean", True: "LOADS ~/.claude/CLAUDE.md", None: "probe failed (logged in?)"}
-    for agent, leak in results.items():
-        print(f"{agent}: {labels[leak]}")
-    return 0 if all(leak is False for leak in results.values()) else 1
+    clean = True
+    failed = "probe failed (logged in?)"
+    if line is not None:
+        labels = {False: "clean", True: "LOADS ~/.claude/CLAUDE.md", None: failed}
+        for agent, leak in check(cfg, line).items():
+            print(f"{agent}: {labels[leak]}")
+            clean = clean and leak is False
+    if skill is not None:
+        labels = {False: "clean", True: f"LOADS ~/.agents/skills/{skill}", None: failed}
+        for agent, leak in check_skill(cfg, skill).items():
+            print(f"{agent} (~/.agents/skills/{skill}): {labels[leak]}")
+            clean = clean and leak is False
+    return 0 if clean else 1
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -610,7 +657,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("n", type=int)
     sub.add_parser(
         "check",
-        help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md (one model turn each)",
+        help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md or ~/.agents skill",
     )
     w = sub.add_parser("watch", help="Log and print `fovea list` on every state change")
     w.add_argument("--interval", type=float, default=1.0)
