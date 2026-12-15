@@ -13,6 +13,7 @@ REASONS = {
     "dirty": "working tree has uncommitted changes",
     "unknown": "could not read the PR from GitHub",
     "status-unknown": "could not read the working tree status; retry",
+    "in-progress": "a merge or rebase is already in progress; finish or abort it with git",
     "no-pr": "no pull request exists for this branch",
     "already-merged": "the PR is already merged",
     "closed": "the PR is closed without merging",
@@ -32,6 +33,7 @@ class Facts:
     pr_found: bool = False
     gh_ok: bool = True
     status_ok: bool = True
+    operation: str = ""  # merge | rebase when a git operation is paused
     pr_number: str = ""
     pr_state: str = ""
     is_draft: bool = False
@@ -71,6 +73,8 @@ def choose_verdict(f: Facts) -> tuple[str, str]:
     state = indicator_state(f)
     if not f.status_ok:
         v = "status-unknown"
+    elif f.operation:
+        v = "in-progress"
     elif state == "dirty":
         v = LOCAL_VERDICTS[state]
     elif not f.gh_ok:

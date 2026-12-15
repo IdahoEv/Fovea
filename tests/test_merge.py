@@ -267,6 +267,7 @@ def test_sync_gate_each_refusal_has_its_own_verdict() -> None:
         "ready": dict(),
         "dirty": dict(dirty=[" M a.txt"]),
         "status-unknown": dict(status_ok=False),
+        "in-progress": dict(operation="merge"),
         "unknown": dict(gh_ok=False),
         "no-pr": dict(pr_found=False),
         "already-merged": dict(pr_state="MERGED"),
@@ -529,6 +530,28 @@ def test_unreadable_git_status_stops_before_github(merge_world: SimpleNamespace)
     result = run_merge(merge_world)
     assert result.returncode == 2
     assert "stopped=status-unknown" in result.stdout
+    assert "pr view" not in gh_calls(merge_world)
+    assert "pr merge" not in gh_calls(merge_world)
+
+
+def test_paused_merge_with_clean_status_stops_before_github(merge_world: SimpleNamespace) -> None:
+    (merge_world.repo / "feature.txt").write_text("main side\n", encoding="utf-8")
+    git(merge_world.repo, "add", "feature.txt")
+    git(merge_world.repo, "commit", "-qm", "main side")
+    (merge_world.wt / "feature.txt").write_text("feature side\n", encoding="utf-8")
+    git(merge_world.wt, "add", "feature.txt")
+    git(merge_world.wt, "commit", "-qm", "feature side")
+    view(merge_world)
+    conflict = subprocess.run(
+        ["git", "merge", "main"], cwd=merge_world.wt, capture_output=True, text=True, check=False
+    )
+    assert conflict.returncode != 0
+    git(merge_world.wt, "checkout", "--ours", "feature.txt")
+    git(merge_world.wt, "add", "feature.txt")
+    assert git(merge_world.wt, "status", "--porcelain") == ""
+    result = run_merge(merge_world)
+    assert result.returncode == 2
+    assert "stopped=in-progress" in result.stdout
     assert "pr view" not in gh_calls(merge_world)
     assert "pr merge" not in gh_calls(merge_world)
 

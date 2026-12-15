@@ -78,6 +78,10 @@ def _relation(worktree: Path, head: str, pr_head: str) -> str:
 
 def _facts(worktree: Path, branch: str, repo: str) -> tuple[sync_gate.Facts, forge.MergePrStatus | None]:
     facts = sync_gate.Facts(head=git.head_sha(worktree))
+    operation = git.operation_kind(worktree)
+    if operation or git.unmerged_paths(worktree):
+        facts.operation = operation or "merge"
+        return facts, None
     paths = git.changed_paths(worktree)
     if paths is None:
         facts.status_ok = False
