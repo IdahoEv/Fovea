@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import subprocess
 from pathlib import Path
@@ -112,6 +113,11 @@ def test_a_collected_snapshot_is_cached_with_the_collectors_read_time(hc: FakeHc
         ("", "no snapshot"),
         ("[1]", "no snapshot"),
         (payload(sessions=None), "no snapshot"),
+        (payload(sessions=["x"]), "malformed records"),
+        (payload(workstreams=["x"]), "malformed records"),
+        (payload(running_checks=["x"]), "malformed records"),
+        (payload(workstreams=[{"id": "w", "status": "ok", "record": "x"}]), "malformed records"),
+        (payload(workstreams=[{"id": "w", "status": "ok", "record": ["x"]}]), "malformed records"),
         (payload(schema_version=99), "v99 is newer"),
         (payload(schema_version=True), "no snapshot"),
         (payload(schema_version=False), "no snapshot"),
@@ -182,6 +188,24 @@ def test_bindings_survive_clearing_the_stale_cache(hc: FakeHc) -> None:
     hc.reply = payload(host_id=OTHER)
 
     assert "bound to" in run(T1).failed[0][1]
+
+
+def test_clearing_stale_entries_holds_the_cache_lock(hc: FakeHc, monkeypatch: pytest.MonkeyPatch) -> None:
+    run(T0)
+    held: list[bool] = []
+
+    def remove(_: Path) -> None:
+        with (paths.state_root() / "cache" / "hosts.lock").open() as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(False)
+            except BlockingIOError:
+                held.append(True)
+
+    monkeypatch.setattr(store, "remove_cache_file", remove)
+
+    assert cli.main(["clear-stale"]) == 0
+    assert held == [True]
 
 
 def test_an_unreadable_bindings_file_stops_binding_rather_than_rebinding(hc: FakeHc) -> None:
