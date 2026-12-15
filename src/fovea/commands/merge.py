@@ -15,7 +15,7 @@ from fovea.lifecycle import sync_gate
 from fovea.record import query
 from fovea.record.schema import RecordError
 from fovea.settings.layers import SettingsContext
-from fovea.settings.schema import VALID_MERGE_METHODS
+from fovea.settings.resolve import explain_key, validate_context
 
 EXIT_OK, EXIT_USAGE, EXIT_STOP = 0, 1, 2
 
@@ -55,20 +55,9 @@ def _stop_required(failures: tuple[merge_lc.RequiredFailure, ...]) -> int:
     return EXIT_STOP
 
 
-def _configured_method(ctx: SettingsContext) -> tuple[str | None, str]:
-    found = False
-    raw: object = None
-    for layer in reversed(ctx.layers):
-        if "git.merge_method" in layer.values:
-            found = True
-            raw = layer.values["git.merge_method"]
-            break
-    if not found:
-        return None, ""
-    value = str(raw) if raw is not None else ""
-    if value in VALID_MERGE_METHODS:
-        return value, ""
-    return None, value or "null"
+def _configured_method(ctx: SettingsContext) -> str | None:
+    winner, _ = explain_key("git.merge_method", ctx)
+    return str(winner.value) if winner is not None else None
 
 
 def _relation(worktree: Path, head: str, pr_head: str) -> str:
@@ -85,7 +74,11 @@ def _relation(worktree: Path, head: str, pr_head: str) -> str:
 
 def _facts(worktree: Path, branch: str, repo: str) -> tuple[sync_gate.Facts, forge.MergePrStatus | None]:
     facts = sync_gate.Facts(head=git.head_sha(worktree))
-    facts.dirty = [line for line in git.porcelain_status(worktree).splitlines() if line]
+    status_text = git.porcelain_status_or_none(worktree)
+    if status_text is None:
+        facts.status_ok = False
+        return facts, None
+    facts.dirty = [line for line in status_text.splitlines() if line]
     status: forge.MergePrStatus | None = None
     if facts.dirty:
         return facts, None
@@ -171,7 +164,12 @@ def handle(args: argparse.Namespace) -> int:
     head_branch = git.current_branch(worktree)
     if not head_branch:
         return _usage_error("detached HEAD; check out the PR branch")
-    branch = str(args.branch or head_branch)
+    if args.branch and args.branch != head_branch:
+        return _usage_error(
+            f"--branch {args.branch} differs from the checked-out branch {head_branch}; "
+            "check it out first"
+        )
+    branch = head_branch
     repo = git.repo_slug(worktree)
     repo_arg = repo if "/" in repo else ""
     tool = runtime.calling_tool(args)
@@ -179,11 +177,15 @@ def handle(args: argparse.Namespace) -> int:
         ctx = runtime.settings_for(worktree, calling_tool=tool)
     except git.GitError as exc:
         return _usage_error(str(exc))
-    configured, invalid = _configured_method(ctx)
-    if invalid:
-        return _usage_error(
-            f"git.merge_method={invalid!r} is not one of {', '.join(VALID_MERGE_METHODS)}"
-        )
+    config_errors = [issue for issue in validate_context(ctx) if issue.severity == "error"]
+    if config_errors:
+        for issue in config_errors:
+            print(
+                f"merge: {issue.file}:{issue.line} [{issue.layer}] {issue.key}: {issue.message}",
+                file=sys.stderr,
+            )
+        return EXIT_USAGE
+    configured = _configured_method(ctx)
 
     facts, status = _facts(worktree, branch, repo_arg)
     verdict, reason = sync_gate.choose_verdict(facts)
@@ -192,7 +194,8 @@ def handle(args: argparse.Namespace) -> int:
             failures = _required_checks(worktree, ctx, status)
             if failures:
                 return _stop_required(failures)
-        return _stop(verdict, reason)
+        print(sync_gate.render(facts, verdict, reason))
+        return EXIT_STOP
 
     failures = _required_checks(worktree, ctx, status)
     if failures:
@@ -206,8 +209,9 @@ def handle(args: argparse.Namespace) -> int:
     error = forge.merge_pr(repo_arg, status.number, method, facts.pr_head, cwd=str(worktree))
     if error:
         return _stop("merge-failed", error)
-    if forge.pr_merge_state(repo_arg, status.number, cwd=str(worktree)) != "MERGED":
-        return _stop("not-merged")
+    merge_state = forge.pr_merge_state(repo_arg, status.number, cwd=str(worktree))
+    if merge_state != "MERGED":
+        return _stop("not-merged" if merge_state else "merge-state-unknown")
 
     _record_merged(worktree, status)
     failure = forge.delete_remote_branch(repo, branch, facts.pr_head, cwd=str(worktree))

@@ -310,10 +310,14 @@ def unmerged_paths(cwd: str | Path) -> list[str]:
     return [line for line in _git_out(cwd, "diff", "--name-only", "--diff-filter=U").splitlines() if line]
 
 
-def porcelain_status(cwd: str | Path) -> str:
+def porcelain_status_or_none(cwd: str | Path) -> str | None:
     # Raw stdout: stripping would eat the leading space of an unstaged (" M") first line.
     res = _git(cwd, "status", "--porcelain")
-    return res.stdout if res.returncode == 0 else ""
+    return res.stdout if res.returncode == 0 else None
+
+
+def porcelain_status(cwd: str | Path) -> str:
+    return porcelain_status_or_none(cwd) or ""
 
 
 def _staged_paths(cwd: str | Path) -> list[str]:

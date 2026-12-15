@@ -12,6 +12,7 @@ REASONS = {
     "ready": "working tree clean, HEAD equals the PR head, PR open and mergeable",
     "dirty": "working tree has uncommitted changes",
     "unknown": "could not read the PR from GitHub",
+    "status-unknown": "could not read the working tree status; retry",
     "no-pr": "no pull request exists for this branch",
     "already-merged": "the PR is already merged",
     "closed": "the PR is closed without merging",
@@ -30,6 +31,7 @@ class Facts:
     head: str = ""
     pr_found: bool = False
     gh_ok: bool = True
+    status_ok: bool = True
     pr_number: str = ""
     pr_state: str = ""
     is_draft: bool = False
@@ -50,7 +52,7 @@ LOCAL_VERDICTS = {
 
 
 def indicator_state(f: Facts) -> str:
-    """Local/PR sync state for the statusline: clean, dirty, ahead, behind, diverged."""
+    """Local/PR sync state: clean, dirty, ahead, behind, diverged."""
     if f.dirty:
         return "dirty"
     if f.head_vs_pr == "ahead":
@@ -67,7 +69,9 @@ def indicator_state(f: Facts) -> str:
 def choose_verdict(f: Facts) -> tuple[str, str]:
     """First failing check wins; local state is judged before the PR's."""
     state = indicator_state(f)
-    if state == "dirty":
+    if not f.status_ok:
+        v = "status-unknown"
+    elif state == "dirty":
         v = LOCAL_VERDICTS[state]
     elif not f.gh_ok:
         v = "unknown"
@@ -93,7 +97,7 @@ def choose_verdict(f: Facts) -> tuple[str, str]:
 
 def render(f: Facts, verdict: str, reason: str) -> str:
     lines = [
-        f"verdict={verdict}",
+        f"stopped={verdict}",
         f"reason={reason}",
         f"pr_number={f.pr_number}",
         f"pr_state={f.pr_state}",

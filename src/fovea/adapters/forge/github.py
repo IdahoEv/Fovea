@@ -309,20 +309,21 @@ def pr_merge_state(
     *,
     run: Runner = ex.run,
     cwd: str | None = None,
-) -> str:
-    """The PR's uppercase state per GitHub, or "" when it cannot be read."""
+) -> str | None:
+    """The PR's uppercase state per GitHub, or None when it cannot be read."""
     argv = ["gh", "pr", "view", str(number), *_repo_args(repo), "--json", "state"]
     try:
         res = run(argv, cwd=cwd, timeout=STATUS_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
     if res.returncode != 0:
-        return ""
+        return None
     try:
         data = json.loads(res.stdout)
     except json.JSONDecodeError:
-        return ""
-    return str(data.get("state", "")).upper() if isinstance(data, dict) else ""
+        return None
+    state = str(data.get("state", "")).upper() if isinstance(data, dict) else ""
+    return state or None
 
 
 def delete_remote_branch(

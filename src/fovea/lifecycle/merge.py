@@ -28,6 +28,10 @@ STOP_REASONS = {
         "GitHub accepted the merge request but the PR is not merged (queued or auto-merge); "
         "nothing was deleted"
     ),
+    "merge-state-unknown": (
+        "GitHub accepted the merge request but the PR state could not be read; check the PR on "
+        "GitHub before deleting the branch (nothing was deleted)"
+    ),
 }
 
 PASSING_CONDITION = {
