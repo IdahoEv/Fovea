@@ -202,6 +202,9 @@ def handle(args: argparse.Namespace) -> int:
     facts, status = _facts(worktree, branch, repo_arg)
     base_ref = ""
     if status is not None and status.base:
+        if git.rev_verify(worktree, f"refs/remotes/origin/{status.base}"):
+            if not git.fetch_base(worktree, status.base):
+                return _usage_error(f"git fetch origin {status.base} failed")
         try:
             base_ref = git.branch_ref(worktree, status.base)
         except git.GitError as exc:

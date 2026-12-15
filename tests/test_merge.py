@@ -789,6 +789,46 @@ def test_base_branch_required_check_blocks_even_when_worktree_removes_it(
     assert "pr merge" not in gh_calls(merge_world)
 
 
+def _install_fetch_stub(world: SimpleNamespace, *, fail: bool = False) -> Path:
+    real_git = shutil.which("git")
+    assert real_git
+    fetch_log = world.pr_dir / "fetch.log"
+    body = (
+        "#!/bin/sh\n"
+        'if [ "$1" = "fetch" ]; then\n'
+        f'  echo "$*" >> "{fetch_log}"\n'
+        f"  exit {1 if fail else 0}\n"
+        "fi\n"
+        f'exec "{real_git}" "$@"\n'
+    )
+    stub = world.bin / "git"
+    stub.write_text(body, encoding="utf-8")
+    stub.chmod(0o755)
+    return fetch_log
+
+
+def test_pr_base_is_fetched_when_a_tracking_ref_exists(merge_world: SimpleNamespace) -> None:
+    head = view(merge_world)
+    git(merge_world.wt, "update-ref", "refs/remotes/origin/main", head)
+    fetch_log = _install_fetch_stub(merge_world)
+    result = run_merge(merge_world)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "fetch -q origin +refs/heads/main:refs/remotes/origin/main" in fetch_log.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_pr_base_fetch_failure_stops_before_merging(merge_world: SimpleNamespace) -> None:
+    head = view(merge_world)
+    git(merge_world.wt, "update-ref", "refs/remotes/origin/main", head)
+    fetch_log = _install_fetch_stub(merge_world, fail=True)
+    result = run_merge(merge_world)
+    assert result.returncode == 1
+    assert "git fetch origin main failed" in result.stderr
+    assert fetch_log.exists()
+    assert "pr merge" not in gh_calls(merge_world)
+
+
 def test_invalid_default_branch_config_does_not_block_merge_targeting_other_base(
     merge_world: SimpleNamespace,
 ) -> None:
