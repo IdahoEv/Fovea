@@ -794,6 +794,22 @@ def test_agents_skill_parses_frontmatter_opencode_sanitizes(
     assert owner_skill_id(tmp_path) == "alpha"
 
 
+def test_agents_skill_sanitize_preserves_valid_flow_collections(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    write_owner_skill(
+        skills / "owner-skill" / "SKILL.md",
+        "metadata: {opencode/autoinvoke: false}\n",
+    )
+    path = skills / "owner-skill" / "SKILL.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "description: An owner skill", "description: Use when: reviewing PRs"
+        ),
+        encoding="utf-8",
+    )
+    assert owner_skill_id(tmp_path) is None
+
+
 def test_agents_skill_rejects_a_null_frontmatter_name(tmp_path: Path) -> None:
     path = tmp_path / ".agents" / "skills" / "alpha" / "SKILL.md"
     path.parent.mkdir(parents=True)
@@ -915,9 +931,7 @@ def test_check_skill_probes_each_agent_for_the_skill(tmp_path: Path) -> None:
         calls.append((argv, env))
         return 0, answers[argv[0]]
 
-    results = smoke.check_skill(
-        c, "owner-skill", run=run, environ={"HOME": "/h", "OPENCODE": "1"}
-    )
+    results = smoke.check_skill(c, "owner-skill", run=run, environ={"HOME": "/h", "OPENCODE": "1"})
     assert results == {"claude": True, "opencode": False}
     for argv, env in calls:
         assert "owner-skill" in " ".join(argv)
@@ -926,9 +940,7 @@ def test_check_skill_probes_each_agent_for_the_skill(tmp_path: Path) -> None:
 
 
 def test_check_skill_probes_id_and_frontmatter_name(tmp_path: Path) -> None:
-    c = smoke.Config(
-        root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT
-    )
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
     calls: list[list[str]] = []
 
     def run(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
@@ -1012,9 +1024,7 @@ def test_run_check_probes_an_agents_skill_alongside_the_claude_md(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
     monkeypatch.setattr(smoke, "check", lambda cfg, line: {"claude": False, "opencode": False})
-    monkeypatch.setattr(
-        smoke, "check_skill", lambda cfg, name: {"claude": False, "opencode": True}
-    )
+    monkeypatch.setattr(smoke, "check_skill", lambda cfg, name: {"claude": False, "opencode": True})
     c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
     assert smoke.run_check(c) == 1
     out = capsys.readouterr().out

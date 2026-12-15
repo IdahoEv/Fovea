@@ -556,6 +556,12 @@ def _sanitize_frontmatter(text: str) -> str:
         if not value or value in {">", "|"} or value.startswith(("'", '"')):
             lines.append(line)
             continue
+        try:
+            if isinstance(yaml.safe_load(line), dict):
+                lines.append(line)
+                continue
+        except yaml.YAMLError:
+            pass
         if ":" not in value and not re.match(r"^[\[{].*[\]}]\s*\S", value):
             lines.append(line)
             continue
