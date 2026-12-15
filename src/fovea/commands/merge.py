@@ -195,19 +195,16 @@ def handle(args: argparse.Namespace) -> int:
     repo = git.repo_slug(worktree)
     repo_arg = repo if "/" in repo else ""
     tool = runtime.calling_tool(args)
-    ctx, error_code = _settings(worktree, tool)
-    if ctx is None:
-        return error_code
-
     facts, status = _facts(worktree, branch, repo_arg)
+    base_ref = ""
     if status is not None and status.base:
         try:
             base_ref = git.branch_ref(worktree, status.base)
         except git.GitError as exc:
             return _usage_error(str(exc))
-        ctx, error_code = _settings(worktree, tool, base_ref=base_ref)
-        if ctx is None:
-            return error_code
+    ctx, error_code = _settings(worktree, tool, base_ref=base_ref)
+    if ctx is None:
+        return error_code
     configured = _configured_method(ctx)
     verdict, reason = sync_gate.choose_verdict(facts)
     if verdict != "ready":

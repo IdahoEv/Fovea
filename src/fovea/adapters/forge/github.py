@@ -326,6 +326,21 @@ def pr_merge_state(
     return state or None
 
 
+def _resolve_repo(repo: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:
+    if "/" in repo:
+        return repo
+    try:
+        res = run(
+            ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+            cwd=cwd,
+            timeout=STATUS_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    name = res.stdout.strip() if res.returncode == 0 else ""
+    return name if "/" in name else ""
+
+
 def delete_remote_branch(
     repo: str,
     branch: str,
@@ -335,7 +350,9 @@ def delete_remote_branch(
     cwd: str | None = None,
 ) -> str:
     """Delete the remote branch if it still points at the merged head; "" when gone or deleted."""
-    target = repo if "/" in repo else "{owner}/{repo}"
+    target = _resolve_repo(repo, run=run, cwd=cwd)
+    if not target:
+        return "could not determine the GitHub repository for remote branch deletion"
     ref_argv = ["gh", "api", f"repos/{target}/git/ref/heads/{branch}", "--jq", ".object.sha"]
     try:
         ref = run(ref_argv, cwd=cwd, timeout=STATUS_TIMEOUT)

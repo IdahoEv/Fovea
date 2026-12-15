@@ -472,7 +472,7 @@ def test_invalid_configured_method_is_usage_error(merge_world: SimpleNamespace) 
     assert result.returncode == 1
     assert "git.merge_method" in result.stderr
     assert "pr merge" not in gh_calls(merge_world)
-    assert "pr view" not in gh_calls(merge_world)
+    assert "api -X" not in gh_calls(merge_world)
 
 
 def test_every_sync_gate_refusal_stops_without_merging(merge_world: SimpleNamespace) -> None:
@@ -657,7 +657,7 @@ def test_merge_refuses_unmet_required_review_and_names_setting_and_location(
     assert "api -X" not in gh_calls(merge_world)
 
 
-def test_unparsable_config_blocks_merge_before_github(merge_world: SimpleNamespace) -> None:
+def test_unparsable_config_blocks_merge(merge_world: SimpleNamespace) -> None:
     commit_config(merge_world, "reviews:\n  audit:\n    source: local\n    required: true\n  bad: [\n")
     view(merge_world)
     result = run_merge(merge_world)
@@ -665,8 +665,8 @@ def test_unparsable_config_blocks_merge_before_github(merge_world: SimpleNamespa
     cfg = merge_world.wt / ".fovea/config.yaml"
     assert f"{cfg}:" in result.stderr
     assert "YAML parse error" in result.stderr
-    assert "pr view" not in gh_calls(merge_world)
     assert "pr merge" not in gh_calls(merge_world)
+    assert "api -X" not in gh_calls(merge_world)
 
 
 def test_invalid_required_value_blocks_merge_naming_setting_and_location(
@@ -682,8 +682,8 @@ def test_invalid_required_value_blocks_merge_naming_setting_and_location(
     cfg = merge_world.wt / ".fovea/config.yaml"
     assert "reviews.audit.required" in result.stderr
     assert f"{cfg}:5" in result.stderr
-    assert "pr view" not in gh_calls(merge_world)
     assert "pr merge" not in gh_calls(merge_world)
+    assert "api -X" not in gh_calls(merge_world)
 
 
 def test_merge_refuses_unknown_required_condition(merge_world: SimpleNamespace) -> None:
@@ -764,6 +764,25 @@ def test_base_branch_required_check_blocks_even_when_worktree_removes_it(
     assert "blocked by reviews.audit.required" in result.stdout
     assert "base branch" in result.stdout
     assert "pr merge" not in gh_calls(merge_world)
+
+
+def test_invalid_default_branch_config_does_not_block_merge_targeting_other_base(
+    merge_world: SimpleNamespace,
+) -> None:
+    cfg_main = merge_world.repo / ".fovea" / "config.yaml"
+    cfg_main.parent.mkdir(parents=True)
+    cfg_main.write_text("reviews:\n  bad: [\n", encoding="utf-8")
+    git(merge_world.repo, "add", ".")
+    git(merge_world.repo, "commit", "-qm", "broken default config")
+    git(merge_world.repo, "checkout", "-q", "-b", "release")
+    cfg_main.write_text("{}\n", encoding="utf-8")
+    git(merge_world.repo, "add", ".")
+    git(merge_world.repo, "commit", "-qm", "clean release config")
+    git(merge_world.repo, "checkout", "-q", "main")
+    view(merge_world, base="release")
+    result = run_merge(merge_world)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Merged #5" in result.stdout
 
 
 def test_pr_base_branch_required_check_is_loaded_instead_of_default_branch(
