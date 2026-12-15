@@ -64,12 +64,12 @@ def helper_row(**fields: Any) -> Row:
 
 
 def test_titles_mark_helpers_and_attention() -> None:
-    assert screens.render_title("simple_list", helper_row(), settings()) == "↳[!][TALK] check redirects"
+    assert screens.render_title("simple_list", helper_row(), settings()) == "↳[!][TALK] check redirects NA"
 
 
 def test_rich_title_adds_project_and_pr() -> None:
     row = helper_row(kind="workstream", tags=("PR",), project="acme/widget", ticket="Is7", pr=12)
-    assert screens.render_title("rich_title", row, settings()) == "[PR] widget Is7 check redirects PR #12"
+    assert screens.render_title("rich_title", row, settings()) == "[PR] widget Is7 check redirects NA PR #12"
 
 
 MERGED = {"number": 4, "state": "merged", "merged_at": "2026-12-10T00:00:00Z"}
@@ -133,7 +133,7 @@ def test_an_empty_list_has_no_rows() -> None:
 def test_rich_title_shows_git_sync_for_a_known_tree() -> None:
     tree = TreeState(changed=1, ahead=2, compared_with="origin/x")
     title = screens.render_title("rich_title", helper_row(), settings(), tree=tree)
-    assert title == "↳[!][TALK] check redirects *↑2"
+    assert title == "↳[!][TALK] check redirects NA *↑2"
 
 
 def test_rich_title_shows_color_and_links_only_when_rich() -> None:
@@ -175,6 +175,13 @@ def test_rows_with_different_list_templates_keep_their_own_separator_and_widths(
     assert screens.render_list_rows(rows, separated, row_contexts=[separated, plain]) == [
         "Is100 | one", "Is2  two",
     ]
+
+
+def test_memory_fallback_treats_na_as_unavailable() -> None:
+    ctx = settings('ui:\n  templates:\n    simple_list: "{memory|unknown}"\n')
+    assert screens.render_title("simple_list", helper_row(memory="NA"), ctx) == "unknown"
+    assert screens.render_title("simple_list", helper_row(kind="workstream", memory="NA"), ctx) == "unknown"
+    assert screens.render_title("simple_list", helper_row(memory="~630 MB"), ctx) == "~630 MB"
 
 
 def test_usage_values_show_na_without_a_reading() -> None:
