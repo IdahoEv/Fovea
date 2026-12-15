@@ -18,13 +18,13 @@ Prepares a worktree, workstream record and kickoff for a ticket, then launches a
 
 Run `fovea start <group> --session <id>` from the repository (any checkout of it). It:
 
-- fetches the tickets (tracker module: "Fetch a ticket"), names the workstream from the head ticket (see the naming default printed in step 1), and creates the worktree and branch beside the main checkout;
+- fetches the tickets (tracker module: "Fetch a ticket"), names the workstream from the head ticket's `Fovea Workstream Slug` line or its title (see the naming default printed in step 1), and creates the worktree and branch beside the main checkout;
 - writes `<worktree>/.workstream.json` (`stage: plan`) and the open-workstream index entry;
 - marks each ticket in progress;
 - renders the kickoff (step 1 of which runs `fovea prompt kickoff`) into the worktree's git dir;
 - writes the pending-launch file, then launches the session as the workstream's lead with the launcher for your agent (`launch.launcher`; `bg` on Claude Code on macOS, `opencode` on OpenCode, `none` elsewhere).
 
-Useful flags: `--slug "<2-5 words>"` when the head title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
+Useful flags: `--slug "<2-5 words>"` to override the head ticket's slug line or when its title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
 
 It prints `worktree=`, `branch=`, `workstream=`, `kickoff=`, `launcher=`, `launched=` and, when known, `session=`.
 

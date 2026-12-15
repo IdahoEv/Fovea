@@ -180,6 +180,41 @@ def list_cache_hosts(root: Path | None = None) -> list[dict[str, Any]]:
     return [snapshot for _, snapshot in list_cache_host_files(root)]
 
 
+def read_host_bindings(root: Path | None = None) -> dict[str, str]:
+    """Herdr core ID to Fovea host ID. Raises when the file exists but can't be trusted."""
+    path = paths.host_bindings_path(root)
+    data = _read_object(path)
+    if data is None:
+        return {}
+    bindings = data.get("bindings")
+    if data.get("schema_version") != SCHEMA_VERSION or not isinstance(bindings, dict):
+        raise UnreadableRecord(path, "not a host bindings file")
+    return {str(k): str(v) for k, v in bindings.items()}
+
+
+UNSUPPORTED_SCHEMA = "schema_version_unsupported"
+_IDENTITY_KEYS = ("schema_version", "id", "tool", "native_id", "workstream_id", "role", "cwd", "repo")
+
+
+def newer_schema(data: Any) -> bool:
+    version = data.get("schema_version") if isinstance(data, dict) else None
+    return isinstance(version, int) and version > SCHEMA_VERSION
+
+
+def readable_session(session: dict[str, Any]) -> dict[str, Any]:
+    """A record from a newer Fovea keeps only what identifies it; its other fields may have changed meaning."""
+    if not newer_schema(session):
+        return session
+    kept = {k: session[k] for k in _IDENTITY_KEYS if k in session}
+    return {**kept, "state": "open"}
+
+
+def readable_entry(entry: WorkstreamEntry) -> WorkstreamEntry:
+    if not newer_schema(entry.record):
+        return entry
+    return WorkstreamEntry(entry.id, entry.path, "unreadable", None, UNSUPPORTED_SCHEMA)
+
+
 def read_cache_pr(owner: str, repo: str, number: int, root: Path | None = None) -> dict[str, Any] | None:
     return _read_optional(paths.cache_pr_path(owner, repo, number, root))
 
@@ -242,7 +277,7 @@ def load_host(root: Path | None = None) -> HostState:
             workstreams.append(WorkstreamEntry(file.stem, "", "unreadable", None, f"index entry: {exc.reason}"))
             continue
         if data is not None:
-            workstreams.append(load_workstream_entry(data))
+            workstreams.append(readable_entry(load_workstream_entry(data)))
     return HostState(
-        sessions=tuple(list_sessions(root)), workstreams=tuple(workstreams), readings=list_readings(root)
+        sessions=tuple(readable_session(s) for s in list_sessions(root)), workstreams=tuple(workstreams), readings=list_readings(root)
     )

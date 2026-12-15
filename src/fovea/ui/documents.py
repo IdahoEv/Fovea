@@ -14,13 +14,64 @@ STOPWORDS = frozenset(
      "is", "be", "it", "this", "that", "update", "misc"}
 )
 MAX_SLUG_WORDS = 5
+_SLUG_LINE_RE = re.compile(r"^\s*Fovea Workstream Slug:\s*(.*?)\s*$")
+_SUGGESTED_SLUG_RE = re.compile(r"^[a-z0-9]{1,30}(?: [a-z0-9]{1,30}){1,4}$")
+_TICKET_KEY_RE = re.compile(r"^[a-z]{1,4}\d+$")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def slug_from_title(title: str) -> str:
     """2–5 lowercase words distilled from a ticket title (ticket prefixes like `F3:` dropped)."""
     text = re.sub(r"^[A-Za-z]{0,4}\d+[:.)\]-]\s*", "", title.strip())
-    words = [w for w in re.split(r"[^a-z0-9]+", text.lower()) if w and w not in STOPWORDS]
+    words = [w[:30] for w in re.split(r"[^a-z0-9]+", text.lower()) if w and w not in STOPWORDS]
     return " ".join(words[:MAX_SLUG_WORDS])
+
+
+def _indent_columns(line: str) -> int:
+    col = 0
+    for ch in line:
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - col % 4
+        else:
+            break
+    return col
+
+
+def slug_from_body(body: str) -> str:
+    """Suggested slug from the first plain-text `Fovea Workstream Slug:` line, or '' when absent or malformed."""
+    fence = ""
+    for line in body.splitlines():
+        if fence:
+            close = _FENCE_OPEN_RE.match(line)
+            if (
+                close is not None
+                and close.group(1)[0] == fence[0]
+                and len(close.group(1)) >= len(fence)
+                and not close.group(2).strip()
+            ):
+                fence = ""
+            continue
+        opening = _FENCE_OPEN_RE.match(line)
+        if opening is not None and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+            fence = opening.group(1)
+            continue
+        if _indent_columns(line) >= 4:
+            continue
+        match = _SLUG_LINE_RE.match(line)
+        if match is None:
+            continue
+        slug = match.group(1)
+        if not _SUGGESTED_SLUG_RE.fullmatch(slug):
+            return ""
+        if any(
+            word in STOPWORDS or word.isdigit() or _TICKET_KEY_RE.fullmatch(word)
+            for word in slug.split()
+        ):
+            return ""
+        return slug
+    return ""
 
 
 @dataclass(frozen=True)

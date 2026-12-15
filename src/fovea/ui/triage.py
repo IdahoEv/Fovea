@@ -7,7 +7,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-from fovea.record.query import HostState, WorkstreamEntry
+from fovea.record.query import (
+    HostState,
+    WorkstreamEntry,
+    newer_schema,
+    readable_entry,
+    readable_session,
+)
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
 from fovea.ui.screens import ScreenTemplateError, render_list_rows
@@ -23,6 +29,7 @@ from fovea.ui.view import (
     build_rows,
     is_dir,
     seconds_old,
+    urgency_group,
 )
 
 LIST_REQUEST_CHARS = 80
@@ -41,17 +48,22 @@ def host_label(host_id: str) -> str:
 def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
     """A snapshot back as the host state and running checks it was taken from."""
     workstreams = tuple(
-        WorkstreamEntry(str(w.get("id", "")), str(w.get("path", "")), str(w.get("status", "")), w.get("record"),
-                        str(w.get("reason", "")))
+        readable_entry(WorkstreamEntry(
+            str(w.get("id", "")), str(w.get("path", "")), str(w.get("status", "")), w.get("record"),
+            str(w.get("reason", "")),
+        ))
         for w in snapshot.get("workstreams", [])
         if isinstance(w, dict)
     )
-    sessions = tuple(s for s in snapshot.get("sessions", []) if isinstance(s, dict))
+    received = [s for s in snapshot.get("sessions", []) if isinstance(s, dict)]
+    newer = {str(s.get("id", "")) for s in received if newer_schema(s)}
+    sessions = tuple(readable_session(s) for s in received)
     running = {
         str(c.get("session_id", "")): str(c.get("state", "unknown"))
         for c in snapshot.get("running_checks", [])
         if isinstance(c, dict)
     }
+    running.update(dict.fromkeys(newer, "unknown"))
     carried_readings = snapshot.get("readings")
     readings = (
         {str(k): v for k, v in carried_readings.items() if isinstance(v, dict)}
@@ -62,6 +74,8 @@ def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
 
 def unreadable(snapshot: Mapping[str, Any]) -> str:
     """Why a host snapshot can't be interpreted, or "" when it can."""
+    if "sessions" not in snapshot and snapshot.get("collect_error"):
+        return str(snapshot["collect_error"])
     version = snapshot.get("schema_version")
     if not isinstance(version, int) or isinstance(version, bool):
         return "snapshot unreadable"
@@ -77,8 +91,10 @@ def is_current(read_at: str, now: str) -> bool:
 
 
 def is_stale(snapshot: Mapping[str, Any], now: str) -> bool:
-    """Its entries belong in the stale section: unreadable, or too old to stand for now."""
-    return bool(unreadable(snapshot)) or not is_current(str(snapshot.get("read_at", "")), now)
+    """Its entries belong in the stale section: unreadable, last collection failed, or too old to stand for now."""
+    if unreadable(snapshot) or snapshot.get("collect_error"):
+        return True
+    return not is_current(str(snapshot.get("read_at", "")), now)
 
 
 def latest_per_host(snapshots: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -146,8 +162,28 @@ def _anywhere(path: str) -> bool:
 def _on_host(row: Row, label: str, stale: bool, read_at: str) -> Row:
     """Only a stale entry carries its own read time; a current one was read with the list."""
     read_at = read_at if stale else ""
-    helpers = tuple(replace(h, host=label, stale=stale, read_at=read_at) for h in row.helpers)
+    if stale:
+        row = _last_seen(row)
+    helpers = tuple(
+        replace(_last_seen(h) if stale else h, host=label, stale=stale, read_at=read_at) for h in row.helpers
+    )
     return replace(row, host=label, stale=stale, read_at=read_at, helpers=helpers)
+
+
+def _last_seen(row: Row) -> Row:
+    """A stale row says what was last seen, never what is true now: no live status and no readiness."""
+    status, note, group, since = row.status, row.last_activity, row.group, row.since
+    if status in (*LIVE_STATUSES, "ended", "unknown"):
+        note = note if status == "unknown" else f"last seen {status}"
+        status = "unknown"
+    if row.ready_to_merge and not row.done:
+        group, since = urgency_group(list(row.alerts), False, status)
+    agent = f"{row.agent.removesuffix('?')}?" if row.agent else ""
+    tags = tuple(t for t in row.tags if t != "!" or row.alerts)
+    return replace(
+        row, status=status, last_activity=note, group=group, since=since, agent=agent, tags=tags,
+        status_since="", ready_to_merge=False, waiting_on_teammate=False, remaining=(),
+    )
 
 
 def filter_rows(rows: list[Row], *, project: str = "", host: str = "") -> list[Row]:
@@ -170,8 +206,12 @@ def _alert_text(alert: Alert, now: str) -> str:
     return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
 
 
+def _read_note(row: Row, now: str) -> str:
+    return f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
+
+
 def _status(row: Row, now: str, *, brief: bool = False) -> str:
-    read = f" [{row.host}, read {age(row.read_at, now) or '?'} ago]" if row.stale else ""
+    read = f" [{_read_note(row, now)}]" if row.stale else ""
     if row.status in LIVE_STATUSES and row.status_since:
         return f"{row.status} {age(row.status_since, now)}{read}"
     if row.last_activity and row.status in ("unknown", "ended") and not brief:
@@ -224,7 +264,7 @@ def _status_note(row: Row, now: str, *, brief: bool = False) -> str:
     elif row.last_activity and row.status in ("unknown", "ended") and not brief:
         bits.append(f"({row.last_activity})")
     if row.stale:
-        bits.append(f"[{row.host}, read {age(row.read_at, now) or '?'} ago]")
+        bits.append(f"[{_read_note(row, now)}]")
     return " ".join(bits)
 
 

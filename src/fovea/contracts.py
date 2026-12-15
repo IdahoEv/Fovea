@@ -7,6 +7,12 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class HerdrMachine:
+    name: str
+    core_id: str
+
+
+@dataclass(frozen=True)
 class TicketFact:
     provider: str
     id: str

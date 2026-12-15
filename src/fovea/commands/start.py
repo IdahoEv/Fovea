@@ -37,7 +37,10 @@ UNATTENDED_OPT_IN = Path.home() / ".config" / "github-review-unattended"
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     start = subparsers.add_parser("start", help="Start a ticket (or a comma chain) in its own worktree and session")
     start.add_argument("tickets", help="Ticket id, or a comma-separated chain (12,13)")
-    start.add_argument("--slug", default="", help="Workstream slug (default: distilled from the head ticket title)")
+    start.add_argument(
+        "--slug", default="",
+        help="Workstream slug (default: the head ticket's Fovea Workstream Slug line, else distilled from its title)",
+    )
     start.add_argument(
         "--launcher", default="", choices=launch.LAUNCHER_CHOICES,
         help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
@@ -138,7 +141,12 @@ def handle_start(args: argparse.Namespace) -> int:
     except TrackerError as exc:
         return runtime.fail(str(exc))
 
-    slug = args.slug or documents.slug_from_title(tickets[0].title) or f"ticket {ids[0]}"
+    slug = (
+        args.slug
+        or documents.slug_from_body(tickets[0].body)
+        or documents.slug_from_title(tickets[0].title)
+        or f"ticket {ids[0]}"
+    )
     naming = NamingContext(tickets=tuple(tickets), slug=slug, provider=provider, tags="[PLAN]")
     branch = surface_name("branch", naming, ctx)
     wt_name = surface_name("worktree", naming, ctx)

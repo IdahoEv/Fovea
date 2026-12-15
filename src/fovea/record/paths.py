@@ -76,6 +76,14 @@ def cache_host_path(host_id: str, root: Path | None = None) -> Path:
     return (root or state_root()) / "cache" / "hosts" / f"{_component(host_id, 'host id')}.json"
 
 
+def drop_copy_path(workstream_id: str, root: Path | None = None) -> Path:
+    return (root or state_root()) / "drops" / f"{_component(workstream_id, 'workstream id')}.json"
+
+
+def host_bindings_path(root: Path | None = None) -> Path:
+    return (root or state_root()) / "host-bindings.json"
+
+
 def cache_pr_path(owner: str, repo: str, number: int, root: Path | None = None) -> Path:
     name = f"{_component(owner, 'owner')}__{_component(repo, 'repo')}__{number}.json"
     return (root or state_root()) / "cache" / "prs" / name

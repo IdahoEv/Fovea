@@ -195,6 +195,12 @@ def handle(args: argparse.Namespace) -> int:
 
     ctx = runtime.settings_for(directory, calling_tool=tool)
     values = resolve_all(ctx)
+    if name == "governor" and record.get("purpose_source") != "user":
+        try:
+            record = session_lc.set_purpose(str(record["id"]), "governor", source="agent", env=env)
+        except (RecordError, query.UnreadableRecord) as exc:
+            return runtime.fail(str(exc))
+        out[1] = session_lc.role_line(record)
     out.append(source_line())
     if name == "kickoff":
         out.extend(_workstream_lines(directory))
@@ -212,6 +218,6 @@ def handle(args: argparse.Namespace) -> int:
     if tool != "claude":
         adapter = assets.asset("assets", "prompts", "backends", f"{tool}.md")
         if adapter.is_file():
-            out += ["", f"Backend adapter: `{adapter}` — apply its construct map to every Claude construct."]
+            out += ["", f"Backend adapter: `{adapter}` — apply its run protocol and construct map to every Claude construct."]
     print("\n".join(out))
     return 0

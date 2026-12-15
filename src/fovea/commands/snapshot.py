@@ -8,20 +8,23 @@ import os
 import re
 import shutil
 import sys
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from fovea.adapters.agent import claude, opencode
+from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
+from fovea.adapters.ui import herdr
 from fovea.adapters.worktree import git
-from fovea.commands import discovery, pr_cache, runtime, targets
-from fovea.contracts import TreeState
+from fovea.commands import collect, discovery, pr_cache, runtime, targets
+from fovea.contracts import AgentSessionFacts, TreeState
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
-from fovea.settings.layers import SettingsContext
+from fovea.settings.layers import SettingsContext, load_context
 from fovea.ui import detail, screens, templates, triage, view
 from fovea.ui import snapshot as ui_snapshot
 
@@ -34,6 +37,87 @@ class Gathered:
     running: dict[str, str]
     settings: dict[str, SettingsContext]
     now: str
+    memory: dict[str, str] = field(default_factory=dict)
+
+
+SESSION_KINDS = ("standalone", "helper")
+
+
+def _memory_facts(data: Gathered) -> list[AgentSessionFacts]:
+    facts: list[AgentSessionFacts] = []
+    for session in data.host.sessions:
+        tool = str(session.get("tool", ""))
+        native_id = str(session.get("native_id", ""))
+        if not tool or not native_id:
+            continue
+        raw_proc = session.get("process")
+        proc: Mapping[str, Any] = raw_proc if isinstance(raw_proc, dict) else {}
+        raw_pid = proc.get("pid")
+        pid = raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None
+        sid = str(session.get("id", ""))
+        state = str(data.running.get(sid, "unknown"))
+        if session.get("state") == "ended":
+            state = "not_running"
+        facts.append(
+            AgentSessionFacts(
+                tool=tool,
+                native_id=native_id,
+                cwd=str(session.get("cwd", "")),
+                repo=str(session.get("repo", "")),
+                transcript_path=str(session.get("transcript_path", "")),
+                pid=pid,
+                process_started_at=str(proc.get("started_at", "")),
+                running_state=state,
+            )
+        )
+    return facts
+
+
+def _memory_values(data: Gathered) -> dict[str, str]:
+    """One per-session memory sample for the whole command; a failed sample degrades every session to NA."""
+    facts = _memory_facts(data)
+    ids = [str(session.get("id", "")) for session in data.host.sessions if session.get("id")]
+    if not any(fact.pid is not None for fact in facts):
+        return {sid: "NA" for sid in ids}
+    try:
+        sample = host_memory.sample_memory(facts)
+        return {sid: host_memory.session_memory(sample, sid) for sid in ids}
+    except Exception:
+        return {sid: "NA" for sid in ids}
+
+
+def _attach_memory_detail(found: dict[str, Any], memory: Mapping[str, str]) -> None:
+    kind = str(found.get("kind", ""))
+    sid = str(found.get("id", "") or "")
+    found["memory"] = memory.get(sid, "NA") if kind in ("session", *SESSION_KINDS) and sid else "NA"
+    sessions = found.get("sessions")
+    if isinstance(sessions, list):
+        for session in sessions:
+            if isinstance(session, dict):
+                _attach_memory_detail(session, memory)
+    workstream = found.get("workstream")
+    if isinstance(workstream, dict):
+        _attach_memory_detail(workstream, memory)
+
+
+def _attach_list_memory(rows: list[view.Row], memory: Mapping[str, str], local_label: str) -> list[view.Row]:
+    out: list[view.Row] = []
+    for row in rows:
+        if row.host != local_label:
+            out.append(row)
+            continue
+        helpers = tuple(
+            replace(helper, memory=memory.get(helper.session_id, "NA"))
+            if helper.kind in SESSION_KINDS else helper
+            for helper in row.helpers
+        )
+        if row.kind in SESSION_KINDS:
+            out.append(replace(row, memory=memory.get(row.session_id, "NA"), helpers=helpers))
+        elif helpers:
+            out.append(replace(row, helpers=helpers))
+        else:
+            out.append(row)
+    return out
 
 
 def resume_command(tool: str, native_id: str) -> str:
@@ -47,7 +131,10 @@ def resume_command(tool: str, native_id: str) -> str:
 def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
-    running = {str(s.get("id")): "unknown" if s.get("state") == "ended" else check(s) for s in host.sessions}
+    running = {
+        str(s.get("id")): "unknown" if s.get("state") == "ended" or query.newer_schema(s) else check(s)
+        for s in host.sessions
+    }
     return Gathered(host, running, targets.settings_by_workstream(host), utc_now())
 
 
@@ -55,7 +142,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst = subparsers.add_parser("list", help="Workstreams, worktrees and sessions across hosts, most urgent first")
     lst.add_argument("--json", action="store_true")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
-    lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR state without reading GitHub")
+    lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR and host state")
     lst.add_argument("--project", default="", help="Only entries of this owner/repo")
     lst.add_argument("--host", default="", help="Only entries of the host whose ID starts with this")
     lst.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
@@ -133,8 +220,9 @@ def _title_header(
     width = shutil.get_terminal_size().columns if rich else 0
 
     def render(budget: int | None) -> str:
+        row = replace(detail.header_row(found), memory=str(found.get("memory") or "NA"))
         return screens.render_title(
-            "rich_title" if rich else "simple_list", detail.header_row(found), ctx,
+            "rich_title" if rich else "simple_list", row, ctx,
             tree=tree, rich=rich, width=budget,
         )
 
@@ -166,6 +254,7 @@ def _workstream_output(
         project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
         readings=data.host.readings, settings_fallback=ctx,
     )
+    _attach_memory_detail(found, data.memory)
     header = _title_header(found, ctx, tree, titled=titled, warned=warned)
     return found, detail.render_workstream_detail(found, shown=shown, header=header)
 
@@ -186,6 +275,7 @@ def _session_output(
         tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", ""))),
         ctx=ctx,
     )
+    _attach_memory_detail(found, data.memory)
     warned: set[str] = set()
     header = _title_header(found, ctx, tree, titled=titled, warned=warned)
     text = detail.render_session_detail(found, header=header)
@@ -209,6 +299,7 @@ def _worktree_output(
         worktree, here, data.running, data.now, resume_command, tree=tree, host=host_id,
         readings=data.host.readings, ctx=ctx,
     )
+    _attach_memory_detail(found, data.memory)
     header = _title_header(found, ctx, tree, titled=titled)
     return found, detail.render_worktree_detail(found, header=header)
 
@@ -227,6 +318,7 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
         return render(obj, data, host_id, titled=not args.json)
     unreadable = _unreadable_session(args.id)
     if unreadable is not None:
+        _attach_memory_detail(unreadable, data.memory)
         return unreadable, detail.render_unreadable_session(unreadable)
     worktree = _unlinked_worktree(data.host, args.id, args.dir) if args.id else None
     return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None
@@ -234,6 +326,7 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
 
 def _show(args: argparse.Namespace) -> int:
     data = gather(args.session or "")
+    data = replace(data, memory=_memory_values(data))
     try:
         output = _output(args, data)
     except (ValueError, session_lc.CallingSessionError) as exc:
@@ -256,6 +349,11 @@ def _list(args: argparse.Namespace) -> int:
     if not args.no_refresh and pr_cache.refresh(prs, now=data.now).settled:
         data = gather()
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
+    hosts = collect.configured_hosts(load_context())
+    if not args.no_refresh:
+        collect.collect(hosts, now=data.now, local_host_id=host_id)
+    for machine, why in collect.errors(hosts):
+        print(f"warning: {machine}: {why}", file=sys.stderr)
     projects = _projects(data.host)
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,
@@ -268,6 +366,8 @@ def _list(args: argparse.Namespace) -> int:
         projects=projects, local_host=host_id, settings_fallback=default_settings, settings_for=_safe_settings,
     )
     rows = triage.filter_rows(rows, project=args.project, host=args.host)
+    data = replace(data, memory=_memory_values(data))
+    rows = _attach_list_memory(rows, data.memory, triage.host_label(host_id))
     if args.json:
         print(json.dumps({"read_at": data.now, "entries": [r.to_dict() for r in rows]}, indent=2))
         return 0
@@ -296,6 +396,7 @@ def _snapshot(args: argparse.Namespace) -> int:
         readings=query.list_readings(),
         unlinked_worktrees=discovery.unlinked_worktrees(data.host),
         projects=_projects(data.host),
+        herdr_core_id=herdr.local_core_id(),
     )
     print(json.dumps(payload, indent=2))
     return 0

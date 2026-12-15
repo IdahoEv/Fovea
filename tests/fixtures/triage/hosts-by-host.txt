@@ -11,5 +11,5 @@
   ◇  opencode?  talk docs  [TALK]  unknown (idle 20m ago)
   ≋             ws-aaaaaaaaaaa5  gone
 Stale (2)
-  ≋  claude     docs pass  [PLAN]  idle 15m [9b8a7c6d, read 15m ago]
+  ≋  claude?    docs pass  [PLAN]  unknown (last seen idle) [9b8a7c6d, read 15m ago]
   ?             host 7e6d5c4b  unknown [7e6d5c4b, read 2m ago]

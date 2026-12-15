@@ -197,6 +197,8 @@ def test_show_a_corrupt_session_record_as_unknown(state_root: Path, capsys: pyte
     (state_root / "sessions" / "claude-broken.json").write_text("{", encoding="utf-8")
     rc, out = run_cli(capsys, "show", "claude-broken")
     assert rc == 0 and "status: unknown (record unreadable" in out
+    rc, out = run_cli(capsys, "show", "claude-broken", "--json")
+    assert rc == 0 and json.loads(out)["memory"] == "NA"
 
 
 def test_show_does_not_read_a_session_path_outside_the_store(state_root: Path, capsys: pytest.CaptureFixture[str]) -> None:

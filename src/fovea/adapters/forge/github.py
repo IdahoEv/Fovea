@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from fovea.adapters import exec as ex
@@ -26,7 +29,10 @@ class RateLimited(ForgeError):
 STATUS_FIELDS = (
     "number,state,headRefOid,mergedAt,isDraft,url,mergeable,reviewDecision,latestReviews,statusCheckRollup"
 )
+MERGE_STATUS_FIELDS = f"{STATUS_FIELDS},baseRefName"
 STATUS_TIMEOUT = 20
+MERGEABLE_TRIES = 4
+MERGE_RETRY_DELAY = 2.0
 RATE_LIMIT_RE = re.compile(r"rate limit|HTTP 429", re.IGNORECASE)
 FAILED_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}
 FAILED_STATES = {"FAILURE", "ERROR"}
@@ -123,6 +129,51 @@ def _approval(decision: object, latest_reviews: object) -> str:
     return "approved" if "APPROVED" in states else "none"
 
 
+@dataclass(frozen=True)
+class MergePrStatus:
+    number: int
+    state: str
+    head: str = ""
+    checks: str = "unknown"
+    approval: str = "unknown"
+    conflicts: str = "unknown"
+    draft: bool = False
+    merged_at: str = ""
+    url: str = ""
+    base: str = ""
+
+
+def _status_from_data(data: dict[str, object]) -> PrStatus:
+    facts = _facts(data)
+    return PrStatus(
+        number=facts.number,
+        state=facts.state,
+        head=facts.head,
+        checks=_checks(data.get("statusCheckRollup")),
+        approval=_approval(data.get("reviewDecision"), data.get("latestReviews")),
+        conflicts={"MERGEABLE": "clean", "CONFLICTING": "conflicting"}.get(str(data.get("mergeable", "")), "unknown"),
+        draft=bool(data.get("isDraft")),
+        merged_at=facts.merged_at,
+        url=facts.url,
+    )
+
+
+def _merge_status_from_data(data: dict[str, object]) -> MergePrStatus:
+    facts = _facts(data)
+    return MergePrStatus(
+        number=facts.number,
+        state=facts.state,
+        head=facts.head,
+        checks=_checks(data.get("statusCheckRollup")),
+        approval=_approval(data.get("reviewDecision"), data.get("latestReviews")),
+        conflicts={"MERGEABLE": "clean", "CONFLICTING": "conflicting"}.get(str(data.get("mergeable", "")), "unknown"),
+        draft=bool(data.get("isDraft")),
+        merged_at=facts.merged_at,
+        url=facts.url,
+        base=facts.base,
+    )
+
+
 def pr_status(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None = None) -> PrStatus:
     argv = ["gh", "pr", "view", str(number), *_repo_args(repo), "--json", STATUS_FIELDS]
     try:
@@ -138,18 +189,191 @@ def pr_status(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None =
         raise ForgeError(f"gh pr view returned unreadable output: {exc}") from exc
     if not isinstance(data, dict):
         raise ForgeError("gh pr view returned unreadable output")
-    facts = _facts(data)
-    return PrStatus(
-        number=facts.number,
-        state=facts.state,
-        head=facts.head,
-        checks=_checks(data.get("statusCheckRollup")),
-        approval=_approval(data.get("reviewDecision"), data.get("latestReviews")),
-        conflicts={"MERGEABLE": "clean", "CONFLICTING": "conflicting"}.get(str(data.get("mergeable", "")), "unknown"),
-        draft=bool(data.get("isDraft")),
-        merged_at=facts.merged_at,
-        url=facts.url,
-    )
+    return _status_from_data(data)
+
+
+def _merge_retry_delay() -> float:
+    for name in ("FOVEA_MERGE_RETRY_DELAY", "SYNC_GATE_RETRY_DELAY"):
+        raw = os.environ.get(name, "").strip()
+        if raw:
+            try:
+                return max(0.0, float(raw))
+            except ValueError:
+                continue
+    return MERGE_RETRY_DELAY
+
+
+def merge_pr_status(
+    repo: str,
+    branch: str,
+    *,
+    run: Runner = ex.run,
+    cwd: str | None = None,
+    attempts: int = MERGEABLE_TRIES,
+    delay: float | None = None,
+) -> MergePrStatus | None:
+    """The PR for `branch`, retrying while GitHub is still computing mergeability; None when no PR exists."""
+    retry_delay = _merge_retry_delay() if delay is None else delay
+    fields = MERGE_STATUS_FIELDS
+    data: dict[str, object] = {}
+    tries = max(1, attempts)
+    for attempt in range(tries):
+        argv = ["gh", "pr", "view", branch, *_repo_args(repo), "--json", fields]
+        try:
+            res = run(argv, cwd=cwd, timeout=STATUS_TIMEOUT)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ForgeError(f"gh pr view failed: {exc}") from exc
+        if res.returncode != 0:
+            message = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+            if "no pull requests found" in message.lower():
+                return None
+            raise (RateLimited if RATE_LIMIT_RE.search(message) else ForgeError)(
+                f"gh pr view failed: {message}"
+            )
+        try:
+            parsed = json.loads(res.stdout)
+        except json.JSONDecodeError as exc:
+            raise ForgeError(f"gh pr view returned unreadable output: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise ForgeError("gh pr view returned unreadable output")
+        data = parsed
+        if str(data.get("mergeable", "")) != "UNKNOWN" or str(data.get("state", "")).upper() != "OPEN":
+            break
+        if attempt < tries - 1 and retry_delay > 0:
+            time.sleep(retry_delay)
+    return _merge_status_from_data(data)
+
+
+def allowed_merge_methods(
+    repo: str = "",
+    *,
+    run: Runner = ex.run,
+    cwd: str | None = None,
+) -> dict[str, bool] | None:
+    argv = [
+        "gh",
+        "repo",
+        "view",
+        *([repo] if repo else []),
+        "--json",
+        "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed",
+    ]
+    try:
+        res = run(argv, cwd=cwd, timeout=STATUS_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return {str(k): bool(v) for k, v in data.items() if isinstance(v, (bool, int))}
+
+
+def merge_pr(
+    repo: str,
+    number: int | str,
+    method: str,
+    head: str,
+    *,
+    run: Runner = ex.run,
+    cwd: str | None = None,
+) -> str:
+    """Merge the PR at `head`; "" on success, else GitHub's first error line."""
+    argv = [
+        "gh",
+        "pr",
+        "merge",
+        str(number),
+        f"--{method}",
+        "--match-head-commit",
+        head,
+        *_repo_args(repo),
+    ]
+    try:
+        res = run(argv, cwd=cwd, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    if res.returncode == 0:
+        return ""
+    lines = (res.stderr.strip() or res.stdout.strip()).splitlines()
+    return lines[0] if lines else f"gh pr merge failed with exit {res.returncode}"
+
+
+def pr_merge_state(
+    repo: str,
+    number: int | str,
+    *,
+    run: Runner = ex.run,
+    cwd: str | None = None,
+) -> str | None:
+    """The PR's uppercase state per GitHub, or None when it cannot be read."""
+    argv = ["gh", "pr", "view", str(number), *_repo_args(repo), "--json", "state"]
+    try:
+        res = run(argv, cwd=cwd, timeout=STATUS_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return None
+    state = str(data.get("state", "")).upper() if isinstance(data, dict) else ""
+    return state or None
+
+
+def _resolve_repo(repo: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:
+    if "/" in repo:
+        return repo
+    try:
+        res = run(
+            ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+            cwd=cwd,
+            timeout=STATUS_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    name = res.stdout.strip() if res.returncode == 0 else ""
+    return name if "/" in name else ""
+
+
+def delete_remote_branch(
+    repo: str,
+    branch: str,
+    merged_head: str,
+    *,
+    run: Runner = ex.run,
+    cwd: str | None = None,
+) -> str:
+    """Delete the remote branch if it still points at the merged head; "" when gone or deleted."""
+    target = _resolve_repo(repo, run=run, cwd=cwd)
+    if not target:
+        return "could not determine the GitHub repository for remote branch deletion"
+    ref_argv = ["gh", "api", f"repos/{target}/git/ref/heads/{branch}", "--jq", ".object.sha"]
+    try:
+        ref = run(ref_argv, cwd=cwd, timeout=STATUS_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    if ref.returncode != 0:
+        if "Not Found" in ref.stderr or "Reference does not exist" in ref.stderr:
+            return ""
+        lines = ref.stderr.strip().splitlines()
+        return lines[0] if lines else "unknown error"
+    if ref.stdout.strip() != merged_head:
+        return "remote branch no longer points at the merged head"
+    delete_argv = ["gh", "api", "-X", "DELETE", f"repos/{target}/git/refs/heads/{branch}"]
+    try:
+        res = run(delete_argv, cwd=cwd, timeout=STATUS_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    if res.returncode == 0 or "Reference does not exist" in res.stderr:
+        return ""
+    lines = res.stderr.strip().splitlines()
+    return lines[0] if lines else "unknown error"
 
 
 def create_pr(
@@ -186,3 +410,10 @@ def request_review(repo: str, number: int, reviewer: str, *, run: Runner = ex.ru
     handle = "@copilot" if reviewer == "copilot" else reviewer
     res = run(["gh", "pr", "edit", str(number), *_repo_args(repo), "--add-reviewer", handle], cwd=cwd, timeout=60)
     return res.returncode == 0
+
+
+def close_pr(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None = None) -> None:
+    """Close a pull request without merging it."""
+    res = run(["gh", "pr", "close", str(number), *_repo_args(repo)], cwd=cwd, timeout=60)
+    if res.returncode != 0:
+        raise ForgeError(f"gh pr close failed: {res.stderr.strip()}")

@@ -86,6 +86,7 @@ class Row:
     quota_stale: bool = False
     model: str = ""
     effort: str = ""
+    memory: str = "NA"
     context_percent: float | None = None
     cost_usd: float | None = None
     helpers: tuple[Row, ...] = field(default_factory=tuple)
