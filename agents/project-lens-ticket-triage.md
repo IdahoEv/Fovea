@@ -14,9 +14,9 @@ Follow the project-lens-contract skill: snapshot input, finding-line format, wor
 
 ## Ticket pull
 
-Run `tracker.sh list --state open` once. Exit 2 (provider cannot list): report one P2 finding "triage skipped: provider cannot list" and stop. Any other failure, or `"truncated": true`: report one P1 finding "ticket pull failed/truncated" and stop. Triage on a partial set misleads.
+Run `fovea tracker list --state open` once. Exit 2 (provider cannot list): report one P2 finding "triage skipped: provider cannot list" and stop. Any other failure, or `"truncated": true`: report one P1 finding "ticket pull failed/truncated" and stop. Triage on a partial set misleads.
 
-Also run `tracker.sh list --state closed` for the state-consistency check, with the same failure and `"truncated": true` handling; a partial closed set would silently miss closed blockers.
+Also run `fovea tracker list --state closed` for the state-consistency check, with the same failure and `"truncated": true` handling; a partial closed set would silently miss closed blockers.
 
 ## Checks
 

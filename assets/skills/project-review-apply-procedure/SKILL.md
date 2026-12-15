@@ -6,23 +6,13 @@ user-invocable: false
 
 # Project Review Apply Procedure
 
-Review, then act. Filing and queueing are done by scripts; this procedure only wires them together. Never close or edit a ticket that existed before this run.
+Review, then act. Filing and queueing are done by `fovea` subcommands; this procedure only wires them together. Never close or edit a ticket that existed before this run.
 
-## 1. Resolve context and tools
+## 1. Resolve context
 
-- Repo (`gh repo view --json owner,name --jq '"\(.owner.login)/\(.name)"'`), default branch (`repo-facts.sh default-branch`), working directory (`git rev-parse --show-toplevel`). Stop if any fails.
-- Tools: `project-review-config.sh`, `project-review-apply.sh`, `tracker.sh`, `pending-actions.sh` must be on `PATH`. Do not look in `~/.local/bin` specifically; if `command -v project-review-apply.sh` is empty, stop and report that the workflow install (cloud adapter run protocol) did not run.
+- Repo (`gh repo view --json owner,name --jq '"\(.owner.login)/\(.name)"'`), default branch (`fovea repo-facts default-branch`), working directory (`git rev-parse --show-toplevel`). Stop if any fails.
 - Config file: `<working directory>/.claude/project-review.md` if present, else the overlay via `fovea project-config find project-review.md` (optional; skip silently when the overlay is absent). None found: report-only.
-- Parse it: `project-review-config.sh <file> > "${TMPDIR:-/tmp}/pr-config.json"`. A non-zero exit is a config error: stop and report its message, run nothing else.
-
-### Tracker access
-
-Run `gh auth status`. Success: the `github` provider works; skip this subsection. Failure (cloud sessions without a usable `gh` token): the scripts cannot reach GitHub, so stage the tickets yourself through the GitHub MCP tools:
-
-- `TRACKER_MCP_DIR="${TMPDIR:-/tmp}/tracker-mcp"`; create it.
-- List every open and every closed issue (`mcp__github__list_issues`, paging until exhausted; drop pull requests). Write `$TRACKER_MCP_DIR/issues-open.json` and `issues-closed.json`, each an array of `{"id":<number>,"title":"…","state":"OPEN|CLOSED","labels":["name"],"url":"…","updated":"<ISO time>","body":"…"}`.
-- Use `Tracker provider: github-mcp` and `Tracker data dir: <that path>` below, and `PR_PROVIDER=github-mcp TRACKER_MCP_DIR=<path>` before `project-review-apply.sh` in §3.
-- No MCP GitHub tools either: continue without staging. The review's ticket pull then aborts and nothing is delivered; say so.
+- Parse it: `fovea project-review-config <file> > "${TMPDIR:-/tmp}/pr-config.json"`. A non-zero exit is a config error: stop and report its message, run nothing else.
 
 ## 2. Review
 
@@ -35,8 +25,6 @@ Default branch: <branch>
 Working directory: <absolute cwd>
 Flags: <--force and/or --window N | (none)>
 Findings block: yes
-Tracker provider: github-mcp        # only when tickets were staged above
-Tracker data dir: <path>            # only when tickets were staged above
 ```
 
 If the manager reports the activity gate skipped the run or aborted, deliver nothing and act on nothing: print its message and stop.
@@ -46,9 +34,8 @@ If the manager reports the activity gate skipped the run or aborted, deliver not
 Split the report: the findings block (the fenced `project-review-findings` JSON) goes to `${TMPDIR:-/tmp}/pr-findings.json`; everything before it is the report body.
 
 - `.actions` is `null` (no § Actions): report-only. Skip to §4.
-- Otherwise run `project-review-apply.sh "${TMPDIR:-/tmp}/pr-findings.json" "${TMPDIR:-/tmp}/pr-config.json"` and append its tab-separated output to the report under `## Actions taken`. A non-zero exit is reported, not retried; delivery still happens.
-- Every ticket body must include a `Fovea Workstream Slug: <slug>` line following the workstream naming default printed in step 1. The script writes only the finding body and key, so for each ticket it reports as `filed`, re-read the body with `gh issue view`, append the line, write it back with `gh issue edit --body-file`, and re-read to confirm it landed; retry a failed edit once, then report any failure under `## Actions taken`. This slug-line edit is the only edit allowed to a newly filed ticket.
-- With `github-mcp`, the script cannot file: it writes each request to `$TRACKER_MCP_DIR/create/<n>.json` (`{title,body,labels}`) and queues the finding. Before `mcp__github__issue_write`, append a `Fovea Workstream Slug: <slug>` line (per the naming default) to the request `body`. Create each request as an issue with `mcp__github__issue_write` (labels that don't exist: retry without), list the URLs under `## Actions taken`, and delete the request file. Each ticket body already carries its `project-review-key`, so the next run dedups.
+- Otherwise run `fovea project-review-apply "${TMPDIR:-/tmp}/pr-findings.json" "${TMPDIR:-/tmp}/pr-config.json"` and append its tab-separated output to the report under `## Actions taken`. A non-zero exit is reported, not retried; delivery still happens.
+- Every ticket body must include a `Fovea Workstream Slug: <slug>` line following the workstream naming default printed in step 1. The command writes only the finding body and key, so for each ticket it reports as `filed`, re-read the body with `gh issue view`, append the line, write it back with `gh issue edit --body-file`, and re-read to confirm it landed; retry a failed edit once, then report any failure under `## Actions taken`. This slug-line edit is the only edit allowed to a newly filed ticket.
 - `doc_pr` true and § Review state has paths: one PR from a new branch (named after the ticket branch or `<N>-slug` in a cloud session) editing only those paths (backlog/archive/pending-actions) using this run's results; never edit anything else. `fovea open-pr`; never push the default branch. A failure here is reported under `## Actions taken` and does not block delivery.
 
 ## 4. Deliver

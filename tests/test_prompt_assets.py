@@ -63,16 +63,11 @@ EXTERNAL_HELPER_ALLOWLIST = frozenset({
     "finalize-check.sh",
     "finalize-run.sh",
     "migrate-use-when.sh",
-    "pending-actions.sh",
     "pr-body.sh",
-    "project-review-apply.sh",
-    "project-review-config.sh",
     "prune-worktrees.sh",
-    "repo-facts.sh",
     "request-review.sh",
     "review-unattended.sh",
     "session-label.sh",
-    "tracker.sh",
     "wf-event.sh",
 })
 # Generic documentation placeholders in lint-command examples; never real scripts, so checked by exact token.

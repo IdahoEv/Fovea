@@ -17,4 +17,4 @@ The scheduled-run entry point: a scheduler's stored prompt is this command alone
 
 Every ticket filed includes a `Fovea Workstream Slug: <slug>` line in its body, following the workstream naming default printed in step 1.
 
-Load the `project-review-apply-procedure` skill and follow it with the arguments given. In a cloud session, run the host adapter's run protocol first (`workflow/adapters/claude-cloud.md`) so the workflow tools and the `gh` shim are on `PATH`.
+Load the `project-review-apply-procedure` skill and follow it with the arguments given.

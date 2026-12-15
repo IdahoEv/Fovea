@@ -50,11 +50,11 @@ Create one detached checkout of `origin/<default_branch>` shared by all lenses:
 
 ## 4. Tracker pull (truncation abort)
 
-Pull open and closed issues through the provider seam. When the kickoff has `Tracker provider: <name>` and `Tracker data dir: <path>`, add `--provider <name>` and prefix each call with `TRACKER_MCP_DIR=<path>` (the launcher staged the issues there because `gh` cannot authenticate):
+Pull open and closed issues through the provider seam:
 
 ```bash
-tracker.sh list --state open
-tracker.sh list --state closed
+fovea tracker list --state open
+fovea tracker list --state closed
 ```
 
 - **Exit 2** (provider cannot list): set `tracker_mode=unavailable` and continue in report-only mode (triage will report skipped; no live tracker `ALREADY TICKETED` matching).
