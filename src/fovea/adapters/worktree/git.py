@@ -525,6 +525,13 @@ def remote_branch_absent(cwd: str | Path, branch: str, remote: str = "origin") -
     return res.returncode == 2
 
 
+def remote_branch_present(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
+    """Whether `remote` is configured and has `branch`; a repo with no such remote has nothing to delete."""
+    if _git(cwd, "remote", "get-url", remote).returncode != 0:
+        return False
+    return not remote_branch_absent(cwd, branch, remote)
+
+
 def push_branch(
     cwd: str | Path,
     branch: str,
@@ -561,3 +568,27 @@ def push_branch(
         return ""
     lines = res.stderr.strip().splitlines() or ["git push failed"]
     return next((line.strip() for line in lines if "[rejected]" in line), lines[-1])
+
+
+def unpushed_commits(cwd: str | Path, remote: str = "origin", ref: str = "HEAD") -> list[str] | None:
+    """One-line subjects of `ref`'s commits that no ref of `remote` has; None when git can't say."""
+    res = _git(cwd, "log", "--oneline", ref, "--not", f"--remotes={remote}")
+    return res.stdout.splitlines() if res.returncode == 0 else None
+
+
+def delete_local_branch(cwd: str | Path, branch: str) -> str:
+    """Force-delete a local branch; "" on success or when it is already gone, else the failure text."""
+    if not branch_exists(cwd, branch):
+        return ""
+    res = _git(cwd, "branch", "-D", branch)
+    return "" if res.returncode == 0 else (res.stderr.strip().splitlines() or ["git branch -D failed"])[-1]
+
+
+def delete_remote_branch(cwd: str | Path, branch: str, remote: str = "origin") -> str:
+    """Delete `remote`'s copy of `branch`; "" on success or when it is already gone, else the failure text."""
+    if not remote_branch_present(cwd, branch, remote):
+        return ""
+    res = _git(cwd, "push", remote, "--delete", branch)
+    if res.returncode == 0:
+        return ""
+    return (res.stderr.strip().splitlines() or ["git push --delete failed"])[-1]

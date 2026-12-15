@@ -410,3 +410,10 @@ def request_review(repo: str, number: int, reviewer: str, *, run: Runner = ex.ru
     handle = "@copilot" if reviewer == "copilot" else reviewer
     res = run(["gh", "pr", "edit", str(number), *_repo_args(repo), "--add-reviewer", handle], cwd=cwd, timeout=60)
     return res.returncode == 0
+
+
+def close_pr(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None = None) -> None:
+    """Close a pull request without merging it."""
+    res = run(["gh", "pr", "close", str(number), *_repo_args(repo)], cwd=cwd, timeout=60)
+    if res.returncode != 0:
+        raise ForgeError(f"gh pr close failed: {res.stderr.strip()}")
