@@ -277,6 +277,26 @@ def test_a_retry_finishes_a_drop_whose_worktree_is_already_gone(
     assert BRANCH not in git(repo, "branch", "--list", BRANCH)
 
 
+def test_a_retry_summary_lists_the_branch_commits_that_are_still_unpushed(
+    ws: dict[str, Any], world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt = wt_of(ws)
+    (wt / "extra.txt").write_text("x", encoding="utf-8")
+    git(wt, "add", "extra.txt")
+    git(wt, "commit", "-m", "unpushed work")
+    answer(monkeypatch, "y")
+    monkeypatch.setattr(git_adapter, "delete_local_branch", lambda cwd, branch: "branch is checked out elsewhere")
+
+    assert drop(ws) == 4
+    capsys.readouterr()
+
+    answer(monkeypatch, "n")
+    drop(ws)
+
+    out = capsys.readouterr().out
+    assert "resuming an earlier drop" in out and "unpushed commits (" in out and "unpushed work" in out
+
+
 def test_an_unreadable_record_is_reported_and_only_identified_things_are_removed(
     ws: dict[str, Any], world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

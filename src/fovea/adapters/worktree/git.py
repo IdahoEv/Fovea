@@ -570,9 +570,9 @@ def push_branch(
     return next((line.strip() for line in lines if "[rejected]" in line), lines[-1])
 
 
-def unpushed_commits(cwd: str | Path, remote: str = "origin") -> list[str] | None:
-    """One-line subjects of HEAD's commits that no ref of `remote` has; None when git can't say."""
-    res = _git(cwd, "log", "--oneline", "HEAD", "--not", f"--remotes={remote}")
+def unpushed_commits(cwd: str | Path, remote: str = "origin", ref: str = "HEAD") -> list[str] | None:
+    """One-line subjects of `ref`'s commits that no ref of `remote` has; None when git can't say."""
+    res = _git(cwd, "log", "--oneline", ref, "--not", f"--remotes={remote}")
     return res.stdout.splitlines() if res.returncode == 0 else None
 
 

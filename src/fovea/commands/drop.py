@@ -147,11 +147,16 @@ def _resumed_facts(
     branch = str(context.get("branch", ""))
     main = str(context.get("main", ""))
     repo = str(context.get("repo", ""))
-    pr, pr_known = _pr_of(repo, branch, main) if main and Path(main).is_dir() else (None, False)
+    reachable = bool(main) and Path(main).is_dir()
+    pr, pr_known = _pr_of(repo, branch, main) if reachable else (None, False)
+    unpushed = (
+        git.unpushed_commits(main, ref=branch) if reachable and branch and git.branch_exists(main, branch) else []
+    )
     return Facts(
         kind="workstream", key=entry.id, name=str(context.get("name", entry.id)), path=entry.path, branch=branch,
         main=main, repo=repo, record=record, index=saved.get("index"), resumed=True,
-        changed=[], unpushed=[], sessions=_folder_sessions(None, entry.id, check, env), pr=pr, pr_known=pr_known,
+        changed=[], unpushed=unpushed, sessions=_folder_sessions(None, entry.id, check, env), pr=pr,
+        pr_known=pr_known,
         remote_branch=git.remote_branch_present(main, branch) if main and branch and Path(main).is_dir() else None,
     )
 
