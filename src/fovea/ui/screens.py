@@ -93,7 +93,9 @@ def entry_values(
         {
             "model": TemplateValue(row.model or None, unavailable="NA"),
             "effort": TemplateValue(row.effort or None, unavailable="NA"),
-            "memory": TemplateValue(row.memory or None, unavailable="NA"),
+            "memory": TemplateValue(
+                row.memory if row.memory and row.memory != "NA" else None, unavailable="NA"
+            ),
             "context": _usage_value(row.context_percent, row.quota_stale, "NA"),
             "context.bar": TemplateValue(None, unavailable="NA"),
             "cost": _usage_value(row.cost_usd, row.quota_stale, "$NA", money=True),

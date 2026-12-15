@@ -561,7 +561,9 @@ def test_shared_server_memory_shows_na_and_failed_sample_degrades_to_na(
 ) -> None:
     from fovea.contracts import MemorySample
 
-    first = str(session_lc.start(AgentSessionFacts(tool="claude", native_id="distinct", cwd=str(repo)), env=ENV).record["id"])
+    first = str(session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="distinct", cwd=str(repo), pid=1234), env=ENV
+    ).record["id"])
     second = str(session_lc.start(AgentSessionFacts(tool="opencode", native_id="shared", cwd=str(repo)), env=ENV).record["id"])
     session_lc.set_purpose(first, "distinct", source="user", env=ENV)
     session_lc.set_purpose(second, "shared", source="user", env=ENV)
@@ -593,3 +595,23 @@ def test_shared_server_memory_shows_na_and_failed_sample_degrades_to_na(
     assert rc == 0 and "~630 MB" not in text and text.count("NA") >= 2
     rc, out = run_cli(capsys, "show", first)
     assert rc == 0 and out.splitlines()[0].endswith("NA")
+
+
+def test_sessions_without_a_recorded_pid_are_na_without_sampling(
+    state_root: Path, repo: Path, running: dict[str, str], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sid = str(session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="no-pid", cwd=str(repo)), env=ENV
+    ).record["id"])
+    session_lc.set_purpose(sid, "no pid", source="user", env=ENV)
+    running[sid] = "running"
+
+    def unexpected_sample(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("sample_memory must not run when no session has a PID")
+
+    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", unexpected_sample)
+    rc, out = run_cli(capsys, "show", sid, "--json")
+    assert rc == 0 and json.loads(out)["memory"] == "NA"
+    entries = {entry["session_id"]: entry for entry in list_json(capsys) if entry.get("session_id")}
+    assert entries[sid]["memory"] == "NA"

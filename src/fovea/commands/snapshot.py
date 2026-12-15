@@ -13,7 +13,6 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters import exec as ex
 from fovea.adapters.agent import claude, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
@@ -41,10 +40,6 @@ class Gathered:
 
 
 SESSION_KINDS = ("standalone", "helper")
-
-
-def _silent_run(*_args: Any, **_kwargs: Any) -> ex.CommandResult:
-    return ex.CommandResult(returncode=1, stdout="", stderr="")
 
 
 def _memory_facts(data: Gathered) -> list[AgentSessionFacts]:
@@ -81,16 +76,10 @@ def _memory_values(data: Gathered) -> dict[str, str]:
     """One per-session memory sample for the whole command; a failed sample degrades every session to NA."""
     facts = _memory_facts(data)
     ids = [str(session.get("id", "")) for session in data.host.sessions if session.get("id")]
+    if not any(fact.pid is not None for fact in facts):
+        return {sid: "NA" for sid in ids}
     try:
-        if any(fact.pid is not None for fact in facts):
-            sample = host_memory.sample_memory(facts)
-        else:
-            try:
-                sample = host_memory.sample_memory(facts, run=_silent_run)
-            except TypeError as exc:
-                if "unexpected keyword argument" not in str(exc):
-                    raise
-                sample = host_memory.sample_memory(facts)
+        sample = host_memory.sample_memory(facts)
         return {sid: host_memory.session_memory(sample, sid) for sid in ids}
     except Exception:
         return {sid: "NA" for sid in ids}
@@ -325,6 +314,7 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
         return render(obj, data, host_id, titled=not args.json)
     unreadable = _unreadable_session(args.id)
     if unreadable is not None:
+        _attach_memory_detail(unreadable, data.memory)
         return unreadable, detail.render_unreadable_session(unreadable)
     worktree = _unlinked_worktree(data.host, args.id, args.dir) if args.id else None
     return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None

@@ -177,6 +177,13 @@ def test_rows_with_different_list_templates_keep_their_own_separator_and_widths(
     ]
 
 
+def test_memory_fallback_treats_na_as_unavailable() -> None:
+    ctx = settings('ui:\n  templates:\n    simple_list: "{memory|unknown}"\n')
+    assert screens.render_title("simple_list", helper_row(memory="NA"), ctx) == "unknown"
+    assert screens.render_title("simple_list", helper_row(kind="workstream", memory="NA"), ctx) == "unknown"
+    assert screens.render_title("simple_list", helper_row(memory="~630 MB"), ctx) == "~630 MB"
+
+
 def test_usage_values_show_na_without_a_reading() -> None:
     ctx = settings(
         'ui:\n  templates:\n    simple_list: "{model} {effort} {context} {context.bar} {cost} {quota_5h} {quota_7d}"\n'
