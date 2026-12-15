@@ -237,6 +237,25 @@ def test_an_older_attempt_that_cannot_list_machines_does_not_overwrite_a_newer_r
     assert "collect_error" not in cached() and cached()["attempted_at"] == T1
 
 
+@pytest.mark.parametrize("failing", ["machine", "exec"])
+def test_a_failure_does_not_overwrite_a_same_second_read_that_landed_while_it_ran(
+    hc: FakeHc, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    def overlapped(argv: list[str], **kwargs: Any) -> CommandResult:
+        if argv[1] != failing:
+            return hc(argv, **kwargs)
+        monkeypatch.setattr(herdr, "_run", hc)
+        run(T1)
+        return CommandResult(1, "", "boom")
+
+    run(T0)
+    monkeypatch.setattr(herdr, "_run", overlapped)
+
+    run(T1)
+
+    assert "collect_error" not in cached() and cached()["read_at"] == T1
+
+
 def test_a_deadline_beyond_the_hc_limit_is_capped(hc: FakeHc) -> None:
     run(hosts=[collect.HostConfig("tower", timeout=900)])
 

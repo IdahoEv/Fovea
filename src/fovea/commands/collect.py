@@ -125,7 +125,14 @@ def _superseded(machine: str, now: str, root: Path | None) -> bool:
     return any(str(s.get("attempted_at", "")) > now for _, s in _entries(machine, root))
 
 
-def _mark_failed(machine: str, why: str, now: str, root: Path | None) -> None:
+def _last_read(machine: str, root: Path | None) -> str:
+    return max((str(s.get("read_at", "")) for _, s in _entries(machine, root)), default="")
+
+
+def _mark_failed(machine: str, why: str, now: str, seen: str, root: Path | None) -> None:
+    # Times have one-second resolution, so a read that landed during this attempt can tie with it.
+    if seen != now and _last_read(machine, root) == now:
+        return
     entries = _entries(machine, root)
     if not entries:
         entries = [(paths.cache_host_path(machine, root),
@@ -148,7 +155,7 @@ def _keep(machine: str, host_id: str, data: dict[str, Any], now: str, root: Path
 
 
 def _collect_one(
-    host: HostConfig, known: dict[str, HerdrMachine], now: str, local_host_id: str, root: Path | None
+    host: HostConfig, known: dict[str, HerdrMachine], now: str, seen: str, local_host_id: str, root: Path | None
 ) -> str:
     """Returns why the host could not be read, or "" once its snapshot is cached."""
     failure, data = "", None
@@ -170,7 +177,7 @@ def _collect_one(
                 return ""
             except CollectError as exc:
                 failure = str(exc)
-        _mark_failed(host.machine, failure, now, root)
+        _mark_failed(host.machine, failure, now, seen, root)
     return failure
 
 
@@ -183,6 +190,7 @@ def collect(
         return report
     known: dict[str, HerdrMachine] = {}
     unavailable = ""
+    seen = {h.machine: _last_read(h.machine, root) for h in due}
     try:
         known = herdr.machines()
     except herdr.HerdrError as exc:
@@ -191,10 +199,10 @@ def collect(
         if unavailable:
             with store.host_cache_lock(root):
                 if not _superseded(host.machine, now, root):
-                    _mark_failed(host.machine, unavailable, now, root)
+                    _mark_failed(host.machine, unavailable, now, seen[host.machine], root)
             failure = unavailable
         else:
-            failure = _collect_one(host, known, now, local_host_id, root)
+            failure = _collect_one(host, known, now, seen[host.machine], local_host_id, root)
         if failure:
             report.failed.append((host.machine, failure))
         else:
