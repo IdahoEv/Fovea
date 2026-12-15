@@ -460,6 +460,18 @@ def test_a_worktree_with_no_record_is_dropped_by_branch(
     assert not wt.exists() and "loose" not in git(repo, "branch", "--list", "loose")
 
 
+def test_an_indexed_workstream_dropped_by_its_branch_is_closed_like_one_dropped_by_id(
+    ws: dict[str, Any], world: World, monkeypatch: pytest.MonkeyPatch, repo: Path
+) -> None:
+    wt = wt_of(ws)
+    answer(monkeypatch, "y")
+
+    assert cli.main(["drop", BRANCH, "--dir", str(repo)]) == 0
+
+    assert not wt.exists()
+    assert query.read_index(ws["id"]) is None
+
+
 def test_the_main_checkout_is_never_dropped(
     state_root: Path, repo: Path, world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:

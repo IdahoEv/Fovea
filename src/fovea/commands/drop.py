@@ -586,6 +586,12 @@ def _worktree_match(ident: str, directory: str) -> Any | None:
     return None
 
 
+def _worktree_target(host: query.HostState, tree: Any) -> tuple[str, Any]:
+    folder = Path(str(tree.path)).resolve()
+    indexed = next((w for w in host.workstreams if Path(w.path).resolve() == folder), None)
+    return ("workstream", indexed) if indexed is not None else ("worktree", tree)
+
+
 def handle(args: argparse.Namespace) -> int:
     try:
         return _drop(args)
@@ -598,11 +604,11 @@ def _drop(args: argparse.Namespace) -> int:
     caller_id = str(args.session or runtime.env_caller_session_id())
     check = runtime.running_check(caller_id)
     host = query.load_host(env.state_root)
-    target = targets.resolve(args.id, host, {}, args)
+    target: tuple[str, Any] | None = targets.resolve(args.id, host, {}, args)
     if target is None:
         match = _worktree_match(args.id, args.dir)
         if match is not None:
-            target = ("worktree", match)
+            target = _worktree_target(host, match)
         else:
             moved = _other_host(args.id, args)
             return (
