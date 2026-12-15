@@ -232,6 +232,9 @@ def apply_findings(findings_path: str, config_path: str, directory: Path) -> int
     report = _read_object(findings_path)
     if not isinstance(report.get("findings"), list):
         raise ValueError(f"{findings_path} needs a .findings array")
+    closures = report.get("closures") or []
+    if not isinstance(closures, list) or not all(isinstance(item, dict) for item in (*report["findings"], *closures)):
+        raise ValueError(f"{findings_path} .findings and .closures must be arrays of objects")
     config = _read_object(config_path)
     actions = config.get("actions") or {}
     queue_path = (config.get("review_state") or {}).get("pending_actions")

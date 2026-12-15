@@ -250,3 +250,33 @@ def test_apply_rejects_a_findings_file_without_a_list(
     rc, _, err = run(capsys, "project-review-apply", str(findings), str(config))
     assert rc == 1
     assert "findings" in err
+
+
+def test_apply_dedups_against_closed_tickets(apply: Apply, gh: FakeGh) -> None:
+    from fovea.commands.project_review import finding_key
+
+    key = finding_key("Leaky lock")
+    gh.set([issue(7, "CLOSED", f"x\n<!-- project-review-key: {key} -->")])
+    rc, lines = apply([finding("Leaky lock")])
+    assert (rc, lines) == (0, [["duplicate", key, "#7"]])
+    assert len(gh.issues()) == 1
+
+
+@pytest.mark.parametrize("payload", [{"findings": [1]}, {"findings": [], "closures": ["x"]}])
+def test_apply_rejects_non_object_entries(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], payload: dict[str, object]
+) -> None:
+    findings = tmp_path / "f.json"
+    findings.write_text(json.dumps(payload))
+    config = tmp_path / "c.json"
+    config.write_text("{}")
+    rc, _, err = run(capsys, "project-review-apply", str(findings), str(config))
+    assert rc == 1
+    assert "project-review-apply" in err
+
+
+def test_upsert_into_an_empty_file_has_no_leading_blank_line(repo: Path, tmp_path: Path) -> None:
+    file = tmp_path / "pending.md"
+    file.write_text("")
+    assert upsert(file, "3", "close", "d") == 0
+    assert file.read_text().splitlines()[0] == HEADER
