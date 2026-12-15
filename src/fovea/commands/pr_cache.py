@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from fovea.adapters.forge import github as forge
-from fovea.commands import runtime
+from fovea.adapters.telemetry.jsonl import JsonlSink
+from fovea.commands import collect, runtime
 from fovea.contracts import PrStatus
 from fovea.lifecycle import pr as pr_lc
 from fovea.record import paths, query, store
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import RecordError, utc_now
+from fovea.settings.layers import load_context
 
 FRESH_FOR = 60
 RATE_LIMIT_BACKOFF = 300
@@ -209,7 +211,7 @@ def describe(target: Target, entry: dict[str, Any] | None, now: str) -> str:
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    cmd = subparsers.add_parser("refresh", help="Read every open PR's state, checks and approval from GitHub now")
+    cmd = subparsers.add_parser("refresh", help="Read open PRs from GitHub and configured hosts' snapshots now")
     cmd.add_argument("--json", action="store_true")
 
 
@@ -218,10 +220,17 @@ def handle(args: argparse.Namespace) -> int:
     found = targets(query.load_host())
     report = refresh(found, now=now, force=True)
     cache = entries(found)
+    hosts = collect.collect(
+        collect.configured_hosts(load_context()), now=now,
+        local_host_id=JsonlSink(paths.telemetry_dir()).host_id(), force=True,
+    )
     if args.json:
         print(json.dumps({"read_at": now, "rate_limited": report.rate_limited, "prs": [
             {"workstream_id": t.workstream_id, "repo": t.repo, "number": t.number, **cache.get(t.workstream_id, {})}
             for t in found
+        ], "hosts": [
+            *({"machine": m, "error": ""} for m in hosts.collected),
+            *({"machine": m, "error": why} for m, why in hosts.failed),
         ]}, indent=2))
     else:
         for target in found:
@@ -231,4 +240,8 @@ def handle(args: argparse.Namespace) -> int:
             print(f"rate limited by GitHub; {len(report.deferred)} PR(s) not refreshed")
         if not found:
             print("No open PRs to refresh.")
-    return 1 if report.failed or report.deferred else 0
+        for machine in hosts.collected:
+            print(f"{machine}: read")
+        for machine, why in hosts.failed:
+            print(f"{machine}: not read ({why})")
+    return 1 if report.failed or report.deferred or hosts.failed else 0
