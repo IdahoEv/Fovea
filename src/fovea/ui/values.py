@@ -20,7 +20,6 @@ UNCOLLECTED_ITEMS = {
     "cost": "$NA",
     "quota_5h": "NA",
     "quota_7d": "NA",
-    "memory": "NA",
     "git.sync": "git NA",
     "last_output.clock": "NA",
     "last_output.text": "NA",
@@ -94,12 +93,21 @@ def _usage_items(row: Row) -> Items:
     return out
 
 
+def _memory_item(row: Row) -> Item:
+    if row.memory and row.memory != "NA":
+        return Item(TemplateValue(row.memory), "")
+    if row.kind == "workstream":
+        return _unreadable("workstreams have no single session", "NA")
+    return _unreadable("no attributable session memory sample", "NA")
+
+
 def _common_items(row: Row) -> Items:
     flagged = bool(row.alerts) or row.ready_to_merge
     helper = row.kind == "helper"
     return {
         **_uncollected(),
         **_usage_items(row),
+        "memory": _memory_item(row),
         "kind": _text(row.glyph, ""),
         "kind.long": _text(row.kind, ""),
         "kind.helper": _text(GLYPHS["helper"] if helper else "", "shown only for helpers"),
@@ -181,5 +189,6 @@ def sample_items() -> Items:
     return {
         **_uncollected(),
         **{key: _text(text, "") for key, text in SAMPLE_TEXT.items()},
+        "memory": _unreadable("sample data has no session memory", "NA"),
         "kind.helper": _text("", "shown only for helpers"),
     }
