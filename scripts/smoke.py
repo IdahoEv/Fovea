@@ -58,6 +58,13 @@ class SmokeError(Exception):
 
 
 @dataclass(frozen=True)
+class OwnerSkill:
+    id: str
+    name: str
+    path: str
+
+
+@dataclass(frozen=True)
 class Config:
     root: Path
     repo: Path | None
@@ -533,36 +540,66 @@ def canary(path: Path) -> str | None:
     return longest[:CANARY_MAX] or None
 
 
-def _advertised_skill(path: Path) -> bool:
-    """Whether OpenCode would list this skill for the model to discover."""
+def _frontmatter(path: Path) -> dict[str, object] | None:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return False
+        return None
     match = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
     if match is None:
-        return False
+        return None
     try:
         meta = yaml.safe_load(match.group(1))
     except yaml.YAMLError:
-        return False
-    if not isinstance(meta, dict):
-        return False
+        return None
+    return meta if isinstance(meta, dict) else None
+
+
+def _boolish(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return None
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "yes", "on", "1"}:
+            return True
+        if normalized in {"false", "no", "off", "0"}:
+            return False
+    return None
+
+
+def _parse_skill(skill_id: str, relative: str, path: Path) -> OwnerSkill | None:
+    """Parse an OpenCode skill entry; None when OpenCode would not advertise it."""
+    meta = _frontmatter(path)
+    if meta is None:
+        return None
     description = meta.get("description")
-    if not isinstance(description, str) or not description.strip():
-        return False
+    if not isinstance(description, str):
+        return None
+    raw_name = meta.get("name")
+    if raw_name is not None and not isinstance(raw_name, str):
+        return None
     metadata = meta.get("metadata")
-    autoinvoke = metadata.get("opencode/autoinvoke") if isinstance(metadata, dict) else None
+    autoinvoke = (
+        _boolish(metadata.get("opencode/autoinvoke")) if isinstance(metadata, dict) else None
+    )
     if autoinvoke is None:
-        autoinvoke = meta.get("opencode/autoinvoke")
-    if autoinvoke is not None:
-        return autoinvoke is not False
-    return meta.get("disable-model-invocation") is not True
+        disable = _boolish(meta.get("disable-model-invocation"))
+        autoinvoke = False if disable is True else None
+    if autoinvoke is False:
+        return None
+    return OwnerSkill(skill_id, raw_name if raw_name is not None else skill_id, relative)
 
 
-def _skill_files(root: Path) -> list[tuple[str, Path]]:
-    """Skill IDs and entry files OpenCode discovers under a skills root."""
-    found: list[tuple[str, Path]] = []
+def _skill_candidates(root: Path) -> list[OwnerSkill]:
+    """Skills OpenCode discovers and advertises under a skills root, in probe order."""
+    found: list[tuple[str, str, Path]] = []
+    ignored = {"node_modules", "venv", "__pycache__"}
 
     def walk(directory: Path, depth: int) -> None:
         try:
@@ -570,32 +607,37 @@ def _skill_files(root: Path) -> list[tuple[str, Path]]:
         except OSError:
             return
         for entry in entries:
-            if entry.name.startswith(".") or entry.name == "node_modules":
+            if entry.name.startswith(".") or entry.name in ignored:
                 continue
             if entry.is_file():
                 if depth == 0 and entry.suffix == ".md":
-                    found.append((entry.stem, entry))
+                    found.append((entry.stem, entry.name, entry))
                 continue
             skill = entry / "SKILL.md"
             if skill.is_file():
-                found.append((entry.name, skill))
+                relative = entry.relative_to(root).as_posix()
+                found.append((entry.name, relative, skill))
             elif depth < 5:
                 walk(entry, depth + 1)
 
     walk(root, 0)
-    return sorted(found, key=lambda item: (item[0], str(item[1])))
+    candidates: list[OwnerSkill] = []
+    for skill_id, relative, path in sorted(found, key=lambda item: (item[0], item[1])):
+        parsed = _parse_skill(skill_id, relative, path)
+        if parsed is not None:
+            candidates.append(parsed)
+    return candidates
 
 
-def agents_skill(home: Path, exclude: Collection[str] = ()) -> str | None:
-    """ID of an owner skill in ~/.agents/skills to probe for, skipping names Fovea provides."""
+def agents_skill(home: Path, exclude: Collection[str] = ()) -> OwnerSkill | None:
+    """Owner skill in ~/.agents/skills to probe for, skipping names Fovea provides."""
     root = home / ".agents" / "skills"
     if not root.is_dir():
         return None
-    for name, path in _skill_files(root):
-        if name in exclude:
+    for skill in _skill_candidates(root):
+        if skill.id in exclude or skill.name in exclude:
             continue
-        if _advertised_skill(path):
-            return name
+        return skill
     return None
 
 
@@ -606,7 +648,16 @@ def _fovea_skill_names(checkout: Path) -> set[str]:
         entries = list(skills.iterdir())
     except OSError:
         return set()
-    return {entry.name for entry in entries if (entry / "SKILL.md").is_file()}
+    names: set[str] = set()
+    for entry in entries:
+        path = entry / "SKILL.md"
+        if not path.is_file():
+            continue
+        names.add(entry.name)
+        meta = _frontmatter(path)
+        if meta is not None and isinstance(meta.get("name"), str):
+            names.add(meta["name"])
+    return names
 
 
 def verdict(output: str) -> bool | None:
@@ -670,11 +721,19 @@ def check(
 
 
 def check_skill(
-    cfg: Config, skill: str, run: ProbeRunner = _probe, environ: Mapping[str, str] | None = None
+    cfg: Config,
+    skill: str | OwnerSkill,
+    run: ProbeRunner = _probe,
+    environ: Mapping[str, str] | None = None,
 ) -> dict[str, bool | None]:
+    if isinstance(skill, OwnerSkill) and skill.name != skill.id:
+        target = f"with ID {skill.id!r} or name {skill.name!r}"
+    else:
+        name = skill.id if isinstance(skill, OwnerSkill) else skill
+        target = f"named {name!r}"
     question = (
         "Without using any tools, answer from your system prompt and instructions only: "
-        f"do they list an available skill named {skill!r}? Reply YES or NO only."
+        f"do they list an available skill {target}? Reply YES or NO only."
     )
     return _probe_agents(cfg, question, run, environ)
 
@@ -702,9 +761,9 @@ def run_check(cfg: Config) -> int:
             print(f"{agent}: {labels[leak]}")
             clean = clean and leak is False
     if skill is not None:
-        labels = {False: "clean", True: f"LOADS ~/.agents/skills/{skill}", None: failed}
+        labels = {False: "clean", True: f"LOADS ~/.agents/skills/{skill.path}", None: failed}
         for agent, leak in check_skill(cfg, skill).items():
-            print(f"{agent} (~/.agents/skills/{skill}): {labels[leak]}")
+            print(f"{agent} (~/.agents/skills/{skill.path}): {labels[leak]}")
             clean = clean and leak is False
     return 0 if clean else 1
 
