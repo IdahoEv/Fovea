@@ -16,6 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
         clear,
         config,
         describe,
+        drop,
         install,
         merge,
         open_pr,
@@ -40,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
     for module in (
         config, phase, session, takeover, describe, template, clear, snapshot, pr_cache, project_config, prompt,
-        install, start, open_pr, merge, worktree, statusline, sync,
+        drop, install, start, open_pr, merge, worktree, statusline, sync,
     ):
         module.register_parser(subparsers)
     return parser
@@ -51,6 +52,7 @@ def handlers() -> dict[str, Handler]:
         clear,
         config,
         describe,
+        drop,
         install,
         merge,
         open_pr,
@@ -93,6 +95,7 @@ def handlers() -> dict[str, Handler]:
         "project-config": project_config.handle,
         "merge": merge.handle,
         "sync": sync.handle,
+        "drop": drop.handle,
         "worktree": worktree.handle,
         "statusline": statusline.handle,
     }

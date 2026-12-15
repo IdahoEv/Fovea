@@ -209,6 +209,30 @@ def closed_title(record: Record) -> str:
     return str(record.get("title") or (ticket_titles[0] if ticket_titles else "") or record.get("slug", ""))
 
 
+def _log_closed(
+    record: Record, *, repo: str, outcome: str, drop_reason: str, pr_state: str, env: LifecycleEnv
+) -> object:
+    fields: dict[str, Any] = {
+        "outcome": outcome,
+        "stage": record.get("stage", "wip"),
+        "repo": repo,
+        "slug": record.get("slug", ""),
+        "title": closed_title(record),
+        "tickets": described_tickets(record),
+        "prs": [
+            {k: p[k] for k in ("number", "state", "merged_at") if k in p}
+            for p in record.get("prs", [])
+            if isinstance(p, dict)
+        ],
+        "pr_state": pr_state,
+    }
+    if record.get("type"):
+        fields["workstream_type"] = record["type"]
+    if outcome == "dropped" and drop_reason:
+        fields["drop_reason"] = drop_reason
+    return env.emitter.emit("workstream.closed", fields, context=telemetry_context(record, repo))
+
+
 def close(
     worktree: str | Path,
     *,
@@ -228,25 +252,28 @@ def close(
     repo = repo_of(worktree)
 
     def log_closed(record: Record) -> object:
-        fields: dict[str, Any] = {
-            "outcome": outcome,
-            "stage": record.get("stage", "wip"),
-            "repo": repo,
-            "slug": record.get("slug", ""),
-            "title": closed_title(record),
-            "tickets": described_tickets(record),
-            "prs": [
-                {k: p[k] for k in ("number", "state", "merged_at") if k in p}
-                for p in record.get("prs", [])
-                if isinstance(p, dict)
-            ],
-            "pr_state": pr_state,
-        }
-        if record.get("type"):
-            fields["workstream_type"] = record["type"]
-        if outcome == "dropped" and drop_reason:
-            fields["drop_reason"] = drop_reason
-        return env.emitter.emit("workstream.closed", fields, context=telemetry_context(record, repo))
+        return _log_closed(
+            record, repo=repo, outcome=outcome, drop_reason=drop_reason, pr_state=pr_state, env=env
+        )
 
     gate = log_closed if env.emitter.enabled else None
     return record_write.destroy_workstream(worktree, before_delete=gate, root=env.state_root)
+
+
+def close_removed(
+    workstream_id: str,
+    record: Record | None,
+    *,
+    repo: str,
+    env: LifecycleEnv,
+    drop_reason: str = "",
+    pr_state: str = "stale",
+) -> None:
+    """Close a dropped workstream whose worktree, and so its record file, is already gone: log
+    `workstream.closed` from `record` when one was readable, then remove the index entry.
+    A failed log leaves the entry."""
+    if record is not None and env.emitter.enabled:
+        _log_closed(
+            record, repo=repo, outcome="dropped", drop_reason=drop_reason, pr_state=pr_state, env=env
+        )
+    record_write.remove_index(workstream_id, root=env.state_root)
