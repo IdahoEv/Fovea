@@ -134,7 +134,7 @@ def _worktree_facts(
         changed=git.changed_paths(path), unpushed=git.unpushed_commits(path),
         sessions=_folder_sessions(folder, ws_id, check, env),
         pr=pr, pr_known=pr_known,
-        remote_branch=(not git.remote_branch_absent(path, branch)) if branch else None,
+        remote_branch=git.remote_branch_present(path, branch) if branch else None,
     )
 
 
@@ -151,7 +151,7 @@ def _resumed_facts(
         kind="workstream", key=entry.id, name=str(context.get("name", entry.id)), path=entry.path, branch=branch,
         main=main, repo=repo, record=record, index=saved.get("index"), resumed=True,
         changed=[], unpushed=[], sessions=_folder_sessions(None, entry.id, check, env), pr=pr, pr_known=pr_known,
-        remote_branch=(not git.remote_branch_absent(main, branch)) if main and branch and Path(main).is_dir() else None,
+        remote_branch=git.remote_branch_present(main, branch) if main and branch and Path(main).is_dir() else None,
     )
 
 
@@ -304,8 +304,8 @@ def _destroy_sessions(facts: Facts, env: LifecycleEnv) -> str:
     return ""
 
 
-def _stop(record: dict[str, Any], caller_id: str) -> str:
-    current = query.read_session(str(record["id"])) or record
+def _stop(record: dict[str, Any], caller_id: str, env: LifecycleEnv) -> str:
+    current = query.read_session(str(record["id"]), env.state_root) or record
     rc = ensure_stopped(current, caller_id=caller_id)
     return "" if rc == 0 else f"{record['id']} is still running"
 
@@ -359,14 +359,14 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
     if facts.kind == "session":
         record, _ = facts.sessions[0]
         return [
-            Step("stop the session", f"session {facts.key} may still be running", lambda: _stop(record, caller_id)),
+            Step("stop the session", f"session {facts.key} may still be running", lambda: _stop(record, caller_id, env)),
             Step("destroy its record", f"record of {facts.key}", lambda: _destroy_session(record, env)),
         ]
     steps = [Step("save the records", "", lambda: _save(facts, env))]
     for record, state in facts.sessions:
         if _needs_stop(record, state):
             steps.append(Step(f"stop {record['id']}", f"session {record['id']} may still be running",
-                              partial(_stop, record, caller_id)))
+                              partial(_stop, record, caller_id, env)))
     steps.extend([
         Step("destroy session records", "session records in this folder", lambda: _destroy_sessions(facts, env)),
         Step("close the PR", f"PR #{facts.pr.number} is still open" if facts.pr else "", lambda: _close_pr(facts)),
@@ -391,6 +391,9 @@ def _execute(facts: Facts, env: LifecycleEnv, caller_id: str) -> int:
             leftovers = [s.left for s in steps[index:] if s.left]
             print(f"error: could not {step.label}: {problem}", file=sys.stderr)
             print("left in place: " + "; ".join(leftovers), file=sys.stderr)
+            if facts.kind == "worktree":
+                print(f"Finish the leftovers by hand; {facts.key} is not a listed entry to retry.", file=sys.stderr)
+                return INCOMPLETE
             kept = (
                 f"{facts.key} stays listed; its records are saved at {paths.drop_copy_path(facts.key, env.state_root)}"
                 if facts.kind != "session" else f"{facts.key} stays listed"

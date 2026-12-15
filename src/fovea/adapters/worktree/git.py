@@ -525,6 +525,13 @@ def remote_branch_absent(cwd: str | Path, branch: str, remote: str = "origin") -
     return res.returncode == 2
 
 
+def remote_branch_present(cwd: str | Path, branch: str, remote: str = "origin") -> bool:
+    """Whether `remote` is configured and has `branch`; a repo with no such remote has nothing to delete."""
+    if _git(cwd, "remote", "get-url", remote).returncode != 0:
+        return False
+    return not remote_branch_absent(cwd, branch, remote)
+
+
 def push_branch(
     cwd: str | Path,
     branch: str,
@@ -579,7 +586,7 @@ def delete_local_branch(cwd: str | Path, branch: str) -> str:
 
 def delete_remote_branch(cwd: str | Path, branch: str, remote: str = "origin") -> str:
     """Delete `remote`'s copy of `branch`; "" on success or when it is already gone, else the failure text."""
-    if remote_branch_absent(cwd, branch, remote):
+    if not remote_branch_present(cwd, branch, remote):
         return ""
     res = _git(cwd, "push", remote, "--delete", branch)
     if res.returncode == 0:

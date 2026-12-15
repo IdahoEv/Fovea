@@ -24,6 +24,9 @@ ENV = LifecycleEnv()
 BRANCH = "Is7-add-widget"
 
 
+REAL_REMOTE_BRANCH_PRESENT = git_adapter.remote_branch_present
+
+
 class Tty(io.StringIO):
     def isatty(self) -> bool:
         return True
@@ -49,7 +52,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
         w.calls.append(("close_pr", number))
 
     monkeypatch.setattr("fovea.adapters.forge.github.close_pr", close_pr)
-    monkeypatch.setattr(git_adapter, "remote_branch_absent", lambda cwd, branch, remote="origin": not w.remote_branch_exists)
+    monkeypatch.setattr(git_adapter, "remote_branch_present", lambda cwd, branch, remote="origin": w.remote_branch_exists)
 
     def delete_remote(cwd: Any, branch: str, remote: str = "origin") -> str:
         w.calls.append(("delete_remote_branch", branch))
@@ -359,3 +362,40 @@ def test_the_main_checkout_is_never_dropped(
 ) -> None:
     assert cli.main(["drop", "main", "--dir", str(repo)]) == 1
     assert repo.exists()
+
+
+def test_a_repo_with_no_remote_has_no_remote_branch_to_delete(repo: Path) -> None:
+    git(repo, "remote", "remove", "origin")
+    assert not REAL_REMOTE_BRANCH_PRESENT(repo, "main")
+
+
+def test_a_save_failure_stops_before_anything_is_deleted(
+    ws: dict[str, Any], world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt = wt_of(ws)
+    answer(monkeypatch, "y")
+
+    def broken(*_: Any, **__: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("fovea.lifecycle.drop.save", broken)
+
+    assert drop(ws) == 4
+
+    assert "could not save the records: disk full" in capsys.readouterr().err
+    assert wt.is_dir() and query.read_index(ws["id"]) is not None
+
+
+def test_a_failed_worktree_drop_does_not_promise_a_retry(
+    state_root: Path, repo: Path, tmp_path: Path, world: World, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = tmp_path / "loose"
+    git(repo, "worktree", "add", "-q", "-b", "loose", str(wt))
+    answer(monkeypatch, "y")
+    monkeypatch.setattr(git_adapter, "delete_local_branch", lambda cwd, branch: "branch is checked out")
+
+    assert cli.main(["drop", "loose", "--dir", str(repo)]) == 4
+
+    err = capsys.readouterr().err
+    assert "could not delete the local branch" in err and "stays listed" not in err and "again" not in err
