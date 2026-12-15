@@ -9,6 +9,10 @@ class TrackerError(Exception):
     pass
 
 
+class LabelRejected(TrackerError):
+    """The provider refused the issue because a label does not exist; nothing was created."""
+
+
 class Unsupported(TrackerError):
     """The provider cannot list or create; callers report or queue instead."""
 

@@ -10,7 +10,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters.tracker import TrackerError, Unsupported
+from fovea.adapters.tracker import LabelRejected, TrackerError, Unsupported
 from fovea.commands import runtime
 from fovea.commands.tracker import Tracker
 from fovea.record import pending
@@ -174,12 +174,7 @@ class Applier:
     def _create(self, title: str, body: str) -> dict[str, Any]:
         try:
             return self.tracker.create_issue(title, body, self.labels)
-        except Unsupported:
-            raise
-        except TrackerError:
-            # A label missing from the repository is the usual cause.
-            if not self.labels:
-                raise
+        except LabelRejected:
             return self.tracker.create_issue(title, body)
 
     def file(self, finding: dict[str, Any], known: dict[str, Any] | None) -> None:

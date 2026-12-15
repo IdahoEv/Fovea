@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.adapters import exec as ex
-from fovea.adapters.tracker import TrackerError
+from fovea.adapters.tracker import LabelRejected, TrackerError
 from fovea.contracts import TicketFact
 
 PROVIDER = "github"
@@ -91,7 +91,14 @@ def create_issue(
     args = ["issue", "create", "--title", title, "--body-file", "-"]
     for label in labels:
         args += ["--label", label]
-    lines = _gh(args, run=run, cwd=cwd, input_text=body).strip().splitlines()
+    try:
+        out = _gh(args, run=run, cwd=cwd, input_text=body)
+    except TrackerError as exc:
+        # A timeout may follow a successful create, so only gh's own label complaint counts as a rejection.
+        if labels and exc.__cause__ is None and "label" in str(exc).lower():
+            raise LabelRejected(str(exc)) from exc
+        raise
+    lines = out.strip().splitlines()
     url = lines[-1] if lines else ""
     number = url.rsplit("/", 1)[-1]
     if not number.isdigit():

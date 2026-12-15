@@ -62,6 +62,15 @@ def test_remote_default_branch_is_empty_without_a_symref(tmp_path: Path, monkeyp
     assert git.remote_default_branch(tmp_path) == ""
 
 
+def test_remote_default_branch_is_empty_when_the_remote_times_out(tmp_path: Path, monkeypatch) -> None:
+    def run(argv: list[str], **kwargs: object) -> ex.CommandResult:
+        assert kwargs["timeout"]
+        raise subprocess.TimeoutExpired(argv, 15)
+
+    monkeypatch.setattr(git.ex, "run", run)
+    assert git.remote_default_branch(tmp_path) == ""
+
+
 def test_operation_kind_is_empty_outside_a_repository(tmp_path: Path) -> None:
     assert git.operation_kind(tmp_path) == ""
 

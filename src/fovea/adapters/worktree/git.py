@@ -13,6 +13,7 @@ from fovea.adapters import exec as ex
 from fovea.contracts import RepoFacts, TreeState, TreeSync, WorktreeFacts
 from fovea.remote_url import repo_key
 
+_REMOTE_PROBE_TIMEOUT = 15
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
 
@@ -286,7 +287,10 @@ def remote_default_branch(cwd: str | Path, remote: str = "origin") -> str:
 
     `ls-remote --symref` is machine-readable; `remote show` output is localized.
     """
-    res = _git(cwd, "ls-remote", "--symref", remote, "HEAD")
+    try:
+        res = ex.run(["git", "ls-remote", "--symref", remote, "HEAD"], cwd=str(cwd), timeout=_REMOTE_PROBE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return ""
     if res.returncode != 0:
         return ""
     for line in res.stdout.splitlines():

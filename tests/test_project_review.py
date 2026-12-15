@@ -192,6 +192,13 @@ def test_apply_retries_without_labels_when_a_label_is_missing(apply: Apply, gh: 
     assert gh.issues()[0]["labels"] == []
 
 
+def test_apply_does_not_retry_a_create_that_failed_for_another_reason(apply: Apply, gh: FakeGh) -> None:
+    gh.set(fail_create=True)
+    rc, lines = apply([finding("A")], labels=["debt"])
+    assert (rc, lines[0][0]) == (1, "failed")
+    assert gh.issues() == []
+
+
 def test_apply_reports_a_failed_create(apply: Apply, gh: FakeGh) -> None:
     gh.set(fail_create=True)
     rc, lines = apply([finding("A")])
