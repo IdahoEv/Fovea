@@ -16,16 +16,21 @@ is `/land`) and makes no code changes.
 ### 1. Run
 
 ```bash
-merge-run.sh
+fovea merge
 ```
 
-It runs the sync gate (`sync-gate.sh`), resolves the merge method, merges, verifies the PR
-reads `MERGED`, and deletes the remote branch. Act on the exit code:
+Add `--session <id>` when a `session_id:` line is already in this conversation. It runs the
+sync gate preflight, refuses when any required review or condition is unmet or unknown,
+resolves the merge method, merges, verifies the PR reads `MERGED`, and deletes the remote
+branch. Act on the exit code:
 
 - **0** — merged. Relay the printed line and any `warning=` line (the branch merged but its
   remote copy remains). Stop; write no report.
 - **2** — `stopped=<reason>`, with `reason=`: nothing was merged. Relay the reason in one
   line and stop.
+  - `required-checks` — a required review or condition is unmet or unknown. Relay each
+    `blocked by` block, including the setting and its `file:line`, and the `reason=` line.
+    Do not merge around it; only the user can waive a check.
   - `dirty` — list the changed files. Commit and push them, then re-run, **only if the user
     asked you to**; otherwise leave them alone.
   - `unpushed` / `behind-pr` / `diverged` — name the commits that differ
