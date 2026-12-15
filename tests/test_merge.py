@@ -248,6 +248,7 @@ def test_resolve_method() -> None:
     )
     assert merge_lc.resolve_method("squash", None) == ("squash", "")
     assert merge_lc.resolve_method(None, None) == ("", "merge-method-unknown")
+    assert merge_lc.resolve_method("banana", ALLOWED) == ("", "merge-method-not-allowed")
 
 
 def test_sync_gate_each_refusal_has_its_own_verdict() -> None:
@@ -442,6 +443,13 @@ def test_branch_flag_must_match_checked_out_branch(merge_world: SimpleNamespace)
     assert "pr merge" not in gh_calls(merge_world)
 
 
+def test_branch_flag_naming_checked_out_branch_is_accepted(merge_world: SimpleNamespace) -> None:
+    view(merge_world)
+    result = run_merge(merge_world, "--branch", "7-feature")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Merged #5" in result.stdout
+
+
 def test_configured_squash_method_is_used(merge_world: SimpleNamespace) -> None:
     write_user_config(env_for(merge_world), "git:\n  merge_method: squash\n")
     head = view(merge_world)
@@ -467,7 +475,7 @@ def test_every_sync_gate_refusal_stops_without_merging(merge_world: SimpleNamesp
     assert result.returncode == 2
     assert "stopped=dirty" in result.stdout
     assert "reason=" in result.stdout
-    assert "dirty=?? scratch.txt" in result.stdout
+    assert "dirty=scratch.txt" in result.stdout
     assert "pr merge" not in gh_calls(merge_world)
     assert "api -X" not in gh_calls(merge_world)
     assert (merge_world.wt / "scratch.txt").exists()

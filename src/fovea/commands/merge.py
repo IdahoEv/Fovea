@@ -25,7 +25,11 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
         "merge",
         help="Merge this branch's PR after the sync gate and required checks",
     )
-    p.add_argument("--branch", default="", help="Branch whose PR to merge (default: checked-out branch)")
+    p.add_argument(
+        "--branch",
+        default="",
+        help="Assert the checked-out branch is this one before merging",
+    )
     runtime.add_session_args(p)
 
 
@@ -74,11 +78,11 @@ def _relation(worktree: Path, head: str, pr_head: str) -> str:
 
 def _facts(worktree: Path, branch: str, repo: str) -> tuple[sync_gate.Facts, forge.MergePrStatus | None]:
     facts = sync_gate.Facts(head=git.head_sha(worktree))
-    status_text = git.porcelain_status_or_none(worktree)
-    if status_text is None:
+    paths = git.changed_paths(worktree)
+    if paths is None:
         facts.status_ok = False
         return facts, None
-    facts.dirty = [line for line in status_text.splitlines() if line]
+    facts.dirty = paths
     status: forge.MergePrStatus | None = None
     if facts.dirty:
         return facts, None

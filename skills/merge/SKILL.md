@@ -39,7 +39,5 @@ branch. Act on the exit code:
   - `conflict` — tell the user to run `/sync`.
   - `merge-method-ambiguous` / `merge-method-not-allowed` / `merge-method-unknown` — name the allowed methods and the
     `git.merge_method` setting.
-  - Anything else (`status-unknown`, `no-pr`, `draft`, `closed`, `already-merged`,
-    `mergeable-unknown`, `unknown`, `merge-failed`, `not-merged`, `merge-state-unknown`) —
-    relay `reason=`; for `already-merged` suggest `/finalize`.
+  - Anything else — relay `reason=`; for `already-merged` suggest `/finalize`.
 - **1** — usage or precondition error: relay stderr and stop.

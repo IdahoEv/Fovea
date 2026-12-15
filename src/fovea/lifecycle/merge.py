@@ -75,7 +75,10 @@ def resolve_method(
 ) -> tuple[str, str]:
     """(method, "") or ("", stop-reason). `allowed` is None when unreadable."""
     if configured:
-        if allowed is not None and not bool(allowed.get(METHODS[configured])):
+        allowed_key = METHODS.get(configured)
+        if allowed_key is None:
+            return "", "merge-method-not-allowed"
+        if allowed is not None and not bool(allowed.get(allowed_key)):
             return "", "merge-method-not-allowed"
         return configured, ""
     if allowed is None:
