@@ -105,12 +105,13 @@ def _clear(entry: WorkstreamEntry | None, sessions: list[dict[str, Any]], env: L
 
 def _clear_stale() -> int:
     now = utc_now()
-    stale = [(path, snap) for path, snap in query.list_cache_host_files() if triage.is_stale(snap, now)]
+    with store.host_cache_lock():
+        stale = [(path, snap) for path, snap in query.list_cache_host_files() if triage.is_stale(snap, now)]
+        for path, _ in stale:
+            store.remove_cache_file(path)
     if not stale:
         print("no stale entries")
         return 0
-    for path, _ in stale:
-        store.remove_cache_file(path)
     hosts = ", ".join(triage.host_label(str(snap.get("host_id", ""))) for _, snap in stale)
     print(f"cleared {len(stale)} stale host report(s): {hosts}")
     return 0

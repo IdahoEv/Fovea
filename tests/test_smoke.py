@@ -54,6 +54,7 @@ def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
     assert env["CODEX_HOME"] == str(cfg.root / "codex")
+    assert env["OPENCODE_TEST_HOME"] == str(cfg.root / "home")
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
     assert env["DISABLE_AUTOUPDATER"] == "1"
     assert env["FOVEA_CHECKOUT"] == str(ROOT)
@@ -734,6 +735,148 @@ def test_canary_of_a_missing_file_is_none(tmp_path: Path) -> None:
     assert smoke.canary(tmp_path / "nope.md") is None
 
 
+def write_owner_skill(path: Path, extra: str = "") -> None:
+    name = path.parent.name if path.name == "SKILL.md" else path.stem
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = f"---\nname: {name}\ndescription: An owner skill\n{extra}---\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def owner_skill_id(home: Path, exclude: Any = ()) -> str | None:
+    skill = smoke.agents_skill(home, exclude=exclude)
+    return None if skill is None else skill.id
+
+
+def test_agents_skill_names_a_skill_in_the_owners_directory(tmp_path: Path) -> None:
+    write_owner_skill(tmp_path / ".agents" / "skills" / "owner-skill" / "SKILL.md")
+    assert owner_skill_id(tmp_path) == "owner-skill"
+
+
+def test_agents_skill_accepts_a_top_level_markdown_skill(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    skills.mkdir(parents=True)
+    write_owner_skill(skills / "owner-skill.md")
+    assert owner_skill_id(tmp_path) == "owner-skill"
+
+
+def test_agents_skill_finds_a_nested_skill(tmp_path: Path) -> None:
+    write_owner_skill(tmp_path / ".agents" / "skills" / "teams" / "release" / "SKILL.md")
+    skill = smoke.agents_skill(tmp_path)
+    assert skill is not None
+    assert (skill.id, skill.name, skill.path) == ("release", "release", "teams/release")
+
+
+def test_agents_skill_skips_unadvertised_skills(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    (skills / "alpha").mkdir(parents=True)
+    (skills / "alpha" / "SKILL.md").write_text("---\nname: alpha\n---\n", encoding="utf-8")
+    write_owner_skill(skills / "beta" / "SKILL.md")
+    write_owner_skill(skills / "zeta" / "SKILL.md")
+    assert owner_skill_id(tmp_path) == "beta"
+
+
+def test_agents_skill_accepts_an_empty_description(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    (skills / "alpha").mkdir(parents=True)
+    (skills / "alpha" / "SKILL.md").write_text(
+        '---\nname: alpha\ndescription: ""\n---\n', encoding="utf-8"
+    )
+    assert owner_skill_id(tmp_path) == "alpha"
+
+
+@pytest.mark.parametrize("description", ["Use when: reviewing PRs", "[Tag] reviewing PRs"])
+def test_agents_skill_parses_frontmatter_opencode_sanitizes(
+    tmp_path: Path, description: str
+) -> None:
+    path = tmp_path / ".agents" / "skills" / "alpha" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"---\nname: alpha\ndescription: {description}\n---\n", encoding="utf-8")
+    assert owner_skill_id(tmp_path) == "alpha"
+
+
+def test_agents_skill_sanitize_preserves_valid_flow_collections(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    write_owner_skill(
+        skills / "owner-skill" / "SKILL.md",
+        "metadata: {opencode/autoinvoke: false}\n",
+    )
+    path = skills / "owner-skill" / "SKILL.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "description: An owner skill", "description: Use when: reviewing PRs"
+        ),
+        encoding="utf-8",
+    )
+    assert owner_skill_id(tmp_path) is None
+
+
+def test_agents_skill_rejects_a_null_frontmatter_name(tmp_path: Path) -> None:
+    path = tmp_path / ".agents" / "skills" / "alpha" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nname:\ndescription: An owner skill\n---\n", encoding="utf-8")
+    assert owner_skill_id(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("extra", "advertised"),
+    [
+        ("metadata:\n  opencode/autoinvoke: false\n", False),
+        ('metadata:\n  opencode/autoinvoke: "false"\n', False),
+        ("metadata:\n  opencode/autoinvoke: 0\n", False),
+        ("metadata:\n  opencode/autoinvoke: true\n", True),
+        ("metadata:\n  opencode/autoinvoke: 1\n", True),
+        ("disable-model-invocation: true\n", False),
+        ('disable-model-invocation: "true"\n', False),
+        ("disable-model-invocation: yes\n", False),
+        ("disable-model-invocation: 0\n", True),
+        ('disable-model-invocation: "no"\n', True),
+        ("opencode/autoinvoke: false\n", True),
+        ("metadata:\n  opencode/autoinvoke: true\ndisable-model-invocation: true\n", True),
+    ],
+)
+def test_agents_skill_matches_opencode_model_visibility(
+    tmp_path: Path, extra: str, advertised: bool
+) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    write_owner_skill(skills / "owner-skill" / "SKILL.md", extra)
+    assert (owner_skill_id(tmp_path) == "owner-skill") is advertised
+    assert (owner_skill_id(tmp_path) is None) is not advertised
+
+
+def test_agents_skill_skips_open_code_ignored_directories(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    write_owner_skill(skills / "__pycache__" / "cache" / "SKILL.md")
+    write_owner_skill(skills / "venv" / "virtual" / "SKILL.md")
+    write_owner_skill(skills / "real" / "SKILL.md")
+    assert owner_skill_id(tmp_path) == "real"
+
+
+def test_agents_skill_reports_frontmatter_name_and_path(tmp_path: Path) -> None:
+    path = tmp_path / ".agents" / "skills" / "my-dir" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nname: owner-skill\ndescription: An owner skill\n---\n", encoding="utf-8")
+    skill = smoke.agents_skill(tmp_path)
+    assert skill is not None
+    assert (skill.id, skill.name, skill.path) == ("my-dir", "owner-skill", "my-dir")
+
+
+def test_agents_skill_skips_excluded_ids_and_names(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    write_owner_skill(skills / "alpha" / "SKILL.md")
+    path = skills / "my-dir" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nname: reserved\ndescription: An owner skill\n---\n", encoding="utf-8")
+    write_owner_skill(skills / "zeta" / "SKILL.md")
+    assert owner_skill_id(tmp_path, exclude={"alpha", "reserved"}) == "zeta"
+
+
+def test_agents_skill_is_none_without_a_skill(tmp_path: Path) -> None:
+    assert smoke.agents_skill(tmp_path) is None
+    skills = tmp_path / ".agents" / "skills" / "not-a-skill"
+    skills.mkdir(parents=True)
+    assert smoke.agents_skill(tmp_path) is None
+
+
 @pytest.mark.parametrize(
     ("output", "leak"),
     [
@@ -776,6 +919,40 @@ def test_check_probes_each_agent_in_the_scratch_repo(tmp_path: Path) -> None:
             not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "CLAUDE_CODE_PLUGIN_DIRS"}
             & env.keys()
         )
+
+
+def test_check_skill_probes_each_agent_for_the_skill(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "scratch")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    calls: list[tuple[list[str], dict[str, str]]] = []
+    answers = {"claude": "YES", "opencode": "NO"}
+
+    def run(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+        calls.append((argv, env))
+        return 0, answers[argv[0]]
+
+    results = smoke.check_skill(c, "owner-skill", run=run, environ={"HOME": "/h", "OPENCODE": "1"})
+    assert results == {"claude": True, "opencode": False}
+    for argv, env in calls:
+        assert "owner-skill" in " ".join(argv)
+        assert env["OPENCODE_TEST_HOME"] == str(c.root / "home")
+        assert "OPENCODE" not in env
+
+
+def test_check_skill_probes_id_and_frontmatter_name(tmp_path: Path) -> None:
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+        calls.append(argv)
+        return 0, "NO"
+
+    skill = smoke.OwnerSkill(id="my-dir", name="owner-skill", path="my-dir")
+    smoke.check_skill(c, skill, run=run, environ={"HOME": "/h"})
+    for argv in calls:
+        question = " ".join(argv)
+        assert "my-dir" in question
+        assert "owner-skill" in question
 
 
 def test_check_counts_a_failed_agent_as_unknown(tmp_path: Path) -> None:
@@ -824,11 +1001,88 @@ def test_run_check_passes_only_when_every_agent_is_clean(
     assert probed == ["a distinctive line"]
 
 
-def test_run_check_without_a_user_claude_md_probes_nothing(
+def test_run_check_without_a_user_claude_md_or_agents_skill_probes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
     monkeypatch.setattr(smoke, "check", lambda cfg, line: pytest.fail("probed"))
+    monkeypatch.setattr(smoke, "check_skill", lambda cfg, skill: pytest.fail("probed"))
     c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
     assert smoke.run_check(c) == 0
+
+
+def test_run_check_probes_an_agents_skill_alongside_the_claude_md(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "CLAUDE.md").write_text("a distinctive line\n", encoding="utf-8")
+    write_owner_skill(home / ".agents" / "skills" / "owner-skill" / "SKILL.md")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    monkeypatch.setattr(smoke, "check", lambda cfg, line: {"claude": False, "opencode": False})
+    monkeypatch.setattr(smoke, "check_skill", lambda cfg, name: {"claude": False, "opencode": True})
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == 1
+    out = capsys.readouterr().out
+    assert "claude: clean" in out
+    assert "opencode: clean" in out
+    assert "claude (~/.agents/skills/owner-skill): clean" in out
+    assert "opencode (~/.agents/skills/owner-skill): LOADS ~/.agents/skills/owner-skill" in out
+
+
+def test_run_check_probes_an_agents_skill_without_a_claude_md(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    write_owner_skill(home / ".agents" / "skills" / "owner-skill" / "SKILL.md")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    probed: list[str] = []
+    monkeypatch.setattr(smoke, "check", lambda cfg, line: pytest.fail("probed"))
+    monkeypatch.setattr(
+        smoke,
+        "check_skill",
+        lambda cfg, skill: probed.append(skill.id) or {"claude": False, "opencode": False},
+    )
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == 0
+    assert probed == ["owner-skill"]
+
+
+def test_run_check_prints_a_nested_skill_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    write_owner_skill(home / ".agents" / "skills" / "teams" / "release" / "SKILL.md")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    monkeypatch.setattr(
+        smoke, "check_skill", lambda cfg, skill: {"claude": False, "opencode": True}
+    )
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == 1
+    out = capsys.readouterr().out
+    assert "opencode (~/.agents/skills/teams/release): LOADS ~/.agents/skills/teams/release" in out
+
+
+def test_run_check_skips_owner_skills_fovea_also_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    write_owner_skill(home / ".agents" / "skills" / "github-review-procedure" / "SKILL.md")
+    write_owner_skill(home / ".agents" / "skills" / "owner-skill" / "SKILL.md")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    probed: list[str] = []
+    monkeypatch.setattr(
+        smoke,
+        "check_skill",
+        lambda cfg, skill: probed.append(skill.id) or {"claude": False, "opencode": False},
+    )
+    c = smoke.Config(root=tmp_path / "smoke", repo=make_repo(tmp_path / "scratch"), checkout=ROOT)
+    assert smoke.run_check(c) == 0
+    assert probed == ["owner-skill"]

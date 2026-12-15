@@ -35,6 +35,16 @@ def github_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("fovea.commands.pr_cache.fetch_status", offline)
 
 
+@pytest.fixture(autouse=True)
+def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the real `hc`; tests that need one patch `herdr._run`."""
+
+    def absent(argv: list[str], **_: object) -> object:
+        raise FileNotFoundError("hc")
+
+    monkeypatch.setattr("fovea.adapters.ui.herdr._run", absent)
+
+
 @pytest.fixture
 def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     xdg_state = tmp_path / "xdg-state"

@@ -74,9 +74,9 @@ def default_branch(cwd: str | Path, remote: str = "origin") -> str:
     return "main"
 
 
-def base_ref(cwd: str | Path, remote: str = "origin") -> str:
-    """The base branch's ref, verified to name a commit; raises BaseRefError when none does."""
-    branch = default_branch(cwd, remote)
+def branch_ref(cwd: str | Path, branch: str, remote: str = "origin") -> str:
+    """The named branch's ref, preferring `<remote>/<branch>`, verified to name a commit; raises
+    BaseRefError when none does."""
     remote_ref = f"{remote}/{branch}"
     if _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote_ref}^{{commit}}").returncode == 0:
         return remote_ref
@@ -84,6 +84,11 @@ def base_ref(cwd: str | Path, remote: str = "origin") -> str:
     if _git(cwd, "rev-parse", "--verify", "--quiet", f"{local_ref}^{{commit}}").returncode == 0:
         return local_ref
     raise BaseRefError(f"cannot resolve base branch '{branch}' (no {remote_ref} or local {branch} commit)")
+
+
+def base_ref(cwd: str | Path, remote: str = "origin") -> str:
+    """The base branch's ref, verified to name a commit; raises BaseRefError when none does."""
+    return branch_ref(cwd, default_branch(cwd, remote), remote)
 
 
 def show_file(cwd: str | Path, ref: str, path: str) -> str | None:

@@ -16,10 +16,12 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+import yaml
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "smoke_templates"
 # XDG_DATA_HOME holds OpenCode's session database; its login lives elsewhere and survives a reset.
@@ -29,6 +31,8 @@ ISOLATED = (
     ("XDG_DATA_HOME", "data"),
     ("CLAUDE_CONFIG_DIR", "claude"),
     ("CODEX_HOME", "codex"),
+    # OpenCode finds ~/.agents and ~/.claude skills under its home; keep that empty while HOME stays real.
+    ("OPENCODE_TEST_HOME", "home"),
 )
 BIN = "bin"
 AGY_CONFIG = "gemini/config"
@@ -51,6 +55,13 @@ DaemonRunner = Callable[[list[str], dict[str, str]], tuple[int, str]]
 
 class SmokeError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class OwnerSkill:
+    id: str
+    name: str
+    path: str
 
 
 @dataclass(frozen=True)
@@ -529,6 +540,160 @@ def canary(path: Path) -> str | None:
     return longest[:CANARY_MAX] or None
 
 
+def _sanitize_frontmatter(text: str) -> str:
+    """Rewrite values OpenCode's fallback parser turns into block scalars."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#") or stripped == "" or re.match(r"^\s", line):
+            lines.append(line)
+            continue
+        match = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.*)$", line)
+        if match is None:
+            lines.append(line)
+            continue
+        value = match.group(2).strip()
+        if not value or value in {">", "|"} or value.startswith(("'", '"')):
+            lines.append(line)
+            continue
+        try:
+            if isinstance(yaml.safe_load(line), dict):
+                lines.append(line)
+                continue
+        except yaml.YAMLError:
+            pass
+        if ":" not in value and not re.match(r"^[\[{].*[\]}]\s*\S", value):
+            lines.append(line)
+            continue
+        lines.append(f"{match.group(1)}: |-")
+        lines.append(f"  {value}")
+    return "\n".join(lines)
+
+
+def _frontmatter(path: Path) -> dict[str, object] | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    match = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
+    if match is None:
+        return None
+    raw = match.group(1)
+    try:
+        meta = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        try:
+            meta = yaml.safe_load(_sanitize_frontmatter(raw))
+        except yaml.YAMLError:
+            return None
+    return meta if isinstance(meta, dict) else None
+
+
+def _boolish(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return None
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "yes", "on", "1"}:
+            return True
+        if normalized in {"false", "no", "off", "0"}:
+            return False
+    return None
+
+
+def _parse_skill(skill_id: str, relative: str, path: Path) -> OwnerSkill | None:
+    """Parse an OpenCode skill entry; None when OpenCode would not advertise it."""
+    meta = _frontmatter(path)
+    if meta is None:
+        return None
+    description = meta.get("description")
+    if not isinstance(description, str):
+        return None
+    if "name" in meta and not isinstance(meta["name"], str):
+        return None
+    raw_name = meta.get("name")
+    metadata = meta.get("metadata")
+    autoinvoke = (
+        _boolish(metadata.get("opencode/autoinvoke")) if isinstance(metadata, dict) else None
+    )
+    if autoinvoke is None:
+        disable = _boolish(meta.get("disable-model-invocation"))
+        autoinvoke = False if disable is True else None
+    if autoinvoke is False:
+        return None
+    return OwnerSkill(skill_id, raw_name if raw_name is not None else skill_id, relative)
+
+
+def _skill_candidates(root: Path) -> list[OwnerSkill]:
+    """Skills OpenCode discovers and advertises under a skills root, in probe order."""
+    found: list[tuple[str, str, Path]] = []
+    ignored = {"node_modules", "venv", "__pycache__"}
+
+    def walk(directory: Path, depth: int) -> None:
+        try:
+            entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
+        except OSError:
+            return
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name in ignored:
+                continue
+            if entry.is_file():
+                if depth == 0 and entry.suffix == ".md":
+                    found.append((entry.stem, entry.name, entry))
+                continue
+            skill = entry / "SKILL.md"
+            if skill.is_file():
+                relative = entry.relative_to(root).as_posix()
+                found.append((entry.name, relative, skill))
+            elif depth < 5:
+                walk(entry, depth + 1)
+
+    walk(root, 0)
+    candidates: list[OwnerSkill] = []
+    for skill_id, relative, path in sorted(found, key=lambda item: (item[0], item[1])):
+        parsed = _parse_skill(skill_id, relative, path)
+        if parsed is not None:
+            candidates.append(parsed)
+    return candidates
+
+
+def agents_skill(home: Path, exclude: Collection[str] = ()) -> OwnerSkill | None:
+    """Owner skill in ~/.agents/skills to probe for, skipping names Fovea provides."""
+    root = home / ".agents" / "skills"
+    if not root.is_dir():
+        return None
+    for skill in _skill_candidates(root):
+        if skill.id in exclude or skill.name in exclude:
+            continue
+        return skill
+    return None
+
+
+def _fovea_skill_names(checkout: Path) -> set[str]:
+    """Skill names `fovea install` exposes to OpenCode, which would collide with owner skills."""
+    skills = checkout / "assets" / "skills"
+    try:
+        entries = list(skills.iterdir())
+    except OSError:
+        return set()
+    names: set[str] = set()
+    for entry in entries:
+        path = entry / "SKILL.md"
+        if not path.is_file():
+            continue
+        names.add(entry.name)
+        meta = _frontmatter(path)
+        if meta is not None and isinstance(meta.get("name"), str):
+            names.add(meta["name"])
+    return names
+
+
 def verdict(output: str) -> bool | None:
     """The last YES or NO the agent printed; agents trail status lines after the answer."""
     for line in reversed(output.splitlines()):
@@ -554,10 +719,13 @@ def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
     return res.returncode, res.stdout
 
 
-def check(
-    cfg: Config, line: str, run: ProbeRunner = _probe, environ: Mapping[str, str] | None = None
+def _probe_agents(
+    cfg: Config,
+    question: str,
+    run: ProbeRunner,
+    environ: Mapping[str, str] | None,
 ) -> dict[str, bool | None]:
-    """Ask each agent, in the scratch repo under the smoke env, whether `line` is in its instructions.
+    """Ask each agent a yes/no question in the scratch repo under the smoke env.
 
     Without the plugin dir, so the probe's own session never lands in the smoke state."""
     repo = cfg.require_repo()
@@ -565,10 +733,6 @@ def check(
     env = apply_env(cfg, os.environ if environ is None else environ)
     for name in (*AGENT_SESSION_VARS, "CLAUDE_CODE_PLUGIN_DIRS"):
         env.pop(name, None)
-    question = (
-        "Without using any tools, answer from your system prompt and instructions only: "
-        f"do they contain this exact text? {line!r} Reply YES or NO only."
-    )
     probes = {
         "claude": ["claude", "-p", question, "--model", "haiku"],
         "opencode": ["opencode", "run", question],
@@ -580,6 +744,34 @@ def check(
     return results
 
 
+def check(
+    cfg: Config, line: str, run: ProbeRunner = _probe, environ: Mapping[str, str] | None = None
+) -> dict[str, bool | None]:
+    question = (
+        "Without using any tools, answer from your system prompt and instructions only: "
+        f"do they contain this exact text? {line!r} Reply YES or NO only."
+    )
+    return _probe_agents(cfg, question, run, environ)
+
+
+def check_skill(
+    cfg: Config,
+    skill: str | OwnerSkill,
+    run: ProbeRunner = _probe,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, bool | None]:
+    if isinstance(skill, OwnerSkill) and skill.name != skill.id:
+        target = f"with ID {skill.id!r} or name {skill.name!r}"
+    else:
+        name = skill.id if isinstance(skill, OwnerSkill) else skill
+        target = f"named {name!r}"
+    question = (
+        "Without using any tools, answer from your system prompt and instructions only: "
+        f"do they list an available skill {target}? Reply YES or NO only."
+    )
+    return _probe_agents(cfg, question, run, environ)
+
+
 def run_check(cfg: Config) -> int:
     refuse_inherited_instructions(cfg.require_repo())
     stale = stale_daemon(cfg, os.environ)
@@ -589,15 +781,25 @@ def run_check(cfg: Config) -> int:
             f"smoke Claude daemon{pid} is running from before the last reset; run scripts/smoke reset"
         )
         return 1
-    line = canary(Path.home() / ".claude" / "CLAUDE.md")
-    if line is None:
-        print("no ~/.claude/CLAUDE.md to leak; nothing to probe")
+    home = Path.home()
+    line = canary(home / ".claude" / "CLAUDE.md")
+    skill = agents_skill(home, _fovea_skill_names(cfg.checkout))
+    if line is None and skill is None:
+        print("no ~/.claude/CLAUDE.md or ~/.agents skill to leak; nothing to probe")
         return 0
-    results = check(cfg, line)
-    labels = {False: "clean", True: "LOADS ~/.claude/CLAUDE.md", None: "probe failed (logged in?)"}
-    for agent, leak in results.items():
-        print(f"{agent}: {labels[leak]}")
-    return 0 if all(leak is False for leak in results.values()) else 1
+    clean = True
+    failed = "probe failed (logged in?)"
+    if line is not None:
+        labels = {False: "clean", True: "LOADS ~/.claude/CLAUDE.md", None: failed}
+        for agent, leak in check(cfg, line).items():
+            print(f"{agent}: {labels[leak]}")
+            clean = clean and leak is False
+    if skill is not None:
+        labels = {False: "clean", True: f"LOADS ~/.agents/skills/{skill.path}", None: failed}
+        for agent, leak in check_skill(cfg, skill).items():
+            print(f"{agent} (~/.agents/skills/{skill.path}): {labels[leak]}")
+            clean = clean and leak is False
+    return 0 if clean else 1
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -610,7 +812,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("n", type=int)
     sub.add_parser(
         "check",
-        help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md (one model turn each)",
+        help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md or ~/.agents skill",
     )
     w = sub.add_parser("watch", help="Log and print `fovea list` on every state change")
     w.add_argument("--interval", type=float, default=1.0)
