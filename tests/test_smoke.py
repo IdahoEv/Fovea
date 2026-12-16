@@ -898,6 +898,46 @@ def test_rollback_handles_one_tracked_directory_alongside_an_untracked_one(
     assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
 
 
+def test_rollback_restores_untracked_files_when_a_push_is_rejected(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "smoke" / "extra.txt").write_text("untracked\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "u.py").write_text("untracked\n", encoding="utf-8")
+    before = git(repo, "status", "--porcelain")
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").exists()
+    assert (repo / "smoke" / "extra.txt").read_text(encoding="utf-8") == "untracked\n"
+    assert (repo / "tests" / "u.py").exists()
+    assert git(repo, "status", "--porcelain") == before
+
+
+def test_rollback_restores_files_when_the_commit_fails(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    head = git(repo, "rev-parse", "HEAD")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="commit"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").exists()
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "status", "--porcelain") == ""
+
+
 def test_rollback_commits_only_the_smoke_directories(tmp_path: Path) -> None:
     remote, repo = _clone_with_remote(tmp_path)
     (repo / "smoke").mkdir()

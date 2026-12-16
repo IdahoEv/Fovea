@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -515,23 +516,27 @@ def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
         emit("nothing to roll back: neither smoke/ nor tests/ exists")
         return
     tracked = [name for name in present if _git(main, "ls-files", "--", name).strip()]
-    for name in present:
-        shutil.rmtree(main / name)
     if not tracked:
+        for name in present:
+            shutil.rmtree(main / name)
         emit(f"removed untracked {', '.join(f'{name}/' for name in present)}; nothing to commit")
         return
-    try:
-        _git(main, "add", "-A", "--", *tracked)
-        _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios", "--", *tracked)
-    except SmokeError:
-        _git(main, "checkout", "HEAD", "--", *tracked)
-        raise
-    try:
-        _git(main, "push", "origin", default)
-    except SmokeError:
-        _git(main, "reset", "--soft", "HEAD~1")
-        _git(main, "checkout", "HEAD", "--", *tracked)
-        raise
+    with tempfile.TemporaryDirectory() as backup:
+        for name in present:
+            shutil.move(main / name, Path(backup) / name)
+        committed = False
+        try:
+            _git(main, "add", "-A", "--", *tracked)
+            _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios", "--", *tracked)
+            committed = True
+            _git(main, "push", "origin", default)
+        except SmokeError:
+            if committed:
+                _git(main, "reset", "--soft", "HEAD~1")
+            _git(main, "reset", "-q", "HEAD", "--", *tracked)
+            for name in present:
+                shutil.move(Path(backup) / name, main / name)
+            raise
     emit(f"rolled back {', '.join(f'{name}/' for name in present)}")
 
 
