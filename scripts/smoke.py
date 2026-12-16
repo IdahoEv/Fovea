@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -865,20 +866,31 @@ def verdict(output: str) -> bool | None:
     return None
 
 
-def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+def _probe(
+    argv: list[str], cwd: Path, env: dict[str, str], timeout: float = 300
+) -> tuple[int, str]:
+    proc = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
     try:
-        res = subprocess.run(
-            argv,
-            cwd=cwd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
+        stdout, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        # A timed-out probe must not orphan the children it spawned (e.g. the
+        # --standalone OpenCode server); kill the whole process group.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
         return 1, ""
-    return res.returncode, res.stdout
+    return proc.returncode, stdout
 
 
 def _probe_agents(

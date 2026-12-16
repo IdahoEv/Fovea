@@ -24,11 +24,11 @@ This page records when things get built. The linked docs define what they are. *
 
 M1 Acceptance Criteria:
 
-- [ ]The [UI milestone](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) is done when the list works under herdr, with each agent's gaps named in the view or its docs.
+- [ ] The [UI milestone](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) is done when the list works under herdr, with each agent's gaps named in the view or its docs.
 - [ ] The [basic commands](#commands) run on Claude and OpenCode.
 - [ ] Owner (Evan) verifies end-to-end workflow on one host, in both Claude and OpenCode, and switches to using Fovea instead of Dotfiles for working on Fovea itself.
 
-M1 starts by testing [D11, D5 and D1](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#unresolved-dependencies): finding sessions, collecting across hosts and matching records to terminals. M1 is accepted on one host. Two-host collection is already built, and its acceptance is in M2.
+M1 starts by testing [D11, D5 and D1](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#unresolved-dependencies): finding sessions, collecting across hosts and matching records to terminals. M1 acceptance is scoped to one host; the criteria above remain open until met. Two-host collection is already built, and its acceptance is in M2.
 
 ### Records and views
 

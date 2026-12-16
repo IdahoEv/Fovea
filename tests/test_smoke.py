@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1601,14 +1604,37 @@ def test_check_counts_a_failed_agent_as_unknown(tmp_path: Path) -> None:
     assert results == {"claude": None, "opencode": None}
 
 
-def test_probe_reports_a_timeout_as_a_failed_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    def run(argv: list[str], **kw: Any) -> Any:
-        raise subprocess.TimeoutExpired(argv, kw.get("timeout", 0))
+def test_probe_reports_a_timeout_as_a_failed_run(tmp_path: Path) -> None:
+    argv = [sys.executable, "-c", "import time; time.sleep(60)"]
+    assert smoke._probe(argv, tmp_path, {}, timeout=1) == (1, "")
 
-    monkeypatch.setattr(smoke.subprocess, "run", run)
-    assert smoke._probe(["claude"], tmp_path, {}) == (1, "")
+
+def test_probe_timeout_kills_the_probe_process_group(tmp_path: Path) -> None:
+    pid_file = tmp_path / "grandchild.pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n"
+    )
+    try:
+        assert smoke._probe([sys.executable, "-c", code], tmp_path, {}, timeout=2) == (1, "")
+        grandchild = int(pid_file.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                os.kill(grandchild, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail(f"grandchild {grandchild} survived the probe timeout")
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
 
 
 @pytest.mark.parametrize(
