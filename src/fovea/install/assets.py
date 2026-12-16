@@ -9,14 +9,19 @@ from typing import Any
 import yaml
 
 
+def _is_root(candidate: Path) -> bool:
+    return (candidate / ".claude-plugin" / "plugin.json").is_file() and (candidate / "assets").is_dir()
+
+
 @cache
 def clone_root() -> Path:
-    """The Fovea checkout this package runs from (an editable install points into the clone)."""
+    """The tree holding Fovea's assets: the clone for a checkout or editable install, else the copy
+    the wheel bundles inside the package."""
     here = Path(__file__).resolve()
-    for candidate in here.parents:
-        if (candidate / ".claude-plugin" / "plugin.json").is_file() and (candidate / "assets").is_dir():
+    for candidate in (*here.parents, here.parent.parent / "_bundle"):
+        if _is_root(candidate):
             return candidate
-    raise FileNotFoundError("Fovea assets not found; install with `uv tool install --editable <clone>`")
+    raise FileNotFoundError("Fovea assets not found; reinstall with `uv tool install <clone>`")
 
 
 def asset(*parts: str) -> Path:

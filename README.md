@@ -34,7 +34,7 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 ## Install
 
 ```sh
-uv tool install --editable <clone>   # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13
+uv tool install <clone>              # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13 (--editable for Fovea development only)
 fovea install                        # OpenCode, Codex and Antigravity wrappers, config, the wm shim
 fovea install --check                # rerun the shim check alone
 ```
