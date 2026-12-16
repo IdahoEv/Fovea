@@ -379,6 +379,15 @@ def test_review_state_script_takes_local_rounds_from_telemetry(tmp_path: Path) -
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_state_script_orders_events_by_time_across_hosts(tmp_path: Path) -> None:
+    events = [
+        {"host_id": "b", "seq": 1, "time": "2026-12-01T00:00:02Z", "source": "local", "change": "round_started", "round": 1},
+        {"host_id": "a", "seq": 9, "time": "2026-12-01T00:00:03Z", "source": "local", "change": "accepted"},
+    ]
+    assert _state_script_rounds(tmp_path, events) == "1 local"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
 def test_review_state_script_without_telemetry_reports_zero_local_rounds(tmp_path: Path) -> None:
     assert _state_script_rounds(tmp_path, []) == "0 local"
 

@@ -31,9 +31,9 @@ local_rounds_from_telemetry() {
   ws="$(jq -r '.id // empty' "$root/.workstream.json" 2>/dev/null || true)"
   log="${XDG_STATE_HOME:-$HOME/.local/state}/fovea/telemetry/log"
   [ -n "$ws" ] && compgen -G "$log/*.jsonl" >/dev/null || return 0
-  cat "$log"/*.jsonl | jq -rs --arg ws "$ws" '
+  cat "$log"/*.jsonl | { grep -F -- "$ws" || true; } | jq -rs --arg ws "$ws" '
     [.[] | select(.type == "review.state" and .workstream_id == $ws and .source == "local")]
-    | sort_by(.host_id // "", .seq // 0)
+    | sort_by([.time // "", .host_id // "", .seq // 0])
     | (map(select(.change == "round_started") | .round // 0) | max // 0) as $n
     | if $n == 0 then empty
       else "\($n)\(if (last | .change) == "round_started" then "*" else "" end)" end' 2>/dev/null || true
