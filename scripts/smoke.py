@@ -514,15 +514,24 @@ def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
     if not present:
         emit("nothing to roll back: neither smoke/ nor tests/ exists")
         return
-    tracked = _git(main, "ls-files", "--", *present).strip()
+    tracked = [name for name in present if _git(main, "ls-files", "--", name).strip()]
     for name in present:
         shutil.rmtree(main / name)
     if not tracked:
         emit(f"removed untracked {', '.join(f'{name}/' for name in present)}; nothing to commit")
         return
-    _git(main, "add", "-A", "--", *present)
-    _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios")
-    _git(main, "push", "origin", default)
+    try:
+        _git(main, "add", "-A", "--", *tracked)
+        _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios", "--", *tracked)
+    except SmokeError:
+        _git(main, "checkout", "HEAD", "--", *tracked)
+        raise
+    try:
+        _git(main, "push", "origin", default)
+    except SmokeError:
+        _git(main, "reset", "--soft", "HEAD~1")
+        _git(main, "checkout", "HEAD", "--", *tracked)
+        raise
     emit(f"rolled back {', '.join(f'{name}/' for name in present)}")
 
 

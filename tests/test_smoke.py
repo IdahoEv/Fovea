@@ -829,13 +829,7 @@ def test_rollback_with_neither_directory_is_a_clear_noop(tmp_path: Path) -> None
     assert "smoke/" in messages[0] and "tests/" in messages[0]
 
 
-def test_rollback_does_not_force_push(tmp_path: Path) -> None:
-    remote, repo = _clone_with_remote(tmp_path)
-    (repo / "smoke").mkdir()
-    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
-    git(repo, "add", ".")
-    git(repo, "commit", "-q", "-m", "seeded")
-    git(repo, "push", "-q", "origin", "main")
+def _advance_remote(tmp_path: Path, remote: Path) -> None:
     other = tmp_path / "other"
     git(tmp_path, "clone", "-q", str(remote), str(other))
     git(other, "config", "user.email", "t@example.com")
@@ -845,10 +839,79 @@ def test_rollback_does_not_force_push(tmp_path: Path) -> None:
     git(other, "add", ".")
     git(other, "commit", "-q", "-m", "remote change")
     git(other, "push", "-q", "origin", "main")
+
+
+def test_rollback_does_not_force_push(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    seeded = git(repo, "rev-parse", "HEAD")
+    _advance_remote(tmp_path, remote)
     c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
     with pytest.raises(smoke.SmokeError, match="push"):
         smoke.rollback(c, emit=lambda _: None)
     assert "smoke/seed.py" in git(remote, "ls-tree", "-r", "--name-only", "main")
+    assert git(repo, "rev-parse", "HEAD") == seeded
+    assert git(repo, "status", "--porcelain") == ""
+    assert (repo / "smoke" / "seed.py").exists()
+
+
+def test_rollback_retries_after_a_rejected_push_once_the_remote_is_merged(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    git(repo, "pull", "-q", "--ff-only")
+    smoke.rollback(c, emit=lambda _: None)
+    assert git(remote, "ls-tree", "-r", "--name-only", "main").splitlines() == [
+        "README.md",
+        "remote.txt",
+    ]
+    assert not (repo / "smoke").exists()
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_rollback_handles_one_tracked_directory_alongside_an_untracked_one(
+    tmp_path: Path,
+) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "u.py").write_text("y\n", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert not (repo / "smoke").exists() and not (repo / "tests").exists()
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+
+
+def test_rollback_commits_only_the_smoke_directories(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "other.txt").write_text("keep me\n", encoding="utf-8")
+    git(repo, "add", "other.txt")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+    assert "other.txt" in git(repo, "status", "--porcelain")
+    assert "other.txt" not in git(repo, "show", "--name-only", "--pretty=", "HEAD").splitlines()
 
 
 def test_rollback_refuses_the_checkouts_own_repo(tmp_path: Path) -> None:
