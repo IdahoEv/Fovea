@@ -34,10 +34,12 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 ## Install
 
 ```sh
-uv tool install --editable <clone>   # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13
+uv tool install <clone>              # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13 (--editable for Fovea development only)
 fovea install                        # OpenCode, Codex and Antigravity wrappers, config, the wm shim
 fovea install --check                # rerun the shim check alone
 ```
+
+A non-editable install serves prompts and skills from a copy inside the tool environment. After `uv tool upgrade` or a reinstall, rerun `fovea install` so wrapper pointers follow it.
 
 Keep `~/.local/bin` ahead of pyenv, asdf and mise `shims` directories on `PATH`; `fovea install` warns when `fovea`, `fovea-hook` or its interpreter resolves through one. On macOS every nested `#!` exec leaks about 1 KB of wired kernel memory until reboot ([pyenv/pyenv#3674](https://github.com/pyenv/pyenv/issues/3674)). A pyenv shim runs 14–16 scripts per call, so each statusline refresh or hook event leaks 15–21 KB and adds about 120 ms.
 
