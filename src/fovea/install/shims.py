@@ -74,7 +74,7 @@ def _with_space_warning(interpreter: str, warning: str) -> str:
 
 
 def shim_warnings(search_path: str, clone: Path) -> list[str]:
-    fix = f"fix: `uv tool install --editable {clone}` and put ~/.local/bin ahead of shim directories on PATH"
+    fix = "fix: `uv tool install <clone>` and put ~/.local/bin ahead of shim directories on PATH"
     warnings: list[str] = []
     for name in ENTRY_POINTS:
         resolved = shutil.which(name, path=search_path)

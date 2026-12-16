@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters.agent import claude, codex, detect, opencode
+from fovea.adapters.agent import agy, claude, codex, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
 from fovea.contracts import StopResult
@@ -20,7 +20,7 @@ from fovea.record import paths, query
 from fovea.settings.layers import SettingsContext
 
 Record = dict[str, Any]
-KNOWN_TOOLS = ("claude", "opencode", "codex")
+KNOWN_TOOLS = ("claude", "opencode", "codex", "agy")
 BaseRefError = git.BaseRefError
 
 
@@ -171,8 +171,43 @@ class CodexProbe:
         return codex.stop_session(str(record.get("native_id", "")))
 
 
-Probe = ClaudeProbe | OpenCodeProbe | CodexProbe
-PROBES: dict[str, type[Probe]] = {"claude": ClaudeProbe, "opencode": OpenCodeProbe, "codex": CodexProbe}
+class AgyProbe:
+    tool = "agy"
+
+    def __init__(self) -> None:
+        self._summaries: dict[str, agy.Summary] | None = None
+        self._fetched = False
+
+    def _rows(self) -> dict[str, agy.Summary] | None:
+        # One read of the summaries DB per command, however many sessions are checked.
+        if not self._fetched:
+            self._summaries = agy.read_summaries()
+            self._fetched = True
+        return self._summaries
+
+    def env_native_id(self) -> str:
+        return agy.env_native_id()
+
+    def listed_native_ids(self, cwd: str) -> list[str] | None:
+        return agy.listed_native_ids(cwd)
+
+    def running_state(self, record: Record, caller_native_id: str = "") -> str:
+        native = str(record.get("native_id", ""))
+        if caller_native_id and native == caller_native_id:
+            return session_lc.RUNNING
+        return agy.running_state(native, summaries=self._rows())
+
+    def stop_session(self, record: Record) -> StopResult:
+        return agy.stop_session(str(record.get("native_id", "")))
+
+
+Probe = ClaudeProbe | OpenCodeProbe | CodexProbe | AgyProbe
+PROBES: dict[str, type[Probe]] = {
+    "claude": ClaudeProbe,
+    "opencode": OpenCodeProbe,
+    "codex": CodexProbe,
+    "agy": AgyProbe,
+}
 
 
 def probe_for(tool: str) -> Probe | None:
@@ -221,7 +256,7 @@ def resolve_session(args: argparse.Namespace, env: LifecycleEnv) -> session_lc.R
     probe = probe_for(tool)
     if probe is None:
         raise session_lc.CallingSessionError(
-            "cannot tell which agent is calling; pass --session <tool>-<native_id> or --tool claude|opencode|codex"
+            "cannot tell which agent is calling; pass --session <tool>-<native_id> or --tool claude|opencode|codex|agy"
         )
     cwd = str(Path(args.dir).resolve())
     process: tuple[int, str] | None = None
