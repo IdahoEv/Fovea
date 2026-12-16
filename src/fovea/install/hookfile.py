@@ -18,6 +18,11 @@ def load(path: Path) -> dict[str, Any]:
     """The parsed file, or `{}` when absent; raises when rewriting it could lose the user's content."""
     if path.is_symlink():
         raise UnusableHooksFile("is a symlink")
+    return read(path)
+
+
+def read(path: Path) -> dict[str, Any]:
+    """Like `load`, but follows a symlink, for callers that will not write."""
     if not path.exists():
         return {}
     try:
@@ -48,6 +53,10 @@ def _find(data: dict[str, Any], event: str, command: str) -> dict[str, Any] | No
     return next((h for h in _handlers(data, event) if isinstance(h, dict) and h.get("command") == command), None)
 
 
+def contains(data: dict[str, Any], event: str, command: str) -> bool:
+    return _find(data, event, command) is not None
+
+
 def add(data: dict[str, Any], event: str, command: str, previous: str | None) -> str:
     """"present", "replaced" (our older command, updated in place) or "added"."""
     if _find(data, event, command) is not None:
@@ -61,18 +70,24 @@ def add(data: dict[str, Any], event: str, command: str, previous: str | None) ->
     return "added"
 
 
-def remove(data: dict[str, Any], event: str, command: str) -> bool:
+def remove(data: dict[str, Any], event: str, command: str) -> str:
+    """"absent", "removed", or "shifted" when another handler's position changed with it."""
     found = _find(data, event, command)
     if found is None:
-        return False
+        return "absent"
     groups = data["hooks"][event]
-    for group in groups:
+    shifted = False
+    for index, group in enumerate(groups):
         handlers = group.get("hooks", [])
-        if any(h is found for h in handlers):
-            handlers.remove(found)
-            if not handlers:
-                groups.remove(group)
-            break
+        position = next((i for i, h in enumerate(handlers) if h is found), None)
+        if position is None:
+            continue
+        del handlers[position]
+        shifted = position < len(handlers)
+        if not handlers:
+            del groups[index]
+            shifted = index < len(groups)
+        break
     if not groups:
         del data["hooks"][event]
-    return True
+    return "shifted" if shifted else "removed"

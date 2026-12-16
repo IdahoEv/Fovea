@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from fovea import cli
+from fovea.install import codex
 from fovea.record import query
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
@@ -108,6 +109,40 @@ def test_uninstall_removes_only_our_handlers(codex_home: Path, install, capsys: 
     assert read(codex_home) == {"hooks": {"SessionStart": [MINE], "Stop": [MINE]}}
 
 
+def test_uninstall_asks_for_retrust_when_a_later_hook_moves(
+    codex_home: Path, install, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install()
+    data = read(codex_home)
+    data["hooks"]["Stop"].append(MINE)
+    write(codex_home, data)
+    assert TRUST in uninstall(capsys)
+
+
+def test_uninstall_is_silent_about_trust_when_nothing_moves(
+    codex_home: Path, install, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(codex_home, {"hooks": {"Stop": [MINE]}})
+    install()
+    assert TRUST not in uninstall(capsys)
+
+
+def test_reinstall_updates_an_older_command_in_place(
+    codex_home: Path, install, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install()
+    data = read(codex_home)
+    data["hooks"]["Stop"].append(MINE)
+    write(codex_home, data)
+    newer = {event: f"{command(event)} --newer" for event in EVENTS}
+    monkeypatch.setattr(codex, "hook_commands", lambda: newer)
+    install()
+    updated = {"hooks": [{"type": "command", "command": newer["Stop"]}]}
+    assert read(codex_home)["hooks"]["Stop"] == [updated, MINE]
+    uninstall(capsys)
+    assert read(codex_home) == {"hooks": {"Stop": [MINE]}}
+
+
 def test_uninstall_deletes_a_file_install_created(
     codex_home: Path, install, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -144,6 +179,16 @@ def test_symlinked_hooks_file_is_left_alone(codex_home: Path, tmp_path: Path, in
     out = install()
     assert (codex_home / "hooks.json").is_symlink() and target.read_text(encoding="utf-8") == "{}"
     assert "symlink" in out
+
+
+def test_symlinked_hooks_file_reports_only_missing_commands(codex_home: Path, tmp_path: Path, install) -> None:
+    codex_home.mkdir(parents=True)
+    target = tmp_path / "dotfiles-hooks.json"
+    target.write_text(json.dumps({"hooks": {e: [ours(e)] for e in EVENTS if e != "Stop"}}), encoding="utf-8")
+    (codex_home / "hooks.json").symlink_to(target)
+    out = install()
+    assert command("Stop") in out
+    assert command("SessionStart") not in out and command("UserPromptSubmit") not in out
 
 
 def test_uninstall_keeps_an_unparseable_file_for_a_later_retry(

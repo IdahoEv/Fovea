@@ -267,7 +267,9 @@ def _apply_hooks(
     try:
         data = hookfile.load(path)
     except hookfile.UnusableHooksFile as exc:
-        outcome.hooks_pending = [f"{path} {a.key}: {a.value} (file {exc}; edit by hand)" for a in actions]
+        outcome.hooks_pending = [
+            f"{path} {a.key}: {a.value} (file {exc}; edit by hand)" for a in _unregistered(path, actions)
+        ]
         return
     changed: list[str] = []
     for action in actions:
@@ -292,6 +294,14 @@ def _apply_hooks(
         outcome.hooks_changed = True
 
 
+def _unregistered(path: Path, actions: list[Action]) -> list[Action]:
+    try:
+        data = hookfile.read(path)
+    except hookfile.UnusableHooksFile:
+        return actions
+    return [a for a in actions if not hookfile.contains(data, a.key, a.value)]
+
+
 def _remove_hook(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     """False when the entry must stay in the manifest for a later retry."""
     try:
@@ -299,8 +309,10 @@ def _remove_hook(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     except hookfile.UnusableHooksFile as exc:
         outcome.skipped.append(f"{path} [{entry['key']}] file {exc}; edit by hand")
         return False
-    if not hookfile.remove(data, entry["key"], entry["value"]):
+    result = hookfile.remove(data, entry["key"], entry["value"])
+    if result == "absent":
         return True
+    outcome.hooks_changed |= result == "shifted"
     if entry.get("created_file") and data == {"hooks": {}}:
         path.unlink()
     else:

@@ -114,4 +114,6 @@ def handle_uninstall(args: argparse.Namespace) -> int:
         print(f"removed: {removed}")
     for skipped in outcome.skipped:
         print(f"kept: {skipped}")
+    if outcome.hooks_changed:
+        print("Codex trusts hooks by position and some of yours moved: approve them with /hooks.")
     return 0 if not outcome.skipped else 1
