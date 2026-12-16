@@ -10,6 +10,7 @@ import pytest
 from fovea.adapters.worktree.git import (
     BaseRefError,
     base_ref,
+    default_branch,
     delete_remote_branch,
     slug_from_remote_url,
 )
@@ -68,6 +69,25 @@ def test_base_ref_rejects_a_remote_tracking_ref_that_is_not_a_commit(tmp_path: P
     _git(repo, "update-ref", "refs/remotes/origin/main", tree)
     with pytest.raises(BaseRefError):
         base_ref(repo)
+
+
+@pytest.mark.parametrize(
+    ("refs", "expected"),
+    [
+        (["refs/remotes/origin/master"], "master"),
+        (["refs/heads/master"], "master"),
+        (["refs/remotes/origin/master", "refs/heads/trunk"], "master"),
+        (["refs/heads/main/topic", "refs/heads/master"], "master"),
+        (["refs/heads/trunk"], "main"),
+    ],
+)
+def test_default_branch_without_origin_head(tmp_path: Path, refs: list[str], expected: str) -> None:
+    repo = _repo(tmp_path / "r", commit=True)
+    _git(repo, "checkout", "-q", "--detach")
+    _git(repo, "branch", "-q", "-D", "main")
+    for ref in refs:
+        _git(repo, "update-ref", ref, "HEAD")
+    assert default_branch(repo) == expected
 
 
 def _remote_with_branch(tmp_path: Path) -> tuple[Path, Path, str]:

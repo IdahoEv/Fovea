@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -159,9 +160,16 @@ def _set(data: dict[str, Any], dotted: str, value: Any) -> None:
         node[parts[-1]] = value
 
 
+@functools.cache
+def _as_prefix(path: str) -> str:
+    text = str(Path(path))
+    return text if text.endswith(os.sep) else text + os.sep
+
+
 def _paths_overlap(first: str, second: str) -> bool:
-    a, b = Path(first), Path(second)
-    return a.is_relative_to(b) or b.is_relative_to(a)
+    # String prefixes, not `Path.is_relative_to`: every planned path is compared with every other.
+    a, b = _as_prefix(first), _as_prefix(second)
+    return a.startswith(b) or b.startswith(a)
 
 
 def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:

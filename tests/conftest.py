@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import atexit
+import functools
+import os
+import shutil
 import subprocess
+import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -18,6 +24,37 @@ AGENT_ENV_VARS = (
     "OPENCODE_SESSION_ID",
     "CODEX_THREAD_ID",
 )
+
+
+def _real_git_dir() -> str:
+    """macOS's `/usr/bin/git` is an `xcrun` shim that triples the cost of each of the suite's git calls."""
+    # Child processes inherit the edited PATH, where the shim no longer shows, so hand them the answer.
+    if inherited := os.environ.get("FOVEA_TEST_GIT_DIR"):
+        return inherited
+    if sys.platform != "darwin" or shutil.which("git") != "/usr/bin/git":
+        return ""
+    found = subprocess.run(["xcrun", "--find", "git"], capture_output=True, text=True, check=False)
+    if found.returncode != 0:
+        return ""
+    # Its own directory, not a symlink: git finds its templates and helpers relative to where it runs from.
+    real = str(Path(found.stdout.strip()).parent)
+    dirs = os.environ["PATH"].split(os.pathsep)
+    # Just ahead of `/usr/bin`, so the toolchain shadows nothing the user put earlier on PATH.
+    dirs.insert(dirs.index("/usr/bin") if "/usr/bin" in dirs else len(dirs), real)
+    os.environ["PATH"] = os.pathsep.join(dirs)
+    os.environ["FOVEA_TEST_GIT_DIR"] = real
+    return real
+
+
+GIT_DIR = _real_git_dir()
+# For tests that replace PATH and still need the system tools.
+SYSTEM_PATH = os.pathsep.join(filter(None, [GIT_DIR, "/usr/bin", "/bin", "/opt/homebrew/bin"]))
+
+
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
+    """Live tests share one Claude daemon and OpenCode home, so they run in one process."""
+    markexpr = config.option.markexpr
+    return 0 if "live" in markexpr and "not live" not in markexpr else None
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -61,16 +98,27 @@ def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path
     yield xdg_state / "fovea"
 
 
+@functools.cache
+def _template_repo() -> Path:
+    """One commit on `main`, built once and copied: running git for every test repo dominates the suite."""
+    root = Path(tempfile.mkdtemp(prefix="fovea-test-repo-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    git(root, "init", "-q", "-b", "main", "--template=")
+    for sub in ("hooks", "info"):
+        (root / ".git" / sub).mkdir(exist_ok=True)
+    with (root / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write("[user]\n\temail = t@example.com\n\tname = T\n[commit]\n\tgpgsign = false\n")
+    (root / "README.md").write_text("x\n", encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-q", "-m", "init")
+    return root
+
+
 def make_repo(path: Path, slug: str = "acme/widget") -> Path:
-    path.mkdir(parents=True)
-    git(path, "init", "-q", "-b", "main")
-    git(path, "config", "user.email", "t@example.com")
-    git(path, "config", "user.name", "T")
-    git(path, "config", "commit.gpgsign", "false")
-    git(path, "remote", "add", "origin", f"git@github.com:{slug}.git")
-    (path / "README.md").write_text("x\n", encoding="utf-8")
-    git(path, "add", ".")
-    git(path, "commit", "-q", "-m", "init")
+    shutil.copytree(_template_repo(), path)
+    with (path / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(f'[remote "origin"]\n\turl = git@github.com:{slug}.git\n'
+                     "\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
     return path
 
 

@@ -22,6 +22,7 @@ dev = [
   "import-linter>=2.1",
   "mypy>=1.13.0",
   "pytest>=8.3.0",
+  "pytest-xdist>=3.6.0",
   "ruff>=0.8.0",
   "types-PyYAML>=6.0.12",
 ]
@@ -39,7 +40,7 @@ packages = ["src/fovea"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q -m 'not live'"
+addopts = "-q -m 'not live' -n auto --dist worksteal"
 markers = [
   "live: contract test against the real claude/opencode binaries; opt in with `-m live`",
 ]

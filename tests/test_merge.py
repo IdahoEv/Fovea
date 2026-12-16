@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from conftest import git, make_repo
+from conftest import SYSTEM_PATH, git, make_repo
 from fovea.commands import merge as merge_cmd
 from fovea.lifecycle import merge as merge_lc
 from fovea.lifecycle import sync_gate as sg
@@ -140,7 +140,7 @@ def merge_world(
 def env_for(world: SimpleNamespace) -> dict[str, str]:
     return {
         **os.environ,
-        "PATH": os.pathsep.join([str(world.bin), "/usr/bin", "/bin", "/opt/homebrew/bin"]),
+        "PATH": os.pathsep.join([str(world.bin), SYSTEM_PATH]),
         "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", ""),
         "GH_LOG": str(world.gh_log),
         "GH_PR_DIR": str(world.pr_dir),
