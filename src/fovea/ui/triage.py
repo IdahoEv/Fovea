@@ -15,6 +15,7 @@ from fovea.record.query import (
     readable_session,
 )
 from fovea.settings.layers import SettingsContext
+from fovea.ui import join
 from fovea.ui import tags as tag_rules
 from fovea.ui.screens import ScreenTemplateError, render_list_rows
 from fovea.ui.snapshot import SCHEMA_VERSION
@@ -143,6 +144,13 @@ def build(
         carried = snapshot.get("projects")
         known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
         local = not local_host or host_id == local_host
+        stale = is_stale(snapshot, now)
+        verified: dict[str, str] = {}
+        if not stale:
+            joins = [j for j in snapshot.get("joins", []) if isinstance(j, dict)]
+            sessions, running = join.apply(host.sessions, running, joins)
+            host = replace(host, sessions=sessions)
+            verified = {str(j.get("session_id", "")): str(j["terminal"]) for j in joins if j.get("terminal")}
         built = build_rows(
             host, running, settings or {}, now, prs, known, exists, unlinked,
             readings=host.readings,
@@ -150,9 +158,13 @@ def build(
             settings_fallback=settings_fallback if local else None,
             settings_for=settings_for if local else None,
         )
-        stale = is_stale(snapshot, now)
-        rows.extend(_on_host(row, label, stale, read_at) for row in built)
+        rows.extend(_on_host(_on_terminal(row, verified), label, stale, read_at) for row in built)
     return sorted(rows, key=lambda r: (r.stale, r.group, r.since or "~", r.name))
+
+
+def _on_terminal(row: Row, verified: Mapping[str, str]) -> Row:
+    helpers = tuple(replace(h, terminal=verified.get(h.session_id, "")) for h in row.helpers)
+    return replace(row, terminal=verified.get(row.session_id, ""), helpers=helpers)
 
 
 def _anywhere(path: str) -> bool:

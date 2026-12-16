@@ -20,6 +20,7 @@ def host_snapshot(
     unlinked_worktrees: list[dict[str, Any]] | None = None,
     projects: Mapping[str, str] | None = None,
     herdr_core_id: str = "",
+    joins: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     return {
         **({"herdr_core_id": herdr_core_id} if herdr_core_id else {}),
@@ -38,4 +39,5 @@ def host_snapshot(
         "readings": dict(readings or {}),
         "unlinked_worktrees": list(unlinked_worktrees or []),
         "projects": {k: v for k, v in (projects or {}).items() if v},
+        "joins": list(joins or []),
     }

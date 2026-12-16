@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 from collections.abc import Callable, Mapping
 
@@ -17,6 +19,21 @@ SESSION_ENV_VARS: dict[str, tuple[str, ...]] = {
 
 Runner = Callable[..., ex.CommandResult]
 Lineage = Callable[[], list[tuple[int, str]]]
+_run = ex.run
+_TERMINAL_ID = re.compile(r"t[0-9a-z]+")
+
+
+def terminal_identity(env: Mapping[str, str]) -> tuple[str, str] | None:
+    """`(terminal, core_id)` of the herdr terminal the environment names; None unless both are known."""
+    terminal = env.get("HC_TERMINAL_ID", "").strip()
+    if not _TERMINAL_ID.fullmatch(terminal):
+        return None
+    try:
+        res = _run(["hc", "server", "status"], timeout=5)
+        core_id = str(json.loads(res.stdout)["core"]["id"]) if res.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None
+    return (terminal, core_id) if core_id else None
 
 
 def process_lineage(pid: int | None = None, run: Runner = ex.run) -> list[tuple[int, str]]:

@@ -18,6 +18,7 @@ TOOL = "claude"
 RUNNING = "running"
 NOT_RUNNING = "not_running"
 UNKNOWN = "unknown"
+BACKGROUND_KINDS = ("bg", "background")
 
 Runner = Callable[..., ex.CommandResult]
 Killer = Callable[[int, int], None]
@@ -62,6 +63,12 @@ def process_for_session(native_id: str, env: Mapping[str, str] | None = None) ->
         if data.get("sessionId") == native_id:
             return int(data["pid"]), str(data.get("procStart", ""))
     return None
+
+
+def is_background(native_id: str, env: Mapping[str, str] | None = None) -> bool:
+    return any(
+        d.get("sessionId") == native_id and d.get("kind") in BACKGROUND_KINDS for d in process_files(env)
+    )
 
 
 def pid_alive(pid: int) -> bool:

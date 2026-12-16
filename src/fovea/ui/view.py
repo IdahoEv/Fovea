@@ -89,6 +89,7 @@ class Row:
     memory: str = "NA"
     context_percent: float | None = None
     cost_usd: float | None = None
+    terminal: str = ""
     helpers: tuple[Row, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:

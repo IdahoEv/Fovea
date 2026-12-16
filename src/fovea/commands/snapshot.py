@@ -16,9 +16,9 @@ from typing import Any
 from fovea.adapters.agent import agy, claude, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
-from fovea.adapters.ui import herdr
 from fovea.adapters.worktree import git
 from fovea.commands import collect, discovery, pr_cache, runtime, targets
+from fovea.commands import terminals as terminal_join
 from fovea.contracts import AgentSessionFacts, TreeState
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
@@ -357,10 +357,13 @@ def _list(args: argparse.Namespace) -> int:
     for machine, why in collect.errors(hosts):
         print(f"warning: {machine}: {why}", file=sys.stderr)
     projects = _projects(data.host)
+    local = terminal_join.local_join(data.host.sessions, data.running)
+    terminal_join.write_labels(local)
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,
         readings=data.host.readings,
         unlinked_worktrees=discovery.unlinked_worktrees(data.host), projects=projects,
+        herdr_core_id=local.core_id, joins=local.to_dicts(),
     )
     default_settings = _safe_settings(".")
     rows = triage.build(
@@ -390,6 +393,7 @@ def _list(args: argparse.Namespace) -> int:
 def _snapshot(args: argparse.Namespace) -> int:
     data = gather()
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
+    local = terminal_join.local_join(data.host.sessions, data.running)
     payload = ui_snapshot.host_snapshot(
         data.host,
         host_id=host_id,
@@ -398,7 +402,8 @@ def _snapshot(args: argparse.Namespace) -> int:
         readings=query.list_readings(),
         unlinked_worktrees=discovery.unlinked_worktrees(data.host),
         projects=_projects(data.host),
-        herdr_core_id=herdr.local_core_id(),
+        herdr_core_id=local.core_id or terminal_join.core_id(),
+        joins=local.to_dicts(),
     )
     print(json.dumps(payload, indent=2))
     return 0

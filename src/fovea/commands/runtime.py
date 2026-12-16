@@ -284,9 +284,25 @@ def resolve_session(args: argparse.Namespace, env: LifecycleEnv) -> session_lc.R
         live = codex.liveness(native, codex.config_dir()) if native else None
         started = claude.process_start(live.pid) if live and live.pid else ""
         process = (live.pid, started) if live and live.pid else None
-    return session_lc.resolve_calling(
+    resolution = session_lc.resolve_calling(
         cwd=cwd, probe=probe, env=env, explicit_id=str(args.session or ""), process=process
     )
+    _capture_terminal(resolution.record, probe, process, env)
+    return resolution
+
+
+def _capture_terminal(record: Record, probe: Probe, process: tuple[int, str] | None, env: LifecycleEnv) -> None:
+    """Only the session named by this environment may claim its terminal: `--session` can name another."""
+    native = str(record.get("native_id", ""))
+    if probe.env_native_id() != native:
+        return
+    if probe.tool == "claude" and claude.is_background(native):
+        return
+    if probe.tool == "codex" and process is None:
+        return
+    identity = detect.terminal_identity(os.environ)
+    if identity:
+        session_lc.capture_terminal(str(record["id"]), *identity, env=env)
 
 
 def worktree_of(directory: str | Path) -> Path | None:

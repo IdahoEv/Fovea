@@ -1,0 +1,118 @@
+"""Gather this host's terminals and process evidence, and join its sessions to them."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any
+
+from fovea.adapters.agent import agy, claude, codex
+from fovea.adapters.ui import herdr
+from fovea.contracts import TerminalFacts
+from fovea.ui import join
+
+LABEL_SESSION, LABEL_PID = "fovea_session", "fovea_pid"
+
+
+@dataclass(frozen=True)
+class LocalJoin:
+    core_id: str = ""
+    joins: tuple[join.Join, ...] = ()
+    terminals: tuple[TerminalFacts, ...] = ()
+
+    def to_dicts(self) -> list[dict[str, str]]:
+        return [j.to_dict() for j in self.joins]
+
+
+def _started(pid: int) -> str:
+    try:
+        moment = datetime.strptime(claude.process_start(pid), "%a %b %d %H:%M:%S %Y")
+    except ValueError:
+        return ""
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _claude_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evidence]:
+    files = {str(d.get("sessionId", "")): d for d in claude.process_files()}
+    found: dict[str, join.Evidence] = {}
+    for session in sessions:
+        data = files.get(str(session.get("native_id", "")))
+        if data is None:
+            continue
+        job = data.get("jobId")
+        found[str(session["id"])] = join.Evidence(
+            pids=frozenset({data["pid"]}),
+            job_id=job if isinstance(job, str) else "",
+            background=data.get("kind") in claude.BACKGROUND_KINDS,
+        )
+    return found
+
+
+def _codex_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evidence]:
+    live = codex.liveness_map(codex.config_dir())
+    found: dict[str, join.Evidence] = {}
+    for session in sessions:
+        state = live.get(str(session.get("native_id", "")))
+        if state is not None:
+            pids = frozenset({state.pid}) if state.pid else frozenset()
+            found[str(session["id"])] = join.Evidence(pids=pids, shared=state.shared)
+    return found
+
+
+def _agy_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evidence]:
+    found: dict[str, join.Evidence] = {}
+    for session in sessions:
+        native = str(session.get("native_id", ""))
+        path = agy.presence_lock(native, None)
+        if path is None or agy.lock_state(native) != agy.HELD:
+            continue
+        found[str(session["id"])] = join.Evidence(pids=frozenset(codex.holder_pids(path) or []))
+    return found
+
+
+_EVIDENCE = {"claude": _claude_evidence, "codex": _codex_evidence, "agy": _agy_evidence}
+
+
+def local_join(sessions: Sequence[Mapping[str, Any]], running: Mapping[str, str]) -> LocalJoin:
+    """Nothing when `hc` can't answer: an unjoined session keeps what its own records say."""
+    open_sessions = [s for s in sessions if s.get("state") == "open"]
+    if not open_sessions:
+        return LocalJoin()
+    core_id = herdr.local_core_id()
+    if not core_id:
+        return LocalJoin()
+    try:
+        terminals = herdr.terminals()
+    except herdr.HerdrError:
+        return LocalJoin(core_id)
+    agents = {t.tool for t in terminals}
+    open_sessions = [s for s in open_sessions if s.get("tool") in agents]
+    evidence: dict[str, join.Evidence] = {}
+    for tool, gather in _EVIDENCE.items():
+        mine = [s for s in open_sessions if s.get("tool") == tool]
+        if mine:
+            evidence.update(gather(mine))
+    terminals = [replace(t, started_at=_started(t.pid)) if t.tool else t for t in terminals]
+    found = join.join(open_sessions, running, terminals, core_id=core_id, evidence=evidence)
+    return LocalJoin(core_id, tuple(found), tuple(terminals))
+
+
+def core_id() -> str:
+    return herdr.local_core_id()
+
+
+def write_labels(local: LocalJoin) -> None:
+    """Keep a verified join findable after its stronger evidence is gone. The PID ties the label to the
+    program it was verified against, so a later one in the same terminal does not inherit it."""
+    by_address = {t.terminal: t for t in local.terminals}
+    for found in local.joins:
+        terminal = by_address.get(found.terminal)
+        if terminal is None or found.via == "label":
+            continue
+        wanted = {LABEL_SESSION: found.session_id, LABEL_PID: str(terminal.pid)}
+        if any(terminal.labels.get(k) != v for k, v in wanted.items()):
+            try:
+                herdr.label(found.terminal, wanted)
+            except herdr.HerdrError:
+                return
