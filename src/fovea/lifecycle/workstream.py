@@ -146,7 +146,7 @@ def update(
 
 def ensure_v0(worktree: str | Path, *, env: LifecycleEnv) -> Record | None:
     """Return the worktree's v0 workstream record, converting a legacy record or chain file on disk."""
-    read = query.read_workstream(worktree, now=env.now())
+    read = query.read_workstream(worktree, now=env.now(), root=env.state_root)
     if read is None:
         return None
     if read.legacy:

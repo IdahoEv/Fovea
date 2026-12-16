@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from collections import Counter
 from typing import Any
 
 CODEX_SECTION = "sandbox_workspace_write"
@@ -65,8 +66,20 @@ def json_list_add(text: str, dotted: str, values: list[str]) -> tuple[str, list[
     return json.dumps(data, indent=2) + "\n", added, created
 
 
+def _without_one_each(current: list[Any], values: list[str]) -> list[Any]:
+    """`current` minus one occurrence per entry in `values`, so user duplicates survive rollback."""
+    counts = Counter(values)
+    remaining: list[Any] = []
+    for value in current:
+        if counts[value] > 0:
+            counts[value] -= 1
+        else:
+            remaining.append(value)
+    return remaining
+
+
 def json_list_remove(text: str, dotted: str, values: list[str], created_parents: list[str]) -> str:
-    """Remove only `values` at `dotted`; drop parents install created when the list empties."""
+    """Remove one occurrence per recorded value at `dotted`; drop parents install created when it empties."""
     try:
         data = json.loads(text) if text.strip() else {}
     except ValueError as exc:
@@ -76,7 +89,7 @@ def json_list_remove(text: str, dotted: str, values: list[str], created_parents:
     current = _get(data, dotted)
     if not isinstance(current, list):
         return text
-    remaining = [v for v in current if v not in values]
+    remaining = _without_one_each(current, values)
     if remaining == current:
         return text
     if remaining:
@@ -194,6 +207,30 @@ def _strip_comments(text: str) -> str:
     return "".join(out)
 
 
+def _comments_in(text: str) -> list[str]:
+    """`#` comments in `text`, respecting quoted strings."""
+    out: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\" and quote == '"' and i + 1 < len(text):
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#":
+            end = text.find("\n", i)
+            end = len(text) if end == -1 else end
+            out.append(text[i:end].rstrip("\r"))
+            i = end
+            continue
+        i += 1
+    return out
+
+
 def _insert_roots(text: str, bracket: int, span_end: int, added: list[str]) -> str:
     """Insert `added` just before the array's closing `]`, preserving comments inside the array."""
     inner = text[bracket + 1 : span_end - 1]
@@ -251,9 +288,9 @@ def codex_roots_add(text: str, roots: list[str]) -> tuple[str, list[str], bool]:
 
 
 def codex_roots_remove(text: str, roots: list[str], created_section: bool) -> str:
-    """Remove only `roots`; drop the assignment (and a section install created) when it empties."""
+    """Remove one occurrence per recorded root; drop the assignment (and a created section) when it empties."""
     current = codex_roots(text)
-    remaining = [r for r in current if r not in roots]
+    remaining = [str(r) for r in _without_one_each(current, roots)]
     if remaining == current:
         return text
     section, key, body_end, span_end = _locate(text)
@@ -262,8 +299,9 @@ def codex_roots_remove(text: str, roots: list[str], created_section: bool) -> st
     if remaining:
         bracket = text.index("[", key.start())
         span = text[bracket:span_end]
-        for root in roots:
-            if root in current:
+        present = Counter(current)
+        for root, recorded in Counter(roots).items():
+            for _ in range(min(recorded, present[root])):
                 span = _remove_root_token(span, root)
         new = text[:bracket] + span + text[span_end:]
     else:
@@ -272,12 +310,17 @@ def codex_roots_remove(text: str, roots: list[str], created_section: bool) -> st
         # The (possibly multiline) assignment occupies the lines from key to span end; anything else stays.
         rest = text[section.end() : key.start()] + text[span_end:body_end]
         non_key = [ln for ln in rest.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-        if created_section and not non_key:
+        span_comments = _comments_in(text[key.start() : span_end])
+        has_comments = bool(section.group(1)) or span_comments or any(
+            ln.strip().startswith("#") for ln in rest.splitlines()
+        )
+        if created_section and not non_key and not has_comments:
             new = text[: section.start()] + text[body_end:]
         else:
             tail = text[span_end:line_end]
             trailing_comment = tail.lstrip() if "#" in tail else ""
-            new = text[: key.start()] + trailing_comment + text[line_end:]
+            kept = "".join(comment + "\n" for comment in span_comments) + trailing_comment
+            new = text[: key.start()] + kept + text[line_end:]
     if codex_roots(new) != remaining:
         raise UnusableAllowlistFile("writable_roots edit did not apply cleanly; edit by hand")
     return new

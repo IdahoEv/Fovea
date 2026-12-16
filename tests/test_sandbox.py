@@ -52,6 +52,40 @@ def test_codex_remove_keeps_user_roots_and_other_section_keys() -> None:
     assert data["sandbox_workspace_write"]["network_access"] is True
 
 
+def test_json_list_remove_drops_only_one_occurrence_per_recorded_value() -> None:
+    original = json.dumps({"permissions": {"allow": ["a", "a", "b"]}})
+    out = sandbox.json_list_remove(original, "permissions.allow", ["a"], ["permissions"])
+    assert json.loads(out) == {"permissions": {"allow": ["a", "b"]}}
+
+
+def test_codex_remove_drops_only_one_occurrence_per_recorded_root() -> None:
+    original = '[sandbox_workspace_write]\nwritable_roots = ["/state", "/state", "/mine"]\n'
+    out = sandbox.codex_roots_remove(original, ["/state"], created_section=False)
+    assert tomllib.loads(out)["sandbox_workspace_write"]["writable_roots"] == ["/state", "/mine"]
+
+
+def test_codex_remove_keeps_created_section_holding_only_a_user_comment() -> None:
+    text, _, created = sandbox.codex_roots_add('model = "x"\n', ["/state"])
+    assert created
+    commented = text.replace("\n[sandbox_workspace_write]\n", "\n[sandbox_workspace_write]\n# my note\n")
+    out = sandbox.codex_roots_remove(commented, ["/state"], created_section=True)
+    assert "# my note" in out and "[sandbox_workspace_write]" in out
+    assert "writable_roots" not in out and tomllib.loads(out)["model"] == "x"
+
+
+def test_codex_remove_keeps_created_section_with_header_comment() -> None:
+    original = '[sandbox_workspace_write] # my note\nwritable_roots = ["/state"]\n'
+    out = sandbox.codex_roots_remove(original, ["/state"], created_section=True)
+    assert "# my note" in out and "[sandbox_workspace_write]" in out and "writable_roots" not in out
+
+
+def test_codex_remove_preserves_array_comment_when_assignment_empties() -> None:
+    original = '[sandbox_workspace_write]\nwritable_roots = [\n  "/state", # keep me\n]\n'
+    out = sandbox.codex_roots_remove(original, ["/state"], created_section=True)
+    assert "# keep me" in out and "writable_roots" not in out
+    assert tomllib.loads(out) == {"sandbox_workspace_write": {}}
+
+
 def test_codex_unparseable_toml_is_reported() -> None:
     with pytest.raises(sandbox.UnusableAllowlistFile):
         sandbox.codex_roots_add("not = [valid\n", ["/state"])

@@ -81,7 +81,9 @@ def read_last_good(worktree: str | Path, branch: str, root: Path | None = None) 
     return data if expected and expected == data.get("branch") else None
 
 
-def read_workstream(worktree: str | Path, *, now: str | None = None) -> WorkstreamRead | None:
+def read_workstream(
+    worktree: str | Path, *, now: str | None = None, root: Path | None = None
+) -> WorkstreamRead | None:
     """Read `<worktree>/.workstream.json` (v0 or legacy) or a legacy `<git-dir>/chain`.
 
     Legacy records come back converted in memory; nothing is written. A legacy rewrite of a v0 record is laid
@@ -101,7 +103,7 @@ def read_workstream(worktree: str | Path, *, now: str | None = None) -> Workstre
     if not is_legacy(data):
         return WorkstreamRead(path=path, record=data, legacy=False, source=source)
     converted = convert_legacy(data, branch=branch, now=now or utc_now(), new_id="")
-    last_good = read_last_good(wt, branch) if source == "record" else None
+    last_good = read_last_good(wt, branch, root) if source == "record" else None
     if last_good is not None:
         converted = recover_clobbered(converted, last_good)
     return WorkstreamRead(path=path, record=converted, legacy=True, source=source)
@@ -241,11 +243,11 @@ class HostState:
     readings: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-def _read_workstream_retrying(path: str) -> WorkstreamRead | None:
+def _read_workstream_retrying(path: str, root: Path | None = None) -> WorkstreamRead | None:
     """A writer that bypasses Fovea may leave a partial file for a moment; retry before calling it unreadable."""
     for attempt in range(READ_RETRIES):
         try:
-            return read_workstream(path)
+            return read_workstream(path, root=root)
         except UnreadableRecord:
             if attempt == READ_RETRIES - 1:
                 raise
@@ -253,13 +255,13 @@ def _read_workstream_retrying(path: str) -> WorkstreamRead | None:
     return None
 
 
-def load_workstream_entry(entry: dict[str, Any]) -> WorkstreamEntry:
+def load_workstream_entry(entry: dict[str, Any], root: Path | None = None) -> WorkstreamEntry:
     ws_id = str(entry.get("id", ""))
     path = str(entry.get("path", ""))
     if not path or not Path(path).is_dir():
         return WorkstreamEntry(ws_id, path, "gone", None, "worktree is missing")
     try:
-        read = _read_workstream_retrying(path)
+        read = _read_workstream_retrying(path, root)
     except UnreadableRecord as exc:
         return WorkstreamEntry(ws_id, path, "unreadable", None, exc.reason)
     if read is None:
@@ -283,7 +285,7 @@ def load_host(root: Path | None = None) -> HostState:
             workstreams.append(WorkstreamEntry(file.stem, "", "unreadable", None, f"index entry: {exc.reason}"))
             continue
         if data is not None:
-            workstreams.append(readable_entry(load_workstream_entry(data)))
+            workstreams.append(readable_entry(load_workstream_entry(data, root)))
     return HostState(
         sessions=tuple(readable_session(s) for s in list_sessions(root)), workstreams=tuple(workstreams), readings=list_readings(root)
     )

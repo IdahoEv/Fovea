@@ -261,6 +261,28 @@ def test_a_record_caught_mid_write_is_retried_before_it_is_unreadable(
     assert entry.status == "ok" and len(calls) == 2
 
 
+def test_recovery_reads_last_good_from_the_writes_state_root(
+    state_root: Path, worktree: Path, tmp_path: Path
+) -> None:
+    custom = tmp_path / "custom-state"
+    env = LifecycleEnv(state_root=custom)
+    rec = workstream_lc.create(
+        worktree, slug="custom root", title="Custom root title", tickets=[],
+        branch="Is7-add-widget", origin="ticket", env=env,
+    )
+    open_pr_sh(worktree)
+
+    read = query.read_workstream(worktree, root=custom)
+    assert read is not None and read.record["id"] == rec["id"] and read.record["title"] == "Custom root title"
+    [entry] = query.load_host(custom).workstreams
+    assert entry.status == "ok" and entry.id == rec["id"] and entry.record is not None
+    assert entry.record["title"] == "Custom root title"
+    default_read = query.read_workstream(worktree)
+    assert default_read is not None and default_read.record["id"] == ""
+    ensured = workstream_lc.ensure_v0(worktree, env=env)
+    assert ensured is not None and ensured["id"] == rec["id"]
+
+
 def test_a_last_good_copy_from_another_branch_is_ignored(reviewed: dict[str, Any], worktree: Path) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
