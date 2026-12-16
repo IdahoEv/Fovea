@@ -12,6 +12,18 @@ uv run lint-imports
 uv run pytest
 ```
 
+## Test runtime
+
+`uv run pytest` runs one worker per core. Use `-n 0` to debug or to read test output in order.
+
+The full run should take under a minute on an otherwise idle machine; CI fails the test step after 3 minutes. If your change slows it, compare against the default branch:
+
+```sh
+uv run pytest --durations=25
+```
+
+Most of the cost is process spawns. In new tests, build repos with `conftest.make_repo`, which copies a template instead of running git, and replace `PATH` with `conftest.SYSTEM_PATH` rather than `/usr/bin`.
+
 ## Live contract tests
 
 The end-to-end tests drive fake `claude` and `opencode` executables (`tests/fakes.py`). The live tests check each assumption those fakes make against the real binaries, so a fake that drifts from the real tool fails here instead of in a smoke run. They carry the `live` marker; the default run and CI skip them.
