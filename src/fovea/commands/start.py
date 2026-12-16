@@ -17,7 +17,7 @@ from fovea.adapters.host import memory as host_memory
 from fovea.adapters.tracker import TrackerError
 from fovea.adapters.tracker import github as gh_tracker
 from fovea.adapters.worktree import git
-from fovea.commands import launch, runtime
+from fovea.commands import launch, review_unattended, runtime
 from fovea.commands import worktree as worktree_cmd
 from fovea.contracts import NamingContext, TicketFact
 from fovea.install import assets
@@ -31,7 +31,6 @@ from fovea.ui import documents
 from fovea.ui.names import surface_name
 
 MEM_GUARD_BLOCKED = host_memory.EXIT_BLOCKED
-UNATTENDED_OPT_IN = Path.home() / ".config" / "github-review-unattended"
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -179,7 +178,7 @@ def handle_start(args: argparse.Namespace) -> int:
             branch=branch,
             tickets=tickets,
             design_gate=str(resolve("workflow.design_gate", runtime.settings_for(worktree)) or ""),
-            unattended=UNATTENDED_OPT_IN.exists(),
+            unattended=review_unattended.is_active(runtime.settings_for(worktree)),
         ),
         encoding="utf-8",
     )

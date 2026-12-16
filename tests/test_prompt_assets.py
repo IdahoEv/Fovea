@@ -63,10 +63,7 @@ EXTERNAL_HELPER_ALLOWLIST = frozenset({
     "finalize-check.sh",
     "finalize-run.sh",
     "migrate-use-when.sh",
-    "pr-body.sh",
     "prune-worktrees.sh",
-    "request-review.sh",
-    "review-unattended.sh",
     "session-label.sh",
     "wf-event.sh",
 })

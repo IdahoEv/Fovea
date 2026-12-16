@@ -38,12 +38,18 @@ elif args[:2] == ["pr", "create"]:
 elif args[:2] == ["pr", "edit"]:
     number = args[2]
     if "--add-reviewer" in args:
+        if os.environ.get("FAKE_GH_BLOCK_REVIEWER"):
+            sys.exit("could not request review: Copilot is not enabled for this repository")
         state["reviewers"].setdefault(number, []).append(opt("--add-reviewer"))
     if "--body-file" in args:
         for p in state["prs"]:
             if str(p["number"]) == number:
                 p["body"] = open(opt("--body-file")).read()
     save()
+elif args[:2] == ["workflow", "view"]:
+    sys.exit(0 if args[2] in os.environ.get("FAKE_GH_WORKFLOWS", "").split(",") else 1)
+elif args[:2] == ["workflow", "run"]:
+    state.setdefault("dispatched", []).append(args[2:]); save()
 else:
     sys.exit(f"fake gh: unsupported {args}")
 '''

@@ -518,7 +518,6 @@ def launch_repo(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("FAKE_OC_LOG", str(tmp_path / "oc.log"))
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "opencode-config"))
     monkeypatch.setenv("MEM_GUARD_PS_FIXTURE", str(tmp_path / "no-ps"))
-    monkeypatch.setattr(cmd_start, "UNATTENDED_OPT_IN", tmp_path / "unattended")
     origin = tmp_path / "remote" / "widget.git"
     origin.parent.mkdir()
     import subprocess
