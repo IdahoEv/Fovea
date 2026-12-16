@@ -54,11 +54,17 @@ def _inside(record: dict[str, object], folder: Path) -> bool:
         return False
 
 
+def _workstream_id(path: str) -> str:
+    found = query.read_workstream(path)
+    return str(found.record.get("id") or "") if found is not None else ""
+
+
 def _active_session(path: str, check: session_lc.RunningCheck) -> bool:
+    workstream_id = _workstream_id(path)
     return any(
         check(record) not in (session_lc.NOT_RUNNING, session_lc.REMOVED)
         for record in query.list_sessions()
-        if _inside(record, Path(path))
+        if _inside(record, Path(path)) or (workstream_id and record.get("workstream_id") == workstream_id)
     )
 
 

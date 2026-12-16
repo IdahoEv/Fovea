@@ -85,7 +85,7 @@ def handle(args: argparse.Namespace) -> int:
         print(f"blocked: {blocker}; the workstream stays listed with [!] until a retry finds the worktree clean")
         return EXIT_BLOCKED
 
-    caller = _calling_record(args, record, env)
+    caller = _calling_record(args, worktree, record, env)
     locked = str(worktree) in probes.locked_paths(base_worktree)
     if locked and (caller is None or not _can_shut_down(caller)):
         return _hand_off("locked", f"{worktree} is locked by an agent-view session; stop it, then `git worktree unlock`", [])
@@ -172,11 +172,15 @@ def _close_tickets(
         done.append(f"#{ticket['id']} closed")
 
 
-def _calling_record(args: argparse.Namespace, record: Record, env: LifecycleEnv) -> Record | None:
-    """The calling session's record when it belongs to this workstream; read before release unlinks it."""
+def _calling_record(args: argparse.Namespace, worktree: Path, record: Record, env: LifecycleEnv) -> Record | None:
+    """The calling session's record when it belongs to this workstream, or is unlinked and inside the worktree;
+    read before release unlinks it."""
     caller = caller_id(args, env)
     found = query.read_session(caller, env.state_root) if caller else None
-    return found if found is not None and found.get("workstream_id") == record["id"] else None
+    if found is None:
+        return None
+    linked = found.get("workstream_id")
+    return found if linked == record["id"] or (not linked and _inside(found, worktree)) else None
 
 
 def _can_shut_down(caller: Record) -> bool:

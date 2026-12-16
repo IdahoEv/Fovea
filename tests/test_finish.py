@@ -335,6 +335,18 @@ def test_a_locked_checkout_with_an_opencode_caller_is_handed_back_before_anythin
     assert "handoff=locked" in out and "done=\n" in out
 
 
+def test_an_unlinked_calling_session_inside_the_worktree_is_shut_down_not_treated_as_another_session(
+    ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shutdowns = stub_landing(monkeypatch)
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="loose-1", cwd=str(ws)), env=ENV)
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller="": lambda rec: session_lc.RUNNING)
+
+    assert cli.main(["finish", "--session", "claude-loose-1", "--dir", str(ws)]) == 0
+
+    assert shutdowns == ["loose-1"]
+
+
 def test_an_unlinked_session_inside_the_worktree_blocks_removal(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -120,6 +120,29 @@ def test_a_worktree_that_switched_branches_after_the_report_is_kept(
     assert "KEPT    merged" in capsys.readouterr().out and trees["merged"].is_dir()
 
 
+def test_a_session_linked_to_the_worktrees_workstream_keeps_it_even_with_an_outside_cwd(
+    trees: dict[str, Path], repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.lifecycle import workstream as workstream_lc
+    from fovea.record import query
+
+    env = LifecycleEnv()
+    workstream_lc.create(trees["merged"], slug="merged", tickets=[], branch="merged", origin="ticket", env=env)
+    found = query.read_workstream(trees["merged"])
+    assert found is not None
+    session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="linked", cwd=str(tmp_path / "elsewhere")),
+        env=env,
+        declaration={"workstream_id": found.record["id"], "purpose_source": "launcher", "role": "lead"},
+    )
+
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller="": lambda rec: session_lc.RUNNING)
+
+    out = run(capsys, "--dir", str(repo))
+
+    assert any(line.startswith("SKIP    merged ") and "active session" in line for line in out.splitlines()), out
+
+
 def test_a_session_that_starts_after_the_report_keeps_the_worktree(
     trees: dict[str, Path], repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
