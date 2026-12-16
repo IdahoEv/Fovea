@@ -320,3 +320,30 @@ def test_a_locked_checkout_whose_caller_tool_cannot_be_shut_down_is_handed_back(
     assert cli.main(["finish", "--session", sid, "--dir", str(ws)]) == 3
 
     assert "handoff=locked" in capsys.readouterr().out
+
+
+def test_a_locked_checkout_with_an_opencode_caller_is_handed_back_before_anything_changes(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    sid = start_caller(ws, "opencode", "ses_abc")
+    monkeypatch.setattr("fovea.adapters.worktree.landing.locked_paths", lambda cwd: {str(ws)})
+
+    assert cli.main(["finish", "--session", sid, "--dir", str(ws)]) == 3
+
+    out = capsys.readouterr().out
+    assert "handoff=locked" in out and "done=\n" in out
+
+
+def test_an_unlinked_session_inside_the_worktree_blocks_removal(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    caller = start_caller(ws, "claude", "caller-1")
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="stray-1", cwd=str(ws)), env=ENV)
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller="": lambda rec: session_lc.UNKNOWN)
+
+    assert cli.main(["finish", "--session", caller, "--dir", str(ws)]) == 3
+
+    out = capsys.readouterr().out
+    assert "handoff=sessions-running" in out and "claude-stray-1" in out

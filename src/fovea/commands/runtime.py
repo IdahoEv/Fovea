@@ -75,6 +75,7 @@ def settings_for(
 
 class ClaudeProbe:
     tool = "claude"
+    can_schedule_shutdown = True
 
     def __init__(self) -> None:
         self._background: set[str] | None = None
@@ -122,6 +123,7 @@ class ClaudeProbe:
 
 class OpenCodeProbe:
     tool = "opencode"
+    can_schedule_shutdown = False
 
     def __init__(self) -> None:
         self._lists: dict[str, list[str] | None] = {}

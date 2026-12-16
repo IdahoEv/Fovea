@@ -87,10 +87,10 @@ def handle(args: argparse.Namespace) -> int:
 
     caller = _calling_record(args, record, env)
     locked = str(worktree) in probes.locked_paths(base_worktree)
-    if locked and caller is None:
+    if locked and (caller is None or not _can_shut_down(caller)):
         return _hand_off("locked", f"{worktree} is locked by an agent-view session; stop it, then `git worktree unlock`", [])
 
-    running = _other_running_sessions(args, record, caller, env)
+    running = _sessions_not_stopped(args, worktree, record, caller, env)
     if running:
         return _hand_off("sessions-running", f"stop {', '.join(running)} before finishing; removing the worktree would strand them", [])
 
@@ -179,15 +179,36 @@ def _calling_record(args: argparse.Namespace, record: Record, env: LifecycleEnv)
     return found if found is not None and found.get("workstream_id") == record["id"] else None
 
 
-def _other_running_sessions(args: argparse.Namespace, record: Record, caller: Record | None, env: LifecycleEnv) -> list[str]:
-    """Linked sessions other than the caller that are still running; closing the record only unlinks them."""
+def _can_shut_down(caller: Record) -> bool:
+    probe = runtime.probe_for(str(caller.get("tool", "")))
+    return probe is not None and probe.can_schedule_shutdown
+
+
+def _sessions_not_stopped(
+    args: argparse.Namespace, worktree: Path, record: Record, caller: Record | None, env: LifecycleEnv
+) -> list[str]:
+    """Sessions other than the caller, linked to the workstream or running inside the worktree, not proven stopped;
+    closing the record only unlinks them."""
     check = runtime.running_check(caller_id(args, env))
     own = str(caller["id"]) if caller else ""
-    return [
-        str(rec["id"])
-        for rec in query.list_sessions(env.state_root)
-        if rec.get("workstream_id") == record["id"] and rec.get("id") != own and check(rec) == session_lc.RUNNING
-    ]
+    blocking = []
+    for rec in query.list_sessions(env.state_root):
+        if rec.get("id") == own or not (rec.get("workstream_id") == record["id"] or _inside(rec, worktree)):
+            continue
+        state = check(rec)
+        if state == session_lc.RUNNING or (state == session_lc.UNKNOWN and rec.get("state") != "ended"):
+            blocking.append(str(rec["id"]))
+    return blocking
+
+
+def _inside(rec: Record, folder: Path) -> bool:
+    cwd = rec.get("cwd")
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    try:
+        return Path(cwd).resolve().is_relative_to(folder.resolve())
+    except OSError:
+        return False
 
 
 def _close_record(args: argparse.Namespace, worktree: Path, record: Record, env: LifecycleEnv) -> None:

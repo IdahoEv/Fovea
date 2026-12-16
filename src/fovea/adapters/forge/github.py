@@ -31,6 +31,7 @@ STATUS_FIELDS = (
 )
 MERGE_STATUS_FIELDS = f"{STATUS_FIELDS},baseRefName"
 STATUS_TIMEOUT = 20
+PR_LIST_LIMIT = 1000
 MERGEABLE_TRIES = 4
 MERGE_RETRY_DELAY = 2.0
 RATE_LIMIT_RE = re.compile(r"rate limit|HTTP 429", re.IGNORECASE)
@@ -66,7 +67,7 @@ def _repo_args(repo: str) -> list[str]:
 def find_prs(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = None) -> list[PrFacts]:
     """Every PR (any state) whose head is `branch`."""
     res = run(
-        ["gh", "pr", "list", *_repo_args(repo), "--head", branch, "--state", "all", "--json", FIELDS],
+        ["gh", "pr", "list", *_repo_args(repo), "--head", branch, "--state", "all", "--limit", str(PR_LIST_LIMIT), "--json", FIELDS],
         cwd=cwd,
         timeout=60,
     )
