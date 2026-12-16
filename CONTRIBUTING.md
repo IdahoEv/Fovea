@@ -16,7 +16,8 @@ uv run pytest
 
 `uv run pytest` runs one worker per core. Use `-n 0` to debug or to read test output in order.
 
-The full run should take under a minute on an otherwise idle machine; CI fails the test step after 3 minutes. If your change slows it, compare against the default branch:
+The full run takes about 30 seconds on an idle 10-core Mac; over 45 is a regression.
+CI fails the test step after 3 minutes. If your change slows it, compare against the default branch:
 
 ```sh
 uv run pytest --durations=25
