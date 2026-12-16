@@ -6,6 +6,7 @@ Run through `scripts/smoke`, which supplies `--checkout`.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -17,7 +18,8 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -443,6 +445,19 @@ def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
 
 
 SEED_CURSOR = "state/seed-cursor"
+SEED_LOCK = "state/seed-cursor.lock"
+
+
+@contextmanager
+def _seed_lock(cfg: Config) -> Iterator[None]:
+    path = cfg.root / SEED_LOCK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def _read_seed_cursor(cfg: Config, pool_size: int) -> int:
@@ -498,21 +513,38 @@ def seed(
     cwd = layout.work_dir
     pool = load_templates() if templates is None else templates
     run_stamp = stamp or f"{time.strftime('%H%M%S')}-{uuid.uuid4().hex}"
-    start = _read_seed_cursor(cfg, len(pool))
-    specs = issue_specs(n, pool, run_stamp, start=start)
-    for offset, (title, body) in enumerate(specs, start=1):
-        emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], cwd, body))
-        _write_seed_cursor(cfg, (start + offset) % len(pool))
+    with _seed_lock(cfg):
+        start = _read_seed_cursor(cfg, len(pool))
+        specs = issue_specs(n, pool, run_stamp, start=start)
+        for offset, (title, body) in enumerate(specs, start=1):
+            url = run(["gh", "issue", "create", "--title", title, "--body-file", "-"], cwd, body)
+            _write_seed_cursor(cfg, (start + offset) % len(pool))
+            emit(url)
+
+
+def _rollback_targets(main: Path, default: str) -> list[str]:
+    return [
+        name
+        for name in ("smoke", "tests")
+        if (main / name).exists()
+        or _git(main, "ls-tree", "-d", "--name-only", default, "--", name).strip()
+    ]
 
 
 def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
     _, layout = validate_scratch(cfg)
     main = layout.main
     default = _default_branch(layout.repo)
-    if _git(main, "branch", "--show-current") != default:
+    if not _rollback_targets(main, default):
+        emit("nothing to roll back: neither smoke/ nor tests/ exists")
+        return
+    original = _git(main, "branch", "--show-current")
+    if original != default:
         _git(main, "switch", "-q", default)
     present = [name for name in ("smoke", "tests") if (main / name).exists()]
     if not present:
+        if original and original != default:
+            _git(main, "switch", "-q", original)
         emit("nothing to roll back: neither smoke/ nor tests/ exists")
         return
     tracked = [name for name in present if _git(main, "ls-files", "--", name).strip()]
@@ -554,6 +586,8 @@ def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
                     if target.exists():
                         shutil.rmtree(target)
                     shutil.move(backup_dir / name, target)
+                if original and original != default:
+                    _git(main, "switch", "-q", original)
     emit(f"rolled back {', '.join(f'{name}/' for name in present)}")
 
 

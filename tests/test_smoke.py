@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -767,6 +768,57 @@ def test_seed_advances_the_cursor_only_past_issues_it_created(cfg: Any) -> None:
     assert titles == ["B [smoke 2.1]"]
 
 
+def test_seed_advances_the_cursor_before_emitting_each_url(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    templates = [("A", "a"), ("B", "b")]
+
+    def broken_emit(url: str) -> None:
+        raise BrokenPipeError("closed")
+
+    with pytest.raises(BrokenPipeError):
+        smoke.seed(
+            cfg,
+            1,
+            run=lambda argv, cwd, body: "url",
+            templates=templates,
+            stamp="1",
+            emit=broken_emit,
+        )
+    titles, _ = _seed_calls(cfg, 1, "2", templates=templates)
+    assert titles == ["B [smoke 2.1]"]
+
+
+def test_concurrent_seeds_serialize_cursor_updates(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    templates = [("A", "a"), ("B", "b"), ("C", "c"), ("D", "d")]
+    second_entered = threading.Event()
+    guard = threading.Lock()
+    calls = 0
+    titles: list[str] = []
+
+    def run(argv: list[str], cwd: Path, body: str) -> str:
+        nonlocal calls
+        with guard:
+            calls += 1
+            call_number = calls
+            titles.append(argv[argv.index("--title") + 1].split(" [smoke")[0])
+        if call_number == 1:
+            second_entered.wait(timeout=0.2)
+        else:
+            second_entered.set()
+        return "url"
+
+    def seed_batch(stamp: str) -> None:
+        smoke.seed(cfg, 2, run=run, templates=templates, stamp=stamp, emit=lambda _: None)
+
+    threads = [threading.Thread(target=seed_batch, args=(stamp,)) for stamp in ("1", "2")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(titles) == ["A", "B", "C", "D"]
+
+
 def test_reset_clears_the_seed_rotation_cursor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -827,6 +879,49 @@ def test_rollback_with_neither_directory_is_a_clear_noop(tmp_path: Path) -> None
     assert len(messages) == 1
     assert "nothing to roll back" in messages[0]
     assert "smoke/" in messages[0] and "tests/" in messages[0]
+
+
+def test_rollback_noop_leaves_a_non_default_branch_checked_out(tmp_path: Path) -> None:
+    _, repo = _clone_with_remote(tmp_path)
+    git(repo, "checkout", "-q", "-b", "feature")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    messages: list[str] = []
+    smoke.rollback(c, emit=messages.append)
+    assert git(repo, "branch", "--show-current") == "feature"
+    assert len(messages) == 1 and "nothing to roll back" in messages[0]
+
+
+def test_rollback_removes_default_branch_dirs_while_on_a_feature_branch(
+    tmp_path: Path,
+) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "checkout", "-q", "-b", "feature", "HEAD~1")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert not (repo / "smoke").exists()
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+
+
+def test_rollback_failure_restores_the_original_branch(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "checkout", "-q", "-b", "feature")
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert git(repo, "branch", "--show-current") == "feature"
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert git(repo, "status", "--porcelain") == ""
 
 
 def _advance_remote(tmp_path: Path, remote: Path) -> None:
