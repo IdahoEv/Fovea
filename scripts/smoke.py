@@ -413,7 +413,8 @@ def validate_scratch(cfg: Config) -> tuple[Path, Layout]:
 def reset(cfg: Config) -> None:
     repo, layout = validate_scratch(cfg)
     stop_claude_daemon(cfg, os.environ)
-    wipe_state(cfg, trust=layout.main.parent)
+    with _seed_lock(cfg):
+        wipe_state(cfg, trust=layout.main.parent)
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
     res = subprocess.run(
@@ -445,7 +446,8 @@ def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
 
 
 SEED_CURSOR = "state/seed-cursor"
-SEED_LOCK = "state/seed-cursor.lock"
+# Outside wipe_targets so a reset cannot delete the held lock or race a seed's cursor write.
+SEED_LOCK = ".seed-cursor.lock"
 
 
 @contextmanager

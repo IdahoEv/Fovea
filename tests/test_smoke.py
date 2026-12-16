@@ -830,6 +830,40 @@ def test_reset_clears_the_seed_rotation_cursor(
     assert not (c.root / smoke.SEED_CURSOR).exists()
 
 
+def test_seed_lock_sits_outside_wipe_targets(cfg: Any) -> None:
+    lock = cfg.root / smoke.SEED_LOCK
+    assert not any(lock.is_relative_to(target) for target in smoke.wipe_targets(cfg))
+
+
+def test_reset_waits_for_a_seed_before_wiping_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = _reset_cfg(tmp_path, monkeypatch)
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    cursor = c.root / smoke.SEED_CURSOR
+    cursor.parent.mkdir(parents=True)
+    cursor.write_text("3\n", encoding="utf-8")
+    errors: list[BaseException] = []
+    done = threading.Event()
+
+    def do_reset() -> None:
+        try:
+            smoke.reset(c)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            done.set()
+
+    with smoke._seed_lock(c):
+        thread = threading.Thread(target=do_reset)
+        thread.start()
+        assert not done.wait(timeout=0.3)
+        cursor.write_text("4\n", encoding="utf-8")
+    thread.join()
+    assert not errors
+    assert not cursor.exists()
+
+
 def _clone_with_remote(tmp_path: Path) -> tuple[Path, Path]:
     remote = tmp_path / "remote.git"
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
