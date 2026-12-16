@@ -85,7 +85,8 @@ def local_join(sessions: Sequence[Mapping[str, Any]], running: Mapping[str, str]
         terminals = herdr.terminals()
     except herdr.HerdrError:
         return LocalJoin(core_id)
-    agents = {t.tool for t in terminals}
+    # A background session needs its job ID even with no terminal of its tool open.
+    agents = {t.tool for t in terminals} | {"claude"}
     open_sessions = [s for s in open_sessions if s.get("tool") in agents]
     evidence: dict[str, join.Evidence] = {}
     for tool, gather in _EVIDENCE.items():
@@ -94,7 +95,17 @@ def local_join(sessions: Sequence[Mapping[str, Any]], running: Mapping[str, str]
             evidence.update(gather(mine))
     terminals = [replace(t, started_at=_started(t.pid)) if t.tool else t for t in terminals]
     found = join.join(open_sessions, running, terminals, core_id=core_id, evidence=evidence)
-    return LocalJoin(core_id, tuple(found), tuple(terminals))
+    return LocalJoin(core_id, _with_jobs(found, evidence), tuple(terminals))
+
+
+def _with_jobs(found: list[join.Join], evidence: Mapping[str, join.Evidence]) -> tuple[join.Join, ...]:
+    """A background session with no terminal can still be attached by its job ID."""
+    joined = {j.session_id: j for j in found}
+    for sid, facts in evidence.items():
+        current = joined.get(sid)
+        if facts.background and facts.job_id and (current is None or not current.terminal):
+            joined[sid] = replace(current or join.Join(sid), job=facts.job_id)
+    return tuple(joined.values())
 
 
 def core_id() -> str:

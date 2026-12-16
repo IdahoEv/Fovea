@@ -1,0 +1,243 @@
+// The Fovea Triage List. `fovea panel` decides rows, order and text; this draws them and asks
+// `fovea jump` and `fovea show` when you pick one. It changes no work and no records.
+import { View, div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { checking, exec, panes, run, theme, window as appWindow } from "herdr";
+
+const GROUPS = ["", "project", "host"];
+const REFRESH_MS = 10000;
+
+async function fovea(args) {
+  const result = await exec("fovea", args, { timeout: 60000 });
+  if (result.code !== 0) throw new Error(result.stderr.trim() || `fovea ${args[0]} failed`);
+  return result.stdout;
+}
+
+const next = (values, current) => values[(values.indexOf(current) + 1) % values.length];
+
+// A terminal without a pane, such as a sub-agent, can only be peeked at.
+function open(terminal) {
+  const pane = panes().find((p) => p.terminal === terminal);
+  if (pane) run("pane.focus", { pane: pane.pane });
+  else run("terminal.peek", { terminal });
+}
+
+export default class Triage extends View {
+  init(_props, cx) {
+    this.data = null;
+    this.error = "";
+    this.notice = null;
+    this.detail = null;
+    this.expanded = new Set();
+    this.filter = { group: "", project: "", host: "" };
+    this.busy = false;
+    this.again = false;
+    if (checking()) return;
+    cx.timer.every(REFRESH_MS, (cx) => {
+      if (appWindow()?.visible !== false) this.refresh(cx);
+    });
+    this.refresh(cx);
+  }
+
+  refresh(cx) {
+    if (this.busy) {
+      this.again = true;
+      return;
+    }
+    this.busy = true;
+    cx.spawn(async (cx) => {
+      const { group, project, host } = this.filter;
+      const args = ["panel"];
+      if (group) args.push("--group-by", group);
+      if (project) args.push("--project", project);
+      if (host) args.push("--host", host);
+      try {
+        this.data = JSON.parse(await fovea(args));
+        this.error = "";
+      } catch (e) {
+        this.error = String(e.message ?? e);
+        this.data = null;
+      }
+      this.busy = false;
+      cx.notify();
+      if (this.again) {
+        this.again = false;
+        this.refresh(cx);
+      }
+    });
+  }
+
+  setFilter(name, values, cx) {
+    this.filter[name] = next(values, this.filter[name]);
+    this.refresh(cx);
+    cx.notify();
+  }
+
+  jump(entry, cx) {
+    if (!entry.session_id) {
+      this.notice = { title: entry.title, lines: ["no session to jump to"] };
+      return cx.notify();
+    }
+    cx.spawn(async (cx) => {
+      try {
+        const target = JSON.parse(await fovea(["jump", entry.session_id, "--host", entry.host, "--json"]));
+        if (target.terminal) {
+          this.notice = null;
+          open(target.terminal);
+        } else {
+          const lines = [target.reason, target.warning, target.command].filter(Boolean);
+          this.notice = { title: entry.title, lines };
+        }
+      } catch (e) {
+        this.notice = { title: entry.title, lines: [String(e.message ?? e)] };
+      }
+      cx.notify();
+    });
+  }
+
+  show(entry, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        this.detail = await fovea(["show", entry.detail_id, "--host", entry.host]);
+      } catch (e) {
+        this.detail = String(e.message ?? e);
+      }
+      cx.notify();
+    });
+  }
+
+  button(t, id, label, onClick) {
+    return div()
+      .id(id)
+      .px(6)
+      .rounded(4)
+      .text_color(t.muted)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        onClick(cx);
+      })
+      .child(label);
+  }
+
+  entry(t, entry, depth, path) {
+    const helpers = entry.helpers ?? [];
+    const open = this.expanded.has(entry.key);
+    const shown = helpers.filter((h) => open || h.always_shown);
+    const color = entry.needs_you ? t.blocked : entry.stale || entry.done ? t.dim : t.foreground;
+    const id = `${path}:${entry.key}`;
+    const head = h_flex()
+      .gap(6)
+      .items_center()
+      .child(div().flex_none().text_color(color).child(`${entry.glyph} ${entry.agent}`))
+      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(color).child(entry.title))
+      .children(
+        helpers.length
+          ? [
+              this.button(t, `x-${id}`, `${open ? "▾" : "▸"}${helpers.length}`, (cx) => {
+                if (open) this.expanded.delete(entry.key);
+                else this.expanded.add(entry.key);
+                cx.notify();
+              }),
+            ]
+          : [],
+      )
+      .children(entry.detail_id ? [this.button(t, `d-${id}`, "ⓘ", (cx) => this.show(entry, cx))] : []);
+    const rest = [entry.status, entry.summary, entry.outcome].filter(Boolean).join("  ");
+    const row = v_flex()
+      .id(`e-${id}`)
+      .pl(8 + depth * 16)
+      .pr(8)
+      .py(3)
+      .rounded(5)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => this.jump(entry, cx))
+      .child(head)
+      .child(div().truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(rest));
+    return [row, ...shown.flatMap((h) => this.entry(t, h, depth + 1, id))];
+  }
+
+  toolbar(t) {
+    const { group, project, host } = this.filter;
+    return h_flex()
+      .gap(4)
+      .px(8)
+      .py(4)
+      .text_size(11)
+      .child(this.button(t, "group", `group: ${group || "none"}`, (cx) => this.setFilter("group", GROUPS, cx)))
+      .child(
+        this.button(t, "project", `project: ${project || "all"}`, (cx) =>
+          this.setFilter("project", ["", ...(this.data?.projects ?? [])], cx),
+        ),
+      )
+      .child(
+        this.button(t, "host", `host: ${host || "all"}`, (cx) =>
+          this.setFilter("host", ["", ...(this.data?.hosts ?? [])], cx),
+        ),
+      );
+  }
+
+  body(t) {
+    if (this.error) return [div().px(8).text_color(t.blocked).child(this.error)];
+    if (!this.data) return [div().px(8).text_color(t.muted).child("Reading…")];
+    const sections = this.data.sections;
+    if (!sections.length) return [div().px(8).text_color(t.muted).child("Nothing open.")];
+    return sections.flatMap((section, i) => [
+      ...(section.title
+        ? [div().px(8).pt(8).text_size(11).text_color(t.dim).child(`${section.title} (${section.entries.length})`)]
+        : []),
+      ...section.entries.flatMap((e) => this.entry(t, e, 0, `s${i}`)),
+    ]);
+  }
+
+  render() {
+    const t = theme();
+    const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground);
+    if (this.detail !== null) {
+      return root
+        .child(
+          h_flex().px(8).py(4).child(
+            this.button(t, "back", "← list", (cx) => {
+              this.detail = null;
+              cx.notify();
+            }),
+          ),
+        )
+        .child(
+          v_flex()
+            .id("detail")
+            .flex_1()
+            .min_h(0)
+            .overflow_y_scroll()
+            .px(8)
+            .text_size(12)
+            .children(this.detail.split("\n").map((line) => div().child(line || " "))),
+        );
+    }
+    const notice = this.notice;
+    return root
+      .child(this.toolbar(t))
+      .child(v_flex().id("list").flex_1().min_h(0).overflow_y_scroll().px(4).children(this.body(t)))
+      .children(
+        notice
+          ? [
+              v_flex()
+                .id("notice")
+                .px(8)
+                .py(6)
+                .border_t_1()
+                .border_color(t.border)
+                .text_size(11)
+                .on_click((_e, cx) => {
+                  this.notice = null;
+                  cx.notify();
+                })
+                .child(div().font_semibold().child(`${notice.title} (click to close)`))
+                .children(notice.lines.map((line) => div().child(line))),
+            ]
+          : [],
+      );
+  }
+}

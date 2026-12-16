@@ -35,7 +35,7 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 
 ```sh
 uv tool install <clone>              # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13 (--editable for Fovea development only)
-fovea install                        # OpenCode, Codex and Antigravity wrappers, config, the wm shim
+fovea install                        # OpenCode, Codex and Antigravity wrappers, config, the wm shim, herdr mods
 fovea install --check                # rerun the shim check alone
 ```
 
@@ -58,6 +58,19 @@ hosts:
 ```
 
 Each host needs at least one of these keys to be read. A host that can't be read shows its last data as stale. Its herdr core ID and Fovea host ID are bound on first read in `<state-root>/host-bindings.json`; after reinstalling a host, remove its entry there.
+
+### herdr panel and footer
+
+With herdr-app installed, `fovea install` also writes two mods. Open the Triage List from the command palette ("Fovea Triage"). Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
+
+To show Codex, Antigravity and OpenCode statuslines under their panes, clone your herdr-app layout and give its terminal panes this header:
+
+```json
+"header": { "content": { "mod": "fovea-footer" }, "height": 36, "position": "bottom", "reveal": "always" },
+"lone": true
+```
+
+It replaces the pane's title header. See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
 
 ### Available Commands
 

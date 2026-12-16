@@ -38,6 +38,7 @@ class Join:
     status: str = ""
     status_at: str = ""
     ambiguous: str = ""
+    job: str = ""
 
     def to_dict(self) -> dict[str, str]:
         return {k: v for k, v in asdict(self).items() if v}

@@ -1,0 +1,148 @@
+"""`fovea panel`, `jump`, `footer` and remote `show` over records, a fake `hc` and a collected host."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fovea import cli
+from fovea.adapters.exec import CommandResult
+from fovea.adapters.ui import herdr
+from fovea.ui import footer
+from test_terminals import SID, FakeHc, hc, output, terminal
+
+__all__ = ["hc"]
+
+REMOTE = "9b8a7c6d5e4f30211203f4e5d6c7b8a9"
+REMOTE_CORE = "df95e5c553e86e18519702a9976ed2a1"
+
+
+def remote_session(native: str) -> dict[str, Any]:
+    return {"schema_version": 0, "id": f"agy-{native}", "tool": "agy", "native_id": native, "state": "open",
+            "cwd": "/home/e/repo", "repo": "acme/widget", "started_at": "2026-12-16T09:00:00Z",
+            "updated_at": "2026-12-16T09:00:00Z"}
+
+
+class Tower:
+    """`hc` with this host's terminals plus a `tower` machine that answers snapshots."""
+
+    def __init__(self, local: FakeHc) -> None:
+        self.local, self.up = local, True
+        self.joins = [{"session_id": "agy-r1", "terminal": "t3"}]
+
+    def __call__(self, argv: list[str], **kwargs: Any) -> CommandResult:
+        if argv[1] == "machine":
+            return CommandResult(0, json.dumps({"machines": [{"name": "tower", "id": REMOTE_CORE}]}), "")
+        if argv[1] != "exec":
+            return self.local(argv, **kwargs)
+        if not self.up:
+            return CommandResult(5, "", "unreachable")
+        sessions = [remote_session("r1"), remote_session("r2")]
+        return CommandResult(0, json.dumps({
+            "schema_version": 0, "host_id": REMOTE, "herdr_core_id": REMOTE_CORE, "sessions": sessions,
+            "running_checks": [{"session_id": s["id"], "state": "running"} for s in sessions],
+            "workstreams": [], "joins": self.joins,
+            "readings": {"agy-r1": {"tool": "agy", "model": {"name": "Gemini"}}},
+        }), "")
+
+
+@pytest.fixture
+def tower(hc: FakeHc, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tower:
+    fake = Tower(hc)
+    monkeypatch.setattr(herdr, "_run", fake)
+    user = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    user.parent.mkdir(parents=True)
+    user.write_text("hosts:\n  tower:\n    command: fovea\n", encoding="utf-8")
+    return fake
+
+
+def entries(found: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {e["session_id"]: e for s in found["sections"] for e in s["entries"]}
+
+
+def test_the_panel_holds_the_same_rows_as_list(tower: Tower, capsys: pytest.CaptureFixture[str]) -> None:
+    listed = output(capsys, "list", "--json")["entries"]
+    found = entries(output(capsys, "panel"))
+
+    assert set(found) == {r["session_id"] for r in listed}
+    assert found["agy-r1"]["terminal"] == "t3" and found["agy-r1"]["host"] == REMOTE[:8]
+
+
+def test_jump_goes_to_the_terminal_on_the_owning_machine(tower: Tower, capsys: pytest.CaptureFixture[str]) -> None:
+    output(capsys, "panel")
+
+    assert output(capsys, "jump", "agy-r1", "--host", REMOTE[:8], "--json")["terminal"] == "tower/t3"
+    assert output(capsys, "jump", SID, "--json")["terminal"] == "t1"
+
+
+def test_a_second_session_in_the_same_folder_is_not_given_the_first_ones_terminal(
+    tower: Tower, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output(capsys, "panel")
+
+    found = output(capsys, "jump", "agy-r2", "--host", REMOTE[:8], "--json")
+
+    assert found["terminal"] == ""
+    assert found["command"] == "on tower: cd /home/e/repo && agy --conversation r2"
+
+
+def test_jump_rereads_the_host_and_refuses_what_it_cannot_reach(
+    tower: Tower, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output(capsys, "panel")
+    tower.up = False
+
+    found = output(capsys, "jump", "agy-r1", "--host", REMOTE[:8], "--json")
+
+    assert found["terminal"] == "" and "unreachable" in found["reason"] and found["warning"]
+
+
+def test_a_terminal_reused_since_the_listing_is_not_jumped_to(
+    tower: Tower, hc: FakeHc, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert output(capsys, "jump", SID, "--json")["terminal"] == "t1"
+    hc.terminals["t1"] = terminal(pid=999)
+
+    assert output(capsys, "jump", SID, "--json")["terminal"] == ""
+
+
+def test_remote_detail_comes_from_that_hosts_report(tower: Tower, capsys: pytest.CaptureFixture[str]) -> None:
+    output(capsys, "panel")
+
+    assert cli.main(["show", "agy-r1", "--host", REMOTE[:8]]) == 0
+    assert "/home/e/repo" in capsys.readouterr().out
+
+
+def test_the_footer_renders_the_statusline_of_a_non_claude_terminal(
+    tower: Tower, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output(capsys, "panel")
+
+    found = output(capsys, "footer", "--terminal", "tower/t3")
+
+    text = " ".join(span["text"] for line in found["lines"] for span in line)
+    assert found["session_id"] == "agy-r1" and "widget" in text and "Gemini" in text
+
+
+def test_claude_panes_and_a_disabled_footer_get_nothing(
+    tower: Tower, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output(capsys, "panel")
+    assert output(capsys, "footer", "--terminal", "t1")["lines"] == []
+
+    with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
+        file.write("ui:\n  herdr:\n    footer: false\n")
+    assert output(capsys, "footer", "--terminal", "tower/t3")["lines"] == []
+
+
+def test_escapes_become_styled_spans() -> None:
+    text = "\x1b[38;2;200;50;50m\x1b[1m[!]\x1b[0m | \x1b]8;;http://x\x07PR #1\x1b]8;;\x07\nplain"
+
+    assert footer.spans(text) == [
+        [{"text": "[!]", "color": "#c83232", "bold": True}, {"text": " | "},
+         {"text": "PR #1", "link": "http://x"}],
+        [{"text": "plain"}],
+    ]

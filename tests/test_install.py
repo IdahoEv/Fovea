@@ -763,3 +763,19 @@ def test_relative_agy_dir_uninstalls_from_any_directory(
     assert run(capsys, "uninstall")[0] == 0
     assert not (work / "agycfg").exists()
     assert not (elsewhere / "agycfg").exists()
+
+
+def test_herdr_mods_are_installed_only_where_herdr_app_has_run(
+    state_root: Path, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = tmp_path / "herdr-app"
+    install(capsys, dirs)
+    assert not app.exists()
+
+    app.mkdir()
+    rc, _ = install(capsys, dirs)
+
+    assert rc == 0 and (app / "mods" / "fovea" / "main.js").is_file()
+    assert (app / "mods" / "fovea-footer" / "mod.json").is_file()
+    run(capsys, "uninstall")
+    assert not (app / "mods").exists()

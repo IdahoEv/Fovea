@@ -462,7 +462,7 @@ def helper_row(
     )
 
 
-def _lead_of(linked: list[dict[str, Any]]) -> dict[str, Any] | None:
+def lead_of(linked: list[dict[str, Any]]) -> dict[str, Any] | None:
     leads = [s for s in linked if s.get("role") == "lead"]
     if not leads:
         return None
@@ -485,7 +485,7 @@ def workstream_row(
 ) -> Row:
     # An unreadable record may be another workstream's, so it supplies nothing.
     record = (entry.record or {}) if entry.status == "ok" else {}
-    lead = _lead_of(linked)
+    lead = lead_of(linked)
     lead_running = running.get(str(lead.get("id")), UNKNOWN) if lead else ""
     if entry.status != "ok":
         status, note = entry.status, entry.reason

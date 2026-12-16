@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from fovea.install import agy, assets, codex, shims
+from fovea.install import agy, assets, codex, herdr, shims
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
@@ -83,6 +83,7 @@ def plan(
     agy_dir: Path,
     bin_dir: Path,
     interpreter: str,
+    herdr_dir: Path | None = None,
 ) -> list[Action]:
     actions: list[Action] = []
     registry = assets.commands()
@@ -101,6 +102,8 @@ def plan(
     actions += _skill_wrappers(registry, agy.BACKEND, agy.skills_dir(agy_dir), clone)
     actions.append(Action("file", str(agy.hooks_path(agy_dir)), content=agy.hooks_text()))
     actions.append(Action("file", str(bin_dir / "wm"), content=shims.wm_text(interpreter), mode=0o755))
+    if herdr_dir is not None:
+        actions += [Action("file", str(path), content=text) for path, text in herdr.mod_files(clone, herdr_dir)]
     config_path = oc.config_file(opencode_dir)
     current = oc.read_config(opencode_dir) if config_path.is_file() else {}
     gaps = oc.delegation_gaps(current)
