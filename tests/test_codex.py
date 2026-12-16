@@ -182,6 +182,14 @@ def test_calling_tool_recognizes_a_codex_thread_and_resolves_nested_hosts() -> N
     assert detect.calling_tool(both, lineage=lambda: [(9, "/bin/zsh"), (8, "codex"), (7, "claude")]) == "codex"
 
 
+def test_config_dir_resolves_a_relative_codex_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = make_home(tmp_path, [("t1", str(tmp_path), 5, 0)])
+    monkeypatch.chdir(tmp_path)
+    config = codex.config_dir({"CODEX_HOME": home.name})
+    assert config == home.resolve()
+    assert [t.id for t in codex.threads(config) or []] == ["t1"]
+
+
 @pytest.fixture
 def codex_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state_root: Path) -> Path:
     home = make_home(tmp_path, [("t1", str(tmp_path), 5, 0)])

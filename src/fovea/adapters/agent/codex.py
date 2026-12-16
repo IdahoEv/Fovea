@@ -57,7 +57,7 @@ class Liveness:
 def config_dir(env: Mapping[str, str] | None = None) -> Path:
     source = os.environ if env is None else env
     explicit = source.get("CODEX_HOME", "").strip()
-    return Path(explicit).expanduser() if explicit else Path.home() / ".codex"
+    return Path(explicit).expanduser().resolve() if explicit else (Path.home() / ".codex").resolve()
 
 
 def env_native_id(env: Mapping[str, str] | None = None) -> str:
