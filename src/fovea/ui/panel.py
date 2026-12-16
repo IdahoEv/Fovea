@@ -11,15 +11,25 @@ from fovea.ui.view import Row
 
 
 def key_of(row: Row) -> str:
-    return row.session_id or row.workstream_id or row.path or row.host
+    # Two hosts can hold a worktree at the same path.
+    return f"{row.host}:{row.session_id or row.workstream_id or row.path}"
 
 
-def _entry(row: Row, now: str, titles: Mapping[str, str]) -> dict[str, Any]:
+def _detail_id(row: Row, local_host: str) -> str:
+    """What `fovea show` can resolve; another host's report names no worktree without a record."""
+    if row.kind == "worktree":
+        return row.name if row.host == local_host else ""
+    if row.kind == "helper":
+        return row.session_id
+    return row.workstream_id or row.session_id
+
+
+def _entry(row: Row, now: str, titles: Mapping[str, str], local_host: str) -> dict[str, Any]:
     default = f"{row.name} {tag_rules.format_tags(list(row.tags))}".strip()
     title = titles.get(key_of(row), "").strip()
     return {
         "key": key_of(row),
-        "detail_id": row.workstream_id or row.session_id or (row.name if row.kind == "worktree" else ""),
+        "detail_id": _detail_id(row, local_host),
         "session_id": row.session_id,
         "host": row.host,
         "glyph": row.glyph,
@@ -34,7 +44,7 @@ def _entry(row: Row, now: str, titles: Mapping[str, str]) -> dict[str, Any]:
         "stale": row.stale,
         "terminal": row.terminal,
         "helpers": [
-            {**_entry(h, now, titles), "always_shown": bool(h.alerts)} for h in row.helpers
+            {**_entry(h, now, titles, local_host), "always_shown": bool(h.alerts)} for h in row.helpers
         ],
     }
 
@@ -47,6 +57,7 @@ def model(
     project: str = "",
     host: str = "",
     titles: Mapping[str, str] | None = None,
+    local_host: str = "",
 ) -> dict[str, Any]:
     """Filter choices come from every row, so a filter can always be changed back."""
     shown = [r for r in rows if (not project or r.project == project) and (not host or r.host == host)]
@@ -63,7 +74,7 @@ def model(
         "projects": sorted({r.project for r in rows if r.project}),
         "hosts": sorted({r.host for r in rows if r.host}),
         "sections": [
-            {"title": title, "stale": old, "entries": [_entry(r, now, titles or {}) for r in members]}
+            {"title": title, "stale": old, "entries": [_entry(r, now, titles or {}, local_host) for r in members]}
             for title, old, members in sections
         ],
     }

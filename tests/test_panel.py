@@ -71,6 +71,28 @@ def test_helpers_are_collapsed_unless_they_need_you() -> None:
     ]
 
 
+def test_a_helper_opens_its_own_detail() -> None:
+    linked = {"workstream_id": "ws-0123456789ab"}
+    snap = snapshot(LOCAL, [session("lead", role="lead", **linked), session("h1", role="helper", **linked)])
+    snap["workstreams"] = [workstream("ws-0123456789ab")]
+
+    [entry] = model(snap)["sections"][0]["entries"]
+
+    assert (entry["detail_id"], entry["helpers"][0]["detail_id"]) == ("ws-0123456789ab", "claude-h1")
+
+
+def test_unlinked_worktrees_are_told_apart_by_host_and_only_local_ones_have_detail() -> None:
+    worktrees = [{"path": "/w/loose", "branch": "loose", "repo": "acme/widget"}]
+    found = model(
+        snapshot(LOCAL, [], unlinked_worktrees=worktrees), snapshot(REMOTE, [], unlinked_worktrees=worktrees),
+        local_host=LOCAL[:8],
+    )
+
+    entries = {e["host"]: e for s in found["sections"] for e in s["entries"]}
+    assert entries[LOCAL[:8]]["key"] != entries[REMOTE[:8]]["key"]
+    assert (entries[LOCAL[:8]]["detail_id"], entries[REMOTE[:8]]["detail_id"]) == ("loose", "")
+
+
 def test_stale_entries_form_their_own_section_without_a_terminal() -> None:
     joins = [{"session_id": "claude-b", "terminal": "t3", "status": "working", "status_at": NOW}]
     found = model(
@@ -85,7 +107,7 @@ def test_stale_entries_form_their_own_section_without_a_terminal() -> None:
 
 
 def test_the_entry_title_uses_the_list_row_titles_given() -> None:
-    found = model(snapshot(LOCAL, [session("a")]), titles={"claude-a": "Is7  custom"})
+    found = model(snapshot(LOCAL, [session("a")]), titles={f"{LOCAL[:8]}:claude-a": "Is7  custom"})
 
     assert found["sections"][0]["entries"][0]["title"] == "Is7  custom"
 
@@ -114,11 +136,13 @@ def test_a_missing_or_ambiguous_join_offers_resume_with_a_warning(join: Any, rea
     found = resolve(join, running="running")
 
     assert (found.terminal, found.reason) == ("", reason)
-    assert found.command == "claude --resume a" and "second copy" in found.warning
+    assert found.command == "cd /w/repo && claude --resume a" and "second copy" in found.warning
 
 
-def test_a_stopped_session_resumes_without_a_warning() -> None:
-    assert resolve(None, running="not_running").warning == ""
+def test_a_stopped_session_resumes_in_its_folder_without_a_warning() -> None:
+    found = resolve(None, running="not_running")
+
+    assert (found.command, found.warning) == ("cd /w/repo && claude --resume a", "")
 
 
 def test_stale_data_never_jumps() -> None:

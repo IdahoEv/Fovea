@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters.agent import agy, claude, opencode
+from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
@@ -127,6 +127,8 @@ def resume_command(tool: str, native_id: str) -> str:
         return opencode.resume_command(native_id)
     if tool == "agy":
         return agy.resume_command(native_id)
+    if tool == "codex":
+        return codex.resume_command(native_id)
     return ""
 
 

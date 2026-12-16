@@ -70,7 +70,15 @@ To show Codex, Antigravity and OpenCode statuslines under their panes, clone you
 "lone": true
 ```
 
-It replaces the pane's title header. See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
+It replaces the pane's title header. Then turn the footer on in `~/.config/fovea/config.yaml`:
+
+```yaml
+ui:
+  herdr:
+    footer: true
+```
+
+See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
 
 ### Available Commands
 

@@ -48,7 +48,8 @@ def resolve(
         command = resume(str(session.get("tool", "")), str(session.get("native_id", "")))
         ended = session.get("state") == "ended" or running in STOPPED
         warning = SECOND_COPY if command and (stale or not ended) else ""
-        if command and machine and cwd:
+        # Agents find a session to resume from the folder it ran in.
+        if command and cwd:
             command = f"cd {shlex.quote(cwd)} && {command}"
     if command and machine:
         command = f"on {machine}: {command}"

@@ -32,6 +32,7 @@ export default class Triage extends View {
     this.filter = { group: "", project: "", host: "" };
     this.busy = false;
     this.again = false;
+    this.jumps = 0;
     if (checking()) return;
     cx.timer.every(REFRESH_MS, (cx) => {
       if (appWindow()?.visible !== false) this.refresh(cx);
@@ -78,9 +79,12 @@ export default class Triage extends View {
       this.notice = { title: entry.title, lines: ["no session to jump to"] };
       return cx.notify();
     }
+    // A remote check is slow; an earlier click must not take focus from a later one.
+    const asked = ++this.jumps;
     cx.spawn(async (cx) => {
       try {
         const target = JSON.parse(await fovea(["jump", entry.session_id, "--host", entry.host, "--json"]));
+        if (asked !== this.jumps) return;
         if (target.terminal) {
           this.notice = null;
           open(target.terminal);
@@ -89,6 +93,7 @@ export default class Triage extends View {
           this.notice = { title: entry.title, lines };
         }
       } catch (e) {
+        if (asked !== this.jumps) return;
         this.notice = { title: entry.title, lines: [String(e.message ?? e)] };
       }
       cx.notify();

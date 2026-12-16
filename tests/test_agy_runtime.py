@@ -84,6 +84,10 @@ def test_calling_session_is_running_without_a_lock(agy_home: Path) -> None:
     assert runtime.running_check(f"agy-{CONV}")(rec) == "running"
 
 
+def test_snapshot_offers_the_codex_resume_command() -> None:
+    assert snapshot.resume_command("codex", "t1") == "codex resume t1"
+
+
 def test_snapshot_offers_the_resume_command() -> None:
     assert snapshot.resume_command("agy", CONV) == f"agy --conversation {CONV}"
 

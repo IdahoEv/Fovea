@@ -40,7 +40,7 @@ def _panel(args: argparse.Namespace) -> int:
     listing = snapshot.build_listing(refresh=not args.no_refresh)
     found = panel.model(
         listing.rows, listing.data.now, group_by=args.group_by, project=args.project, host=args.host,
-        titles=snapshot.panel_titles(listing),
+        titles=snapshot.panel_titles(listing), local_host=triage.host_label(listing.host_id),
     )
     print(json.dumps(found))
     return 0
@@ -64,14 +64,21 @@ def _local_target(ident: str) -> jump.Target | None:
     )
 
 
+def _collect(machine: str, *, force: bool) -> collect.Report | None:
+    """None when no such host is configured."""
+    hosts = [h for h in collect.configured_hosts(load_context()) if h.machine == machine]
+    if not hosts:
+        return None
+    local_id = JsonlSink(paths.telemetry_dir()).host_id()
+    return collect.collect(hosts, now=utc_now(), local_host_id=local_id, force=force)
+
+
 def _recollect(cached: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """A fresh read of the owning host, or why what is cached can't be acted on."""
     machine = str(cached.get("machine", ""))
-    hosts = [h for h in collect.configured_hosts(load_context()) if h.machine == machine]
-    if not hosts:
+    report = _collect(machine, force=True)
+    if report is None:
         return cached, f"{machine or 'that host'} is not configured"
-    local_id = JsonlSink(paths.telemetry_dir()).host_id()
-    report = collect.collect(hosts, now=utc_now(), local_host_id=local_id, force=True)
     if report.failed:
         return cached, f"{machine}: {report.failed[0][1]}"
     fresh = snapshot.cached_host(str(cached.get("host_id", ""))) or cached
@@ -165,6 +172,8 @@ def _footer_lines(host: HostState, sid: str, *, local: bool) -> list[list[dict[s
 def _footer(args: argparse.Namespace) -> int:
     machine, _, terminal = str(args.terminal).rpartition("/")
     if machine:
+        # No other view may be open to keep this host's report current.
+        _collect(machine, force=False)
         cached = max(
             (s for s in query.list_cache_hosts() if s.get("machine") == machine),
             key=lambda s: str(s.get("read_at", "")), default=None,

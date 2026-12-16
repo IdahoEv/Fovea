@@ -138,6 +138,10 @@ def test_claude_panes_and_a_disabled_footer_get_nothing(
     assert output(capsys, "footer", "--terminal", "tower/t3")["lines"] == []
 
 
+def test_a_remote_footer_collects_the_host_itself(tower: Tower, capsys: pytest.CaptureFixture[str]) -> None:
+    assert output(capsys, "footer", "--terminal", "tower/t3")["session_id"] == "agy-r1"
+
+
 def test_escapes_become_styled_spans() -> None:
     text = "\x1b[38;2;200;50;50m\x1b[1m[!]\x1b[0m | \x1b]8;;http://x\x07PR #1\x1b]8;;\x07\nplain"
 
