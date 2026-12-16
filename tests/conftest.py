@@ -74,6 +74,17 @@ def github_offline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def shortcut_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches Shortcut or sees a real token; tests that need it patch `shortcut._send`."""
+
+    def offline(*args: object, **_: object) -> tuple[int, str]:
+        raise OSError("Shortcut is offline in tests")
+
+    monkeypatch.setattr("fovea.adapters.tracker.shortcut._send", offline)
+    monkeypatch.delenv("SHORTCUT_API_TOKEN", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reaches the real `hc`; tests that need one patch `herdr._run`."""
 

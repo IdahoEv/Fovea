@@ -6,7 +6,7 @@ Story IDs (`74618`). The key prefix is the `naming.provider.shortcut.brief` sett
 
 ## Fetch a ticket
 
-Use the Shortcut MCP tools (`stories-get-by-id`) when connected; otherwise the `short` CLI: `short story <id> --format json`.
+`/start` uses the REST API and needs `SHORTCUT_API_TOKEN`. Use the Shortcut MCP tools (`stories-get-by-id`) when connected; otherwise the `short` CLI: `short story <id> --format json`.
 
 ## List open tickets
 

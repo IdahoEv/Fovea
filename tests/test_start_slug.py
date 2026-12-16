@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from fovea import cli
+from fovea.adapters.tracker import github
 from fovea.commands import open_pr as cmd_open_pr
 from fovea.commands import start as cmd_start
 from fovea.contracts import PrFacts, TicketFact
@@ -21,8 +22,8 @@ def run_start(
     *extra: str,
 ) -> tuple[dict[str, object], str, Path]:
     by_id = {ticket.id: ticket for ticket in tickets}
-    monkeypatch.setattr(cmd_start.gh_tracker, "fetch", lambda repo, number, cwd=None: by_id[number])
-    monkeypatch.setattr(cmd_start.gh_tracker, "mark_in_progress", lambda *a, **k: True)
+    monkeypatch.setattr(github, "fetch", lambda repo, number, cwd=None: by_id[number])
+    monkeypatch.setattr(github, "mark_in_progress", lambda *a, **k: None)
     labels: list[str] = []
     real_launch = cmd_start.launch.launch_session
 

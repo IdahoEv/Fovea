@@ -14,8 +14,7 @@ from typing import Any
 
 from fovea.adapters.agent import opencode
 from fovea.adapters.host import memory as host_memory
-from fovea.adapters.tracker import TrackerError
-from fovea.adapters.tracker import github as gh_tracker
+from fovea.adapters.tracker import TrackerError, for_provider
 from fovea.adapters.worktree import git
 from fovea.commands import launch, review_unattended, runtime
 from fovea.commands import worktree as worktree_cmd
@@ -132,19 +131,18 @@ def handle_start(args: argparse.Namespace) -> int:
     except git.GitError as exc:
         return runtime.fail(str(exc))
     provider = str(resolve("tracker.provider", ctx) or "github")
-    if provider != "github":
-        return runtime.fail(f"`fovea start` fetches GitHub issues only in M1a; tracker.provider is {provider!r}")
     repo = git.repo_slug(main)
     try:
-        tickets = [gh_tracker.fetch(repo, i, cwd=str(main)) for i in ids]
+        tracker = for_provider(provider)
+        tickets = [tracker.fetch(repo, i, cwd=str(main)) for i in ids]
     except TrackerError as exc:
-        return runtime.fail(str(exc))
+        return runtime.fail(f"tracker.provider={provider}: {exc}")
 
     slug = (
         args.slug
         or documents.slug_from_body(tickets[0].body)
         or documents.slug_from_title(tickets[0].title)
-        or f"ticket {ids[0]}"
+        or f"ticket {tickets[0].id}"
     )
     naming = NamingContext(tickets=tuple(tickets), slug=slug, provider=provider, tags="[PLAN]")
     branch = surface_name("branch", naming, ctx)
@@ -164,13 +162,16 @@ def handle_start(args: argparse.Namespace) -> int:
 
     env = runtime.lifecycle_env(worktree)
     record = _ensure_workstream(worktree, branch, slug, tickets, env)
+    in_progress = str(resolve(f"tracker.{provider}.in_progress_state", ctx) or "")
     for ticket in tickets:
-        if not gh_tracker.mark_in_progress(repo, ticket.id, branch, cwd=str(main)):
-            print(f"warning: could not mark {ticket.id} in progress")
+        try:
+            tracker.mark_in_progress(repo, ticket.id, branch, state=in_progress, cwd=str(main))
+        except TrackerError as exc:
+            print(f"warning: could not mark {ticket.id} in progress: {exc}")
 
     gitdir = paths.git_dir(worktree) or worktree
     kickoff = gitdir / "fovea-kickoff.md"
-    ref = f"GitHub issue{'s' if len(tickets) > 1 else ''} {', '.join('#' + t.id for t in tickets)}"
+    ref = tracker.describe_refs([t.id for t in tickets])
     kickoff.write_text(
         documents.render_kickoff(
             kickoff_templates(),
