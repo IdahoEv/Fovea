@@ -111,7 +111,7 @@ def test_a_failed_base_pull_hands_off_before_closing_the_record(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stub_landing(monkeypatch)
-    monkeypatch.setattr("fovea.adapters.worktree.landing.pull_ff_only", lambda cwd: "not fast-forward")
+    monkeypatch.setattr("fovea.adapters.worktree.landing.pull_ff_only", lambda cwd, base: "not fast-forward")
 
     assert finish(ws) == 3
 
@@ -149,6 +149,16 @@ def test_a_worktree_git_refuses_to_remove_is_handed_back_with_the_record_closed(
     out = capsys.readouterr().out
     assert "handoff=remove-failed" in out and "done=pull,record" in out
     assert ws.is_dir() and not record_kept(ws)
+
+
+def test_a_workstream_recorded_for_another_branch_is_refused_before_any_change(
+    ws: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workstream_lc.update(ws, lambda rec: {**rec, "branch": "Is8-other"}, env=ENV)
+
+    assert finish(ws) == 1
+
+    assert "Is8-other" in capsys.readouterr().err and record_kept(ws) and ws.is_dir()
 
 
 def tracked(monkeypatch: pytest.MonkeyPatch, ws: Path, provider: str, state: str, body: str = "") -> list[str]:

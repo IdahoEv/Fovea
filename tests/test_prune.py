@@ -106,3 +106,36 @@ def test_a_branch_that_moves_between_report_and_removal_is_kept(
 def test_wm_prune_reaches_the_same_command(trees: dict[str, Path], repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["worktree", "prune", "--dir", str(repo)]) == 0
     assert "dry run:" in capsys.readouterr().out
+
+
+def test_a_worktree_that_switched_branches_after_the_report_is_kept(
+    trees: dict[str, Path], repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.commands import prune
+
+    monkeypatch.setattr(prune.git, "current_branch", lambda cwd: "something-else")
+
+    assert cli.main(["worktree", "prune", "--yes", "--dir", str(repo)]) == 1
+
+    assert "KEPT    merged" in capsys.readouterr().out and trees["merged"].is_dir()
+
+
+def test_a_session_that_starts_after_the_report_keeps_the_worktree(
+    trees: dict[str, Path], repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.commands import prune
+
+    real = prune._active_session
+    seen = {"merged": 0}
+
+    def starts_late(path: str, check: session_lc.RunningCheck) -> bool:
+        if path == str(trees["merged"]):
+            seen["merged"] += 1
+            return seen["merged"] > 1
+        return real(path, check)
+
+    monkeypatch.setattr(prune, "_active_session", starts_late)
+
+    assert cli.main(["worktree", "prune", "--yes", "--dir", str(repo)]) == 1
+
+    assert "KEPT    merged" in capsys.readouterr().out and trees["merged"].is_dir()

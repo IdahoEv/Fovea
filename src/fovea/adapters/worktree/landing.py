@@ -113,9 +113,10 @@ def locked_paths(cwd: str | Path) -> set[str]:
     return paths
 
 
-def pull_ff_only(cwd: str | Path) -> str:
-    """"" once the checkout is current, else git's failure text."""
-    res = _git(cwd, "pull", "--ff-only")
+def pull_ff_only(cwd: str | Path, base: str) -> str:
+    """"" once the checkout holds `origin/<base>`, else git's failure text. Pulls the named base, not whatever
+    upstream the checked-out branch happens to track."""
+    res = _git(cwd, "pull", "--ff-only", "origin", base)
     if res.returncode == 0:
         return ""
     return (res.stderr.strip().splitlines() or ["git pull --ff-only failed"])[-1]

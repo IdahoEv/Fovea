@@ -60,6 +60,9 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail("detached HEAD; check out the branch to finish", code=EXIT_USAGE)
     if args.branch and args.branch != branch:
         return runtime.fail(f"{worktree} is on '{branch}', not '{args.branch}'", code=EXIT_USAGE)
+    recorded = str(record.get("branch") or "")
+    if recorded and recorded != branch:
+        return runtime.fail(f"the workstream records branch '{recorded}' but {worktree} is on '{branch}'", code=EXIT_USAGE)
 
     facts = collect_landing.collect(worktree, branch)
     verdict = landing_lc.verdict(facts)
@@ -90,7 +93,7 @@ def handle(args: argparse.Namespace) -> int:
     done: list[str] = []
     try:
         _close_tickets(worktree, record, facts, args.ticket_closed, done)
-        pulled = probes.pull_ff_only(base_worktree)
+        pulled = probes.pull_ff_only(base_worktree, facts.base)
         if pulled:
             raise Handoff("needs-pull", f"`git -C {base_worktree} pull --ff-only` failed: {pulled}")
         done.append("pull")
@@ -160,7 +163,7 @@ def _close_tickets(
             else:
                 comment = f"Landed on {facts.base}."
             tracker.close_issue(repo, ticket["id"], comment, cwd=str(worktree))
-        except (TrackerError, forge.ForgeError) as exc:
+        except (TrackerError, forge.ForgeError, OSError, subprocess.SubprocessError, ValueError) as exc:
             raise Handoff("ticket-unreadable", str(exc)) from exc
         done.append(f"#{ticket['id']} closed")
 

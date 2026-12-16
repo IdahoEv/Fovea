@@ -114,6 +114,10 @@ def _remove(directory: Path, candidate: Candidate, delete_remote: bool) -> str:
         again = _proof(Path(candidate.path), candidate.branch, candidate.path)
         if again.skip or again.head != candidate.head:
             return again.skip or "the branch moved since the report"
+        if git.current_branch(Path(candidate.path)) != candidate.branch:
+            return "the worktree's branch changed since the report"
+        if _active_session(candidate.path, runtime.running_check()):
+            return "active session"
         try:
             git.remove_worktree(main, candidate.path)
         except git.GitError as exc:
