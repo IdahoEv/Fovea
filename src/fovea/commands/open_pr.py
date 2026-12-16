@@ -168,10 +168,12 @@ def handle(args: argparse.Namespace) -> int:
     if created and wants != "none":
         for _, reviewer in bots or [("github", "")]:
             bot = reviewer or wants
-            if forge.request_review(repo, pr.number, bot, cwd=str(worktree)):
-                requested.append(bot)
+            try:
+                forge.request_review(repo, pr.number, bot, cwd=str(worktree))
+            except forge.ForgeError as exc:
+                print(f"warning: {exc}")
             else:
-                print(f"warning: could not request a {bot} review")
+                requested.append(bot)
     print(f"pr={pr.url}")
     print(f"number={pr.number}")
     print(f"action={'created' if created else 'updated'}")

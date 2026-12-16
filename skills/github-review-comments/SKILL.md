@@ -21,9 +21,9 @@ argument-hint: "[automatically|quickly|slowly] [--max-rounds N]"
 
 ## 0. Mode
 
-Run `review-unattended.sh active`. Exit 0 means **unattended mode**: this machine opted in with `~/.config/github-review-unattended` and the `reviews.github.enabled` and `reviews.github.request` settings printed by `fovea prompt` are not `false`. Then run `review-unattended.sh next-round`, with `--max <N>`: the user's `--max-rounds <N>` when given, else the `reviews.github.max_rounds` setting printed by `fovea prompt`. It prints `round=<n>`, with `last=1` on the final round; remember whether this round is the last. If it prints `cap=reached`, skip to the stop procedure below with reason "round cap". Any other `next-round` result (an error exit) stops with the error, via the stop procedure. If `active` exits non-zero, behavior is interactive and every step below applies as written.
+Run `fovea review-unattended active`. Exit 0 means **unattended mode**: the `reviews.github.unattended` setting is `true` and the `reviews.github.enabled` and `reviews.github.request` settings printed by `fovea prompt` are not `false`. Then run `fovea review-unattended next-round`, with `--max <N>`: the user's `--max-rounds <N>` when given, else the `reviews.github.max_rounds` setting printed by `fovea prompt`. It prints `round=<n>`, with `last=1` on the final round; remember whether this round is the last. If it prints `cap=reached`, skip to the stop procedure below with reason "round cap". Any other `next-round` result (an error exit) stops with the error, via the stop procedure. If `active` exits non-zero, behavior is interactive and every step below applies as written.
 
-**Stop procedure (unattended only).** Every stop in this command, including "No PR", a failed commit or push, and each exit below, goes through it. Only acceptance stops — reason "reviewer sign-off" or "no valid fixes" — record the GitHub round accepted first: if none is running (the unattended kickoff's sign-off exit before any `/github-review-comments` round), run `fovea phase --review G next --session <id>` then `fovea phase --review G ok --session <id>`; if a GitHub round is running, run `fovea phase --review G ok --session <id>`. Any other stop (round cap, failed commit or push, no PR, poll timeout, reviewer unavailable, an error) leaves the round unaccepted: never run `--review G ok` there. Then run `review-unattended.sh reset` and `fovea phase --attn --cause question --request "<stop reason>: review and approve PR #<n>" --session <id>`, print the final report: one table across every local-review-cycle round and every GitHub round (columns: Cycle = `local` or `github`, Round, Reviewer, Findings, Fixed, Dismissed, Deferred), built from this session's history, followed by the stop reason. Then stop and wait for the user to review and approve the PR. Never merge.
+**Stop procedure (unattended only).** Every stop in this command, including "No PR", a failed commit or push, and each exit below, goes through it. Only acceptance stops — reason "reviewer sign-off" or "no valid fixes" — record the GitHub round accepted first: if none is running (the unattended kickoff's sign-off exit before any `/github-review-comments` round), run `fovea phase --review G next --session <id>` then `fovea phase --review G ok --session <id>`; if a GitHub round is running, run `fovea phase --review G ok --session <id>`. Any other stop (round cap, failed commit or push, no PR, poll timeout, reviewer unavailable, an error) leaves the round unaccepted: never run `--review G ok` there. Then run `fovea review-unattended reset` and `fovea phase --attn --cause question --request "<stop reason>: review and approve PR #<n>" --session <id>`, print the final report: one table across every local-review-cycle round and every GitHub round (columns: Cycle = `local` or `github`, Round, Reviewer, Findings, Fixed, Dismissed, Deferred), built from this session's history, followed by the stop reason. Then stop and wait for the user to review and approve the PR. Never merge.
 
 ## 1. Identify the PR
 
@@ -88,7 +88,7 @@ In unattended mode, if this is the last round (`last=1`) and files were pushed, 
 
 ## 7. Re-request review
 
-Unless the repository has its review bots review every push, a later push gets no new pass until one is requested (provider module: "Request a review"). Skip this step when the printed `reviews.github.request` setting is `false`. In unattended mode, don't ask: run `request-review.sh` (below) and go to step 8. Otherwise ask:
+Unless the repository has its review bots review every push, a later push gets no new pass until one is requested (provider module: "Request a review"). Skip this step when the printed `reviews.github.request` setting is `false`. In unattended mode, don't ask: run `fovea request-review` (below) and go to step 8. Otherwise ask:
 
 ```text
 Question: "Request another Copilot review round for this push?"
@@ -98,7 +98,7 @@ Options:
   2. **Skip this round** - "One pass was enough, or you're handling the rest manually" (recommended on round 2+)
 ```
 
-On request, run `request-review.sh`. Pass `--pr <N>` if needed, or `--level copilot+claude` to add the `claude.yml` smoke-test review.
+On request, run `fovea request-review`. Pass `--pr <N>` if needed, or `--level copilot+claude` to add the `claude.yml` smoke-test review. A non-zero exit means the request was blocked: report its message and do not count the round as requested.
 
 ## 8. Poll
 

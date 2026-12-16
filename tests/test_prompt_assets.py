@@ -35,11 +35,11 @@ PROCEDURE = {
 # Claude-only constructs a shared prompt may use; every backend adapter needs a row for each one used.
 CLAUDE_CONSTRUCTS = (
     "fovea prompt <command>", "fovea phase", "fovea:<agent>", "${CLAUDE_PLUGIN_ROOT}", "AskUserQuestion",
-    "ListAgents", "ExitWorktree", "/add-dir", "claude agents", "claude rm", "session-label.sh",
+    "ListAgents", "ExitWorktree", "/add-dir", "claude agents", "claude rm",
     "github-review-poll.sh", "Co-Authored-By", "mcp__shortcut__",
 )
 ALWAYS_PRESENT = {"fovea prompt <command>", "fovea phase", "fovea:<agent>", "${CLAUDE_PLUGIN_ROOT}"}
-PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|~/\.agents|/Users/|wf-event\.sh")
+PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|~/\.agents|/Users/")
 # Docs the project or the host supplies, so they are not Fovea assets and cannot be path-checked here.
 PROJECT_DOCS = frozenset({
     "CLAUDE.md", "AGENTS.md", "governor.md", "project-review.md", "workflow/adapters/claude-cloud.md",
@@ -62,13 +62,7 @@ SCRIPT_REF_RE = re.compile(
 EXTERNAL_HELPER_ALLOWLIST = frozenset({
     "finalize-check.sh",
     "finalize-run.sh",
-    "migrate-use-when.sh",
-    "pr-body.sh",
     "prune-worktrees.sh",
-    "request-review.sh",
-    "review-unattended.sh",
-    "session-label.sh",
-    "wf-event.sh",
 })
 # Generic documentation placeholders in lint-command examples; never real scripts, so checked by exact token.
 GENERIC_PLACEHOLDER_REFS = frozenset({"path/to/file.py", "path/to/file.ts", "path/to/other.ts"})
@@ -349,24 +343,59 @@ def test_claude_plugin_validate() -> None:
     assert res.returncode == 0, res.stdout + res.stderr
 
 
-def test_review_state_script_leaves_the_workstream_record_to_fovea(tmp_path: Path) -> None:
+def _state_script_rounds(tmp_path: Path, events: list[dict[str, Any]], *extra: str) -> str:
+    import json
+
     repo = tmp_path / "repo"
-    repo.mkdir()
+    repo.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    calls = tmp_path / "calls"
-    legacy_writer = bin_dir / "workstream.sh"
-    legacy_writer.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n', encoding="utf-8")
-    legacy_writer.chmod(0o755)
+    (repo / ".workstream.json").write_text(json.dumps({"id": "ws-1"}), encoding="utf-8")
+    log = tmp_path / "state" / "fovea" / "telemetry" / "log"
+    log.mkdir(parents=True)
+    rows = [{"type": "review.state", "workstream_id": "ws-1", "host_id": "h", **e} for e in events]
+    (log / "2026-12.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir(parents=True)
+    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    gh.chmod(0o755)
     script = PROC_SKILLS / "github-review-procedure" / "github-review-state.sh"
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
-
-    res = subprocess.run([str(script), "--set-local", "1*"], cwd=repo, env=env, capture_output=True, text=True)
-
+    env = {"PATH": f"{gh.parent}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
+           "XDG_STATE_HOME": str(tmp_path / "state")}
+    res = subprocess.run([str(script), "--bare", *extra], cwd=repo, env=env, capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
-    assert (repo / ".git" / "local-review-rounds").read_text(encoding="utf-8") == "1*\n"
-    assert not calls.exists()
+    return res.stdout.strip()
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_state_script_takes_local_rounds_from_telemetry(tmp_path: Path) -> None:
+    events = [
+        {"seq": 1, "source": "local", "change": "round_started", "round": 1},
+        {"seq": 2, "source": "local", "change": "round_started", "round": 2},
+        {"seq": 3, "source": "github", "change": "round_started", "round": 9},
+        {"seq": 4, "source": "local", "change": "summary", "fixed": 1},
+    ]
+    assert _state_script_rounds(tmp_path / "running", events[:2]) == "2 local*"
+    assert _state_script_rounds(tmp_path / "ended", [*events, {"seq": 5, "source": "local", "change": "accepted"}]) == "2 local"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_state_script_orders_events_by_time_across_hosts(tmp_path: Path) -> None:
+    events = [
+        {"host_id": "b", "seq": 1, "time": "2026-12-01T00:00:02Z", "source": "local", "change": "round_started", "round": 1},
+        {"host_id": "a", "seq": 9, "time": "2026-12-01T00:00:03Z", "source": "local", "change": "accepted"},
+    ]
+    assert _state_script_rounds(tmp_path, events) == "1 local"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_state_script_ignores_other_workstreams(tmp_path: Path) -> None:
+    events = [{"workstream_id": "ws-10", "seq": 1, "source": "local", "change": "round_started", "round": 3}]
+    assert _state_script_rounds(tmp_path, events) == "0 local"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_state_script_without_telemetry_reports_zero_local_rounds(tmp_path: Path) -> None:
+    assert _state_script_rounds(tmp_path, []) == "0 local"
 
 
 FAKE_GH = r"""#!/bin/bash

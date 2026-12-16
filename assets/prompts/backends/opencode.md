@@ -24,7 +24,6 @@ Fovea's commands are written for Claude Code. On OpenCode, read the command's `S
 | `ExitWorktree` | Use `session_move` for deliberate relocation; a governor never moves out of its primary checkout. |
 | `/add-dir` | Ask the user to make the directory available and wait; never work around an unavailable path. |
 | `claude agents` | Use `fovea list` and `opencode session list`; tabs are client-scoped, so say what you could not see. |
-| `session-label.sh` | Name the session with `session_rename`. |
 | `github-review-poll.sh` | Run in the background when available; wait for completion, then follow the command. |
 | `Co-Authored-By` | Use the project's configured OpenCode attribution; otherwise follow the AI disclosure default. Never copy Claude attribution. |
 | `mcp__shortcut__` | Require the actual Shortcut tools for enrichment, state repair and closure; stop those operations clearly when unavailable. |
