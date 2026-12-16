@@ -1641,11 +1641,13 @@ def test_probe_timeout_returns_when_a_daemonized_descendant_holds_stdout(
     tmp_path: Path,
 ) -> None:
     pid_file = tmp_path / "daemon.pid"
+    leader_file = tmp_path / "leader.pid"
     code = (
-        "import subprocess, sys, time\n"
+        "import os, subprocess, sys, time\n"
         "child = subprocess.Popen("
         "[sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)\n"
         f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        f"open({str(leader_file)!r}, 'w').write(str(os.getpid()))\n"
         "time.sleep(60)\n"
     )
     try:
@@ -1654,6 +1656,9 @@ def test_probe_timeout_returns_when_a_daemonized_descendant_holds_stdout(
         elapsed = time.monotonic() - started
         assert result == (1, "")
         assert elapsed < 20
+        leader = int(leader_file.read_text(encoding="utf-8"))
+        with pytest.raises(ProcessLookupError):
+            os.kill(leader, 0)
     finally:
         if pid_file.exists():
             try:
