@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "Fovea Triage",
+  "palette": [{ "title": "Fovea Triage", "command": "tab.new", "args": { "mod": "fovea", "name": "Fovea" } }]
+}

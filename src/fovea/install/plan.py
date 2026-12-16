@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -14,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from fovea.install import agy, assets, codex, hookfile, shims
+from fovea.install import agy, assets, codex, herdr, hookfile, shims
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
@@ -85,6 +86,7 @@ def plan(
     agy_dir: Path,
     bin_dir: Path,
     interpreter: str,
+    herdr_dir: Path | None = None,
 ) -> list[Action]:
     actions: list[Action] = []
     registry = assets.commands()
@@ -107,6 +109,8 @@ def plan(
         for event, command in codex.hook_commands().items()
     ]
     actions.append(Action("file", str(bin_dir / "wm"), content=shims.wm_text(interpreter), mode=0o755))
+    if herdr_dir is not None:
+        actions += [Action("file", str(path), content=text) for path, text in herdr.mod_files(clone, herdr_dir)]
     config_path = oc.config_file(opencode_dir)
     current = oc.read_config(opencode_dir) if config_path.is_file() else {}
     gaps = oc.delegation_gaps(current)
@@ -162,9 +166,16 @@ def _set(data: dict[str, Any], dotted: str, value: Any) -> None:
         node[parts[-1]] = value
 
 
+@functools.cache
+def _as_prefix(path: str) -> str:
+    text = str(Path(path))
+    return text if text.endswith(os.sep) else text + os.sep
+
+
 def _paths_overlap(first: str, second: str) -> bool:
-    a, b = Path(first), Path(second)
-    return a.is_relative_to(b) or b.is_relative_to(a)
+    # String prefixes, not `Path.is_relative_to`: every planned path is compared with every other.
+    a, b = _as_prefix(first), _as_prefix(second)
+    return a.startswith(b) or b.startswith(a)
 
 
 def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from fovea.commands import runtime
-from fovea.install import agy, assets, codex, shims
+from fovea.install import agy, assets, codex, herdr, shims
 from fovea.install import opencode as oc
 from fovea.install import plan as install_plan
 from fovea.record import paths
@@ -74,6 +74,7 @@ def handle_install(args: argparse.Namespace) -> int:
         agy_dir=agy.config_dir(args.agy_dir),
         bin_dir=Path(args.bin_dir).expanduser().resolve(),
         interpreter=interpreter,
+        herdr_dir=herdr.config_dir(),
     )
     if args.dry_run:
         for action in actions:

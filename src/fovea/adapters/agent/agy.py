@@ -79,7 +79,7 @@ def event_for(name: str, payload: Mapping[str, Any]) -> str:
     return ""
 
 
-def _lock_path(native_id: str, root: Path | None) -> Path | None:
+def presence_lock(native_id: str, root: Path | None) -> Path | None:
     if not native_id or "/" in native_id or native_id.startswith("."):
         return None
     return data_dir(root) / "presence" / f"{native_id}.lock"
@@ -88,7 +88,7 @@ def _lock_path(native_id: str, root: Path | None) -> Path | None:
 def lock_state(native_id: str, root: Path | None = None) -> str:
     """`held` while a live agy process owns the conversation, `free` for a stale lock file, `absent`
     when there is none. Taking the lock to test it is released at once."""
-    path = _lock_path(native_id, root)
+    path = presence_lock(native_id, root)
     if path is None:
         return ABSENT
     try:

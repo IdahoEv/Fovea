@@ -4,9 +4,19 @@
 
 This page records when things get built. The linked docs define what they are. **Owner** in a source column means a decision made on 2026-11-29 while scoping [#289](https://github.com/IdahoEv/dotfiles/issues/289).
 
-## Scope rule
+## Overview
 
-- M1, and possibly M2 and M3, serve the owner's needs. For other users, the only requirement is to avoid architectural choices that would make supporting them harder.
+### Milestone Summary
+
+- Milestone 1: Most of the capabilities of IdahoEv/dotfiles, re-architected as Fovea features.
+- Milestone 2: Multi-agent and multi-host capability. Handoff workstreams between agents, Herder views show agents from multiple hosts. Basic telemetry and telemetry analysis.
+- Milestone 3: Improved attention-focus tooling. Agentic triage & prioritization of "needs you" sessions. Polished Herdr views.
+- Milestone 4: Better support for other users. UI views expanded to include tmux, interactive installer, better installer language, hygenic respect for users' existing files.
+- Milestone 5: Agent performance and stronger guarantees across agents.
+
+### Scope rule
+
+- M1, and M2 primarily serve the owner's needs. For other users, the only requirement is to avoid architectural choices that would make supporting them harder.
 - Early priorities are multi-agent panels, needs-you alerts, multi-host panels and handoff.
 - Basic command parity across agents comes before prompt overrides, adapter performance and equally strong guarantees on every agent.
 
@@ -17,7 +27,7 @@ The [UI milestone](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a987
 ### Records and views
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | Records and discovery for all four agents on both hosts | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
 | The Triage List and its first urgency order, including needs-you | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#urgency-and-status) |
 | Terminal view, collector, and herdr panel with Detail and jump | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
@@ -34,7 +44,7 @@ The [UI milestone](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a987
 **The basic commands are required on Claude and OpenCode, and existing Codex wrappers stay in M1** (owner). "Today" means dotfiles has the command or a wrapper for it; I haven't test-run them.
 
 | Basic command | Works today on |
-|---|---|
+| --- | --- |
 | `/governor`, `/start`, `/discuss`, `/pick`, `/open-pr`, `/finalize`, `/land`, `/merge`, `/local-review-cycle`, `/github-review-comments` | Claude, OpenCode, Codex, agy |
 | `/groom`, `/sync` | Claude, OpenCode, Codex |
 | `/remind` | Claude, agy; new on OpenCode |
@@ -48,7 +58,7 @@ The [UI milestone](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a987
 ### Prompts and agents
 
 | Decision | Source |
-|---|---|
+| --- | --- |
 | Prompts stay in Claude format, and other agents use adapters | Owner |
 | A prompt change needs static checks plus testing on Claude and OpenCode, at least through M1 | Owner |
 | A command stops when a required agent feature is missing; a missing optional feature raises a notice | Owner |
@@ -62,7 +72,7 @@ The [UI milestone](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a987
 ### Settings
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | Layered `config.yaml` files with the keys in the [inventory](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#inventory), except those marked later, `prompts.<name>.enabled` and `aliases` | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md) |
 | `config explain` and `config validate`; files are edited by hand or by an agent | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#inspection) |
 | Required reviews and conditions block `fovea merge`; none is required by default | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#required-checks) |
@@ -72,7 +82,7 @@ The [UI milestone](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a987
 ### Telemetry
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | Before Fovea is used for real work: record workstream creation, updates, stages and closing, session linking and unlinking, and destroyed sessions with transcript paths | [Telemetry](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea/telemetry-design.md#status) |
 | If cheap: record Fovea's own attention entries opening and closing | [Telemetry](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea/telemetry-design.md#status) |
 | The rest of M1 doesn't wait for the decision on outside telemetry tools | [Telemetry](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea/telemetry-design.md#status) |
@@ -82,7 +92,7 @@ The [UI milestone](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a987
 **M2 focuses on overall multi-agent capability: parity, handoffs and the like** (owner).
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | Complete Codex's parity with Claude through adapters: `/remind`, `/iterate`, `/project-review` and any other Fovea command it lacks | Owner |
 | herdr header, early in M2, if herdr works out | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
 | `/handoff` first, then takeover from a Fovea view | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#switch-the-lead-agent) |
@@ -103,7 +113,7 @@ Until these exist, you start and switch agents with the basic commands or by ask
 ### Prompts and agents
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | **`fovea build`**, wanted in the near term: research prior art and tradeoffs, choose Claude-format or neutral source, then compile each in-use agent's prompts and hooks | Owner |
 | With it: reduce adapter overhead, and close gaps in enforcement and guarantees between agents | Owner |
 | Amending a default prompt with `.append.md`, and turning one off with `prompts.<name>.enabled` ([design](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-prompts.md#what-a-user-must-be-able-to-do)) | Owner |
@@ -112,7 +122,7 @@ Until these exist, you start and switch agents with the basic commands or by ask
 ### Settings
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | Model and agent per role or reviewer; unattended review; background permission mode and memory guard settings | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
 | Custom steps, `/iterate` project keys and light review, reviewer retrieval budget | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
 | `config set`, environment overrides and an editor schema | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
@@ -122,7 +132,7 @@ Until these exist, you start and switch agents with the basic commands or by ask
 ### Views, records and telemetry
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | Better prioritization, eventually ML or agentic | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
 | Replies from a view, notifications and PR history | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
 | Custom readiness checks | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#merge-readiness) |
@@ -136,7 +146,7 @@ Until these exist, you start and switch agents with the basic commands or by ask
 ## Not approved or not planned
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | Tracking the status of planned steps: unproven, not approved for building | [Concept](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-concept.md#unproven-tracking-step-status) |
 | Display variations by host and screen width: possible, not planned | [Templates](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-templates.md#future-possibilities) |
 | Importing old dotfiles telemetry into Fovea: no Fovea support; an optional dotfiles script may never be built | [Migration](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workflow-telemetry-migration.md) |
@@ -146,7 +156,7 @@ Until these exist, you start and switch agents with the basic commands or by ask
 These are designed or named, but I found no milestone for them.
 
 | Item | Source |
-|---|---|
+| --- | --- |
 | `/prompt-audit` on agents where they don't work today | [Prompts](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-prompts.md#inventory-and-classification) |
 | Which provider modules ship beyond those the settings keys name | [Prompts](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-prompts.md#mixed-files) |
 | Workstream naming prompt, style section, agent-neutral AI disclosure, prompt-writing skill | [Prompts](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-prompts.md#fovea-needs-dotfiles-lacks) |

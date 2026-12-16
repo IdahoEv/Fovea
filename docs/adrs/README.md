@@ -19,6 +19,7 @@ Provenance: drafted from the owner-local `fovea-m1-decision-map.md`, [`fovea-roa
 | [ADR-0009](0009-agent-capability-contract.md) | Agent capability contract, fallbacks, and subagent question routing | `B1`–`B5`, `B7` | `#289`/PR `#293`, `workflow/adapters/opencode-local.md` |
 | [ADR-0010](0010-telemetry-recording-subset.md) | M1 telemetry recording subset and record-destruction gate | `B8` | `#279`/PR `#285` (`docs/fovea/telemetry-design.md`), `#274` |
 | [ADR-0011](0011-dotfiles-helper-script-dispositions.md) | Dotfiles helper script dispositions | `B9`, `B14` | `Fovea#41`, M1a exit audit |
+| [ADR-0012](0012-herdr-surfaces.md) | herdr panel, footer and jump | `B9`, `B14` | `Fovea#132` |
 
 ## Shared Terminology
 

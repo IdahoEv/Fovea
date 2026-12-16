@@ -88,6 +88,9 @@ def _fetch(host: HostConfig, machine: HerdrMachine) -> dict[str, Any]:
         raise CollectError(f"snapshot format v{version} is newer than this fovea reads")
     if not all(isinstance(data.get(k), list) for k in ("sessions", "workstreams", "running_checks")):
         raise CollectError("no snapshot in the reply: missing records")
+    joins = data.get("joins", [])
+    if not isinstance(joins, list) or not all(isinstance(j, dict) for j in joins):
+        raise CollectError("no snapshot in the reply: malformed records")
     if not all(isinstance(e, dict) for k in ("sessions", "workstreams", "running_checks") for e in data[k]) or not all(
         isinstance(w.get("record"), (dict, type(None))) for w in data["workstreams"]
     ):

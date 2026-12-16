@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from datetime import UTC, datetime
+from pathlib import PurePath
 from typing import Any
 
 from fovea.adapters import exec as exec_mod
-from fovea.contracts import HerdrMachine
+from fovea.contracts import HerdrMachine, TerminalFacts
 
 _run = exec_mod.run
 
@@ -18,6 +20,7 @@ LOCAL_TIMEOUT = 5
 # `hc exec` rejects a longer timeout outright.
 MAX_EXEC_TIMEOUT = 600
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_AGENT_PROGRAMS = {"claude": "claude", "codex": "codex", "agy": "agy", "opencode": "opencode", ".opencode": "opencode"}
 
 
 class HerdrError(Exception):
@@ -84,6 +87,69 @@ def local_core_id(*, timeout: float = LOCAL_TIMEOUT) -> str:
         return str(data["core"]["id"])
     except (HerdrError, KeyError, TypeError):
         return ""
+
+
+def _agent_of(argv: tuple[str, ...]) -> str:
+    """The agent a foreground command line runs, looking through a `node` wrapper."""
+    names = [PurePath(a).name for a in argv[:2]]
+    if names[:1] == ["node"]:
+        names = names[1:]
+    return _AGENT_PROGRAMS.get(names[0], "") if names else ""
+
+
+def _status(value: Any) -> str:
+    return str(value.get("state") or "") if isinstance(value, dict) else ""
+
+
+def _moment(millis: Any) -> str:
+    if not isinstance(millis, int) or millis <= 0:
+        return ""
+    return datetime.fromtimestamp(millis / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _terminal(data: Any) -> TerminalFacts | None:
+    if not isinstance(data, dict) or data.get("state") != "live":
+        return None
+    foreground = data.get("foreground")
+    if not isinstance(foreground, dict) or not isinstance(foreground.get("pid"), int):
+        return None
+    argv = tuple(str(a) for a in foreground.get("argv") or ())
+    at = _moment(data.get("status_ms"))
+    records = data.get("records")
+    return TerminalFacts(
+        terminal=str(data.get("address") or ""),
+        tool=_agent_of(argv),
+        pid=foreground["pid"],
+        argv=argv,
+        labels={str(k): str(v) for k, v in (data.get("labels") or {}).items()},
+        status=_status(data.get("status")),
+        status_at=at,
+        children={str(k): (_status(v), at) for k, v in records.items()} if isinstance(records, dict) else {},
+    )
+
+
+def terminals(*, timeout: float = LOCAL_TIMEOUT) -> list[TerminalFacts]:
+    """This core's own live terminals. One that ends while being read is left out."""
+    data = _call_json(["ls"], timeout=timeout)
+    rows = data.get("terminals") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise HerdrError("hc ls returned no terminal list")
+    found: list[TerminalFacts] = []
+    for row in rows:
+        address = str(row.get("address") or "") if isinstance(row, dict) else ""
+        if not address or "/" in address:
+            continue
+        try:
+            facts = _terminal(_call_json(["get", address], timeout=timeout))
+        except HerdrError:
+            continue
+        if facts is not None:
+            found.append(facts)
+    return found
+
+
+def label(terminal: str, labels: dict[str, str], *, timeout: float = LOCAL_TIMEOUT) -> None:
+    _call(["label", terminal, *(f"{k}={v}" for k, v in labels.items())], timeout=timeout)
 
 
 def exec_on(machine: str, argv: list[str], *, timeout: int, path: str = "") -> str:

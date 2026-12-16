@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -10,6 +11,21 @@ from typing import Any
 class HerdrMachine:
     name: str
     core_id: str
+
+
+@dataclass(frozen=True)
+class TerminalFacts:
+    """A live terminal on this host's herdr core, and what runs in it now."""
+
+    terminal: str
+    tool: str = ""
+    pid: int = 0
+    argv: tuple[str, ...] = ()
+    started_at: str = ""
+    labels: Mapping[str, str] = field(default_factory=dict)
+    status: str = ""
+    status_at: str = ""
+    children: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

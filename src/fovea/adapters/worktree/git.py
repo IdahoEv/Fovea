@@ -67,12 +67,12 @@ def default_branch(cwd: str | Path, remote: str = "origin") -> str:
     ref = _git_out(cwd, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD")
     if ref.startswith(f"{remote}/"):
         return ref.removeprefix(f"{remote}/")
-    for candidate in ("main", "master"):
-        if _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{candidate}").returncode == 0:
-            return candidate
-        if _git(cwd, "rev-parse", "--verify", "--quiet", f"refs/heads/{candidate}").returncode == 0:
-            return candidate
-    return "main"
+    candidates = {name: (f"refs/remotes/{remote}/{name}", f"refs/heads/{name}") for name in ("main", "master")}
+    found = set(
+        _git_out(cwd, "for-each-ref", "--format=%(refname)", *(r for pair in candidates.values() for r in pair))
+        .splitlines()
+    )
+    return next((name for name, pair in candidates.items() if found.intersection(pair)), "main")
 
 
 def branch_ref(cwd: str | Path, branch: str, remote: str = "origin") -> str:
@@ -98,11 +98,12 @@ def show_file(cwd: str | Path, ref: str, path: str) -> str | None:
 
 
 def repo_facts(cwd: str | Path) -> RepoFacts | None:
-    root = toplevel(cwd)
-    if not root:
+    paths = _git_out(
+        cwd, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"
+    ).splitlines()
+    if len(paths) != 3:
         return None
-    git_dir = _git_out(root, "rev-parse", "--absolute-git-dir")
-    common = _git_out(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    root, git_dir, common = paths
     branch = _git_out(root, "branch", "--show-current")
     dirty = bool(_git_out(root, "status", "--porcelain"))
     return RepoFacts(

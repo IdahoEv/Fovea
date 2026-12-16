@@ -3,16 +3,20 @@ the real CLI with a stub `gh` and no dotfiles helpers on PATH."""
 
 from __future__ import annotations
 
+import atexit
+import functools
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from conftest import git, make_repo
+from conftest import SYSTEM_PATH, git, make_repo
 from fovea.commands.sync import handle as sync_handle
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import workstream as workstream_lc
@@ -33,6 +37,21 @@ sys.exit(1)
 '''
 
 
+@functools.cache
+def _origin_template() -> tuple[Path, Path]:
+    """A bare origin and the clone tracking it, built once and copied per test."""
+    root = Path(tempfile.mkdtemp(prefix="fovea-test-sync-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    origin = root / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    repo = make_repo(root / "repo")
+    git(repo, "remote", "set-url", "origin", str(origin))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    git(repo, "fetch", "-q", "origin")
+    git(repo, "remote", "set-head", "origin", "main")
+    return origin, repo
+
+
 @pytest.fixture
 def sync_world(
     state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -44,13 +63,12 @@ def sync_world(
     gh.write_text(GH_STUB.replace("{py}", sys.executable), encoding="utf-8")
     gh.chmod(0o755)
     origin = tmp_path / "remote" / "widget.git"
-    origin.parent.mkdir()
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
-    repo = make_repo(tmp_path / "projects" / "widget")
-    git(repo, "remote", "set-url", "origin", str(origin))
-    git(repo, "push", "-q", "-u", "origin", "main")
-    git(repo, "fetch", "-q", "origin")
-    git(repo, "remote", "set-head", "origin", "main")
+    repo = tmp_path / "projects" / "widget"
+    template_origin, template_repo = _origin_template()
+    shutil.copytree(template_origin, origin)
+    shutil.copytree(template_repo, repo)
+    config = repo / ".git" / "config"
+    config.write_text(config.read_text(encoding="utf-8").replace(str(template_origin), str(origin)), encoding="utf-8")
     return SimpleNamespace(repo=repo, origin=origin, tmp=tmp_path, bin=bin_dir)
 
 
@@ -58,7 +76,7 @@ def sync(wt: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], dict[s
     stub_bin = os.environ.get("FOVEA_SYNC_TEST_BIN", "/nonexistent")
     env = {
         **os.environ,
-        "PATH": os.pathsep.join([stub_bin, "/usr/bin", "/bin", "/opt/homebrew/bin"]),
+        "PATH": os.pathsep.join([stub_bin, SYSTEM_PATH]),
         "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", ""),
     }
     result = subprocess.run(
