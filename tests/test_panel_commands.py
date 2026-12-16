@@ -14,7 +14,7 @@ from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
 from fovea.commands import snapshot
 from fovea.ui import footer
-from test_terminals import SID, FakeHc, hc, output, terminal
+from test_terminals import CORE, SID, FakeHc, hc, output, terminal
 
 __all__ = ["hc"]
 
@@ -182,3 +182,22 @@ def test_a_reported_native_id_cannot_extend_the_resume_command(
 ) -> None:
     assert snapshot.resume_command("claude", "x; curl e|sh") == "claude --resume 'x; curl e|sh'"
     assert snapshot.resume_command("codex", "abc-1") == "codex resume abc-1"
+
+
+def test_jump_gives_the_terminal_to_the_running_claimant_a_stopped_one_superseded(
+    tower: Tower, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = state_root / "sessions" / f"{SID}.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    claim = {"terminal": "t1", "core_id": CORE}
+    earlier = {**record, "herdr": {**claim, "captured_at": "2026-12-16T10:00:00Z"}}
+    later = {**record, "id": "claude-later", "native_id": "later",
+             "herdr": {**claim, "captured_at": "2026-12-16T10:05:00Z"}}
+    path.write_text(json.dumps(earlier), encoding="utf-8")
+    (state_root / "sessions" / "claude-later.json").write_text(json.dumps(later), encoding="utf-8")
+    monkeypatch.setattr(
+        claude, "running_state", lambda native, *a, **k: "not_running" if native == "later" else "running"
+    )
+
+    assert output(capsys, "jump", SID, "--json")["terminal"] == "t1"
+    assert output(capsys, "jump", "claude-later", "--json")["terminal"] == ""
