@@ -9,6 +9,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 
 from fovea.adapters import exec as ex
+from fovea.adapters.agent import claude, codex
 
 SESSION_ENV_VARS: dict[str, tuple[str, ...]] = {
     "claude": ("CLAUDE_CODE_SESSION_ID",),
@@ -34,6 +35,16 @@ def terminal_identity(env: Mapping[str, str]) -> tuple[str, str] | None:
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
     return (terminal, core_id) if core_id else None
+
+
+def own_terminal(tool: str, native_id: str, has_process: bool, env: Mapping[str, str]) -> tuple[str, str] | None:
+    """The terminal a session may claim as its own. A Claude background worker's environment names whatever
+    terminal warmed it, and a Codex session without a process of its own runs in a shared daemon's."""
+    if tool == claude.TOOL and claude.is_background(native_id, env):
+        return None
+    if tool == codex.TOOL and not has_process:
+        return None
+    return terminal_identity(env)
 
 
 def process_lineage(pid: int | None = None, run: Runner = ex.run) -> list[tuple[int, str]]:

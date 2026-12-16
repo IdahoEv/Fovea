@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -73,8 +73,13 @@ def _agy_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evide
 _EVIDENCE = {"claude": _claude_evidence, "codex": _codex_evidence, "agy": _agy_evidence}
 
 
-def local_join(sessions: Sequence[Mapping[str, Any]], running: Mapping[str, str]) -> LocalJoin:
-    """Nothing when `hc` can't answer: an unjoined session keeps what its own records say."""
+def local_join(
+    sessions: Sequence[Mapping[str, Any]],
+    running: Mapping[str, str],
+    check: Callable[[Mapping[str, Any]], str] | None = None,
+) -> LocalJoin:
+    """Nothing when `hc` can't answer: an unjoined session keeps what its own records say. `check` supplies
+    running states missing from `running`, only for sessions a terminal could be."""
     open_sessions = [s for s in sessions if s.get("state") == "open"]
     if not open_sessions:
         return LocalJoin()
@@ -94,7 +99,15 @@ def local_join(sessions: Sequence[Mapping[str, Any]], running: Mapping[str, str]
         if mine:
             evidence.update(gather(mine))
     terminals = [replace(t, started_at=_started(t.pid)) if t.tool else t for t in terminals]
-    found = join.join(open_sessions, running, terminals, core_id=core_id, evidence=evidence)
+    states = dict(running)
+    by_id = {str(s.get("id", "")): s for s in open_sessions}
+    while True:
+        found = join.join(open_sessions, states, terminals, core_id=core_id, evidence=evidence)
+        unchecked = [j.session_id for j in found if j.session_id not in states]
+        if check is None or not unchecked:
+            break
+        # Dropping a stopped claimant can surface another one, so join again.
+        states.update({sid: check(by_id[sid]) for sid in unchecked})
     return LocalJoin(core_id, _with_jobs(found, evidence), tuple(terminals))
 
 

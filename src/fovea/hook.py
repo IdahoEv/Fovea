@@ -55,13 +55,7 @@ def _ensure(facts: AgentSessionFacts, env: LifecycleEnv) -> dict[str, Any]:
 
 
 def _capture(facts: AgentSessionFacts, env: LifecycleEnv, os_env: Mapping[str, str]) -> None:
-    """A Claude background worker's environment names whatever terminal warmed it, and a Codex
-    session without a process of its own runs in a shared daemon's."""
-    if facts.tool == claude.TOOL and claude.is_background(facts.native_id, os_env):
-        return
-    if facts.tool == codex.TOOL and facts.pid is None:
-        return
-    identity = detect.terminal_identity(os_env)
+    identity = detect.own_terminal(facts.tool, facts.native_id, facts.pid is not None, os_env)
     if identity:
         sid = session_lc.session_id_of(facts.tool, facts.native_id)
         session_lc.capture_terminal(sid, *identity, env=env)

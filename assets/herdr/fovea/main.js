@@ -33,6 +33,7 @@ export default class Triage extends View {
     this.busy = false;
     this.again = false;
     this.jumps = 0;
+    this.shows = 0;
     if (checking()) return;
     cx.timer.every(REFRESH_MS, (cx) => {
       if (appWindow()?.visible !== false) this.refresh(cx);
@@ -101,12 +102,16 @@ export default class Triage extends View {
   }
 
   show(entry, cx) {
+    const asked = ++this.shows;
     cx.spawn(async (cx) => {
+      let detail;
       try {
-        this.detail = await fovea(["show", entry.detail_id, "--host", entry.host]);
+        detail = await fovea(["show", entry.detail_id, "--host", entry.host]);
       } catch (e) {
-        this.detail = String(e.message ?? e);
+        detail = String(e.message ?? e);
       }
+      if (asked !== this.shows) return;
+      this.detail = detail;
       cx.notify();
     });
   }
@@ -205,6 +210,7 @@ export default class Triage extends View {
         .child(
           h_flex().px(8).py(4).child(
             this.button(t, "back", "← list", (cx) => {
+              this.shows++;
               this.detail = null;
               cx.notify();
             }),

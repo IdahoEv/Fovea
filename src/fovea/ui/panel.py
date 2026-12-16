@@ -18,7 +18,8 @@ def key_of(row: Row) -> str:
 def _detail_id(row: Row, local_host: str) -> str:
     """What `fovea show` can resolve; another host's report names no worktree without a record."""
     if row.kind == "worktree":
-        return row.name if row.host == local_host else ""
+        # Two repos can hold worktrees on one branch name.
+        return row.path if row.host == local_host else ""
     if row.kind == "helper":
         return row.session_id
     return row.workstream_id or row.session_id

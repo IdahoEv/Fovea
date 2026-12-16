@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from fovea.adapters.agent import claude
@@ -52,16 +53,19 @@ def _session_of(host: HostState, ident: str) -> dict[str, Any] | None:
 
 
 def _local_target(ident: str) -> jump.Target | None:
-    data = snapshot.gather()
-    session = _session_of(data.host, ident)
+    host = query.load_host()
+    session = _session_of(host, ident)
     if session is None:
         return None
-    local = terminal_join.local_join(data.host.sessions, data.running)
-    joins = {j["session_id"]: j for j in local.to_dicts()}
-    sid = str(session["id"])
-    return jump.resolve(
-        session, joins.get(sid), resume=snapshot.resume_command, running=data.running.get(sid, "unknown")
-    )
+    check = _state_check()
+    joins = {j["session_id"]: j for j in terminal_join.local_join(host.sessions, {}, check).to_dicts()}
+    return jump.resolve(session, joins.get(str(session["id"])), resume=snapshot.resume_command, running=check(session))
+
+
+def _state_check() -> Callable[[Mapping[str, Any]], str]:
+    """Checking every session takes too long for one click or a footer refresh."""
+    check = runtime.running_check()
+    return lambda session: snapshot.session_state(check, dict(session))
 
 
 def _collect(machine: str, *, force: bool) -> collect.Report | None:
@@ -182,9 +186,8 @@ def _footer(args: argparse.Namespace) -> int:
         host = triage.host_state(cached)[0] if cached is not None and fresh else HostState((), ())
         joins = list(cached.get("joins", [])) if cached is not None and fresh else []
     else:
-        data = snapshot.gather()
-        host = data.host
-        joins = terminal_join.local_join(host.sessions, data.running).to_dicts()
+        host = query.load_host()
+        joins = terminal_join.local_join(host.sessions, {}, _state_check()).to_dicts()
     sid = next((str(j.get("session_id", "")) for j in joins if j.get("terminal") == terminal), "")
     lines = _footer_lines(host, sid, local=not machine) if sid else []
     print(json.dumps({"session_id": sid if lines else "", "lines": lines}))

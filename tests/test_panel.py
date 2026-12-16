@@ -90,7 +90,7 @@ def test_unlinked_worktrees_are_told_apart_by_host_and_only_local_ones_have_deta
 
     entries = {e["host"]: e for s in found["sections"] for e in s["entries"]}
     assert entries[LOCAL[:8]]["key"] != entries[REMOTE[:8]]["key"]
-    assert (entries[LOCAL[:8]]["detail_id"], entries[REMOTE[:8]]["detail_id"]) == ("loose", "")
+    assert (entries[LOCAL[:8]]["detail_id"], entries[REMOTE[:8]]["detail_id"]) == ("/w/loose", "")
 
 
 def test_stale_entries_form_their_own_section_without_a_terminal() -> None:

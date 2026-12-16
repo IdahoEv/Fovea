@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from collections.abc import Mapping
@@ -121,6 +122,8 @@ def _attach_list_memory(rows: list[view.Row], memory: Mapping[str, str], local_l
 
 
 def resume_command(tool: str, native_id: str) -> str:
+    # Another host's records reach this, and the result is pasted into a shell.
+    native_id = shlex.quote(native_id)
     if tool == "claude":
         return claude.resume_command(native_id)
     if tool == "opencode":
@@ -132,13 +135,14 @@ def resume_command(tool: str, native_id: str) -> str:
     return ""
 
 
+def session_state(check: session_lc.RunningCheck, session: dict[str, Any]) -> str:
+    return "unknown" if session.get("state") == "ended" or query.newer_schema(session) else check(session)
+
+
 def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
-    running = {
-        str(s.get("id")): "unknown" if s.get("state") == "ended" or query.newer_schema(s) else check(s)
-        for s in host.sessions
-    }
+    running = {str(s.get("id")): session_state(check, s) for s in host.sessions}
     return Gathered(host, running, targets.settings_by_workstream(host), utc_now())
 
 
@@ -170,7 +174,7 @@ def _unlinked_worktree(host: HostState, ident: str, directory: str) -> dict[str,
     """The unrecorded worktree named `ident` (branch or folder), or else the one `directory` is in."""
     found = discovery.unlinked_worktrees(host)
     if ident:
-        matches = [w for w in found if ident in (w["branch"], Path(w["path"]).name)]
+        matches = [w for w in found if ident in (w["branch"], Path(w["path"]).name, w["path"])]
         if len(matches) > 1:
             raise ValueError(f"{ident} matches several worktrees: " + ", ".join(w["path"] for w in matches))
     else:

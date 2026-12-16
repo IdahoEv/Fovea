@@ -296,11 +296,7 @@ def _capture_terminal(record: Record, probe: Probe, process: tuple[int, str] | N
     native = str(record.get("native_id", ""))
     if probe.env_native_id() != native:
         return
-    if probe.tool == "claude" and claude.is_background(native):
-        return
-    if probe.tool == "codex" and process is None:
-        return
-    identity = detect.terminal_identity(os.environ)
+    identity = detect.own_terminal(probe.tool, native, process is not None, os.environ)
     if identity:
         session_lc.capture_terminal(str(record["id"]), *identity, env=env)
 
