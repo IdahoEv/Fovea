@@ -95,8 +95,8 @@ def handle(args: argparse.Namespace) -> int:
 
     calling_tool = runtime.calling_tool(args)
     launcher = args.launcher or str(resolve("launch.launcher", runtime.settings_for(cwd, calling_tool=calling_tool)))
-    gitdir = paths.git_dir(worktree) or worktree
-    kickoff = gitdir / "fovea-kickoff-takeover.md"
+    kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff-takeover.md"
+    kickoff.parent.mkdir(parents=True, exist_ok=True)
     kickoff.write_text(kickoff_text(record, worktree, replaced), encoding="utf-8")
     outcome = launch.launch_session(
         launcher=launcher,

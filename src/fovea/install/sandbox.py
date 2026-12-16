@@ -1,0 +1,207 @@
+"""Sandbox write allowlisting: Codex `writable_roots` (TOML) and agy permission grants (JSON lists).
+
+Edits preserve the user's other content; rollback removes only the values install added.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from typing import Any
+
+CODEX_SECTION = "sandbox_workspace_write"
+CODEX_KEY = "writable_roots"
+
+
+class UnusableAllowlistFile(Exception):
+    pass
+
+
+def _get(data: dict[str, Any], dotted: str) -> Any:
+    node: Any = data
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def _set(data: dict[str, Any], dotted: str, value: Any) -> None:
+    parts = dotted.split(".")
+    node = data
+    for part in parts[:-1]:
+        node = node.setdefault(part, {})
+        if not isinstance(node, dict):
+            raise UnusableAllowlistFile("unexpected structure")
+    node[parts[-1]] = value
+
+
+def json_list_add(text: str, dotted: str, values: list[str]) -> tuple[str, list[str], list[str]]:
+    """Append absent values at `dotted`; return (new text, values added, parents created)."""
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except ValueError as exc:
+        raise UnusableAllowlistFile("not plain JSON") from exc
+    if not isinstance(data, dict):
+        raise UnusableAllowlistFile("not a JSON object")
+    current = _get(data, dotted)
+    if current is not None and not isinstance(current, list):
+        raise UnusableAllowlistFile("unexpected structure")
+    existing = [str(v) for v in current or []]
+    added = [v for v in values if v not in existing]
+    if not added:
+        return text, [], []
+    parts = dotted.split(".")
+    created = [".".join(parts[:i]) for i in range(1, len(parts)) if _get(data, ".".join(parts[:i])) is None]
+    try:
+        _set(data, dotted, [*existing, *added])
+    except UnusableAllowlistFile:
+        raise
+    except (AttributeError, TypeError) as exc:
+        raise UnusableAllowlistFile("unexpected structure") from exc
+    return json.dumps(data, indent=2) + "\n", added, created
+
+
+def json_list_remove(text: str, dotted: str, values: list[str], created_parents: list[str]) -> str:
+    """Remove only `values` at `dotted`; drop parents install created when the list empties."""
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except ValueError as exc:
+        raise UnusableAllowlistFile("not plain JSON") from exc
+    if not isinstance(data, dict):
+        raise UnusableAllowlistFile("not a JSON object")
+    current = _get(data, dotted)
+    if not isinstance(current, list):
+        return text
+    remaining = [v for v in current if v not in values]
+    if remaining == current:
+        return text
+    if remaining:
+        _set(data, dotted, remaining)
+    else:
+        _pop(data, dotted)
+        for parent in reversed(created_parents):
+            if _get(data, parent) == {}:
+                _pop(data, parent)
+    return json.dumps(data, indent=2) + "\n"
+
+
+def _pop(data: dict[str, Any], dotted: str) -> None:
+    parts = dotted.split(".")
+    node: Any = data
+    for part in parts[:-1]:
+        if not isinstance(node, dict) or part not in node:
+            return
+        node = node[part]
+    if isinstance(node, dict):
+        node.pop(parts[-1], None)
+
+
+def _toml_data(text: str) -> dict[str, Any]:
+    try:
+        data = tomllib.loads(text) if text.strip() else {}
+    except tomllib.TOMLDecodeError as exc:
+        raise UnusableAllowlistFile("not valid TOML") from exc
+    if not isinstance(data.get(CODEX_SECTION, {}), dict):
+        raise UnusableAllowlistFile("unexpected structure")
+    roots = data.get(CODEX_SECTION, {}).get(CODEX_KEY)
+    if roots is not None and not isinstance(roots, list):
+        raise UnusableAllowlistFile("unexpected structure")
+    return data
+
+
+def codex_roots(text: str) -> list[str]:
+    return [str(v) for v in _toml_data(text).get(CODEX_SECTION, {}).get(CODEX_KEY, [])]
+
+
+def _toml_array(values: list[str]) -> str:
+    return "writable_roots = [" + ", ".join(json.dumps(v) for v in values) + "]"
+
+
+_SECTION_RE = re.compile(r"^\s*\[" + re.escape(CODEX_SECTION) + r"\]\s*(#.*)?$", re.M)
+_NEXT_SECTION_RE = re.compile(r"^\s*\[", re.M)
+_KEY_RE = re.compile(r"^\s*" + CODEX_KEY + r"\s*=", re.M)
+
+
+def _array_span(text: str, start: int) -> int:
+    """Index just past the `]` closing the array whose `[` is at/after `start`."""
+    i = text.index("[", start)
+    depth = 0
+    quote = ""
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" :
+            end = text.find("\n", i)
+            i = len(text) if end == -1 else end
+            continue
+        elif ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise UnusableAllowlistFile("unterminated array")
+
+
+def _locate(text: str) -> tuple[re.Match[str] | None, re.Match[str] | None, int, int]:
+    """(section header, key assignment, section body end, assignment span end)."""
+    section = _SECTION_RE.search(text)
+    if section is None:
+        return None, None, len(text), -1
+    nxt = _NEXT_SECTION_RE.search(text, section.end())
+    body_end = nxt.start() if nxt else len(text)
+    key = _KEY_RE.search(text, section.end(), body_end)
+    return section, key, body_end, (_array_span(text, key.start()) if key else -1)
+
+
+def codex_roots_add(text: str, roots: list[str]) -> tuple[str, list[str], bool]:
+    """Union `roots` into `[sandbox_workspace_write].writable_roots`; return (text, added, created_section)."""
+    current = codex_roots(text)
+    added = [r for r in roots if r not in current]
+    if not added:
+        return text, [], False
+    merged = [*current, *added]
+    section, key, _body_end, span_end = _locate(text)
+    if key is not None:
+        new = text[: key.start()] + _toml_array(merged) + text[span_end:]
+    elif section is not None:
+        new = text[: section.end()] + "\n" + _toml_array(merged) + text[section.end() :]
+    else:
+        sep = "" if not text or text.endswith("\n") else "\n"
+        new = text + sep + f"\n[{CODEX_SECTION}]\n" + _toml_array(merged) + "\n"
+    _toml_data(new)
+    return new, added, section is None
+
+
+def codex_roots_remove(text: str, roots: list[str], created_section: bool) -> str:
+    """Remove only `roots`; drop the assignment (and a section install created) when it empties."""
+    current = codex_roots(text)
+    remaining = [r for r in current if r not in roots]
+    if remaining == current:
+        return text
+    section, key, body_end, span_end = _locate(text)
+    if key is None or section is None:
+        return text
+    if remaining:
+        new = text[: key.start()] + _toml_array(remaining) + text[span_end:]
+    else:
+        line_end = text.find("\n", span_end)
+        line_end = len(text) if line_end == -1 else line_end + 1
+        # The (possibly multiline) assignment occupies the lines from key to span end; anything else stays.
+        rest = text[section.end() : key.start()] + text[span_end:body_end]
+        non_key = [ln for ln in rest.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        if created_section and not non_key:
+            new = text[: section.start()] + text[body_end:]
+        else:
+            new = text[: key.start()] + text[line_end:]
+    _toml_data(new)
+    return new

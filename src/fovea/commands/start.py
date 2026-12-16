@@ -168,8 +168,8 @@ def handle_start(args: argparse.Namespace) -> int:
         if not gh_tracker.mark_in_progress(repo, ticket.id, branch, cwd=str(main)):
             print(f"warning: could not mark {ticket.id} in progress")
 
-    gitdir = paths.git_dir(worktree) or worktree
-    kickoff = gitdir / "fovea-kickoff.md"
+    kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff.md"
+    kickoff.parent.mkdir(parents=True, exist_ok=True)
     ref = f"GitHub issue{'s' if len(tickets) > 1 else ''} {', '.join('#' + t.id for t in tickets)}"
     kickoff.write_text(
         documents.render_kickoff(
@@ -249,11 +249,11 @@ def handle_discuss(args: argparse.Namespace) -> int:
     blocked = memory_guard("fovea discuss", force=args.force, launcher=launcher)
     if blocked:
         return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
-    gitdir = paths.git_dir(main) or main
-    kickoff = gitdir / f"fovea-kickoff-discuss-{surface_name('branch', naming, ctx)}.md"
+    env = runtime.lifecycle_env(main)
+    kickoff = paths.worktree_state_dir(main, env.state_root) / f"fovea-kickoff-discuss-{surface_name('branch', naming, ctx)}.md"
+    kickoff.parent.mkdir(parents=True, exist_ok=True)
     about = f"\n{args.about}\n" if args.about else ""
     kickoff.write_text(assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about), encoding="utf-8")
-    env = runtime.lifecycle_env(main)
     with _without_guard_override():
         outcome = launch.launch_session(
             launcher=launcher, worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk",

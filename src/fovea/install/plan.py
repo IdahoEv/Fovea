@@ -9,13 +9,14 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from fovea.install import agy, assets, codex, herdr, hookfile, shims
+from fovea.install import agy, assets, codex, herdr, hookfile, sandbox, shims
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
@@ -24,7 +25,7 @@ ABSENT = {"__fovea_absent__": True}
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # "file" | "symlink" | "config" | "hook"
+    kind: str  # "file" | "symlink" | "config" | "hook" | "toml-roots" | "json-roots"
     path: str
     content: str = ""
     target: str = ""
@@ -39,6 +40,7 @@ class Outcome:
     clashes: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     config_pending: list[str] = field(default_factory=list)
+    allowlist_pending: list[str] = field(default_factory=list)
     hooks_pending: list[str] = field(default_factory=list)
     hooks_changed: bool = False
 
@@ -87,6 +89,8 @@ def plan(
     bin_dir: Path,
     interpreter: str,
     herdr_dir: Path | None = None,
+    state_root: Path | None = None,
+    repo_git_dirs: Sequence[str] = (),
 ) -> list[Action]:
     actions: list[Action] = []
     registry = assets.commands()
@@ -120,6 +124,16 @@ def plan(
         agents_key = "agent" if isinstance(current.get("agent"), dict) and "agents" not in current else "agents"
         actions.append(
             Action("config", str(config_path), key=f"{agents_key}.{oc.WORKFLOW_MANAGER}", value=oc.WORKFLOW_MANAGER_CONFIG)
+        )
+    if state_root is not None:
+        roots = [str(Path(state_root).expanduser().resolve()), *repo_git_dirs]
+        actions.append(
+            Action("toml-roots", str(codex.config_path(codex_dir)), key="sandbox_workspace_write.writable_roots", value=roots)
+        )
+        grants = [f"write_file({root}/**)" for root in roots]
+        actions.append(Action("json-roots", str(agy.settings_path(agy_dir)), key="permissions.allow", value=grants))
+        actions.append(
+            Action("json-roots", str(agy.config_path(agy_dir)), key="userSettings.globalPermissionGrants.allow", value=grants)
         )
     return actions
 
@@ -182,7 +196,7 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     owned = _owned(manifest)
     found: list[str] = []
     seen: set[str] = set()
-    merged = ("config", "hook")
+    merged = ("config", "hook", "toml-roots", "json-roots")
     planned = [a.path for a in actions if a.kind not in merged]
     config_paths = {a.path for a in actions if a.kind in merged}
     for action in actions:
@@ -332,6 +346,85 @@ def _remove_hook(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     return True
 
 
+def _apply_allowlist(
+    actions: list[Action], entries: list[dict[str, Any]], owned: dict[str, dict[str, Any]], outcome: Outcome, approve: bool
+) -> None:
+    if not actions:
+        return
+    if not approve:
+        outcome.allowlist_pending = [f"{a.path} [{a.key}] += {json.dumps(a.value)}" for a in actions]
+        return
+    for action in actions:
+        path = Path(action.path)
+        existed = path.is_file()
+        text = path.read_text(encoding="utf-8") if existed else ""
+        values = [str(v) for v in action.value]
+        try:
+            if action.kind == "toml-roots":
+                new_text, added, created_section = sandbox.codex_roots_add(text, values)
+                created_parents: list[str] = []
+            else:
+                new_text, added, created_parents = sandbox.json_list_add(text, action.key, values)
+                created_section = False
+        except sandbox.UnusableAllowlistFile as exc:
+            outcome.allowlist_pending.append(f"{action.path} [{action.key}]: {exc}; edit by hand")
+            continue
+        if not added:
+            continue
+        mode = path.stat().st_mode & 0o777 if existed else 0o644
+        _write_atomic(path, new_text, mode)
+        outcome.written.append(f"{action.path} [{action.key}]")
+        owned_key = f"{action.path}#{action.key}"
+        entry = owned.get(owned_key)
+        if entry is None:
+            entry = {
+                "kind": action.kind,
+                "path": action.path,
+                "key": action.key,
+                "added": added,
+                "created_parents": created_parents,
+                "created_section": created_section,
+                "created_file": not existed,
+            }
+            entries.append(entry)
+            owned[owned_key] = entry
+        else:
+            entry["added"] = [*entry.get("added", []), *[v for v in added if v not in entry.get("added", [])]]
+            entry["created_parents"] = [*entry.get("created_parents", []), *[p for p in created_parents if p not in entry.get("created_parents", [])]]
+            entry["created_section"] = bool(entry.get("created_section")) or created_section
+
+
+def _remove_allowlist(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
+    """False when the entry must stay in the manifest for a later retry."""
+    text = path.read_text(encoding="utf-8")
+    added = [str(v) for v in entry.get("added", [])]
+    try:
+        if entry["kind"] == "toml-roots":
+            new_text = sandbox.codex_roots_remove(text, added, bool(entry.get("created_section")))
+        else:
+            new_text = sandbox.json_list_remove(text, entry["key"], added, list(entry.get("created_parents", [])))
+    except sandbox.UnusableAllowlistFile as exc:
+        outcome.skipped.append(f"{path} [{entry['key']}]: {exc}; edit by hand")
+        return False
+    if new_text != text:
+        if entry.get("created_file") and _allowlist_result_empty(new_text, entry["kind"]):
+            path.unlink()
+        else:
+            _write_atomic(path, new_text, path.stat().st_mode & 0o777)
+        outcome.written.append(f"{path} [{entry['key']}]")
+    return True
+
+
+def _allowlist_result_empty(text: str, kind: str) -> bool:
+    if kind == "toml-roots":
+        return not text.strip()
+    try:
+        parsed: Any = json.loads(text)
+    except ValueError:
+        return False
+    return bool(parsed == {})
+
+
 def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -> Outcome:
     manifest = load_manifest(manifest_path)
     outcome = Outcome(clashes=clashes(actions, manifest))
@@ -383,6 +476,9 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
                 entries.append({"kind": "symlink", "path": action.path, "target": action.target})
             outcome.written.append(action.path)
     _apply_hooks([a for a in actions if a.kind == "hook"], entries, owned, outcome)
+    _apply_allowlist(
+        [a for a in actions if a.kind in ("toml-roots", "json-roots")], entries, owned, outcome, approve_config
+    )
     if config_actions:
         config_path = Path(config_actions[0].path)
         if not approve_config:
@@ -451,6 +547,12 @@ def uninstall(manifest_path: Path) -> Outcome:
                     keep.append(entry)
                 continue
             outcome.written.append(str(path))
+        elif entry["kind"] in ("toml-roots", "json-roots"):
+            if path.is_dir():
+                outcome.skipped.append(f"{path} [{entry['key']}] is a directory; left in place")
+                keep.append(entry)
+            elif path.is_file() and not _remove_allowlist(entry, path, outcome):
+                keep.append(entry)
         elif entry["kind"] == "hook":
             if path.is_dir():
                 outcome.skipped.append(f"{path} [{entry['key']}] is a directory; left in place")

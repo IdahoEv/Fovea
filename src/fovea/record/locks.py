@@ -12,9 +12,6 @@ from fovea.record.files import file_lock
 
 
 def worktree_lock_path(worktree: str | Path, root: Path | None = None) -> Path:
-    gitdir = paths.git_dir(worktree)
-    if gitdir is not None:
-        return gitdir / paths.RECORD_LOCK_FILENAME
     digest = hashlib.sha256(str(Path(worktree).resolve()).encode()).hexdigest()[:16]
     return (root or paths.state_root()) / "locks" / "worktrees" / f"{digest}.lock"
 

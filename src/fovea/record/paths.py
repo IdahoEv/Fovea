@@ -13,6 +13,8 @@ from fovea.remote_url import repo_key
 WORKSTREAM_FILENAME = ".workstream.json"
 PENDING_LAUNCH_FILENAME = "fovea-pending-launch.json"
 LAST_GOOD_FILENAME = "fovea-workstream.json"
+REVIEW_REPORT_FILENAME = "review-report.json"
+PR_DRAFT_FILENAME = "pr-draft.json"
 RECORD_LOCK_FILENAME = "fovea-record.lock"
 
 
@@ -161,12 +163,24 @@ def workstream_path(worktree: str | Path) -> Path:
     return Path(worktree) / WORKSTREAM_FILENAME
 
 
-def pending_launch_path(gitdir: Path) -> Path:
-    return gitdir / PENDING_LAUNCH_FILENAME
+def pending_launch_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / PENDING_LAUNCH_FILENAME
 
 
-def last_good_path(gitdir: Path) -> Path:
+def last_good_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / LAST_GOOD_FILENAME
+
+
+def legacy_last_good_path(gitdir: Path) -> Path:
     return gitdir / LAST_GOOD_FILENAME
+
+
+def review_report_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / REVIEW_REPORT_FILENAME
+
+
+def pr_draft_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / PR_DRAFT_FILENAME
 
 
 def info_exclude_path(gitdir: Path) -> Path:

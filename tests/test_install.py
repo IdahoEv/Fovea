@@ -779,3 +779,59 @@ def test_herdr_mods_are_installed_only_where_herdr_app_has_run(
     assert (app / "mods" / "fovea-footer" / "mod.json").is_file()
     run(capsys, "uninstall")
     assert not (app / "mods").exists()
+
+
+def test_install_writes_sandbox_allowlist_and_uninstall_removes_only_its_entries(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    from fovea.record import paths
+
+    dirs["codex"].mkdir(parents=True)
+    (dirs["codex"] / "config.toml").write_text(
+        '# mine\nmodel = "x"\n[sandbox_workspace_write]\nwritable_roots = ["/mine"]\n', encoding="utf-8"
+    )
+    dirs["agy"].mkdir(parents=True)
+    (dirs["agy"] / "config.json").write_text(
+        json.dumps({"userSettings": {"globalPermissionGrants": {"allow": ["command(git status)"]}}}), encoding="utf-8"
+    )
+    clone_git = str(paths.common_dir(paths.git_dir(ROOT)))  # type: ignore[arg-type]
+    state = str(dirs["state"].resolve())
+
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    codex_data = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))
+    roots = codex_data["sandbox_workspace_write"]["writable_roots"]
+    assert roots == ["/mine", state, clone_git]
+    assert "# mine" in (dirs["codex"] / "config.toml").read_text(encoding="utf-8")
+    grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert grants == [f"write_file({state}/**)", f"write_file({clone_git}/**)"]
+    config_grants = json.loads((dirs["agy"] / "config.json").read_text(encoding="utf-8"))["userSettings"][
+        "globalPermissionGrants"
+    ]["allow"]
+    assert config_grants == ["command(git status)", *grants]
+
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    assert tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ] == roots
+
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0, out
+    codex_text = (dirs["codex"] / "config.toml").read_text(encoding="utf-8")
+    assert tomllib.loads(codex_text)["sandbox_workspace_write"]["writable_roots"] == ["/mine"]
+    assert "# mine" in codex_text
+    assert not (dirs["agy"] / "settings.json").exists()
+    assert json.loads((dirs["agy"] / "config.json").read_text(encoding="utf-8"))["userSettings"][
+        "globalPermissionGrants"
+    ]["allow"] == ["command(git status)"]
+
+
+def test_allowlist_waits_for_approval(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = install(capsys, dirs)
+    assert rc == 0, out
+    assert "writable_roots" in out and "not applied (needs approval)" in out
+    assert not (dirs["codex"] / "config.toml").exists()
+    assert not (dirs["agy"] / "settings.json").exists()

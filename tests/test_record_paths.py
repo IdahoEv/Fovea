@@ -114,3 +114,48 @@ def test_disposable_readings_and_caches_write_atomically(state_root: Path) -> No
 
 def test_state_dir_expands_a_home_prefix() -> None:
     assert paths.state_root({"FOVEA_STATE_DIR": "~/x"}) == Path.home() / "x"
+
+
+def test_runtime_files_live_under_state_root_not_git_dir(state_root: Path, worktree: Path) -> None:
+    env = LifecycleEnv()
+    workstream.create(
+        worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
+    )
+    for helper in (paths.last_good_path, paths.pending_launch_path, paths.review_report_path, paths.pr_draft_path):
+        located = helper(worktree)
+        assert located.parent == paths.worktree_state_dir(worktree)
+        assert state_root.resolve() in located.parents or str(located).startswith(str(state_root))
+    assert paths.last_good_path(worktree).is_file()
+
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    assert not (gitdir / "fovea-workstream.json").exists()
+    assert not (gitdir / "fovea-pending-launch.json").exists()
+    assert not (gitdir / "fovea-record.lock").exists()
+    assert not list(gitdir.glob("fovea-*.lock"))
+    assert (paths.state_root() / "locks" / "worktrees").is_dir()
+
+
+def test_last_good_falls_back_to_legacy_git_dir_copy(worktree: Path) -> None:
+    import json
+
+    from fovea.record import write as record_write
+
+    env = LifecycleEnv()
+    rec = workstream.create(
+        worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
+    )
+    # Simulate a pre-relocation install: copy lives only in <git-dir>.
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    legacy = paths.legacy_last_good_path(gitdir)
+    legacy.write_text(paths.last_good_path(worktree).read_text(encoding="utf-8"), encoding="utf-8")
+    paths.last_good_path(worktree).unlink()
+    assert query.read_last_good(worktree, "Is7-add-widget") is not None
+    # A clobbered legacy rewrite still recovers over the legacy copy.
+    on_disk = json.loads((worktree / ".workstream.json").read_text(encoding="utf-8"))
+    on_disk.pop("id", None)
+    on_disk.pop("title", None)
+    (worktree / ".workstream.json").write_text(json.dumps(on_disk), encoding="utf-8")
+    read = record_write.read_last_good(worktree, "Is7-add-widget")
+    assert read is not None and read["id"] == rec["id"]

@@ -62,16 +62,22 @@ def list_sessions(root: Path | None = None) -> list[dict[str, Any]]:
     return sessions
 
 
-def read_last_good(gitdir: Path, branch: str) -> dict[str, Any] | None:
+def read_last_good(worktree: str | Path, branch: str, root: Path | None = None) -> dict[str, Any] | None:
     """Fovea's own last write of this worktree's record for `branch`, or None when absent, unreadable or stale.
 
     An empty `branch` is a detached HEAD; mid-rebase, the branch being rebased stands in for it. Outside a
     rebase a detached HEAD matches nothing, since two unrelated detached checkouts share the empty branch.
+    A copy left in `<git-dir>` by an older Fovea is read when the state-root copy is absent.
     """
-    data = _read_optional(paths.last_good_path(gitdir))
+    data = _read_optional(paths.last_good_path(worktree, root))
+    if data is None:
+        gitdir = paths.git_dir(worktree)
+        if gitdir is not None:
+            data = _read_optional(paths.legacy_last_good_path(gitdir))
     if data is None or data.get("schema_version") != SCHEMA_VERSION or not data.get("id"):
         return None
-    expected = branch or paths.rebasing_branch(gitdir)
+    gitdir = paths.git_dir(worktree)
+    expected = branch or (paths.rebasing_branch(gitdir) if gitdir is not None else "")
     return data if expected and expected == data.get("branch") else None
 
 
@@ -95,7 +101,7 @@ def read_workstream(worktree: str | Path, *, now: str | None = None) -> Workstre
     if not is_legacy(data):
         return WorkstreamRead(path=path, record=data, legacy=False, source=source)
     converted = convert_legacy(data, branch=branch, now=now or utc_now(), new_id="")
-    last_good = read_last_good(gitdir, branch) if source == "record" and gitdir is not None else None
+    last_good = read_last_good(wt, branch) if source == "record" else None
     if last_good is not None:
         converted = recover_clobbered(converted, last_good)
     return WorkstreamRead(path=path, record=converted, legacy=True, source=source)

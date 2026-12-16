@@ -27,6 +27,14 @@ def hooks_path(directory: Path) -> Path:
     return directory / "hooks.json"
 
 
+def settings_path(directory: Path) -> Path:
+    return directory / "settings.json"
+
+
+def config_path(directory: Path) -> Path:
+    return directory / "config.json"
+
+
 def hooks_text() -> str:
     """agy's `hooks.json`: one named hook (`fovea`) whose handlers come from `assets/data/hooks.yaml`."""
     events = assets.load_yaml("assets", "data", "hooks.yaml")["agy"]
