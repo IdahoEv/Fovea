@@ -28,6 +28,9 @@ AGENT_ENV_VARS = (
 
 def _real_git_dir() -> str:
     """macOS's `/usr/bin/git` is an `xcrun` shim that triples the cost of each of the suite's git calls."""
+    # Child processes inherit the edited PATH, where the shim no longer shows, so hand them the answer.
+    if inherited := os.environ.get("FOVEA_TEST_GIT_DIR"):
+        return inherited
     if sys.platform != "darwin" or shutil.which("git") != "/usr/bin/git":
         return ""
     found = subprocess.run(["xcrun", "--find", "git"], capture_output=True, text=True, check=False)
@@ -39,6 +42,7 @@ def _real_git_dir() -> str:
     # Just ahead of `/usr/bin`, so the toolchain shadows nothing the user put earlier on PATH.
     dirs.insert(dirs.index("/usr/bin") if "/usr/bin" in dirs else len(dirs), real)
     os.environ["PATH"] = os.pathsep.join(dirs)
+    os.environ["FOVEA_TEST_GIT_DIR"] = real
     return real
 
 
