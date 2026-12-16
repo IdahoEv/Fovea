@@ -16,6 +16,7 @@ AGENT_ENV_VARS = (
     "CLAUDE_PID",
     "OPENCODE",
     "OPENCODE_SESSION_ID",
+    "CODEX_THREAD_ID",
 )
 
 

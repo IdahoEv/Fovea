@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from fovea.adapters.agent import claude
+from fovea.adapters.agent import claude, codex
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import attention, projects
@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="SessionStart, SessionEnd, PermissionRequest, Notification, UserPromptSubmit, or Stop",
     )
-    parser.add_argument("--tool", default="claude", help="Agent tool name (only claude has hooks in M1a)")
+    parser.add_argument("--tool", default="claude", choices=[claude.TOOL, codex.TOOL], help="Agent tool whose hook payload this is")
     return parser
 
 
@@ -85,8 +85,14 @@ def _permission(record: dict[str, Any], payload: Mapping[str, Any], env: Lifecyc
     attention.raise_session(record["id"], cause="permission", request=f"Allow {tool_name}?", env=env)
 
 
-def dispatch(event: str, payload: Mapping[str, Any], env: LifecycleEnv, os_env: Mapping[str, str]) -> str:
-    facts = claude.facts_from_payload(payload, os_env)
+def dispatch(
+    event: str, payload: Mapping[str, Any], env: LifecycleEnv, os_env: Mapping[str, str], tool: str = claude.TOOL
+) -> str:
+    if tool == codex.TOOL:
+        # Finding the lock holder costs a process scan; only the first event records a PID.
+        facts = codex.facts_from_payload(payload, os_env, with_process=event == "session-start")
+    else:
+        facts = claude.facts_from_payload(payload, os_env)
     if not facts.native_id:
         raise ValueError("hook payload has no session_id")
     sid = session_lc.session_id_of(facts.tool, facts.native_id)
@@ -130,16 +136,13 @@ def main(
     if not event:
         print(f"fovea-hook: unknown event {args.event!r}", file=sys.stderr)
         return 0
-    if args.tool != claude.TOOL:
-        print(f"fovea-hook: no {args.tool} hooks in M1a", file=sys.stderr)
-        return 0
     environ = os.environ if os_env is None else os_env
     payload = claude.parse_hook_payload((stdin or sys.stdin).read())
     try:
         cwd = str(payload.get("cwd") or os.getcwd())
         env = build_env(cwd, sink_factory=lambda tdir, log_dir: JsonlSink(Path(tdir), log_dir))
         projects.register_quietly(cwd, env)
-        output = dispatch(event, payload, env, environ)
+        output = dispatch(event, payload, env, environ, args.tool)
     except Exception as exc:  # a hook must never break the agent session
         print(f"fovea-hook {event}: {exc}", file=sys.stderr)
         return 0
