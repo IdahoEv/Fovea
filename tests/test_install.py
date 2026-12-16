@@ -891,7 +891,7 @@ def test_install_yes_reports_uneditable_allowlist_and_fails(
     assert "not editable" in out and "not plain JSON" in out
 
 
-def test_install_adopts_grants_from_an_interrupted_apply(
+def test_install_does_not_claim_preexisting_grants(
     dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     import tomllib
@@ -901,15 +901,61 @@ def test_install_adopts_grants_from_an_interrupted_apply(
     dirs["codex"].mkdir(parents=True)
     state = str(dirs["state"].resolve())
     clone_git = str(paths.common_dir(paths.git_dir(ROOT)))  # type: ignore[arg-type]
-    (dirs["codex"] / "config.toml").write_text(
-        f'[sandbox_workspace_write]\nwritable_roots = ["{state}", "{clone_git}"]\n', encoding="utf-8"
-    )
+    seeded = f'[sandbox_workspace_write]\nwritable_roots = ["{state}", "{clone_git}"]\n'
+    (dirs["codex"] / "config.toml").write_text(seeded, encoding="utf-8")
     rc, out = install(capsys, dirs, "--yes")
     assert rc == 0, out
     rc, out = run(capsys, "uninstall")
     assert rc == 0, out
     data = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))
-    assert data.get("sandbox_workspace_write", {}).get("writable_roots", []) == []
+    assert data["sandbox_workspace_write"]["writable_roots"] == [state, clone_git]
+
+
+def test_install_grants_safe_roots_when_one_repo_path_is_ungrantable(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    spaced_git = tmp_path / "My Projects" / "repo" / ".git"
+    (spaced_git / "objects").mkdir(parents=True)
+    (spaced_git / "refs").mkdir()
+    (spaced_git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    dirs["state"].mkdir(parents=True, exist_ok=True)
+    (dirs["state"] / "projects.json").write_text(
+        json.dumps({"projects": {str(spaced_git.resolve()): {}}}), encoding="utf-8"
+    )
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and "My Projects" in out, out
+    state = str(dirs["state"].resolve())
+    grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert f"write_file({state}/**)" in grants
+    assert all("My Projects" not in grant for grant in grants)
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ]
+    assert str(spaced_git.resolve()) in roots
+
+
+def test_apply_refuses_allowlist_under_symlinked_dir(tmp_path: Path) -> None:
+    # The CLI resolves config dirs before planning, but plan.apply must not write
+    # through a symlinked ancestor it was handed unresolved: uninstall refuses those.
+    from fovea.install import plan as install_plan
+
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    actions = [
+        install_plan.Action(
+            "toml-roots",
+            str(link / "config.toml"),
+            key="sandbox_workspace_write.writable_roots",
+            value=["/state"],
+        )
+    ]
+    outcome = install_plan.apply(actions, tmp_path / "manifest.json", approve_config=True)
+    assert outcome.allowlist_unusable and "symlink" in outcome.allowlist_unusable[0]
+    assert not (real / "config.toml").exists()
 
 
 def test_uninstall_skips_unreadable_allowlist_file(

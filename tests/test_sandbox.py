@@ -101,6 +101,22 @@ def test_codex_remove_unlocatable_form_raises_instead_of_silently_keeping() -> N
         sandbox.codex_roots_remove(original, ["/state"], created_section=False)
 
 
+def test_codex_add_with_hash_in_existing_root_and_trailing_comma() -> None:
+    text, added, _ = sandbox.codex_roots_add('[sandbox_workspace_write]\nwritable_roots = ["/a#b",]\n', ["/state"])
+    assert added == ["/state"]
+    assert tomllib.loads(text)["sandbox_workspace_write"]["writable_roots"] == ["/a#b", "/state"]
+
+
+def test_codex_quoted_section_header_round_trips() -> None:
+    original = '["sandbox_workspace_write"]\nwritable_roots = ["/mine"]\nnetwork_access = true\n'
+    text, added, _ = sandbox.codex_roots_add(original, ["/state"])
+    assert added == ["/state"]
+    data = tomllib.loads(text)["sandbox_workspace_write"]
+    assert data["writable_roots"] == ["/mine", "/state"] and data["network_access"] is True
+    out = sandbox.codex_roots_remove(text, ["/state"], created_section=False)
+    assert tomllib.loads(out)["sandbox_workspace_write"]["writable_roots"] == ["/mine"]
+
+
 def test_non_string_existing_entries_are_rejected_not_coerced() -> None:
     with pytest.raises(sandbox.UnusableAllowlistFile):
         sandbox.json_list_add('{"permissions": {"allow": [123, true]}}', "permissions.allow", ["a"])

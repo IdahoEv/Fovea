@@ -359,14 +359,13 @@ def _would_add(text: str, action: Action, values: list[str]) -> list[str] | None
     return added
 
 
-def _grant_rejection(values: list[str]) -> str | None:
-    """Why an agy `write_file(<root>/**)` grant cannot be interpolated safely, else None."""
-    for value in values:
-        if not (value.startswith("write_file(") and value.endswith("/**)")):
-            return f"{value!r} is not a write_file grant Fovea can check"
-        root = value[len("write_file(") : -len("/**)")]
-        if any(ch in root for ch in "*?[]()") or any(ch.isspace() for ch in root):
-            return f"root {root!r} contains characters that cannot be granted safely"
+def _grant_rejection(value: str) -> str | None:
+    """Why one agy `write_file(<root>/**)` grant cannot be interpolated safely, else None."""
+    if not (value.startswith("write_file(") and value.endswith("/**)")):
+        return f"{value!r} is not a write_file grant Fovea can check"
+    root = value[len("write_file(") : -len("/**)")]
+    if any(ch in root for ch in "*?[]()") or any(ch.isspace() for ch in root):
+        return f"root {root!r} contains characters that cannot be granted safely"
     return None
 
 
@@ -390,13 +389,18 @@ def _apply_allowlist(
     for action in actions:
         path = Path(action.path)
         values = [str(v) for v in action.value]
-        if path.is_symlink():
-            outcome.allowlist_unusable.append(f"{action.path} [{action.key}] is a symlink; edit by hand")
+        link = _symlink_ancestor(path)
+        if link is not None or path.is_symlink():
+            where = f"{path} is a symlink" if path.is_symlink() else f"{link} is a symlink ancestor"
+            outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: {where}; edit by hand")
             continue
         if action.kind == "json-roots":
-            rejection = _grant_rejection(values)
-            if rejection is not None:
-                outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: {rejection}; edit by hand")
+            checked = [(v, _grant_rejection(v)) for v in values]
+            for value, reason in checked:
+                if reason is not None:
+                    outcome.allowlist_unusable.append(f"{action.path} [{action.key}] {value}: {reason}; edit by hand")
+            values = [v for v, reason in checked if reason is None]
+            if not values:
                 continue
         existed = path.is_file()
         try:
@@ -416,20 +420,6 @@ def _apply_allowlist(
             continue
         owned_key = f"{action.path}#{action.key}"
         if not added:
-            if owned_key not in owned:
-                # Values already present (e.g. an earlier apply wrote them before failing):
-                # record them so uninstall can remove exactly what install put there.
-                adopted: dict[str, Any] = {
-                    "kind": action.kind,
-                    "path": action.path,
-                    "key": action.key,
-                    "added": values,
-                    "created_parents": [],
-                    "created_section": False,
-                    "created_file": False,
-                }
-                entries.append(adopted)
-                owned[owned_key] = adopted
             continue
         mode = path.stat().st_mode & 0o777 if existed else 0o644
         try:

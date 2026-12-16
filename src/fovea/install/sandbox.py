@@ -123,7 +123,7 @@ def _toml_array(values: list[str]) -> str:
     return "writable_roots = [" + ", ".join(json.dumps(v) for v in values) + "]"
 
 
-_SECTION_RE = re.compile(r"^\s*\[\s*" + re.escape(CODEX_SECTION) + r"\s*\]\s*(#.*)?$", re.M)
+_SECTION_RE = re.compile(r"^\s*\[\s*[\"']?" + re.escape(CODEX_SECTION) + r"[\"']?\s*\]\s*(#.*)?$", re.M)
 _NEXT_SECTION_RE = re.compile(r"^\s*\[", re.M)
 _KEY_RE = re.compile(r"^\s*[\"']?" + CODEX_KEY + r"[\"']?\s*=", re.M)
 
@@ -167,10 +167,37 @@ def _locate(text: str) -> tuple[re.Match[str] | None, re.Match[str] | None, int,
     return section, key, body_end, (_array_span(text, key.start()) if key else -1)
 
 
+def _strip_comments(text: str) -> str:
+    """`text` with `#` comments removed, respecting quoted strings."""
+    out: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(text):
+                out.append(text[i + 1])
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+            out.append(ch)
+        elif ch == "#":
+            end = text.find("\n", i)
+            i = len(text) if end == -1 else end
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _insert_roots(text: str, bracket: int, span_end: int, added: list[str]) -> str:
     """Insert `added` just before the array's closing `]`, preserving comments inside the array."""
     inner = text[bracket + 1 : span_end - 1]
-    core = "\n".join(line.split("#", 1)[0] for line in inner.splitlines()).strip()
+    core = _strip_comments(inner).strip()
     close = span_end - 1
     tokens = ", ".join(json.dumps(v) for v in added)
     if not core:
