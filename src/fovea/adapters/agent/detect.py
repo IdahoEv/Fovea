@@ -11,6 +11,7 @@ from fovea.adapters import exec as ex
 SESSION_ENV_VARS: dict[str, tuple[str, ...]] = {
     "claude": ("CLAUDE_CODE_SESSION_ID",),
     "opencode": ("OPENCODE_SESSION_ID",),
+    "codex": ("CODEX_THREAD_ID",),
     "agy": ("ANTIGRAVITY_CONVERSATION_ID",),
 }
 
@@ -48,23 +49,28 @@ def _nearest_host(claude_pid: str, lineage: list[tuple[int, str]]) -> str:
         # Shells run under `opencode-pty`, a daemon that can outlive the server that started it.
         if name in ("opencode", ".opencode", "opencode-pty"):
             return "opencode"
+        if name == "codex":
+            return "codex"
         if name == "agy":
             return "agy"
     return ""
 
 
 def calling_tool(env: Mapping[str, str], lineage: Lineage = process_lineage) -> str:
-    in_claude = bool(env.get("CLAUDECODE") or env.get("CLAUDE_CODE_SESSION_ID"))
-    in_opencode = bool(env.get("OPENCODE") or env.get("OPENCODE_SESSION_ID"))
-    in_agy = bool(env.get("ANTIGRAVITY_CONVERSATION_ID"))
-    if in_claude + in_opencode + in_agy > 1:
+    present = [
+        tool
+        for tool, found in (
+            ("claude", bool(env.get("CLAUDECODE") or env.get("CLAUDE_CODE_SESSION_ID"))),
+            ("opencode", bool(env.get("OPENCODE") or env.get("OPENCODE_SESSION_ID"))),
+            ("codex", bool(env.get("CODEX_THREAD_ID"))),
+            ("agy", bool(env.get("ANTIGRAVITY_CONVERSATION_ID"))),
+        )
+        if found
+    ]
+    if len(present) > 1:
         # One agent running inside another inherits its variables, in any direction.
         return _nearest_host(env.get("CLAUDE_PID", ""), lineage())
-    if in_claude:
-        return "claude"
-    if in_opencode:
-        return "opencode"
-    return "agy" if in_agy else ""
+    return present[0] if present else ""
 
 
 def native_session_id(tool: str, env: Mapping[str, str]) -> str:

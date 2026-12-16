@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from fovea.adapters.agent import agy, claude
+from fovea.adapters.agent import agy, claude, codex
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import attention, projects
@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="SessionStart, SessionEnd, PermissionRequest, Notification, UserPromptSubmit, or Stop",
     )
-    parser.add_argument("--tool", default=claude.TOOL, help="Agent tool name (claude or agy have hooks)")
+    parser.add_argument("--tool", default=claude.TOOL, help="Agent tool name (claude, codex or agy have hooks)")
     return parser
 
 
@@ -85,8 +85,14 @@ def _permission(record: dict[str, Any], payload: Mapping[str, Any], env: Lifecyc
     attention.raise_session(record["id"], cause="permission", request=f"Allow {tool_name}?", env=env)
 
 
-def dispatch(event: str, payload: Mapping[str, Any], env: LifecycleEnv, os_env: Mapping[str, str]) -> str:
-    facts = claude.facts_from_payload(payload, os_env)
+def dispatch(
+    event: str, payload: Mapping[str, Any], env: LifecycleEnv, os_env: Mapping[str, str], tool: str = claude.TOOL
+) -> str:
+    if tool == codex.TOOL:
+        # Finding the lock holder costs a process scan; only the first event records a PID.
+        facts = codex.facts_from_payload(payload, os_env, with_process=event == "session-start")
+    else:
+        facts = claude.facts_from_payload(payload, os_env)
     if not facts.native_id:
         raise ValueError("hook payload has no session_id")
     sid = session_lc.session_id_of(facts.tool, facts.native_id)
@@ -142,8 +148,8 @@ def main(
     if not args.event:
         parser.print_help()
         return 0
-    if args.tool not in (claude.TOOL, agy.TOOL):
-        print(f"fovea-hook: no {args.tool} hooks", file=sys.stderr)
+    if args.tool not in (claude.TOOL, codex.TOOL, agy.TOOL):
+        print(f"fovea-hook: unknown tool {args.tool!r}", file=sys.stderr)
         return 0
     event = args.event if args.tool == agy.TOOL else normalize_event(args.event)
     if not event:
@@ -158,7 +164,7 @@ def main(
         output = (
             dispatch_agy(event, payload, env, environ)
             if args.tool == agy.TOOL
-            else dispatch(event, payload, env, environ)
+            else dispatch(event, payload, env, environ, args.tool)
         )
     except Exception as exc:  # a hook must never break the agent session
         print(f"fovea-hook {event}: {exc}", file=sys.stderr)

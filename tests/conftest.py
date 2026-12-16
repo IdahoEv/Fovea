@@ -16,6 +16,7 @@ AGENT_ENV_VARS = (
     "CLAUDE_PID",
     "OPENCODE",
     "OPENCODE_SESSION_ID",
+    "CODEX_THREAD_ID",
 )
 
 
@@ -50,6 +51,7 @@ def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path
     xdg_state = tmp_path / "xdg-state"
     for var in AGENT_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("FOVEA_STATE_DIR", raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(xdg_state))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
