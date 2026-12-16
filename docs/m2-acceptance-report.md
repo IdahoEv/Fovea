@@ -8,6 +8,11 @@ and dotfiles wrappers/helpers are still the live copies on both machines. One de
 fixed: the smoke isolation probe attached to the shared OpenCode server and inherited a stale
 `PWD`, so its clean/leak verdicts were wrong. Cutover needs the owner approvals listed below.
 
+**Dependency update (2026-12-16):** #133 now depends on
+[#99](https://github.com/IdahoEv/Fovea/issues/99) (sandbox allowlisting and state-root relocation),
+which is open and in flight. Its AC3 Codex/agy isolated-profile command scope, and the install
+allowlisting part of AC4, cannot be accepted until #99 lands; rerun both after it delivers.
+
 ## Tool versions
 
 | Tool | Mac (`Mac.localdomain`, Darwin arm64) | Tower (`MSI-Tower-01`, Linux WSL2 x86_64) |
@@ -39,7 +44,7 @@ Tower `ssh` is blocked by a Tailscale check; all tower evidence below came throu
 |---|---|---|
 | 1. Discover all four agents, both hosts, outside herdr; one Triage List, needs-you order, readiness refresh, verified jump/native resume | **Partial** | Mac: `fovea snapshot --host-json` identical inside herdr and via `hc exec` (374 sessions, same `host_id`); `fovea list` row 1 is the `[!]` needs-you entry; `fovea refresh` ok (`rate_limited: false`); panel returns the same rows. Tower: agent binaries present and hc terminals live (codex, agy), but `fovea snapshot` fails `spawn_failed: cannot start fovea` — a temp-clone snapshot works and its `herdr_core_id` (`df95e5c5…`) matches hc's tower identity. Jump: fallback native-resume commands print correctly with the second-copy warning; verified attach is not demonstrable — no live terminal carries a `fovea_session` label (`joins: []`), and Codex/agy sessions here were hand-launched, so they have no Fovea records (`fovea session discover` → `no codex threads found`). |
 | 2. Same-directory concurrency; ambiguous/reused terminals; disconnect/recovery; safe local actions; remote mutations disabled | **Pass, suite-backed** | Live concurrency not separately staged; covered by `test_record_write.py` (concurrent session/workstream writers), `test_telemetry.py` (no duplicate seq), plus a parallel xdist run on this checkout. Ambiguous/reused-terminal rejection covered by `test_join.py` / `test_terminals.py`. Recovery demonstrated: tower unreachable by ssh, reachable and collecting-capable via herdr core. Remote mutations: `fovea jump --host tower` → `no host tower has reported`; `jump.resolve` prints `on <machine>: …` and never executes remotely; the collector's only remote operation is the read-only snapshot with core-ID identity check (`collect.py`). No herdr server restart was performed (would disrupt live terminals). |
-| 3. Claude/OpenCode parity; Codex/agy M1 scope in isolated profiles; unattended OpenCode review; `/land` cleanup; clean first-review | **Partial** | Parity and isolated scope pass: `-m live` suite green against real binaries. Smoke harness, isolated root `~/fovea-smoke` + scratch repo `/Users/Shared/Scratch`: `reset` installs from this checkout for all four agents; `check` now prints `clean` for every probe (see fix below). Unattended OpenCode review, `/land` record cleanup (`fovea finish`), and clean first-review are not evidenced at this commit — they happen in and after this PR's review/land steps (exception 5). |
+| 3. Claude/OpenCode parity; Codex/agy M1 scope in isolated profiles; unattended OpenCode review; `/land` cleanup; clean first-review | **Partial** | Parity and isolated scope pass: `-m live` suite green against real binaries. Smoke harness, isolated root `~/fovea-smoke` + scratch repo `/Users/Shared/Scratch`: `reset` installs from this checkout for all four agents; `check` now prints `clean` for every probe (see fix below). Unattended OpenCode review, `/land` record cleanup (`fovea finish`), and clean first-review are not evidenced at this commit — they happen in and after this PR's review/land steps (exception 5). Blocked on #99 for the Codex/agy isolated-profile command scope (no `.git/` write and no `EPERM`/`EROFS` retry). |
 | 4. Install/rollback per agent; cutover workflows with dotfiles helpers off PATH; allowlist empty; owner approval before each cutover | **Isolated pass; real cutover pending** | Isolated install+uninstall proven on both hosts: Mac wrote 46 files (codex 13, agy 12, opencode 16, herdr mods 4, `wm` 1), tower temp clone the same 46; on both, uninstall removed everything except `opencode.json` reduced to its `$schema` stub. Off-PATH (`PATH` without `~/.local/bin`): `fovea config validate`, `snapshot`, and `list` all work. Allowlist empty at `tests/test_prompt_assets.py:62`, enforced by the suite. Real-config `fovea install` on Mac currently refuses: `~/.config/herdr-app/mods/fovea{,-footer}/{mod.json,main.js}` exist without Fovea's marker (byte-identical to `assets/herdr/`) — install writes nothing until they are removed or adopted. |
 
 ## Defect found and fixed
@@ -49,7 +54,7 @@ Tower `ssh` is blocked by a Tailscale check; all tower evidence below came throu
 | Smoke probe ran `opencode run` without `--standalone` (`scripts/smoke.py` probe argv) | Probe attached to the already-running shared OpenCode server, which was started without smoke env; verdict `LOADS ~/.claude/CLAUDE.md` | `opencode run --standalone …`, regression assertion in `test_check_probes_each_agent_in_the_scratch_repo` |
 | Probe subprocess env carried the caller's `PWD` (the Fovea checkout) while cwd was the scratch repo | OpenCode discovers project skills under `$PWD`: verdict `LOADS ~/.agents/skills/review-lens-contract` | Probe env sets `PWD` to the scratch workdir; asserted in the same test |
 
-## Exceptions — owner approval needed before cutover
+## Exceptions and dependencies — owner approval needed before cutover
 
 | # | Action | Why |
 |---|---|---|
@@ -58,6 +63,7 @@ Tower `ssh` is blocked by a Tailscale check; all tower evidence below came throu
 | 3 | Remove the 19 ADR-0011 helpers from `~/.local/bin` on both hosts (all 19 still present on both) | Code no longer calls them (off-PATH proof above); removal is the final cutover step, not yet done |
 | 4 | Launch one Fovea-launched Codex and one agy session per host | Only way to prove live Codex/agy records and verified jump; existing terminals predate labeling |
 | 5 | Run this PR's unattended OpenCode review and `/land` cleanup, and confirm clean first-review, before closing AC3 | These are PR-workflow steps after this report's commit; the `-m live` suite covers none of them |
+| 6 | Wait for #99 to land, then re-run the Codex/agy isolated-profile scope and install-allowlisting proof | #133 was updated to depend on #99; AC3 and the install side of AC4 cannot pass before it |
 
 No real config on either host was modified during this acceptance run; all installs used isolated
 directories (smoke root, temp dirs, a deletable temp clone on tower).
