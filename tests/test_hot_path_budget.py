@@ -77,7 +77,7 @@ def test_installed_entry_point_meets_p50_budget(
     command: tuple[str, ...], budget_ms: float, tmp_path: Path
 ) -> None:
     resolved = shutil.which(command[0], path=shims.installed_search_path(os.environ))
-    assert resolved, f"{command[0]} is not on PATH; run `uv tool install --editable <clone>`"
+    assert resolved, f"{command[0]} is not on PATH; run `uv tool install <clone>`"
     assert not shims.is_shim(resolved), f"{resolved} is a version-manager shim"
     env = {
         "PATH": os.environ.get("PATH", ""),
