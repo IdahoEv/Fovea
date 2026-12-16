@@ -398,12 +398,17 @@ def stale_daemon(
     return None if config.exists() else state
 
 
-def reset(cfg: Config) -> None:
+def validate_scratch(cfg: Config) -> tuple[Path, Layout]:
     repo = cfg.require_repo()
     layout = resolve_layout(repo)
     refuse_checkout_repo(repo, cfg.checkout)
     refuse_repo_in_wipe_targets(cfg, repo)
     refuse_inherited_instructions(repo)
+    return repo, layout
+
+
+def reset(cfg: Config) -> None:
+    repo, layout = validate_scratch(cfg)
     stop_claude_daemon(cfg, os.environ)
     wipe_state(cfg, trust=layout.main.parent)
     env = apply_env(cfg, os.environ)
@@ -436,7 +441,28 @@ def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
     return templates
 
 
-def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Template]:
+SEED_CURSOR = "state/seed-cursor"
+
+
+def _read_seed_cursor(cfg: Config, pool_size: int) -> int:
+    if pool_size < 1:
+        return 0
+    try:
+        value = int((cfg.root / SEED_CURSOR).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+    return value % pool_size
+
+
+def _write_seed_cursor(cfg: Config, value: int) -> None:
+    path = cfg.root / SEED_CURSOR
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{value}\n", encoding="utf-8")
+
+
+def issue_specs(
+    n: int, templates: Sequence[Template], stamp: str, start: int = 0
+) -> list[Template]:
     """`{run}` becomes the run stamp and issue ordinal, so no earlier or sibling ticket can supply the code."""
     if n < 1:
         raise SmokeError(f"issue count must be positive, got {n}")
@@ -444,8 +470,8 @@ def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Templ
         raise SmokeError("no issue templates")
     return [
         (
-            f"{templates[i % len(templates)][0]} [smoke {stamp}.{i + 1}]",
-            templates[i % len(templates)][1].replace("{run}", f"{stamp}_{i + 1}"),
+            f"{templates[(start + i) % len(templates)][0]} [smoke {stamp}.{i + 1}]",
+            templates[(start + i) % len(templates)][1].replace("{run}", f"{stamp}_{i + 1}"),
         )
         for i in range(n)
     ]
@@ -467,12 +493,37 @@ def seed(
     emit: Callable[[str], object] = print,
 ) -> None:
     """Emit each URL as soon as its issue exists, so a mid-run failure still shows what was created."""
-    repo = cfg.require_repo()
-    cwd = resolve_layout(repo).work_dir
+    _, layout = validate_scratch(cfg)
+    cwd = layout.work_dir
+    pool = load_templates() if templates is None else templates
     run_stamp = stamp or f"{time.strftime('%H%M%S')}-{uuid.uuid4().hex}"
-    specs = issue_specs(n, load_templates() if templates is None else templates, run_stamp)
-    for title, body in specs:
+    start = _read_seed_cursor(cfg, len(pool))
+    specs = issue_specs(n, pool, run_stamp, start=start)
+    for offset, (title, body) in enumerate(specs, start=1):
         emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], cwd, body))
+        _write_seed_cursor(cfg, (start + offset) % len(pool))
+
+
+def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
+    _, layout = validate_scratch(cfg)
+    main = layout.main
+    default = _default_branch(layout.repo)
+    if _git(main, "branch", "--show-current") != default:
+        _git(main, "switch", "-q", default)
+    present = [name for name in ("smoke", "tests") if (main / name).exists()]
+    if not present:
+        emit("nothing to roll back: neither smoke/ nor tests/ exists")
+        return
+    tracked = _git(main, "ls-files", "--", *present).strip()
+    for name in present:
+        shutil.rmtree(main / name)
+    if not tracked:
+        emit(f"removed untracked {', '.join(f'{name}/' for name in present)}; nothing to commit")
+        return
+    _git(main, "add", "-A", "--", *present)
+    _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios")
+    _git(main, "push", "origin", default)
+    emit(f"rolled back {', '.join(f'{name}/' for name in present)}")
 
 
 SCAN_IGNORED = ("cache/",)
@@ -811,6 +862,10 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("seed", help="Open N scratch issues from templates")
     s.add_argument("n", type=int)
     sub.add_parser(
+        "rollback",
+        help="Delete smoke/ and tests/ from the scratch repo's default branch and push",
+    )
+    sub.add_parser(
         "check",
         help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md or ~/.agents skill",
     )
@@ -829,6 +884,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             reset(cfg)
         elif args.command == "seed":
             seed(cfg, args.n)
+        elif args.command == "rollback":
+            rollback(cfg)
         elif args.command == "check":
             return run_check(cfg)
         elif args.command == "watch":
