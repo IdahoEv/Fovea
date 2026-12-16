@@ -74,7 +74,7 @@ Every run generates a unique `HHMMSS`-and-UUID stamp. Each issue substitutes tha
 
 ### `watch`
 
-Polls `$FOVEA_SMOKE_ROOT/state/fovea` every second, or every `--interval` seconds. On each change it appends this block to `watch.log` and prints it to stdout:
+Polls `$FOVEA_SMOKE_ROOT/state` every second, or every `--interval` seconds. On each change it appends this block to `watch.log` and prints it to stdout:
 
 ```text
 === 2026-12-10T12:00:00 open/Is3.json sessions/abc.json
