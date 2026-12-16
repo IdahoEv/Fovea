@@ -26,7 +26,7 @@ import yaml
 TEMPLATES_DIR = Path(__file__).resolve().parent / "smoke_templates"
 # XDG_DATA_HOME holds OpenCode's session database; its login lives elsewhere and survives a reset.
 ISOLATED = (
-    ("XDG_STATE_HOME", "state"),
+    ("FOVEA_STATE_DIR", "state"),
     ("XDG_CONFIG_HOME", "config"),
     ("XDG_DATA_HOME", "data"),
     ("CLAUDE_CONFIG_DIR", "claude"),
@@ -507,7 +507,7 @@ def append_entry(log: Path, stamp: str, files: Sequence[str], output: str) -> No
 
 def watch(cfg: Config, interval: float) -> None:
     env = apply_env(cfg, os.environ)
-    state = cfg.root / "state" / "fovea"
+    state = cfg.root / "state"
     log = cfg.root / WATCH_LOG
     log.parent.mkdir(parents=True, exist_ok=True)
     print(f"watching {state}; logging to {log} and here (Ctrl-C to stop)")

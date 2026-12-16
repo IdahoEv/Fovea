@@ -28,6 +28,19 @@ def test_state_root_honors_xdg_state_home(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert paths.state_root() == Path.home() / ".local" / "state" / "fovea"
 
 
+def test_state_dir_overrides_xdg_state_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("FOVEA_STATE_DIR", str(tmp_path / "isolated"))
+    assert paths.state_root() == tmp_path / "isolated"
+    assert paths.state_root({"FOVEA_STATE_DIR": "/explicit", "XDG_STATE_HOME": "/x"}) == Path("/explicit")
+
+
+def test_blank_state_dir_falls_back_to_xdg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("FOVEA_STATE_DIR", "  ")
+    assert paths.state_root() == tmp_path / "xdg" / "fovea"
+
+
 def test_state_root_rejects_path_like_ids(state_root: Path) -> None:
     with pytest.raises(ValueError):
         paths.session_path("../escape")

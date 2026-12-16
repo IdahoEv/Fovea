@@ -48,7 +48,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 | Export | Value | Why |
 | --- | --- | --- |
-| `XDG_STATE_HOME` | `$FOVEA_SMOKE_ROOT/state` | Fovea records, the install manifest and OpenCode's background-service registration |
+| `FOVEA_STATE_DIR` | `$FOVEA_SMOKE_ROOT/state` | Fovea records and the install manifest. OpenCode's own `XDG_STATE_HOME` stays real, so its subprocesses don't hang |
 | `XDG_DATA_HOME` | `$FOVEA_SMOKE_ROOT/data` | OpenCode's session database. Your OpenCode login isn't stored here and survives `reset`. gh extensions also live here, so they're unavailable in smoke shells |
 | `XDG_CONFIG_HOME` | `$FOVEA_SMOKE_ROOT/config` | Fovea settings and OpenCode's global config |
 | `OPENCODE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/config/opencode` | Overrides any you export, which OpenCode would load as well |

@@ -49,7 +49,7 @@ def test_config_defaults_root_and_leaves_repo_unset() -> None:
 
 def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     env = dict(smoke.smoke_env(cfg, {"HOME": "/h"}))
-    assert env["XDG_STATE_HOME"] == str(cfg.root / "state")
+    assert env["FOVEA_STATE_DIR"] == str(cfg.root / "state")
     assert env["XDG_DATA_HOME"] == str(cfg.root / "data")
     assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
@@ -78,7 +78,7 @@ def test_env_keeps_the_real_gh_config_dir(cfg: Any, environ: dict[str, str], exp
 def test_export_lines_eval_in_a_shell(cfg: Any, tmp_path: Path) -> None:
     weird = smoke.Config(root=tmp_path / "a b'c", repo=cfg.repo, checkout=ROOT)
     text = smoke.env_script(weird, {"HOME": "/h"})
-    script = f'PATH=/usr/bin:/bin\n{text}\nprintf "%s\\n%s" "$XDG_STATE_HOME" "$PATH"'
+    script = f'PATH=/usr/bin:/bin\n{text}\nprintf "%s\\n%s" "$FOVEA_STATE_DIR" "$PATH"'
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
     state, path = out.split("\n")
     assert state == str(weird.root / "state")
