@@ -249,6 +249,25 @@ def test_phase_ok_preserves_ended_session(
     assert (closed["cleared_by"], closed["resolution"]) == ("reply", "answered")
 
 
+def test_phase_ok_with_workstream_reopens_ended_session(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = LifecycleEnv()
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=env)
+    assert session_lc.end("claude-a", reason="unknown", env=env) is not None
+    attention.raise_workstream(worktree, cause="auth", request="gh auth login", env=env)
+
+    rc, out = _phase(
+        capsys, "--ok", "--workstream", ws["id"], "--session", "claude-a", "--dir", str(worktree)
+    )
+
+    assert rc == 0 and "cleared 1 workstream alert" in out
+    record = query.read_session("claude-a")
+    assert record is not None and record["state"] == "open"
+    assert record["activity"]["value"] == "working"
+    assert "end_reason" not in record
+
+
 @pytest.mark.parametrize("request_args", [(), ("--request", "  ")])
 def test_phase_attn_without_request_is_rejected(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], request_args: tuple[str, ...]

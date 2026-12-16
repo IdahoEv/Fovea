@@ -88,7 +88,7 @@ def handle(args: argparse.Namespace) -> int:
             resolution.record["id"],
             env=env,
             clear_attention=not args.attn,
-            preserve_ended=args.ok and not (args.attn or updates_worktree),
+            preserve_ended=args.ok and not (args.attn or updates_worktree or args.workstream),
         )
         session_record = result.record
         print(f"session_id: {session_record['id']}")
