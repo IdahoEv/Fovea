@@ -243,6 +243,8 @@ def handle(args: argparse.Namespace) -> int:
         if left:
             return _handoff("unresolved", "unmerged paths remain", base_ref, finish_method, ",".join(left))
         if paused:
+            if git.porcelain_status(worktree) is None:
+                return _usage_error(_STATUS_FAILED)
             if git.unrelated_changes(worktree, allowed_staged):
                 return _usage_error(
                     "working tree has changes outside the conflicted files; commit or stash them, "

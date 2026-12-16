@@ -317,6 +317,17 @@ def test_unreadable_status_refuses_finish_before_pushing(sync_world: SimpleNames
     assert git(sync_world.repo, "ls-remote", "origin", "refs/heads/feat") == ""
 
 
+def test_unreadable_status_during_a_paused_finish_names_git_status(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    before = remote_head(sync_world, "feat")
+    sync(wt)
+    corrupt_index(wt)
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "git status" in result.stderr
+    assert remote_head(sync_world, "feat") == before
+
+
 def test_detached_head_is_refused(sync_world: SimpleNamespace) -> None:
     wt = worktree(sync_world)
     git(wt, "checkout", "-q", "--detach")
