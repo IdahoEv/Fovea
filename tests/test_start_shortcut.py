@@ -199,7 +199,11 @@ def test_a_missing_token_fails_without_calling_shortcut(
     assert_no_worktree(repo)
 
 
-@pytest.mark.parametrize(("ref", "reason"), [("999", "not found"), ("../epics/1", "not a Shortcut story")])
+@pytest.mark.parametrize(("ref", "reason"), [
+    ("999", "not found"),
+    ("../epics/1", "not a Shortcut story"),
+    ("sc-\u0661", "not a Shortcut story"),
+])
 def test_a_bad_story_reference_fails(
     state_root: Path, repo: Path, fake: FakeShortcut, capsys: pytest.CaptureFixture[str], ref: str, reason: str
 ) -> None:

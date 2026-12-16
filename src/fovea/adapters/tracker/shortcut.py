@@ -18,7 +18,7 @@ PROVIDER = "shortcut"
 API_ROOT = "https://api.app.shortcut.com/api/v3"
 TOKEN_VAR = "SHORTCUT_API_TOKEN"
 STATE_SETTING = "tracker.shortcut.in_progress_state"
-_REF_RE = re.compile(r"(?:sc-)?(\d+)", re.IGNORECASE)
+_REF_RE = re.compile(r"(?:sc-)?([0-9]+)", re.IGNORECASE)
 
 Sender = Callable[..., tuple[int, str]]
 
