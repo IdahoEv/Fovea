@@ -1,5 +1,5 @@
 """`fovea install` / `fovea uninstall`: OpenCode wrappers and delegation config, Codex and agy
-skill pointers, the `wm` shim, Claude plugin and sandbox guidance — never overwriting a file
+skill pointers and hooks, the `wm` shim, Claude plugin and sandbox guidance — never overwriting a file
 Fovea didn't write."""
 
 from __future__ import annotations
@@ -97,6 +97,10 @@ def handle_install(args: argparse.Namespace) -> int:
         print(f"not applied (needs approval): {pending}")
     if outcome.config_pending:
         print("Review commands on OpenCode stay unavailable until these are set; rerun with --yes to apply.")
+    for pending in outcome.hooks_pending:
+        print(f"not registered: {pending}")
+    if outcome.hooks_changed:
+        print("Codex runs new hooks only once trusted: open Codex and approve them with /hooks.")
     _guidance(clone)
     return 0
 
@@ -111,4 +115,6 @@ def handle_uninstall(args: argparse.Namespace) -> int:
         print(f"removed: {removed}")
     for skipped in outcome.skipped:
         print(f"kept: {skipped}")
+    if outcome.hooks_changed:
+        print("Codex trusts hooks by position and some of yours moved: approve them with /hooks.")
     return 0 if not outcome.skipped else 1
