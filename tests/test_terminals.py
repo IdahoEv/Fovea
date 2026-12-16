@@ -125,3 +125,32 @@ def test_a_failed_hc_leaves_sessions_unjoined(
     monkeypatch.setattr(herdr, "_run", broken)
 
     assert output(capsys, "snapshot", "--host-json")["joins"] == []
+
+
+def claude_file(tmp_path: Path, pid: int) -> None:
+    path = tmp_path / "claude-config" / "sessions" / f"{pid}.json"
+    path.write_text(json.dumps({"pid": pid, "sessionId": NATIVE}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("leftover", [1111, 9999])
+def test_a_dead_process_file_does_not_hide_the_live_one(
+    hc: FakeHc, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], leftover: int
+) -> None:
+    claude_file(tmp_path, leftover)
+    monkeypatch.setattr(claude, "pid_alive", lambda pid: pid == 4242)
+
+    [join] = output(capsys, "snapshot", "--host-json")["joins"]
+
+    assert join["terminal"] == "t1"
+
+
+def test_one_session_live_in_two_terminals_is_ambiguous(
+    hc: FakeHc, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    claude_file(tmp_path, 5555)
+    hc.terminals["t2"] = terminal("t2", pid=5555)
+    monkeypatch.setattr(claude, "pid_alive", lambda pid: True)
+
+    [join] = output(capsys, "snapshot", "--host-json")["joins"]
+
+    assert "terminal" not in join and join["ambiguous"]

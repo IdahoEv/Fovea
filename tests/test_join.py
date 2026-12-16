@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from fovea.contracts import TerminalFacts
 from fovea.ui import join
 
@@ -155,3 +157,22 @@ def test_a_verified_join_makes_liveness_known_and_herdr_status_wins() -> None:
 
     assert merged[0]["activity"] == {"value": "working", "updated_at": AFTER}
     assert running == {"opencode-a": "running", "opencode-b": "unknown"}
+
+
+def test_the_newest_capture_of_a_terminal_supersedes_older_ones() -> None:
+    newer = {"herdr": {"terminal": "t1", "core_id": CORE, "captured_at": AFTER}}
+
+    found = run([session("a", "opencode", **captured("t1")), session("b", "opencode", **newer)],
+                [term("t1", "opencode")])
+
+    assert list(found) == ["opencode-b"] and found["opencode-b"].terminal == "t1"
+
+
+@pytest.mark.parametrize("claim", [captured("t1"), {}])
+def test_a_terminal_that_moved_to_another_session_drops_the_old_claim(claim: dict[str, Any]) -> None:
+    terminal = term("t1", "opencode", pid=7, labels={"fovea_session": "opencode-a", "fovea_pid": "7"},
+                    children={"b": ("working", CAPTURED)})
+
+    found = run([session("a", "opencode", **claim), session("b", "opencode")], [terminal])
+
+    assert list(found) == ["opencode-b"] and found["opencode-b"].terminal == "t1"

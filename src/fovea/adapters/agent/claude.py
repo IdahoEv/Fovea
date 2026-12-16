@@ -7,7 +7,7 @@ import os
 import signal
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -58,17 +58,20 @@ def process_files(env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     return out
 
 
+def session_files(files: Sequence[dict[str, Any]], native_id: str) -> list[dict[str, Any]]:
+    """A crash leaves its process file behind, so dead ones count only when no live one exists."""
+    mine = [d for d in files if d.get("sessionId") == native_id]
+    return [d for d in mine if pid_alive(d["pid"])] or mine
+
+
 def process_for_session(native_id: str, env: Mapping[str, str] | None = None) -> tuple[int, str] | None:
-    for data in process_files(env):
-        if data.get("sessionId") == native_id:
-            return int(data["pid"]), str(data.get("procStart", ""))
+    for data in session_files(process_files(env), native_id):
+        return int(data["pid"]), str(data.get("procStart", ""))
     return None
 
 
 def is_background(native_id: str, env: Mapping[str, str] | None = None) -> bool:
-    return any(
-        d.get("sessionId") == native_id and d.get("kind") in BACKGROUND_KINDS for d in process_files(env)
-    )
+    return any(d.get("kind") in BACKGROUND_KINDS for d in session_files(process_files(env), native_id))
 
 
 def pid_alive(pid: int) -> bool:

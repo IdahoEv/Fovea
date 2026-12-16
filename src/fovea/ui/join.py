@@ -65,29 +65,40 @@ def _runs(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFact
     return not evidence.pids or terminal.pid in evidence.pids
 
 
-def _captured(core_id: str) -> Step:
+def _moved_on(session: Mapping[str, Any], terminal: TerminalFacts, others: Mapping[str, str]) -> bool:
+    """The same program has switched to another open session, so earlier claims on the terminal are stale."""
+    native = str(session.get("native_id", ""))
+    return native not in terminal.children and any(
+        child != native and others.get(child) == session.get("tool") for child in terminal.children
+    )
+
+
+def _captured(core_id: str, others: Mapping[str, str]) -> Step:
     def step(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
         herdr = session.get("herdr")
         if not core_id or not isinstance(herdr, Mapping) or evidence.shared:
             return False
         if herdr.get("core_id") != core_id or herdr.get("terminal") != terminal.terminal:
             return False
-        if not _runs(session, evidence, terminal):
+        if not _runs(session, evidence, terminal) or _moved_on(session, terminal, others):
             return False
         return terminal.pid in evidence.pids or _started_before(terminal, herdr.get("captured_at"))
 
     return step
 
 
-def _labelled(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
+def _labelled(others: Mapping[str, str]) -> Step:
     """Labels outlive the program they were written for, so each is checked against what runs there now."""
-    if not _runs(session, evidence, terminal):
-        return False
-    labels = terminal.labels
-    if labels.get("fovea_session") == session.get("id") and labels.get("fovea_pid") == str(terminal.pid):
-        return True
-    launch = session.get("launch_id")
-    return bool(launch) and labels.get("fovea_launch") == launch and _started_before(terminal, session.get("started_at"))
+    def step(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
+        if not _runs(session, evidence, terminal) or _moved_on(session, terminal, others):
+            return False
+        labels = terminal.labels
+        if labels.get("fovea_session") == session.get("id") and labels.get("fovea_pid") == str(terminal.pid):
+            return True
+        launch = session.get("launch_id")
+        return bool(launch) and labels.get("fovea_launch") == launch and _started_before(terminal, session.get("started_at"))
+
+    return step
 
 
 def _process(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
@@ -104,6 +115,16 @@ def _bled(session: Mapping[str, Any], terminals: Sequence[TerminalFacts]) -> boo
     """A shared server reports one session's child record from every terminal connected to it."""
     native = str(session.get("native_id", ""))
     return sum(1 for t in terminals if t.tool == session.get("tool") and native in t.children) > 1
+
+
+def _drop_superseded(claims: dict[str, list[str]], sessions: Mapping[str, Mapping[str, Any]]) -> None:
+    """One program can hold several conversations in turn; only the latest capture of a terminal is current."""
+    at = {sid: str(sessions[sid].get("herdr", {}).get("captured_at", "")) for sid in claims}
+    latest: dict[str, str] = {}
+    for sid, matches in claims.items():
+        latest[matches[0]] = max(at[sid], latest.get(matches[0], ""))
+    for sid in [sid for sid, matches in claims.items() if at[sid] < latest[matches[0]]]:
+        del claims[sid]
 
 
 def _joined(session: Mapping[str, Any], terminal: TerminalFacts, via: str) -> Join:
@@ -128,8 +149,9 @@ def join(
         if s.get("state") == "open" and running.get(str(s.get("id", ""))) not in STOPPED
     }
     found: list[Join] = []
+    others = {str(s.get("native_id", "")): str(s.get("tool", "")) for s in waiting.values()}
     steps: tuple[tuple[str, Step], ...] = (
-        ("captured", _captured(core_id)), ("label", _labelled), ("process", _process),
+        ("captured", _captured(core_id, others)), ("label", _labelled(others)), ("process", _process),
     )
     for via, step in steps:
         claims: dict[str, list[str]] = {}
@@ -141,6 +163,8 @@ def join(
                 del waiting[sid]
             elif matches:
                 claims[sid] = matches
+        if via == "captured":
+            _drop_superseded(claims, waiting)
         claimants: dict[str, list[str]] = {}
         for sid, matches in claims.items():
             for address in matches:

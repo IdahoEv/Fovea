@@ -34,17 +34,16 @@ def _started(pid: int) -> str:
 
 
 def _claude_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evidence]:
-    files = {str(d.get("sessionId", "")): d for d in claude.process_files()}
+    files = claude.process_files()
     found: dict[str, join.Evidence] = {}
     for session in sessions:
-        data = files.get(str(session.get("native_id", "")))
-        if data is None:
+        mine = claude.session_files(files, str(session.get("native_id", "")))
+        if not mine:
             continue
-        job = data.get("jobId")
         found[str(session["id"])] = join.Evidence(
-            pids=frozenset({data["pid"]}),
-            job_id=job if isinstance(job, str) else "",
-            background=data.get("kind") in claude.BACKGROUND_KINDS,
+            pids=frozenset(d["pid"] for d in mine),
+            job_id=next((d["jobId"] for d in mine if isinstance(d.get("jobId"), str)), ""),
+            background=any(d.get("kind") in claude.BACKGROUND_KINDS for d in mine),
         )
     return found
 
