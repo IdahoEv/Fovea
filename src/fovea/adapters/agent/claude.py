@@ -247,6 +247,43 @@ def stop_session(
     return StopResult(stopped=False, detail=blocker or detail)
 
 
+Spawner = Callable[..., Any]
+_SHUTDOWN_DELAY_SECONDS = "2"
+
+
+def schedule_shutdown(
+    native_id: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    spawn: Spawner | None = None,
+    then: list[str] | None = None,
+) -> StopResult:
+    """Remove the calling session with a detached `claude rm`, which runs once this process and the caller's
+    turn have returned. The target is the recorded native id (resolved to its job id when one is on file), never
+    the id requested at launch: a session claimed from a pre-warmed spare carries a different one. `then` is a
+    command run after a successful removal (`claude rm` of a locked agent-view worktree removes the checkout
+    but keeps its branch)."""
+    if not native_id:
+        return StopResult(stopped=False, detail="no_native_id")
+    target = _job_id_for_session(native_id, env) or native_id
+    launch = subprocess.Popen if spawn is None else spawn
+    try:
+        launch(
+            [
+                "sh", "-c",
+                'sleep "$1"; claude rm "$2" >/dev/null 2>&1 || exit 1; shift 2; [ "$#" -eq 0 ] || "$@"',
+                "sh", _SHUTDOWN_DELAY_SECONDS, target, *(then or []),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return StopResult(stopped=False, detail=f"spawn_failed: {exc}")
+    return StopResult(stopped=True, method="claude_rm_scheduled")
+
+
 def parse_hook_payload(text: str) -> dict[str, Any]:
     if not text.strip():
         return {}

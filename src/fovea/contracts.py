@@ -65,6 +65,7 @@ class PrFacts:
     approved: bool | None = None
     mergeable_clean: bool | None = None
     base: str = ""
+    merge_commit: str = ""
 
 
 @dataclass(frozen=True)

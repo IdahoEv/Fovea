@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from conftest import git
+from conftest import git, stub_landing
 from fovea import cli
 from fovea.commands import pr_cache
 from fovea.contracts import PrFacts, PrStatus
@@ -43,6 +43,7 @@ def stub_finish_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     merged = PrFacts(number=35, state="merged", merged_at=MERGED_AT)
     monkeypatch.setattr("fovea.adapters.forge.github.find_pr", lambda repo, branch, **_: merged)
     monkeypatch.setattr("fovea.adapters.agent.claude.background_session_ids", lambda run=None: set())
+    stub_landing(monkeypatch)
 
 
 def listed(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
@@ -150,8 +151,7 @@ def test_a_clean_retry_clears_the_alert_and_removes_the_entry(
     assert finish(ws_worktree) == 0
 
     assert not paths.workstream_path(ws_worktree).exists()
-    assert [(e["kind"], e["name"], e["alerts"]) for e in listed(capsys)] == [("worktree", "Is7-add-widget", [])]
-    git(repo, "worktree", "remove", str(ws_worktree))
+    assert not ws_worktree.exists()
     assert listed(capsys) == []
 
 

@@ -81,3 +81,39 @@ def worktree(repo: Path, tmp_path: Path) -> Path:
     wt = tmp_path / "Is7-add-widget"
     git(repo, "worktree", "add", "-q", "-b", "Is7-add-widget", str(wt))
     return wt
+
+
+def stub_landing(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> list[str]:
+    """Make `fovea finish` see a merged, landed PR for any branch, with the base pull and the calling
+    session's shutdown stubbed; returns the native ids the shutdown was scheduled for."""
+    from dataclasses import replace
+
+    from fovea.adapters.worktree import git as git_adapter
+    from fovea.contracts import PrFacts, StopResult, TicketFact
+    from fovea.lifecycle import landing as landing_lc
+
+    def collect(worktree: Path, branch: str) -> landing_lc.Facts:
+        facts = landing_lc.Facts(
+            branch=branch,
+            head=git_adapter.head_sha(worktree, f"refs/heads/{branch}"),
+            pr=PrFacts(number=35, state="merged", merge_commit="a" * 40, base="main"),
+            base="main",
+            base_fetch="ok",
+            merged="yes",
+            head_matches="same",
+        )
+        return replace(facts, **overrides)
+
+    shutdowns: list[str] = []
+
+    def schedule(native_id: str, **_: object) -> StopResult:
+        shutdowns.append(native_id)
+        return StopResult(stopped=True, method="claude_rm_scheduled")
+
+    monkeypatch.setattr("fovea.commands.landing.collect", collect)
+    monkeypatch.setattr(
+        "fovea.adapters.tracker.github.fetch", lambda repo, number, **_: TicketFact("github", number, state="closed")
+    )
+    monkeypatch.setattr("fovea.adapters.worktree.landing.pull_ff_only", lambda cwd: "")
+    monkeypatch.setattr("fovea.adapters.agent.claude.schedule_shutdown", schedule)
+    return shutdowns

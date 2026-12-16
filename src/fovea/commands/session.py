@@ -1,24 +1,17 @@
-"""`fovea session ...`, `fovea dismiss <id>` and `fovea finish`: inspect, re-purpose, lead-check, release, and
-sweep sessions, and close a finished workstream."""
+"""`fovea session ...` and `fovea dismiss <id>`: inspect, re-purpose, lead-check, release, and sweep sessions."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters.forge import github as forge
-from fovea.adapters.worktree import git
 from fovea.commands import runtime
 from fovea.contracts import StopResult
 from fovea.lifecycle import attention, lead
-from fovea.lifecycle import finish as finish_lc
-from fovea.lifecycle import pr as pr_lc
-from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -49,11 +42,6 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
     sweep = sub.add_parser("sweep", help="Destroy unlinked records whose sessions ended or were removed")
     runtime.add_session_args(sweep)
-
-    finish = subparsers.add_parser(
-        "finish", help="Once the PR has landed: release this worktree's sessions and close its workstream"
-    )
-    runtime.add_session_args(finish)
 
     dismiss = subparsers.add_parser("dismiss", help="Stop the session if needed, then destroy its record")
     dismiss.add_argument("id", help="Session ID (<tool>-<native_id>)")
@@ -93,7 +81,7 @@ def _lead_check(args: argparse.Namespace) -> int:
     return 0 if result.outcome in ("is_lead", "took", "running") else 3
 
 
-def _caller_id(args: argparse.Namespace, env: LifecycleEnv) -> str:
+def caller_id(args: argparse.Namespace, env: LifecycleEnv) -> str:
     try:
         return str(runtime.resolve_session(args, env).record["id"])
     except session_lc.CallingSessionError:
@@ -108,77 +96,15 @@ def _release(args: argparse.Namespace) -> int:
     report = session_lc.release_for_close(
         args.workstream,
         outcome=args.outcome,
-        running_check=runtime.running_check(_caller_id(args, env)),
+        running_check=runtime.running_check(caller_id(args, env)),
         env=env,
         tickets=tickets,
     )
-    _print_release(report)
+    print_release(report)
     return 0
 
 
-def handle_finish(args: argparse.Namespace) -> int:
-    env = runtime.lifecycle_env(args.dir)
-    worktree = runtime.worktree_of(args.dir)
-    record = workstream_lc.ensure_v0(worktree, env=env) if worktree is not None else None
-    if worktree is None or record is None:
-        print("no workstream record here; nothing to close")
-        return 0
-    blocker = cleanup_blocker(worktree)
-    if blocker:
-        _refresh_pr(worktree, record, env)
-        reviews_lc.finish_stage(worktree, env=env)
-        finish_lc.hold(worktree, blocker, env=env)
-        print(f"blocked: {blocker}; the workstream stays listed with [!] until a retry finds the worktree clean")
-        return BLOCKED
-    finish_lc.release(worktree, env=env)
-    report = session_lc.release_for_close(
-        record["id"],
-        outcome="finished",
-        running_check=runtime.running_check(_caller_id(args, env)),
-        env=env,
-        tickets=workstream_lc.ticket_refs(record),
-    )
-    _print_release(report)
-    pr_state = _refresh_pr(worktree, record, env)
-    reviews_lc.finish_stage(worktree, env=env)
-    workstream_lc.close(worktree, outcome="finished", env=env, pr_state=pr_state)
-    print(f"closed: {record['id']}")
-    return 0
-
-
-BLOCKED = 4
-BLOCKER_PATHS_SHOWN = 3
-
-
-def cleanup_blocker(worktree: Path) -> str:
-    """What would stop the worktree's removal, in the words the alert shows; "" when nothing would."""
-    changed = git.changed_paths(worktree)
-    if changed is None:
-        return "git cannot read the worktree's status"
-    if not changed:
-        return ""
-    shown = ", ".join(changed[:BLOCKER_PATHS_SHOWN])
-    more = f" (+{len(changed) - BLOCKER_PATHS_SHOWN} more)" if len(changed) > BLOCKER_PATHS_SHOWN else ""
-    return f"uncommitted or untracked files: {shown}{more}"
-
-
-def _refresh_pr(worktree: Path, record: dict[str, object], env: LifecycleEnv) -> str:
-    branch = str(record.get("branch") or "")
-    if not branch:
-        return "stale"
-    try:
-        found = forge.find_pr(git.repo_slug(worktree), branch, cwd=str(worktree))
-    except (git.GitError, forge.ForgeError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        print(f"warning: PR lookup failed; closing with cached PR state ({exc})")
-        return "stale"
-    if found is None:
-        return "stale" if record.get("prs") else "refreshed"
-    pr_lc.record_pr(worktree, number=found.number, state=found.state, url=found.url, title=found.title,
-                    merged_at=found.merged_at, env=env)
-    return "refreshed"
-
-
-def _print_release(report: session_lc.ReleaseReport) -> None:
+def print_release(report: session_lc.ReleaseReport) -> None:
     for sid in report.destroyed:
         print(f"destroyed: {sid}")
     for sid in report.unlinked + report.kept:

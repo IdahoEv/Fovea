@@ -116,6 +116,9 @@ class ClaudeProbe:
             process_started_at=str(proc.get("started_at", "")),
         )
 
+    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+        return claude.schedule_shutdown(str(record.get("native_id", "")), then=then)
+
 
 class OpenCodeProbe:
     tool = "opencode"
@@ -144,6 +147,9 @@ class OpenCodeProbe:
 
     def stop_session(self, record: Record) -> StopResult:
         return opencode.stop_session(str(record.get("native_id", "")))
+
+    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+        return opencode.schedule_shutdown(str(record.get("native_id", "")))
 
 
 PROBES: dict[str, type[ClaudeProbe] | type[OpenCodeProbe]] = {"claude": ClaudeProbe, "opencode": OpenCodeProbe}

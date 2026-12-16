@@ -60,11 +60,8 @@ SCRIPT_REF_RE = re.compile(
 )
 # Transitional outside dotfiles helpers (ADR-0011). Shrinks to empty across #81 and N1-N8.
 EXTERNAL_HELPER_ALLOWLIST = frozenset({
-    "finalize-check.sh",
-    "finalize-run.sh",
     "migrate-use-when.sh",
     "pr-body.sh",
-    "prune-worktrees.sh",
     "request-review.sh",
     "review-unattended.sh",
     "session-label.sh",

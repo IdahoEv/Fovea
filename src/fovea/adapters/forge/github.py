@@ -15,7 +15,7 @@ from fovea.adapters import exec as ex
 from fovea.contracts import PrFacts, PrStatus
 
 Runner = Callable[..., ex.CommandResult]
-FIELDS = "number,state,url,title,headRefOid,mergedAt,baseRefName"
+FIELDS = "number,state,url,title,headRefOid,mergedAt,baseRefName,mergeCommit"
 
 
 class ForgeError(Exception):
@@ -44,6 +44,8 @@ DECISIONS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "
 
 def _facts(data: dict[str, object]) -> PrFacts:
     state = str(data.get("state", "")).lower()
+    raw_merge = data.get("mergeCommit")
+    merge = raw_merge if isinstance(raw_merge, dict) else {}
     return PrFacts(
         number=int(str(data.get("number", 0))),
         state={"open": "open", "merged": "merged", "closed": "closed"}.get(state, state),
@@ -53,6 +55,7 @@ def _facts(data: dict[str, object]) -> PrFacts:
         head_source="remote",
         merged_at=str(data.get("mergedAt", "") or ""),
         base=str(data.get("baseRefName", "") or ""),
+        merge_commit=str(merge.get("oid", "") or ""),
     )
 
 
@@ -60,7 +63,8 @@ def _repo_args(repo: str) -> list[str]:
     return ["--repo", repo] if repo else []
 
 
-def find_pr(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = None) -> PrFacts | None:
+def find_prs(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = None) -> list[PrFacts]:
+    """Every PR (any state) whose head is `branch`."""
     res = run(
         ["gh", "pr", "list", *_repo_args(repo), "--head", branch, "--state", "all", "--json", FIELDS],
         cwd=cwd,
@@ -68,10 +72,25 @@ def find_pr(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = N
     )
     if res.returncode != 0:
         raise ForgeError(f"gh pr list failed: {res.stderr.strip()}")
-    items = [i for i in json.loads(res.stdout or "[]") if isinstance(i, dict)]
-    open_items = [i for i in items if str(i.get("state", "")).lower() == "open"]
-    chosen = (open_items or items)[:1]
-    return _facts(chosen[0]) if chosen else None
+    try:
+        items = json.loads(res.stdout or "[]")
+    except ValueError as exc:
+        raise ForgeError(f"gh pr list printed no JSON: {exc}") from exc
+    return [_facts(i) for i in items if isinstance(i, dict)]
+
+
+def pr_body(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None = None) -> str:
+    res = run(["gh", "pr", "view", str(number), *_repo_args(repo), "--json", "body", "--jq", ".body"], cwd=cwd, timeout=60)
+    if res.returncode != 0:
+        raise ForgeError(f"gh pr view {number} failed: {res.stderr.strip()}")
+    return res.stdout
+
+
+def find_pr(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = None) -> PrFacts | None:
+    items = find_prs(repo, branch, run=run, cwd=cwd)
+    open_items = [i for i in items if i.state == "open"]
+    chosen = open_items or items
+    return chosen[0] if chosen else None
 
 
 def open_pr_base(repo: str, branch: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:

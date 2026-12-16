@@ -229,6 +229,10 @@ def fetch(cwd: str | Path, remote: str = "origin") -> bool:
     return _git(cwd, "fetch", "--quiet", remote).returncode == 0
 
 
+def local_branches(cwd: str | Path) -> list[str]:
+    return _git_out(cwd, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
+
+
 def branch_exists(cwd: str | Path, branch: str) -> bool:
     return _git(cwd, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
 
