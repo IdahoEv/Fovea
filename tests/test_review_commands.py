@@ -87,6 +87,15 @@ def test_claude_level_dispatches_the_workflow_and_reports_a_missing_one(
     assert json.loads(gh.read_text())["dispatched"] == [["claude.yml", "--repo", "acme/widget", "-f", "pr_number=7"]]
 
 
+def test_claude_level_reports_a_failed_workflow_lookup_instead_of_a_missing_workflow(
+    gh: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_GH_WORKFLOW_ERROR", "1")
+    code, _, err = run(capsys, "request-review", "--level", "copilot+claude", "--pr", "7", "--dir", str(worktree))
+    assert code == 1
+    assert "Bad credentials" in err and "no claude.yml workflow" not in err
+
+
 def test_unattended_is_off_until_the_setting_opts_in(
     state_root: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

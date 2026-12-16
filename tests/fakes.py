@@ -47,7 +47,10 @@ elif args[:2] == ["pr", "edit"]:
                 p["body"] = open(opt("--body-file")).read()
     save()
 elif args[:2] == ["workflow", "view"]:
-    sys.exit(0 if args[2] in os.environ.get("FAKE_GH_WORKFLOWS", "").split(",") else 1)
+    if os.environ.get("FAKE_GH_WORKFLOW_ERROR"):
+        sys.exit("HTTP 401: Bad credentials")
+    if args[2] not in os.environ.get("FAKE_GH_WORKFLOWS", "").split(","):
+        sys.exit(f"could not find any workflows named {args[2]}")
 elif args[:2] == ["workflow", "run"]:
     state.setdefault("dispatched", []).append(args[2:]); save()
 else:
