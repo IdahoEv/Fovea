@@ -138,6 +138,8 @@ def _apply_declaration(rec: Record, declaration: Record) -> bool:
         rec["purpose_source"] = declaration.get("purpose_source") or "launcher"
     if declaration.get("herdr"):
         rec["herdr"] = declaration["herdr"]
+    if declaration.get("launch_id"):
+        rec["launch_id"] = declaration["launch_id"]
     return linked
 
 
@@ -383,6 +385,19 @@ def set_activity(session_id: str, value: str, *, env: LifecycleEnv) -> Record | 
         if rec is None:
             return None
         rec["activity"] = {"value": value, "updated_at": now}
+        return rec
+
+    return record_write.update_session(session_id, mutate, root=env.state_root, now=now)
+
+
+def capture_terminal(session_id: str, terminal: str, core_id: str, *, env: LifecycleEnv) -> Record | None:
+    """The session's own report of where it runs. The time tells a later program in the same terminal apart."""
+    now = env.now()
+
+    def mutate(rec: Record | None) -> Record | None:
+        if rec is None:
+            return None
+        rec["herdr"] = {"terminal": terminal, "core_id": core_id, "captured_at": now}
         return rec
 
     return record_write.update_session(session_id, mutate, root=env.state_root, now=now)

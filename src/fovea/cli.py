@@ -21,6 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
         install,
         merge,
         open_pr,
+        panel,
         phase,
         pr_cache,
         project_config,
@@ -48,7 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     for module in (
         config, phase, session, takeover, describe, template, clear, snapshot, pr_cache, project_config, prompt,
         drop, finish, install, start, open_pr, request_review, review_unattended, merge, worktree, statusline,
-        sync, tracker, repo_facts, project_review,
+        sync, tracker, repo_facts, project_review, panel,
     ):
         module.register_parser(subparsers)
     return parser
@@ -64,6 +65,7 @@ def handlers() -> dict[str, Handler]:
         install,
         merge,
         open_pr,
+        panel,
         phase,
         pr_cache,
         project_config,
@@ -98,6 +100,9 @@ def handlers() -> dict[str, Handler]:
         "list": snapshot.handle,
         "show": snapshot.handle,
         "snapshot": snapshot.handle,
+        "panel": panel.handle,
+        "jump": panel.handle,
+        "footer": panel.handle,
         "refresh": pr_cache.handle,
         "prompt": prompt.handle,
         "install": install.handle_install,

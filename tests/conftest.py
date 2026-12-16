@@ -48,6 +48,7 @@ def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    monkeypatch.setenv("HERDR_APP_HOME", str(tmp_path / "herdr-app"))
     xdg_state = tmp_path / "xdg-state"
     for var in AGENT_ENV_VARS:
         monkeypatch.delenv(var, raising=False)

@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from collections.abc import Mapping
@@ -13,19 +14,19 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters.agent import agy, claude, opencode
+from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
-from fovea.adapters.ui import herdr
 from fovea.adapters.worktree import git
 from fovea.commands import collect, discovery, pr_cache, runtime, targets
+from fovea.commands import terminals as terminal_join
 from fovea.contracts import AgentSessionFacts, TreeState
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.settings.layers import SettingsContext, load_context
-from fovea.ui import detail, screens, templates, triage, view
+from fovea.ui import detail, join, panel, screens, templates, triage, view
 from fovea.ui import snapshot as ui_snapshot
 
 SESSION_ID_RE = re.compile(r"^(?:claude|opencode|codex|agy)-[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
@@ -121,22 +122,27 @@ def _attach_list_memory(rows: list[view.Row], memory: Mapping[str, str], local_l
 
 
 def resume_command(tool: str, native_id: str) -> str:
+    # Another host's records reach this, and the result is pasted into a shell.
+    native_id = shlex.quote(native_id)
     if tool == "claude":
         return claude.resume_command(native_id)
     if tool == "opencode":
         return opencode.resume_command(native_id)
     if tool == "agy":
         return agy.resume_command(native_id)
+    if tool == "codex":
+        return codex.resume_command(native_id)
     return ""
+
+
+def session_state(check: session_lc.RunningCheck, session: dict[str, Any]) -> str:
+    return "unknown" if session.get("state") == "ended" or query.newer_schema(session) else check(session)
 
 
 def gather(caller_session_id: str = "") -> Gathered:
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
-    running = {
-        str(s.get("id")): "unknown" if s.get("state") == "ended" or query.newer_schema(s) else check(s)
-        for s in host.sessions
-    }
+    running = {str(s.get("id")): session_state(check, s) for s in host.sessions}
     return Gathered(host, running, targets.settings_by_workstream(host), utc_now())
 
 
@@ -154,6 +160,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key, worktree branch; default: here")
     show.add_argument("--json", action="store_true")
     runtime.add_session_args(show)
+    show.add_argument("--host", default="", help="The entry of the host whose ID starts with this")
 
     snap = subparsers.add_parser("snapshot", help="Machine-readable host snapshot")
     snap.add_argument("--host-json", action="store_true", required=True)
@@ -167,7 +174,7 @@ def _unlinked_worktree(host: HostState, ident: str, directory: str) -> dict[str,
     """The unrecorded worktree named `ident` (branch or folder), or else the one `directory` is in."""
     found = discovery.unlinked_worktrees(host)
     if ident:
-        matches = [w for w in found if ident in (w["branch"], Path(w["path"]).name)]
+        matches = [w for w in found if ident in (w["branch"], Path(w["path"]).name, w["path"])]
         if len(matches) > 1:
             raise ValueError(f"{ident} matches several worktrees: " + ", ".join(w["path"] for w in matches))
     else:
@@ -326,8 +333,56 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
     return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None
 
 
+def cached_host(label: str) -> dict[str, Any] | None:
+    """Another host's last collected snapshot, by host ID prefix."""
+    found = [s for s in query.list_cache_hosts() if str(s.get("host_id", "")).startswith(label)]
+    return max(found, key=lambda s: str(s.get("read_at", ""))) if found else None
+
+
+def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
+    """Detail from what the other host last reported: nothing is read from this machine's disk."""
+    now = utc_now()
+    why = triage.unreadable(snapshot)
+    if why:
+        return runtime.fail(why)
+    host, running = triage.host_state(snapshot)
+    stale = triage.is_stale(snapshot, now)
+    if stale:
+        running = dict.fromkeys(running, "unknown")
+    else:
+        sessions, running = join.apply(host.sessions, running, snapshot.get("joins", []))
+        host = replace(host, sessions=sessions)
+    label = triage.host_label(str(snapshot.get("host_id", "")))
+    session = next((s for s in host.sessions if s.get("id") == args.id), None)
+    entry = next((w for w in host.workstreams if w.id == args.id), None)
+    if session is not None:
+        found = detail.session_detail(
+            session, running.get(args.id, "unknown"), now, resume_command, host=label,
+            reading=host.readings.get(args.id),
+        )
+        text = detail.render_session_detail(found)
+    elif entry is not None:
+        found = detail.workstream_detail(
+            entry, _linked(host, entry.id), running, None, now, resume_command, None,
+            host=label, readings=host.readings,
+        )
+        text = detail.render_workstream_detail(found)
+    else:
+        return runtime.fail(f"host {label} reported no workstream or session {args.id}")
+    read_at = str(snapshot.get("read_at", ""))
+    note = f"stale: last read {view.age(read_at, now) or '?'} ago\n" if stale else ""
+    print(json.dumps(found, indent=2) if args.json else note + text)
+    return 0
+
+
 def _show(args: argparse.Namespace) -> int:
+    if args.host and not JsonlSink(paths.telemetry_dir()).host_id().startswith(args.host):
+        snapshot = cached_host(args.host)
+        return _remote_show(args, snapshot) if snapshot else runtime.fail(f"no host {args.host} has reported")
     data = gather(args.session or "")
+    local = terminal_join.local_join(data.host.sessions, data.running)
+    sessions, running = join.apply(data.host.sessions, data.running, local.to_dicts())
+    data = replace(data, host=replace(data.host, sessions=sessions), running=running)
     data = replace(data, memory=_memory_values(data))
     try:
         output = _output(args, data)
@@ -345,31 +400,50 @@ def _projects(host: HostState) -> dict[str, str]:
     return {w.id: pr_cache.repo_slug_of(w.path) for w in host.workstreams if w.status == "ok"}
 
 
-def _list(args: argparse.Namespace) -> int:
+@dataclass(frozen=True)
+class Listing:
+    """The Triage List as every Fovea view reads it, with what rendering it needs."""
+
+    rows: list[view.Row]
+    data: Gathered
+    host_id: str
+    default_settings: SettingsContext | None
+
+
+def build_listing(*, refresh: bool) -> Listing:
     data = gather()
     prs = pr_cache.targets(data.host)
-    if not args.no_refresh and pr_cache.refresh(prs, now=data.now).settled:
+    if refresh and pr_cache.refresh(prs, now=data.now).settled:
         data = gather()
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
     hosts = collect.configured_hosts(load_context())
-    if not args.no_refresh:
+    if refresh:
         collect.collect(hosts, now=data.now, local_host_id=host_id)
     for machine, why in collect.errors(hosts):
         print(f"warning: {machine}: {why}", file=sys.stderr)
     projects = _projects(data.host)
+    local = terminal_join.local_join(data.host.sessions, data.running)
+    terminal_join.write_labels(local)
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,
         readings=data.host.readings,
         unlinked_worktrees=discovery.unlinked_worktrees(data.host), projects=projects,
+        herdr_core_id=local.core_id, joins=local.to_dicts(),
     )
     default_settings = _safe_settings(".")
     rows = triage.build(
         [snapshot, *query.list_cache_hosts()], now=data.now, settings=data.settings, prs=pr_cache.entries(prs),
         projects=projects, local_host=host_id, settings_fallback=default_settings, settings_for=_safe_settings,
     )
-    rows = triage.filter_rows(rows, project=args.project, host=args.host)
     data = replace(data, memory=_memory_values(data))
     rows = _attach_list_memory(rows, data.memory, triage.host_label(host_id))
+    return Listing(rows, data, host_id, default_settings)
+
+
+def _list(args: argparse.Namespace) -> int:
+    listing = build_listing(refresh=not args.no_refresh)
+    data, host_id, default_settings = listing.data, listing.host_id, listing.default_settings
+    rows = triage.filter_rows(listing.rows, project=args.project, host=args.host)
     if args.json:
         print(json.dumps({"read_at": data.now, "entries": [r.to_dict() for r in rows]}, indent=2))
         return 0
@@ -387,9 +461,19 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
+def panel_titles(listing: Listing) -> dict[str, str]:
+    flat = [r for row in listing.rows for r in (row, *row.helpers)]
+    titles = triage.lead_titles(
+        flat, listing.data.settings, listing.default_settings, settings_for=_safe_settings,
+        local_host=listing.host_id,
+    )
+    return {panel.key_of(r): title for r, title in zip(flat, titles, strict=False)}
+
+
 def _snapshot(args: argparse.Namespace) -> int:
     data = gather()
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
+    local = terminal_join.local_join(data.host.sessions, data.running)
     payload = ui_snapshot.host_snapshot(
         data.host,
         host_id=host_id,
@@ -398,7 +482,8 @@ def _snapshot(args: argparse.Namespace) -> int:
         readings=query.list_readings(),
         unlinked_worktrees=discovery.unlinked_worktrees(data.host),
         projects=_projects(data.host),
-        herdr_core_id=herdr.local_core_id(),
+        herdr_core_id=local.core_id or terminal_join.core_id(),
+        joins=local.to_dicts(),
     )
     print(json.dumps(payload, indent=2))
     return 0

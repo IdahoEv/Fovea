@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from fovea.adapters.agent import agy, claude, codex
+from fovea.adapters.agent import agy, claude, codex, detect
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import attention, projects
@@ -52,6 +52,13 @@ def _context_output(event_name: str, record: dict[str, Any], messages: Sequence[
 
 def _ensure(facts: AgentSessionFacts, env: LifecycleEnv) -> dict[str, Any]:
     return session_lc.start_from_pending(facts, env=env).record
+
+
+def _capture(facts: AgentSessionFacts, env: LifecycleEnv, os_env: Mapping[str, str]) -> None:
+    identity = detect.own_terminal(facts.tool, facts.native_id, facts.pid is not None, os_env)
+    if identity:
+        sid = session_lc.session_id_of(facts.tool, facts.native_id)
+        session_lc.capture_terminal(sid, *identity, env=env)
 
 
 def on_session_start(facts: AgentSessionFacts, env: LifecycleEnv) -> str:
@@ -97,7 +104,9 @@ def dispatch(
         raise ValueError("hook payload has no session_id")
     sid = session_lc.session_id_of(facts.tool, facts.native_id)
     if event == "session-start":
-        return on_session_start(facts, env)
+        output = on_session_start(facts, env)
+        _capture(facts, env, os_env)
+        return output
     if event == "session-end":
         session_lc.start(facts, env=env)
         session_lc.end(sid, reason=claude.end_reason(facts.end_reason), env=env)
@@ -116,6 +125,7 @@ def dispatch(
             session_lc.set_activity(sid, "waiting", env=env)
     elif event == "user-prompt-submit":
         session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
+        _capture(facts, env, os_env)
     elif event == "stop":
         session_lc.set_activity(sid, "idle", env=env)
     return ""
@@ -131,6 +141,7 @@ def dispatch_agy(event_name: str, payload: Mapping[str, Any], env: LifecycleEnv,
         session_lc.start_from_pending(facts, env=env)
     if event == "user-prompt-submit":
         session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
+        _capture(facts, env, os_env)
     elif event == "stop":
         session_lc.set_activity(sid, "idle", env=env)
     # agy parses hook stdout as strict protojson, so the reply is always an empty object.

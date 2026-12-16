@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 from collections.abc import Callable, Mapping
 
 from fovea.adapters import exec as ex
+from fovea.adapters.agent import claude, codex
 
 SESSION_ENV_VARS: dict[str, tuple[str, ...]] = {
     "claude": ("CLAUDE_CODE_SESSION_ID",),
@@ -17,6 +20,31 @@ SESSION_ENV_VARS: dict[str, tuple[str, ...]] = {
 
 Runner = Callable[..., ex.CommandResult]
 Lineage = Callable[[], list[tuple[int, str]]]
+_run = ex.run
+_TERMINAL_ID = re.compile(r"t[0-9a-z]+")
+
+
+def terminal_identity(env: Mapping[str, str]) -> tuple[str, str] | None:
+    """`(terminal, core_id)` of the herdr terminal the environment names; None unless both are known."""
+    terminal = env.get("HC_TERMINAL_ID", "").strip()
+    if not _TERMINAL_ID.fullmatch(terminal):
+        return None
+    try:
+        res = _run(["hc", "server", "status"], timeout=5)
+        core_id = str(json.loads(res.stdout)["core"]["id"]) if res.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None
+    return (terminal, core_id) if core_id else None
+
+
+def own_terminal(tool: str, native_id: str, has_process: bool, env: Mapping[str, str]) -> tuple[str, str] | None:
+    """The terminal a session may claim as its own. A Claude background worker's environment names whatever
+    terminal warmed it, and a Codex session without a process of its own runs in a shared daemon's."""
+    if tool == claude.TOOL and claude.is_background(native_id, env):
+        return None
+    if tool == codex.TOOL and not has_process:
+        return None
+    return terminal_identity(env)
 
 
 def process_lineage(pid: int | None = None, run: Runner = ex.run) -> list[tuple[int, str]]:

@@ -15,6 +15,7 @@ from fovea.record.query import (
     readable_session,
 )
 from fovea.settings.layers import SettingsContext
+from fovea.ui import join
 from fovea.ui import tags as tag_rules
 from fovea.ui.screens import ScreenTemplateError, render_list_rows
 from fovea.ui.snapshot import SCHEMA_VERSION
@@ -143,6 +144,13 @@ def build(
         carried = snapshot.get("projects")
         known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
         local = not local_host or host_id == local_host
+        stale = is_stale(snapshot, now)
+        verified: dict[str, str] = {}
+        if not stale:
+            joins = [j for j in snapshot.get("joins", []) if isinstance(j, dict)]
+            sessions, running = join.apply(host.sessions, running, joins)
+            host = replace(host, sessions=sessions)
+            verified = {str(j.get("session_id", "")): str(j["terminal"]) for j in joins if j.get("terminal")}
         built = build_rows(
             host, running, settings or {}, now, prs, known, exists, unlinked,
             readings=host.readings,
@@ -150,9 +158,13 @@ def build(
             settings_fallback=settings_fallback if local else None,
             settings_for=settings_for if local else None,
         )
-        stale = is_stale(snapshot, now)
-        rows.extend(_on_host(row, label, stale, read_at) for row in built)
+        rows.extend(_on_host(_on_terminal(row, verified), label, stale, read_at) for row in built)
     return sorted(rows, key=lambda r: (r.stale, r.group, r.since or "~", r.name))
+
+
+def _on_terminal(row: Row, verified: Mapping[str, str]) -> Row:
+    helpers = tuple(replace(h, terminal=verified.get(h.session_id, "")) for h in row.helpers)
+    return replace(row, terminal=verified.get(row.session_id, ""), helpers=helpers)
 
 
 def _anywhere(path: str) -> bool:
@@ -210,7 +222,7 @@ def _read_note(row: Row, now: str) -> str:
     return f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
 
 
-def _status(row: Row, now: str, *, brief: bool = False) -> str:
+def status_text(row: Row, now: str, *, brief: bool = False) -> str:
     read = f" [{_read_note(row, now)}]" if row.stale else ""
     if row.status in LIVE_STATUSES and row.status_since:
         return f"{row.status} {age(row.status_since, now)}{read}"
@@ -219,7 +231,7 @@ def _status(row: Row, now: str, *, brief: bool = False) -> str:
     return row.status + read
 
 
-def _outcome(row: Row, now: str) -> str:
+def outcome_text(row: Row, now: str) -> str:
     if row.alerts:
         return "· " + "; ".join(_alert_text(a, now) for a in row.alerts)
     if row.ready_to_merge:
@@ -241,22 +253,22 @@ def render_row(row: Row, now: str, *, indent: str = "", width: int = 0) -> str:
 
     def join(status: str, summary: str) -> str:
         parts = [f"{indent}{row.glyph}", f"{row.agent or '':<9}", row.name, tag_rules.format_tags(list(row.tags)),
-                 status, summary, helpers, _outcome(row, now)]
+                 status, summary, helpers, outcome_text(row, now)]
         return "  ".join(p for p in parts if p)
 
-    full = join(_status(row, now), f"— {row.summary}" if row.summary else "")
+    full = join(status_text(row, now), f"— {row.summary}" if row.summary else "")
     if not width or len(full) <= width:
         return full
-    for status in (_status(row, now), _status(row, now, brief=True)):
+    for status in (status_text(row, now), status_text(row, now, brief=True)):
         room = width - len(join(status, "")) - len("  — ")
         if row.summary and room >= MIN_SUMMARY_CHARS:
             return join(status, f"— {_clip(row.summary, room)}")
         if len(join(status, "")) <= width:
             return join(status, "")
-    return _clip(join(_status(row, now, brief=True), ""), width)
+    return _clip(join(status_text(row, now, brief=True), ""), width)
 
 
-def _status_note(row: Row, now: str, *, brief: bool = False) -> str:
+def status_note(row: Row, now: str, *, brief: bool = False) -> str:
     """The part of the legacy status segment a `list_row` template does not already show."""
     bits: list[str] = []
     if row.status in LIVE_STATUSES and row.status_since:
@@ -294,19 +306,39 @@ def _template_line(
     helpers = f"(+{len(hidden)} helper{'s' if len(hidden) > 1 else ''})" if hidden else ""
 
     def join(note: str, summary: str) -> str:
-        parts = [f"{indent}{row.glyph}", f"{row.agent or '':<9}", templ, note, summary, helpers, _outcome(row, now)]
+        parts = [f"{indent}{row.glyph}", f"{row.agent or '':<9}", templ, note, summary, helpers, outcome_text(row, now)]
         return "  ".join(p for p in parts if p)
 
-    full = join(_status_note(row, now), f"— {row.summary}" if row.summary else "")
+    full = join(status_note(row, now), f"— {row.summary}" if row.summary else "")
     if not width or len(full) <= width:
         return full
-    for note in (_status_note(row, now), _status_note(row, now, brief=True)):
+    for note in (status_note(row, now), status_note(row, now, brief=True)):
         room = width - len(join(note, "")) - len("  — ")
         if row.summary and room >= MIN_SUMMARY_CHARS:
             return join(note, f"— {_clip(row.summary, room)}")
         if len(join(note, "")) <= width:
             return join(note, "")
-    return _clip(join(_status_note(row, now, brief=True), ""), width)
+    return _clip(join(status_note(row, now, brief=True), ""), width)
+
+
+def lead_titles(
+    rows: list[Row],
+    settings: Mapping[str, SettingsContext] | None = None,
+    default_settings: SettingsContext | None = None,
+    template_errors: list[str] | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
+) -> list[str]:
+    """Each row's `list_row` template output, or nothing when the template can't be used."""
+    if not rows:
+        return []
+    ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row in rows]
+    fallback = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
+    try:
+        return render_list_rows(rows, fallback, row_contexts=ctxs)
+    except (ScreenTemplateError, TemplateSyntaxError) as exc:
+        _report(template_errors, exc)
+        return []
 
 
 def _lines(
@@ -336,12 +368,10 @@ def _lines(
         flat.extend((h, False) for h in row.helpers if show_helpers or h.alerts)
     if not flat:
         return []
-    ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row, _ in flat]
-    fallback_ctx = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
-    try:
-        templated = render_list_rows([row for row, _ in flat], fallback_ctx, row_contexts=ctxs)
-    except (ScreenTemplateError, TemplateSyntaxError) as exc:
-        _report(template_errors, exc)
+    templated = lead_titles(
+        [row for row, _ in flat], settings, default_settings, template_errors, settings_for, local_host
+    )
+    if not templated:
         return _lines(rows, now, show_helpers, width, color)
     lines = []
     for (row, main), templ in zip(flat, templated, strict=True):
