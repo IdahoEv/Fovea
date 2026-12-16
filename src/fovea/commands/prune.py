@@ -126,7 +126,7 @@ def _remove(directory: Path, candidate: Candidate, delete_remote: bool) -> str:
     if failure:
         return f"worktree removed; branch not deleted: {failure}"
     if delete_remote:
-        remote = git.delete_remote_branch(main, candidate.branch)
+        remote = git.delete_remote_branch(main, candidate.branch, only_at=candidate.head)
         if remote:
             return f"branch deleted locally; remote kept: {remote}"
     return ""

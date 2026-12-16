@@ -596,11 +596,13 @@ def delete_local_branch(cwd: str | Path, branch: str) -> str:
     return "" if res.returncode == 0 else (res.stderr.strip().splitlines() or ["git branch -D failed"])[-1]
 
 
-def delete_remote_branch(cwd: str | Path, branch: str, remote: str = "origin") -> str:
-    """Delete `remote`'s copy of `branch`; "" on success or when it is already gone, else the failure text."""
+def delete_remote_branch(cwd: str | Path, branch: str, remote: str = "origin", *, only_at: str = "") -> str:
+    """Delete `remote`'s copy of `branch`, only while it sits at `only_at` when given; "" on success or when it
+    is already gone, else the failure text."""
     if not remote_branch_present(cwd, branch, remote):
         return ""
-    res = _git(cwd, "push", remote, "--delete", branch)
+    lease = [f"--force-with-lease=refs/heads/{branch}:{only_at}"] if only_at else []
+    res = _git(cwd, "push", *lease, remote, "--delete", branch)
     if res.returncode == 0:
         return ""
     return (res.stderr.strip().splitlines() or ["git push --delete failed"])[-1]

@@ -194,7 +194,7 @@ def _remove_checkout(
     """Remove the worktree and branch from the base checkout, then schedule the caller's shutdown.
     Returns the line reporting the shutdown."""
     probe = runtime.probe_for(str(caller.get("tool", ""))) if caller else None
-    delete_branch = ["sh", "-c", 'git -C "$1" update-ref -d "refs/heads/$2" "$3" && git -C "$1" config --remove-section "branch.$2"',
+    delete_branch = ["sh", "-c", 'git -C "$1" update-ref -d "refs/heads/$2" "$3" && { git -C "$1" config --remove-section "branch.$2" || true; }',
                      "sh", base_worktree, facts.branch, facts.head]
     if locked:
         # The agent's own shutdown is what removes a locked agent-view checkout; it keeps the branch.

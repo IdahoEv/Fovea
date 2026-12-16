@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from fovea.adapters.worktree.git import BaseRefError, base_ref, slug_from_remote_url
+from fovea.adapters.worktree.git import (
+    BaseRefError,
+    base_ref,
+    delete_remote_branch,
+    slug_from_remote_url,
+)
 
 
 @pytest.mark.parametrize(
@@ -63,3 +68,30 @@ def test_base_ref_rejects_a_remote_tracking_ref_that_is_not_a_commit(tmp_path: P
     _git(repo, "update-ref", "refs/remotes/origin/main", tree)
     with pytest.raises(BaseRefError):
         base_ref(repo)
+
+
+def _remote_with_branch(tmp_path: Path) -> tuple[Path, Path, str]:
+    repo = _repo(tmp_path / "r", commit=True)
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True, capture_output=True)
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "checkout", "-q", "-b", "feat")
+    _git(repo, "push", "-q", "origin", "feat")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    return repo, origin, head
+
+
+def test_delete_remote_branch_only_at_keeps_a_branch_that_moved(tmp_path: Path) -> None:
+    repo, origin, head = _remote_with_branch(tmp_path)
+    (repo / "g.txt").write_text("y", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "follow-up")
+    _git(repo, "push", "-q", "origin", "feat")
+    assert delete_remote_branch(repo, "feat", only_at=head)
+    assert subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/heads/feat"], cwd=origin).returncode == 0
+
+
+def test_delete_remote_branch_only_at_deletes_the_proven_head(tmp_path: Path) -> None:
+    repo, origin, head = _remote_with_branch(tmp_path)
+    assert delete_remote_branch(repo, "feat", only_at=head) == ""
+    assert subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/heads/feat"], cwd=origin).returncode != 0
