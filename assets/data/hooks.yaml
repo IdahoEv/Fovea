@@ -1,5 +1,7 @@
 # Hook registration (ADR-0002, ADR-0005). Claude Code receives hooks/hooks.json from the plugin;
-# OpenCode has no Fovea hooks in M1a (it relies on `fovea prompt` / `fovea phase`).
+# agy receives `fovea install`'s hooks.json in its config directory (PreInvocation fires before every
+# model call; the hook acts only on the first of a turn); OpenCode has no Fovea hooks
+# (it relies on `fovea prompt` / `fovea phase`).
 claude:
   SessionStart: fovea-hook SessionStart
   SessionEnd: fovea-hook SessionEnd
@@ -8,3 +10,7 @@ claude:
   UserPromptSubmit: fovea-hook UserPromptSubmit
   Stop: fovea-hook Stop
 opencode: {}
+agy:
+  SessionStart: fovea-hook --tool agy SessionStart
+  PreInvocation: fovea-hook --tool agy PreInvocation
+  Stop: fovea-hook --tool agy Stop

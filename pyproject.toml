@@ -29,6 +29,14 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/fovea"]
 
+# A non-editable install has no clone to read, so the wheel carries the files `install.assets` serves.
+[tool.hatch.build.targets.wheel.force-include]
+"assets" = "fovea/_bundle/assets"
+"skills" = "fovea/_bundle/skills"
+"agents" = "fovea/_bundle/agents"
+"hooks" = "fovea/_bundle/hooks"
+".claude-plugin" = "fovea/_bundle/.claude-plugin"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q -m 'not live'"
