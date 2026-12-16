@@ -51,6 +51,10 @@ def _first_workspace(payload: Mapping[str, Any]) -> str:
     return ""
 
 
+def payload_cwd(payload: Mapping[str, Any]) -> str:
+    return _first_workspace(payload) or os.getcwd()
+
+
 def facts_from_payload(payload: Mapping[str, Any], env: Mapping[str, str] | None = None) -> AgentSessionFacts:
     """Facts from a hook payload (camelCase protojson on stdin); the environment fills a missing ID."""
     native_id = str(payload.get("conversationId") or env_native_id(env))
@@ -58,19 +62,19 @@ def facts_from_payload(payload: Mapping[str, Any], env: Mapping[str, str] | None
     return AgentSessionFacts(
         tool=TOOL,
         native_id=native_id,
-        cwd=_first_workspace(payload) or os.getcwd(),
+        cwd=payload_cwd(payload),
         transcript_path=transcript if isinstance(transcript, str) else "",
     )
 
 
 def event_for(name: str, payload: Mapping[str, Any]) -> str:
     """The Fovea event for an agy hook event; `PreInvocation` fires before every model call, so only
-    the first of a turn is a user prompt."""
+    the first of a turn is a user prompt. Protojson omits a zero, so a missing number is the first."""
     if name == "SessionStart":
         return "session-start"
     if name == "Stop":
         return "stop"
-    if name == "PreInvocation" and payload.get("invocationNum") == 0:
+    if name == "PreInvocation" and payload.get("invocationNum", 0) == 0:
         return "user-prompt-submit"
     return ""
 

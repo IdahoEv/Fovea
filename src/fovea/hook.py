@@ -152,7 +152,7 @@ def main(
     environ = os.environ if os_env is None else os_env
     payload = claude.parse_hook_payload((stdin or sys.stdin).read())
     try:
-        cwd = str(payload.get("cwd") or os.getcwd())
+        cwd = agy.payload_cwd(payload) if args.tool == agy.TOOL else str(payload.get("cwd") or os.getcwd())
         env = build_env(cwd, sink_factory=lambda tdir, log_dir: JsonlSink(Path(tdir), log_dir))
         projects.register_quietly(cwd, env)
         output = (
