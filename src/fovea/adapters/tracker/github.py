@@ -50,6 +50,11 @@ def mark_in_progress(repo: str, number: str, branch: str, *, run: Runner = ex.ru
     return label.returncode == 0 or comment.returncode == 0
 
 
+def close_issue(repo: str, number: str, comment: str, *, run: Runner = ex.run, cwd: str | None = None) -> None:
+    repo_args = ["--repo", repo] if repo else []
+    _gh(["issue", "close", number, *repo_args, "--comment", comment], run=run, cwd=cwd)
+
+
 def write_body(ticket: TicketFact, directory: Path) -> Path:
     path = directory / f"ticket-{ticket.id}.md"
     path.write_text(ticket.body, encoding="utf-8")

@@ -40,6 +40,9 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     runtime.add_session_args(p)
 
 
+_STATUS_FAILED = "git status failed, so the working tree state is unknown; fix the repository, then run fovea sync again"
+
+
 def _usage_error(message: str) -> int:
     print(f"sync: {message}", file=sys.stderr)
     return EXIT_USAGE
@@ -240,6 +243,8 @@ def handle(args: argparse.Namespace) -> int:
         if left:
             return _handoff("unresolved", "unmerged paths remain", base_ref, finish_method, ",".join(left))
         if paused:
+            if git.porcelain_status(worktree) is None:
+                return _usage_error(_STATUS_FAILED)
             if git.unrelated_changes(worktree, allowed_staged):
                 return _usage_error(
                     "working tree has changes outside the conflicted files; commit or stash them, "
@@ -270,11 +275,15 @@ def handle(args: argparse.Namespace) -> int:
                 "--finish needs a merge or rebase in progress or an unpushed sync; "
                 "run fovea sync without it"
             )
-        if not paused and git.porcelain_status(worktree):
-            return _usage_error(
-                "working tree has uncommitted changes; commit or stash them, "
-                "then run fovea sync --finish again"
-            )
+        if not paused:
+            status = git.porcelain_status(worktree)
+            if status is None:
+                return _usage_error(_STATUS_FAILED)
+            if status:
+                return _usage_error(
+                    "working tree has uncommitted changes; commit or stash them, "
+                    "then run fovea sync --finish again"
+                )
         finish_lease: str | None = None
         if state.get("branch") == branch:
             recorded = state.get("method")
@@ -297,7 +306,10 @@ def handle(args: argparse.Namespace) -> int:
             finish_lease if finish_method == "rebase" else None,
         )
 
-    if git.porcelain_status(worktree):
+    status = git.porcelain_status(worktree)
+    if status is None:
+        return _usage_error(_STATUS_FAILED)
+    if status:
         return _usage_error("working tree has uncommitted changes; commit or stash them first")
     if not git.fetch_base(worktree, base):
         return _usage_error(f"git fetch origin {base} failed")

@@ -24,7 +24,7 @@ Every helper from the M1a exit audit's "Dotfiles helpers still required on PATH"
 | `merge-run.sh` | `merge`, `land`, `session-rules` | `fovea` subcommand | `fovea merge` (enforces [0006](0006-settings-layers-and-required-checks.md) required reviews/conditions, sync gate, merge method, `MERGED` verification, remote branch delete) | [`N2`][n2] |
 | `sync-gate.sh` | `merge` | `fovea` subcommand | Folded into `fovea merge` preflight gate | [`N2`][n2] |
 | `sync-run.sh` | `sync`, `session-rules` | `fovea` subcommand | `fovea sync` (`--finish`; fetch, `origin/<base>` merge, conflict/divergence handoff, push) | [`N3`][n3] |
-| `finalize-run.sh` | `finalize`, `session-rules` | `fovea` subcommand | `fovea finish` options (merge proof, ticket close / Shortcut handoff, base pull, worktree + branch removal, caller shutdown per `#15`) | [`N4`][n4] |
+| `finalize-run.sh` | `finalize`, `session-rules` | `fovea` subcommand | `fovea finish` options (merge proof, ticket close / Shortcut handoff, base pull, worktree + branch removal, caller shutdown per `#15`, decided in [0005](0005-running-check-exit-resume-and-attention.md): Claude yes, OpenCode reported) | [`N4`][n4] |
 | `finalize-check.sh` | `finalize` | `fovea` subcommand | Folded into `fovea finish` preflight check; refuses dirty, unpushed, or unmerged work before closing records | [`N4`][n4] |
 | `prune-worktrees.sh` | `finalize` | `fovea` subcommand | `fovea worktree prune` (also reachable as `wm prune`) | [`N4`][n4] |
 | `pr-body.sh` | `local-review-cycle`, `session-rules` | Dropped | Already superseded by `fovea open-pr` (`ui/documents.py`), `review-report.json`, and `fovea phase --review-summary`; remove stale prose in `skills/local-review-cycle/SKILL.md` | [`N5`][n5] |

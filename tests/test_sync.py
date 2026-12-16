@@ -294,6 +294,40 @@ def test_dirty_tree_is_refused(sync_world: SimpleNamespace) -> None:
     assert "upstream.txt" not in os.listdir(wt)
 
 
+def corrupt_index(wt: Path) -> None:
+    Path(git(wt, "rev-parse", "--absolute-git-dir"), "index").write_bytes(b"not an index")
+
+
+def test_unreadable_status_refuses_a_sync_before_fetching(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world)
+    advance_main(sync_world)
+    corrupt_index(wt)
+    result, _ = sync(wt)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "git status" in result.stderr
+    assert "upstream.txt" not in os.listdir(wt)
+
+
+def test_unreadable_status_refuses_finish_before_pushing(sync_world: SimpleNamespace) -> None:
+    wt = worktree(sync_world, pushed=False)
+    corrupt_index(wt)
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "git status" in result.stderr
+    assert git(sync_world.repo, "ls-remote", "origin", "refs/heads/feat") == ""
+
+
+def test_unreadable_status_during_a_paused_finish_names_git_status(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    before = remote_head(sync_world, "feat")
+    sync(wt)
+    corrupt_index(wt)
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "git status" in result.stderr
+    assert remote_head(sync_world, "feat") == before
+
+
 def test_detached_head_is_refused(sync_world: SimpleNamespace) -> None:
     wt = worktree(sync_world)
     git(wt, "checkout", "-q", "--detach")

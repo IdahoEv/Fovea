@@ -75,6 +75,7 @@ def settings_for(
 
 class ClaudeProbe:
     tool = "claude"
+    can_schedule_shutdown = True
 
     def __init__(self) -> None:
         self._background: set[str] | None = None
@@ -116,9 +117,13 @@ class ClaudeProbe:
             process_started_at=str(proc.get("started_at", "")),
         )
 
+    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+        return claude.schedule_shutdown(str(record.get("native_id", "")), then=then)
+
 
 class OpenCodeProbe:
     tool = "opencode"
+    can_schedule_shutdown = False
 
     def __init__(self) -> None:
         self._lists: dict[str, list[str] | None] = {}
@@ -145,9 +150,13 @@ class OpenCodeProbe:
     def stop_session(self, record: Record) -> StopResult:
         return opencode.stop_session(str(record.get("native_id", "")))
 
+    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+        return opencode.schedule_shutdown(str(record.get("native_id", "")))
+
 
 class CodexProbe:
     tool = "codex"
+    can_schedule_shutdown = False
 
     def __init__(self) -> None:
         self._states: dict[str, codex.Liveness] | None = None
@@ -170,9 +179,13 @@ class CodexProbe:
     def stop_session(self, record: Record) -> StopResult:
         return codex.stop_session(str(record.get("native_id", "")))
 
+    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+        return StopResult(stopped=False, detail="unsupported")
+
 
 class AgyProbe:
     tool = "agy"
+    can_schedule_shutdown = False
 
     def __init__(self) -> None:
         self._summaries: dict[str, agy.Summary] | None = None
@@ -199,6 +212,9 @@ class AgyProbe:
 
     def stop_session(self, record: Record) -> StopResult:
         return agy.stop_session(str(record.get("native_id", "")))
+
+    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+        return StopResult(stopped=False, detail="unsupported")
 
 
 Probe = ClaudeProbe | OpenCodeProbe | CodexProbe | AgyProbe

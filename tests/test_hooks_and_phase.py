@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from conftest import stub_landing
 from fovea import cli, hook
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.forge import github as forge
@@ -713,6 +714,7 @@ def stub_pr_lookup(monkeypatch: pytest.MonkeyPatch, result: PrFacts | None | Exc
     monkeypatch.setattr("fovea.adapters.worktree.git.repo_slug", lambda cwd, remote="origin": "acme/widgets")
     monkeypatch.setattr("fovea.adapters.forge.github.find_pr", find_pr)
     monkeypatch.setattr("fovea.adapters.agent.claude.background_session_ids", lambda run=None: set())
+    stub_landing(monkeypatch)
     return calls
 
 

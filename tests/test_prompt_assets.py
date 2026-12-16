@@ -59,11 +59,7 @@ SCRIPT_REF_RE = re.compile(
     r"(?!(?:\.[A-Za-z0-9_-]|[A-Za-z0-9_-]))"
 )
 # Transitional outside dotfiles helpers (ADR-0011). Shrinks to empty across #81 and N1-N8.
-EXTERNAL_HELPER_ALLOWLIST = frozenset({
-    "finalize-check.sh",
-    "finalize-run.sh",
-    "prune-worktrees.sh",
-})
+EXTERNAL_HELPER_ALLOWLIST = frozenset[str]()
 # Generic documentation placeholders in lint-command examples; never real scripts, so checked by exact token.
 GENERIC_PLACEHOLDER_REFS = frozenset({"path/to/file.py", "path/to/file.ts", "path/to/other.ts"})
 

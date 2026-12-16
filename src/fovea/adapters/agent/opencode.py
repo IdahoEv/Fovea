@@ -112,5 +112,10 @@ def stop_session(native_id: str) -> StopResult:
     return StopResult(stopped=False, detail="shared_server")
 
 
+def schedule_shutdown(native_id: str) -> StopResult:
+    # A running OpenCode session cannot delete itself, and its server is shared; the user removes it.
+    return StopResult(stopped=False, detail="shared_server")
+
+
 def resume_command(native_id: str) -> str:
     return f"opencode --session {native_id}"

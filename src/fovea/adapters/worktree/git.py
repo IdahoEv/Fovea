@@ -229,6 +229,10 @@ def fetch(cwd: str | Path, remote: str = "origin") -> bool:
     return _git(cwd, "fetch", "--quiet", remote).returncode == 0
 
 
+def local_branches(cwd: str | Path) -> list[str]:
+    return _git_out(cwd, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
+
+
 def branch_exists(cwd: str | Path, branch: str) -> bool:
     return _git(cwd, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
 
@@ -319,10 +323,11 @@ def unmerged_paths(cwd: str | Path) -> list[str]:
     return [line for line in _git_out(cwd, "diff", "--name-only", "--diff-filter=U").splitlines() if line]
 
 
-def porcelain_status(cwd: str | Path) -> str:
+def porcelain_status(cwd: str | Path) -> str | None:
+    """Raw `git status --porcelain`, or None when git could not report the state."""
     # Raw stdout: stripping would eat the leading space of an unstaged (" M") first line.
     res = _git(cwd, "status", "--porcelain")
-    return res.stdout if res.returncode == 0 else ""
+    return res.stdout if res.returncode == 0 else None
 
 
 def _staged_paths(cwd: str | Path) -> list[str]:
@@ -338,7 +343,10 @@ def unrelated_changes(cwd: str | Path, allowed_staged: set[str] | None = None) -
     A merge or rebase stages its clean changes alongside the unmerged conflicts, so callers
     pass the paths that were staged when the operation paused.
     """
-    for line in porcelain_status(cwd).splitlines():
+    status = porcelain_status(cwd)
+    if status is None:
+        return True
+    for line in status.splitlines():
         if line[:2] == "??" or (len(line) > 1 and line[1] != " "):
             return True
     if allowed_staged is None:
@@ -588,11 +596,13 @@ def delete_local_branch(cwd: str | Path, branch: str) -> str:
     return "" if res.returncode == 0 else (res.stderr.strip().splitlines() or ["git branch -D failed"])[-1]
 
 
-def delete_remote_branch(cwd: str | Path, branch: str, remote: str = "origin") -> str:
-    """Delete `remote`'s copy of `branch`; "" on success or when it is already gone, else the failure text."""
+def delete_remote_branch(cwd: str | Path, branch: str, remote: str = "origin", *, only_at: str = "") -> str:
+    """Delete `remote`'s copy of `branch`, only while it sits at `only_at` when given; "" on success or when it
+    is already gone, else the failure text."""
     if not remote_branch_present(cwd, branch, remote):
         return ""
-    res = _git(cwd, "push", remote, "--delete", branch)
+    lease = [f"--force-with-lease=refs/heads/{branch}:{only_at}"] if only_at else []
+    res = _git(cwd, "push", *lease, remote, "--delete", branch)
     if res.returncode == 0:
         return ""
     return (res.stderr.strip().splitlines() or ["git push --delete failed"])[-1]

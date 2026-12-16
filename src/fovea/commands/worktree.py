@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.adapters.worktree import git
-from fovea.commands import runtime
+from fovea.commands import prune, runtime
 from fovea.settings.resolve import resolve_all
 
 
@@ -30,6 +30,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     rm.add_argument("target", help="Branch name or worktree path")
     rm.add_argument("--force", action="store_true")
     rm.add_argument("--dir", default=".")
+    prune.register(sub)
 
 
 def sync_rules(main: Path) -> dict[str, Any]:
@@ -94,6 +95,8 @@ def create(directory: Path, branch: str, *, name: str = "", base: str = "") -> t
 def handle(args: argparse.Namespace) -> int:
     directory = Path(args.dir).resolve()
     try:
+        if args.worktree_cmd == "prune":
+            return prune.handle(args)
         if args.worktree_cmd == "add":
             path, seeded = create(directory, args.branch, name=args.name, base=args.base)
             for line in seeded:
