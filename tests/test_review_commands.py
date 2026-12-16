@@ -77,8 +77,9 @@ def test_request_review_is_blocked_when_the_setting_turns_requests_off(
 def test_claude_level_dispatches_the_workflow_and_reports_a_missing_one(
     gh: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    code, _, err = run(capsys, "request-review", "--level", "copilot+claude", "--pr", "7", "--dir", str(worktree))
+    code, out, err = run(capsys, "request-review", "--level", "copilot+claude", "--pr", "7", "--dir", str(worktree))
     assert code == 1 and "no claude.yml workflow" in err
+    assert "review_requested=copilot" in out
 
     monkeypatch.setenv("FAKE_GH_WORKFLOWS", "claude.yml")
     code, out, _ = run(capsys, "request-review", "--level", "copilot+claude", "--pr", "7", "--dir", str(worktree))

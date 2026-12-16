@@ -44,6 +44,7 @@ def handle(args: argparse.Namespace) -> int:
     if values.get("reviews.github.enabled", True) is False or values.get("reviews.github.request", True) is False:
         return runtime.fail("blocked: reviews.github.enabled or reviews.github.request is false")
     repo = git.repo_slug(worktree)
+    requested: list[str] = []
     try:
         number = args.pr
         if number is None:
@@ -55,13 +56,14 @@ def handle(args: argparse.Namespace) -> int:
             if found is None or found.state != "open":
                 return runtime.fail(f"no open PR for branch {branch}; pass --pr")
             number = found.number
-        requested = []
         for bot in _bots(values):
             forge.request_review(repo, number, bot, cwd=str(worktree))
             requested.append(bot)
         if args.level == "copilot+claude":
             forge.dispatch_review_workflow(repo, args.workflow, number, cwd=str(worktree))
     except forge.ForgeError as exc:
+        if requested:
+            print(f"review_requested={','.join(requested)}")
         return runtime.fail(f"blocked: {exc}")
     print(f"pr_number={number}")
     print(f"review_requested={','.join(requested)}")
