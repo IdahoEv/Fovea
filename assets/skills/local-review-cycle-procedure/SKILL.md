@@ -18,7 +18,7 @@ Use the project's documented test commands. `FAST` is the quick suite; `FULL` is
 - Stop and report if the branch is the base/default branch or the tree is dirty (the implementing session must commit or resolve stray changes first). Do not rewrite history or force-update branches. If behind BASE, merge BASE into the branch and resolve conflicts before review.
 - Record the changed-file set from `git diff --name-only BASE...HEAD`. Stop if empty.
 - Run `FAST` as a baseline. Record pre-existing failures and compare later runs against them.
-- `<id>` in every `fovea phase` call is the kickoff's `Session:` value. Always run `fovea phase --plan-reviews --session <id>` then `fovea phase --review L 1 --session <id>`, before reviewer selection. At the start of each later round k, run `fovea phase --review L <k> --session <id>`. A `no workstream record` failure from any `fovea phase` call is expected outside a workstream: note it in the report and continue. Mark the running round on the statusline with `${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-state.sh --set-local "<k-1>*"`.
+- `<id>` in every `fovea phase` call is the kickoff's `Session:` value. Always run `fovea phase --plan-reviews --session <id>` then `fovea phase --review L 1 --session <id>`, before reviewer selection. At the start of each later round k, run `fovea phase --review L <k> --session <id>`. A `no workstream record` failure from any `fovea phase` call is expected outside a workstream: note it in the report and continue.
 
 ## 2. Discover and select reviewers
 
@@ -34,7 +34,7 @@ rg -H --no-messages '^(name|use_when):|^description:.*Use when:' "${CLAUDE_PLUGI
 - **Names must be distinct.** A custom reviewer never replaces one of Fovea's or an earlier-discovered one: on a `name` collision, keep the earlier file, skip the later one, and warn in the report naming the skipped path and asking the user to rename it.
 - Candidates outside `${CLAUDE_PLUGIN_ROOT}/agents/` and `.claude/agents/` are not registered agent types. To launch a selected one, read its file, honor its `model` frontmatter when launching, and run it as a `general-purpose` agent whose prompt is the file's body as its brief, prefixed with the same context given to registered reviewers: `BASE`, exact diff scope, ticket criteria, already-triaged findings, and an instruction to follow the `pr-reviewer-contract` skill. `tools` frontmatter is not enforced on these launches — the contract's read-only rule is the guard. Its `use_when:` participates in selection exactly like a registered agent's.
 - Match each candidate's `use_when:` against the changed-file set (`git diff --name-only BASE...HEAD`) and the diff's risk signals — concurrency, persistence, external services, API or data-flow changes, prompt files, multiple modules touched. A reviewer is selected when its `use_when:` matches; a reviewer without the key is not auto-selected — its project docs must state the trigger. Legacy exception: a file with no `use_when:` whose single-line `description` ends in a `Use when:` clause is selected from that clause, and its path is recorded for the report (see Report).
-- If no candidate's `use_when:` matches, select none and skip §3: round 1 stands as recorded, so close it with `${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-state.sh --set-local "1"` and go straight to §4 with zero findings. No PR draft is launched; `/open-pr` writes it. The report says "No reviewer matched the diff", and `review-report.json` has `"rounds": 1, "reviewers": []`.
+- If no candidate's `use_when:` matches, select none and skip §3: round 1 stands as recorded, so go straight to §4 with zero findings. No PR draft is launched; `/open-pr` writes it. The report says "No reviewer matched the diff", and `review-report.json` has `"rounds": 1, "reviewers": []`.
 - Choose the smallest set whose `use_when:` conditions cover the actual risks. Risk, coupling, and behavior matter more than raw line count. Do not run every available reviewer by default.
 - Do not send code reviewers a prompt-only diff: their failing-input bar finds nothing in prose. Code files in the same diff still go to the code reviewers.
 - Do not add a syntax reviewer. Use the project's formatter, compiler/type checker, linter, and tests for deterministic issues.
@@ -60,8 +60,6 @@ Each round:
    | 1 | `path:line` | terse description | ✅ fixed / ❌ dismissed — reason / ⏭ deferred — issue ref |
 
    Options: "Commit and run another round" (only when another round is worth it), "Commit and finish" (Recommended when the fixes were small), "Don't commit yet"; the `preview` on each commit option is the full commit message. With no file changes, ask only whether to run another round or finish. "Don't commit yet" pauses the cycle: act on the user's instructions, then ask again. The next round starts only after this round's commit.
-
-   Once the round is committed (or nothing changed), close it on the statusline with `${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-state.sh --set-local "<k>"`.
 7. Stop when there are no actionable findings or remaining feedback is only repeats, speculative hardening, or low-value nits.
 
 Run `fovea phase --attn --cause <question|design-gate> --request "<the question>" --session <id>` before every question to the user: the round approval, the design gate and the round-cap stop. An `AskUserQuestion` answer is not a prompt, so run `fovea phase --ok --session <id>` once it is answered.
@@ -81,7 +79,6 @@ If significant, well-supported findings remain after the `Rounds: N` cap, stop a
 - Report reviewers selected and why, rounds, findings fixed/dismissed/deferred (with validity), overlap count (findings raised by ≥2 reviewers), test status (including baseline failures), and commits added. Keep output terse: one line per round (`R<k>: N fixed / M dismissed or deferred`).
 - List dismissed findings with the reason for each, and deferred findings with the issue filed for each; do not implement them. Dismissed-with-reasons is mandatory — no report or PR note without it.
 - Write `$(git rev-parse --git-dir)/review-report.json` as `{"rounds": <n>, "fixed": <n>, "dismissed": <n>, "deferred": <n>, "reviewers": ["<agent>", ...]}`; `/open-pr` renders it as the PR body's Review line.
-- If any selected reviewer was legacy-format (§2), add a line `Legacy reviewers: run migrate-use-when.sh <paths>` listing their files.
 - End by stating `/open-pr` is the next step. The report stays in this session; the PR body carries only the one-line Review summary written above.
 
 ## Guardrails
