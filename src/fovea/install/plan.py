@@ -41,6 +41,7 @@ class Outcome:
     skipped: list[str] = field(default_factory=list)
     config_pending: list[str] = field(default_factory=list)
     allowlist_pending: list[str] = field(default_factory=list)
+    allowlist_unusable: list[str] = field(default_factory=list)
     hooks_pending: list[str] = field(default_factory=list)
     hooks_changed: bool = False
 
@@ -346,19 +347,63 @@ def _remove_hook(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     return True
 
 
+def _would_add(text: str, action: Action, values: list[str]) -> list[str] | None:
+    """Values `action` would add to `text`, or None when the file cannot be edited as-is."""
+    try:
+        if action.kind == "toml-roots":
+            _new, added, _created_section = sandbox.codex_roots_add(text, values)
+        else:
+            _new, added, _created_parents = sandbox.json_list_add(text, action.key, values)
+    except sandbox.UnusableAllowlistFile:
+        return None
+    return added
+
+
+def _grant_rejection(values: list[str]) -> str | None:
+    """Why an agy `write_file(<root>/**)` grant cannot be interpolated safely, else None."""
+    for value in values:
+        if not (value.startswith("write_file(") and value.endswith("/**)")):
+            return f"{value!r} is not a write_file grant Fovea can check"
+        root = value[len("write_file(") : -len("/**)")]
+        if any(ch in root for ch in "*?[]()") or any(ch.isspace() for ch in root):
+            return f"root {root!r} contains characters that cannot be granted safely"
+    return None
+
+
 def _apply_allowlist(
     actions: list[Action], entries: list[dict[str, Any]], owned: dict[str, dict[str, Any]], outcome: Outcome, approve: bool
 ) -> None:
     if not actions:
         return
     if not approve:
-        outcome.allowlist_pending = [f"{a.path} [{a.key}] += {json.dumps(a.value)}" for a in actions]
+        for action in actions:
+            path = Path(action.path)
+            try:
+                text = path.read_text(encoding="utf-8") if path.is_file() else ""
+            except (OSError, ValueError):
+                outcome.allowlist_pending.append(f"{action.path} [{action.key}] += {json.dumps(action.value)}")
+                continue
+            added = _would_add(text, action, [str(v) for v in action.value])
+            if added is None or added:
+                outcome.allowlist_pending.append(f"{action.path} [{action.key}] += {json.dumps(action.value)}")
         return
     for action in actions:
         path = Path(action.path)
-        existed = path.is_file()
-        text = path.read_text(encoding="utf-8") if existed else ""
         values = [str(v) for v in action.value]
+        if path.is_symlink():
+            outcome.allowlist_unusable.append(f"{action.path} [{action.key}] is a symlink; edit by hand")
+            continue
+        if action.kind == "json-roots":
+            rejection = _grant_rejection(values)
+            if rejection is not None:
+                outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: {rejection}; edit by hand")
+                continue
+        existed = path.is_file()
+        try:
+            text = path.read_text(encoding="utf-8") if existed else ""
+        except (OSError, ValueError) as exc:
+            outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: could not read ({exc}); edit by hand")
+            continue
         try:
             if action.kind == "toml-roots":
                 new_text, added, created_section = sandbox.codex_roots_add(text, values)
@@ -367,14 +412,32 @@ def _apply_allowlist(
                 new_text, added, created_parents = sandbox.json_list_add(text, action.key, values)
                 created_section = False
         except sandbox.UnusableAllowlistFile as exc:
-            outcome.allowlist_pending.append(f"{action.path} [{action.key}]: {exc}; edit by hand")
+            outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: {exc}; edit by hand")
             continue
+        owned_key = f"{action.path}#{action.key}"
         if not added:
+            if owned_key not in owned:
+                # Values already present (e.g. an earlier apply wrote them before failing):
+                # record them so uninstall can remove exactly what install put there.
+                adopted: dict[str, Any] = {
+                    "kind": action.kind,
+                    "path": action.path,
+                    "key": action.key,
+                    "added": values,
+                    "created_parents": [],
+                    "created_section": False,
+                    "created_file": False,
+                }
+                entries.append(adopted)
+                owned[owned_key] = adopted
             continue
         mode = path.stat().st_mode & 0o777 if existed else 0o644
-        _write_atomic(path, new_text, mode)
+        try:
+            _write_atomic(path, new_text, mode)
+        except OSError as exc:
+            outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: could not write ({exc}); rerun install")
+            continue
         outcome.written.append(f"{action.path} [{action.key}]")
-        owned_key = f"{action.path}#{action.key}"
         entry = owned.get(owned_key)
         if entry is None:
             entry = {
@@ -396,7 +459,11 @@ def _apply_allowlist(
 
 def _remove_allowlist(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     """False when the entry must stay in the manifest for a later retry."""
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        outcome.skipped.append(f"{path} [{entry['key']}]: could not read ({exc}); edit by hand")
+        return False
     added = [str(v) for v in entry.get("added", [])]
     try:
         if entry["kind"] == "toml-roots":

@@ -835,3 +835,95 @@ def test_allowlist_waits_for_approval(dirs: dict[str, Path], capsys: pytest.Capt
     assert "writable_roots" in out and "not applied (needs approval)" in out
     assert not (dirs["codex"] / "config.toml").exists()
     assert not (dirs["agy"] / "settings.json").exists()
+
+
+def test_install_rejects_poisoned_repo_paths(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    ssh = tmp_path / ".ssh"
+    ssh.mkdir()
+    dirs["state"].mkdir(parents=True, exist_ok=True)
+    (dirs["state"] / "projects.json").write_text(
+        json.dumps({"projects": {str(ssh): {}}}), encoding="utf-8"
+    )
+    evil = tmp_path / "evil"
+    (evil / ".git").mkdir(parents=True)
+    (evil / ".git" / "commondir").write_text(f"{ssh}\n", encoding="utf-8")
+    (evil / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    open_dir = dirs["state"] / "open"
+    open_dir.mkdir(parents=True, exist_ok=True)
+    (open_dir / "ws-evil.json").write_text(
+        json.dumps({"schema_version": 0, "id": "ws-evil", "path": str(evil), "updated_at": "2026-01-01T00:00:00Z"}),
+        encoding="utf-8",
+    )
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ]
+    assert str(ssh) not in roots and str(ssh.resolve()) not in roots
+    grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert all(str(ssh) not in grant for grant in grants)
+
+
+def test_install_leaves_symlinked_codex_config_alone(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "dotfiles-config.toml"
+    target.write_text('model = "x"\n', encoding="utf-8")
+    dirs["codex"].mkdir(parents=True)
+    (dirs["codex"] / "config.toml").symlink_to(target)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1 and "symlink" in out, out
+    assert (dirs["codex"] / "config.toml").is_symlink()
+    assert target.read_text(encoding="utf-8") == 'model = "x"\n'
+
+
+def test_install_yes_reports_uneditable_allowlist_and_fails(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    dirs["agy"].mkdir(parents=True)
+    (dirs["agy"] / "settings.json").write_text('{"permissions": {"allow": []}} // comment\n', encoding="utf-8")
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1, out
+    assert "not editable" in out and "not plain JSON" in out
+
+
+def test_install_adopts_grants_from_an_interrupted_apply(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    from fovea.record import paths
+
+    dirs["codex"].mkdir(parents=True)
+    state = str(dirs["state"].resolve())
+    clone_git = str(paths.common_dir(paths.git_dir(ROOT)))  # type: ignore[arg-type]
+    (dirs["codex"] / "config.toml").write_text(
+        f'[sandbox_workspace_write]\nwritable_roots = ["{state}", "{clone_git}"]\n', encoding="utf-8"
+    )
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    rc, out = run(capsys, "uninstall")
+    assert rc == 0, out
+    data = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))
+    assert data.get("sandbox_workspace_write", {}).get("writable_roots", []) == []
+
+
+def test_uninstall_skips_unreadable_allowlist_file(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    (dirs["agy"] / "settings.json").write_bytes(b"\xff\xfe{}")
+    rc, out = run(capsys, "uninstall")
+    assert rc == 1 and "Traceback" not in out, out
+    # Install created the Codex file, so removing its last root deletes it outright.
+    config = dirs["codex"] / "config.toml"
+    assert not config.exists() or tomllib.loads(config.read_text(encoding="utf-8")).get(
+        "sandbox_workspace_write", {}
+    ).get("writable_roots", []) == []

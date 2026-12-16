@@ -48,7 +48,9 @@ def json_list_add(text: str, dotted: str, values: list[str]) -> tuple[str, list[
     current = _get(data, dotted)
     if current is not None and not isinstance(current, list):
         raise UnusableAllowlistFile("unexpected structure")
-    existing = [str(v) for v in current or []]
+    if any(not isinstance(v, str) for v in current or []):
+        raise UnusableAllowlistFile("existing entries are not strings; edit by hand")
+    existing = list(current or [])
     added = [v for v in values if v not in existing]
     if not added:
         return text, [], []
@@ -108,6 +110,8 @@ def _toml_data(text: str) -> dict[str, Any]:
     roots = data.get(CODEX_SECTION, {}).get(CODEX_KEY)
     if roots is not None and not isinstance(roots, list):
         raise UnusableAllowlistFile("unexpected structure")
+    if roots is not None and any(not isinstance(v, str) for v in roots):
+        raise UnusableAllowlistFile("existing entries are not strings; edit by hand")
     return data
 
 
@@ -119,9 +123,9 @@ def _toml_array(values: list[str]) -> str:
     return "writable_roots = [" + ", ".join(json.dumps(v) for v in values) + "]"
 
 
-_SECTION_RE = re.compile(r"^\s*\[" + re.escape(CODEX_SECTION) + r"\]\s*(#.*)?$", re.M)
+_SECTION_RE = re.compile(r"^\s*\[\s*" + re.escape(CODEX_SECTION) + r"\s*\]\s*(#.*)?$", re.M)
 _NEXT_SECTION_RE = re.compile(r"^\s*\[", re.M)
-_KEY_RE = re.compile(r"^\s*" + CODEX_KEY + r"\s*=", re.M)
+_KEY_RE = re.compile(r"^\s*[\"']?" + CODEX_KEY + r"[\"']?\s*=", re.M)
 
 
 def _array_span(text: str, start: int) -> int:
@@ -163,6 +167,41 @@ def _locate(text: str) -> tuple[re.Match[str] | None, re.Match[str] | None, int,
     return section, key, body_end, (_array_span(text, key.start()) if key else -1)
 
 
+def _insert_roots(text: str, bracket: int, span_end: int, added: list[str]) -> str:
+    """Insert `added` just before the array's closing `]`, preserving comments inside the array."""
+    inner = text[bracket + 1 : span_end - 1]
+    core = "\n".join(line.split("#", 1)[0] for line in inner.splitlines()).strip()
+    close = span_end - 1
+    tokens = ", ".join(json.dumps(v) for v in added)
+    if not core:
+        insertion = tokens
+    elif core.endswith(","):
+        insertion = f" {tokens},"
+    else:
+        insertion = f", {tokens}"
+    return text[:close] + insertion + text[close:]
+
+
+def _remove_root_token(span: str, root: str) -> str:
+    """Remove one `"root"` token and an adjacent comma from an array span, keeping comments."""
+    token = json.dumps(root)
+    idx = span.find(token)
+    if idx == -1:
+        raise UnusableAllowlistFile("writable_roots entry not found verbatim; edit by hand")
+    end = idx + len(token)
+    j = end
+    while j < len(span) and span[j] in " \t":
+        j += 1
+    if j < len(span) and span[j] == ",":
+        return span[:idx] + span[j + 1 :]
+    i = idx - 1
+    while i >= 0 and span[i] in " \t":
+        i -= 1
+    if i >= 0 and span[i] == ",":
+        return span[:i] + span[end:]
+    return span[:idx] + span[end:]
+
+
 def codex_roots_add(text: str, roots: list[str]) -> tuple[str, list[str], bool]:
     """Union `roots` into `[sandbox_workspace_write].writable_roots`; return (text, added, created_section)."""
     current = codex_roots(text)
@@ -172,13 +211,15 @@ def codex_roots_add(text: str, roots: list[str]) -> tuple[str, list[str], bool]:
     merged = [*current, *added]
     section, key, _body_end, span_end = _locate(text)
     if key is not None:
-        new = text[: key.start()] + _toml_array(merged) + text[span_end:]
+        bracket = text.index("[", key.start())
+        new = _insert_roots(text, bracket, span_end, added)
     elif section is not None:
         new = text[: section.end()] + "\n" + _toml_array(merged) + text[section.end() :]
     else:
         sep = "" if not text or text.endswith("\n") else "\n"
         new = text + sep + f"\n[{CODEX_SECTION}]\n" + _toml_array(merged) + "\n"
-    _toml_data(new)
+    if codex_roots(new) != merged:
+        raise UnusableAllowlistFile("writable_roots edit did not apply cleanly; edit by hand")
     return new, added, section is None
 
 
@@ -190,9 +231,14 @@ def codex_roots_remove(text: str, roots: list[str], created_section: bool) -> st
         return text
     section, key, body_end, span_end = _locate(text)
     if key is None or section is None:
-        return text
+        raise UnusableAllowlistFile("writable_roots is defined in a form Fovea cannot edit; remove by hand")
     if remaining:
-        new = text[: key.start()] + _toml_array(remaining) + text[span_end:]
+        bracket = text.index("[", key.start())
+        span = text[bracket:span_end]
+        for root in roots:
+            if root in current:
+                span = _remove_root_token(span, root)
+        new = text[:bracket] + span + text[span_end:]
     else:
         line_end = text.find("\n", span_end)
         line_end = len(text) if line_end == -1 else line_end + 1
@@ -202,6 +248,9 @@ def codex_roots_remove(text: str, roots: list[str], created_section: bool) -> st
         if created_section and not non_key:
             new = text[: section.start()] + text[body_end:]
         else:
-            new = text[: key.start()] + text[line_end:]
-    _toml_data(new)
+            tail = text[span_end:line_end]
+            trailing_comment = tail.lstrip() if "#" in tail else ""
+            new = text[: key.start()] + trailing_comment + text[line_end:]
+    if codex_roots(new) != remaining:
+        raise UnusableAllowlistFile("writable_roots edit did not apply cleanly; edit by hand")
     return new

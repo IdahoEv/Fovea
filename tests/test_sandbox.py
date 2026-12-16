@@ -27,7 +27,7 @@ def test_codex_add_preserves_comments_other_keys_and_existing_roots() -> None:
     assert data["sandbox_workspace_write"]["writable_roots"] == ["/mine", "/state"]
     assert data["sandbox_workspace_write"]["network_access"] is True
     assert data["model"] == "x" and data["desktop"]["theme"] == "dark"
-    assert "# my codex config" in text and "# keep me" not in text
+    assert "# my codex config" in text and "# keep me" in text
 
 
 def test_codex_add_is_idempotent() -> None:
@@ -71,6 +71,41 @@ def test_json_list_preserves_user_entries_on_add_and_remove() -> None:
     assert added == ["write_file(/s/**)"] and created == []
     out = sandbox.json_list_remove(text, "userSettings.globalPermissionGrants.allow", added, created)
     assert json.loads(out) == json.loads(original)
+
+
+def test_codex_add_handles_spaced_header_and_quoted_key() -> None:
+    text, added, _ = sandbox.codex_roots_add('[ sandbox_workspace_write ]\n"writable_roots" = ["/mine"]\n', ["/state"])
+    assert added == ["/state"]
+    assert tomllib.loads(text)["sandbox_workspace_write"]["writable_roots"] == ["/mine", "/state"]
+
+
+def test_codex_add_does_not_edit_inside_multiline_string() -> None:
+    original = (
+        'instructions = """\n[sandbox_workspace_write]\nwritable_roots = ["/fake"]\n"""\n'
+        '[sandbox_workspace_write]\nwritable_roots = ["/mine"]\n'
+    )
+    with pytest.raises(sandbox.UnusableAllowlistFile):
+        sandbox.codex_roots_add(original, ["/state"])
+
+
+def test_codex_remove_preserves_array_comments() -> None:
+    original = '[sandbox_workspace_write]\nwritable_roots = [\n  "/mine", # keep me\n  "/state",\n]\n'
+    out = sandbox.codex_roots_remove(original, ["/state"], created_section=False)
+    assert tomllib.loads(out)["sandbox_workspace_write"]["writable_roots"] == ["/mine"]
+    assert "# keep me" in out
+
+
+def test_codex_remove_unlocatable_form_raises_instead_of_silently_keeping() -> None:
+    original = 'sandbox_workspace_write.writable_roots = ["/mine", "/state"]\n'
+    with pytest.raises(sandbox.UnusableAllowlistFile):
+        sandbox.codex_roots_remove(original, ["/state"], created_section=False)
+
+
+def test_non_string_existing_entries_are_rejected_not_coerced() -> None:
+    with pytest.raises(sandbox.UnusableAllowlistFile):
+        sandbox.json_list_add('{"permissions": {"allow": [123, true]}}', "permissions.allow", ["a"])
+    with pytest.raises(sandbox.UnusableAllowlistFile):
+        sandbox.codex_roots_add('[sandbox_workspace_write]\nwritable_roots = [123]\n', ["/state"])
 
 
 def test_json_list_add_is_idempotent_and_rejects_non_list() -> None:

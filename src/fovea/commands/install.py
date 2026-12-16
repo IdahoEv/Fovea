@@ -31,16 +31,43 @@ def manifest_path() -> Path:
     return paths.state_root() / "install-manifest.json"
 
 
+def _valid_common_dir(candidate: Path) -> Path | None:
+    """`candidate` resolved, only when it really is a git common dir outside home/root.
+
+    Registered paths and `.git`/`commondir` files are agent-writable, so they must never
+    flow unvalidated into sandbox writable roots."""
+    try:
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError):
+        return None
+    if resolved == Path.home() or str(resolved) == resolved.anchor:
+        return None
+    if (resolved / "HEAD").is_file() and (resolved / "objects").is_dir() and (resolved / "refs").is_dir():
+        return resolved
+    return None
+
+
 def _repo_git_dirs(state: Path, clone: Path) -> list[str]:
-    dirs = {str(k) for k in query.read_projects(state).get("projects", {}) if Path(str(k)).is_dir()}
+    dirs: set[str] = set()
+
+    def add(place: str | Path) -> None:
+        # Places arrive as worktrees (index, clone) or as git dirs already (projects keys).
+        candidate = Path(place)
+        gitdir = candidate if (candidate / "HEAD").exists() else paths.git_dir(candidate)
+        if gitdir is None:
+            return
+        common = _valid_common_dir(paths.common_dir(gitdir))
+        if common is not None:
+            dirs.add(str(common))
+
+    for key in query.read_projects(state).get("projects", {}):
+        if isinstance(key, str):
+            add(key)
     for entry in query.list_index(state):
         place = entry.get("path")
-        gitdir = paths.git_dir(place) if isinstance(place, str) and place else None
-        if gitdir is not None:
-            dirs.add(str(paths.common_dir(gitdir)))
-    clone_gitdir = paths.git_dir(clone)
-    if clone_gitdir is not None:
-        dirs.add(str(paths.common_dir(clone_gitdir)))
+        if isinstance(place, str) and place:
+            add(place)
+    add(clone)
     return sorted(dirs)
 
 
@@ -118,12 +145,16 @@ def handle_install(args: argparse.Namespace) -> int:
         print(f"not applied (needs approval): {pending}")
     if outcome.allowlist_pending:
         print("Sandboxed Codex/agy runs stay blocked until the allowlist is set; rerun with --yes to apply.")
+    for pending in outcome.allowlist_unusable:
+        print(f"not editable: {pending}")
+    if approve and outcome.allowlist_unusable:
+        print("Sandboxed Codex/agy runs stay blocked until those files are fixed by hand.")
     for pending in outcome.hooks_pending:
         print(f"not registered: {pending}")
     if outcome.hooks_changed:
         print("Codex runs new hooks only once trusted: open Codex and approve them with /hooks.")
     _guidance(clone)
-    return 0
+    return 1 if approve and outcome.allowlist_unusable else 0
 
 
 def handle_uninstall(args: argparse.Namespace) -> int:

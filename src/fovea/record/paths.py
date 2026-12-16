@@ -64,10 +64,14 @@ def telemetry_log_path(when: datetime, log_dir: Path | None = None) -> Path:
     return (log_dir or telemetry_log_dir()) / f"{when:%Y-%m}.jsonl"
 
 
+def worktree_digest(worktree: str | Path) -> str:
+    """The one hash keying per-worktree state dirs and locks alike."""
+    return hashlib.sha256(str(Path(worktree).resolve()).encode("utf-8")).hexdigest()[:16]
+
+
 def worktree_state_dir(worktree: str | Path, root: Path | None = None) -> Path:
     """Per-worktree scratch state, keyed by a hash of the resolved worktree path."""
-    digest = hashlib.sha256(str(Path(worktree).resolve()).encode("utf-8")).hexdigest()[:16]
-    return (root or state_root()) / "worktrees" / digest
+    return (root or state_root()) / "worktrees" / worktree_digest(worktree)
 
 
 def projects_path(root: Path | None = None) -> Path:

@@ -177,6 +177,14 @@ def _write_record_and_last_good(worktree: Path, rec: Record, root: Path | None =
         except OSError:
             pass
         raise
+    # Retire the pre-relocation copy so it cannot resurrect a stale record later.
+    # Best-effort: the git dir is read-only inside Codex/agy sandboxes.
+    gitdir = paths.git_dir(worktree)
+    if gitdir is not None:
+        try:
+            paths.legacy_last_good_path(gitdir).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | None, now: str) -> Record:
@@ -278,7 +286,12 @@ def destroy_workstream(
             # Drop the copies while the record still exists, so a failure here leaves close retryable.
             paths.last_good_path(wt, root).unlink(missing_ok=True)
             if gitdir is not None:
-                paths.legacy_last_good_path(gitdir).unlink(missing_ok=True)
+                # Best-effort: the git dir is read-only inside Codex/agy sandboxes,
+                # and a failed close must stay retryable rather than blocked forever.
+                try:
+                    paths.legacy_last_good_path(gitdir).unlink(missing_ok=True)
+                except OSError:
+                    pass
 
         destroy(paths.workstream_path(wt), before_delete=gate)
         if current.get("id"):

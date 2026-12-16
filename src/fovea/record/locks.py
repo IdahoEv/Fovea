@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,8 +11,7 @@ from fovea.record.files import file_lock
 
 
 def worktree_lock_path(worktree: str | Path, root: Path | None = None) -> Path:
-    digest = hashlib.sha256(str(Path(worktree).resolve()).encode()).hexdigest()[:16]
-    return (root or paths.state_root()) / "locks" / "worktrees" / f"{digest}.lock"
+    return (root or paths.state_root()) / "locks" / "worktrees" / f"{paths.worktree_digest(worktree)}.lock"
 
 
 def session_lock_path(session_id: str, root: Path | None = None) -> Path:

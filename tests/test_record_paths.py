@@ -159,3 +159,35 @@ def test_last_good_falls_back_to_legacy_git_dir_copy(worktree: Path) -> None:
     (worktree / ".workstream.json").write_text(json.dumps(on_disk), encoding="utf-8")
     read = record_write.read_last_good(worktree, "Is7-add-widget")
     assert read is not None and read["id"] == rec["id"]
+
+
+def test_successful_write_retires_legacy_git_dir_copy(state_root: Path, worktree: Path) -> None:
+    env = LifecycleEnv()
+    workstream.create(
+        worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
+    )
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    legacy = paths.legacy_last_good_path(gitdir)
+    legacy.write_text("{}", encoding="utf-8")
+    workstream.update(worktree, lambda r: {**r, "title": "New title"}, env=env)
+    assert not legacy.exists()
+
+
+def test_destroy_survives_read_only_git_dir(state_root: Path, worktree: Path) -> None:
+    from fovea.record import write as record_write
+
+    env = LifecycleEnv()
+    workstream.create(
+        worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
+    )
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    paths.legacy_last_good_path(gitdir).write_text("{}", encoding="utf-8")
+    gitdir.chmod(0o555)
+    try:
+        destroyed = record_write.destroy_workstream(worktree, before_delete=None)
+    finally:
+        gitdir.chmod(0o755)
+    assert destroyed is not None
+    assert not (worktree / ".workstream.json").exists()
