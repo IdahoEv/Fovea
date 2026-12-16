@@ -521,22 +521,39 @@ def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
             shutil.rmtree(main / name)
         emit(f"removed untracked {', '.join(f'{name}/' for name in present)}; nothing to commit")
         return
+    index_rel = Path(_git(main, "rev-parse", "--git-path", "index"))
+    index_path = index_rel if index_rel.is_absolute() else main / index_rel
     with tempfile.TemporaryDirectory() as backup:
+        backup_dir = Path(backup)
+        if index_path.exists():
+            shutil.copyfile(index_path, backup_dir / "index")
         for name in present:
-            shutil.move(main / name, Path(backup) / name)
+            shutil.move(main / name, backup_dir / name)
         committed = False
+        completed = False
         try:
             _git(main, "add", "-A", "--", *tracked)
             _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios", "--", *tracked)
             committed = True
             _git(main, "push", "origin", default)
-        except SmokeError:
-            if committed:
-                _git(main, "reset", "--soft", "HEAD~1")
-            _git(main, "reset", "-q", "HEAD", "--", *tracked)
-            for name in present:
-                shutil.move(Path(backup) / name, main / name)
-            raise
+            completed = True
+        finally:
+            if not completed:
+                if committed:
+                    try:
+                        _git(main, "reset", "--soft", "HEAD~1")
+                    except SmokeError:
+                        pass
+                if (backup_dir / "index").exists():
+                    try:
+                        shutil.copyfile(backup_dir / "index", index_path)
+                    except OSError:
+                        pass
+                for name in present:
+                    target = main / name
+                    if target.exists():
+                        shutil.rmtree(target)
+                    shutil.move(backup_dir / name, target)
     emit(f"rolled back {', '.join(f'{name}/' for name in present)}")
 
 

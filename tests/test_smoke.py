@@ -908,7 +908,10 @@ def test_rollback_restores_untracked_files_when_a_push_is_rejected(tmp_path: Pat
     (repo / "smoke" / "extra.txt").write_text("untracked\n", encoding="utf-8")
     (repo / "tests").mkdir()
     (repo / "tests" / "u.py").write_text("untracked\n", encoding="utf-8")
+    (repo / "other.txt").write_text("staged\n", encoding="utf-8")
+    git(repo, "add", "other.txt")
     before = git(repo, "status", "--porcelain")
+    cached = git(repo, "diff", "--cached")
     _advance_remote(tmp_path, remote)
     c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
     with pytest.raises(smoke.SmokeError, match="push"):
@@ -917,6 +920,7 @@ def test_rollback_restores_untracked_files_when_a_push_is_rejected(tmp_path: Pat
     assert (repo / "smoke" / "extra.txt").read_text(encoding="utf-8") == "untracked\n"
     assert (repo / "tests" / "u.py").exists()
     assert git(repo, "status", "--porcelain") == before
+    assert git(repo, "diff", "--cached") == cached
 
 
 def test_rollback_restores_files_when_the_commit_fails(tmp_path: Path) -> None:
@@ -926,6 +930,12 @@ def test_rollback_restores_files_when_the_commit_fails(tmp_path: Path) -> None:
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "seeded")
     git(repo, "push", "-q", "origin", "main")
+    (repo / "smoke" / "seed.py").write_text("edited\n", encoding="utf-8")
+    (repo / "smoke" / "new.py").write_text("new\n", encoding="utf-8")
+    (repo / "other.txt").write_text("staged\n", encoding="utf-8")
+    git(repo, "add", "smoke", "other.txt")
+    before = git(repo, "status", "--porcelain")
+    cached = git(repo, "diff", "--cached")
     head = git(repo, "rev-parse", "HEAD")
     hook = repo / ".git" / "hooks" / "pre-commit"
     hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
@@ -933,9 +943,35 @@ def test_rollback_restores_files_when_the_commit_fails(tmp_path: Path) -> None:
     c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
     with pytest.raises(smoke.SmokeError, match="commit"):
         smoke.rollback(c, emit=lambda _: None)
-    assert (repo / "smoke" / "seed.py").exists()
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "edited\n"
+    assert (repo / "smoke" / "new.py").exists()
     assert git(repo, "rev-parse", "HEAD") == head
-    assert git(repo, "status", "--porcelain") == ""
+    assert git(repo, "status", "--porcelain") == before
+    assert git(repo, "diff", "--cached") == cached
+
+
+def test_rollback_restores_files_when_the_index_is_locked(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "smoke" / "extra.txt").write_text("untracked\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "u.py").write_text("untracked\n", encoding="utf-8")
+    head = git(repo, "rev-parse", "HEAD")
+    lock = repo / ".git" / "index.lock"
+    lock.write_text("", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="index.lock"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").exists()
+    assert (repo / "smoke" / "extra.txt").exists()
+    assert (repo / "tests" / "u.py").exists()
+    assert git(repo, "rev-parse", "HEAD") == head
+    lock.unlink()
+    assert git(repo, "status", "--porcelain") == "?? smoke/extra.txt\n?? tests/"
 
 
 def test_rollback_commits_only_the_smoke_directories(tmp_path: Path) -> None:
