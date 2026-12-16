@@ -1,10 +1,11 @@
-"""agy delivery: config location and skill pointer wrapper text."""
+"""agy delivery: config location, skill pointer wrapper text and the lifecycle hooks file."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from fovea.install import pointers
+from fovea.install import assets, pointers
 
 BACKEND = "agy"
 
@@ -20,3 +21,14 @@ def skills_dir(directory: Path) -> Path:
 
 def wrapper_text(name: str, clone: Path, description: str) -> str:
     return pointers.wrapper_text(name, clone, description, BACKEND)
+
+
+def hooks_path(directory: Path) -> Path:
+    return directory / "hooks.json"
+
+
+def hooks_text() -> str:
+    """agy's `hooks.json`: one named hook (`fovea`) whose handlers come from `assets/data/hooks.yaml`."""
+    events = assets.load_yaml("assets", "data", "hooks.yaml")["agy"]
+    handlers = {event: [{"type": "command", "command": command}] for event, command in events.items()}
+    return json.dumps({"fovea": handlers}, indent=2) + "\n"

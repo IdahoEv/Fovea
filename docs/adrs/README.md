@@ -72,7 +72,7 @@ Design decisions for M1b (`B10`–`B15` settled 2026-11-29; `B9` verified 2026-1
 
 | ID | Requirement Added in ADRs | Status & Resolution | Where |
 |---|---|---|---|
-| **A1** | Honor `${XDG_STATE_HOME:-~/.local/state}/fovea/` for `sessions/`, `open/`, and `telemetry/` | **Decided (2026-11-29):** Adopted. Defaults to `~/.local/state/fovea/` and honors `XDG_STATE_HOME` for isolated test runs. | [ADR-0003](0003-records-and-state-ownership.md), [ADR-0010](0010-telemetry-recording-subset.md) |
+| **A1** | Honor `${FOVEA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/fovea}/` for `sessions/`, `open/`, and `telemetry/` | **Decided (2026-11-29):** Adopted. Defaults to `~/.local/state/fovea/` and honors `FOVEA_STATE_DIR` (then `XDG_STATE_HOME`) for isolated test runs. | [ADR-0003](0003-records-and-state-ownership.md), [ADR-0010](0010-telemetry-recording-subset.md) |
 | **A2** | Per-session file lock around session record read-modify-write | **Decided (2026-11-29):** Adopted. Session writes acquire a per-session lock alongside atomic rename. | [ADR-0003](0003-records-and-state-ownership.md) |
 
 ### Conflicts between the map and its sources (Settled 2026-11-29)

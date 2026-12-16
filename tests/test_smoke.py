@@ -5,8 +5,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -49,7 +51,7 @@ def test_config_defaults_root_and_leaves_repo_unset() -> None:
 
 def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     env = dict(smoke.smoke_env(cfg, {"HOME": "/h"}))
-    assert env["XDG_STATE_HOME"] == str(cfg.root / "state")
+    assert env["FOVEA_STATE_DIR"] == str(cfg.root / "state")
     assert env["XDG_DATA_HOME"] == str(cfg.root / "data")
     assert env["XDG_CONFIG_HOME"] == str(cfg.root / "config")
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
@@ -78,7 +80,7 @@ def test_env_keeps_the_real_gh_config_dir(cfg: Any, environ: dict[str, str], exp
 def test_export_lines_eval_in_a_shell(cfg: Any, tmp_path: Path) -> None:
     weird = smoke.Config(root=tmp_path / "a b'c", repo=cfg.repo, checkout=ROOT)
     text = smoke.env_script(weird, {"HOME": "/h"})
-    script = f'PATH=/usr/bin:/bin\n{text}\nprintf "%s\\n%s" "$XDG_STATE_HOME" "$PATH"'
+    script = f'PATH=/usr/bin:/bin\n{text}\nprintf "%s\\n%s" "$FOVEA_STATE_DIR" "$PATH"'
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
     state, path = out.split("\n")
     assert state == str(weird.root / "state")
@@ -581,15 +583,25 @@ def test_issue_specs_refuse_a_non_positive_count(n: int) -> None:
 
 def test_bundled_templates_ask_for_a_module_and_tests() -> None:
     templates = smoke.load_templates()
-    assert len(templates) >= 3
+    assert len(templates) == 16
     for title, body in templates:
         assert title and not title.startswith("#")
         assert ".py" in body and "pytest" in body
         assert "## Acceptance criteria" in body
 
 
+def test_bundled_templates_are_distinct_scenarios() -> None:
+    templates = smoke.load_templates()
+    assert len({title for title, _ in templates}) == 16
+    assert len({module for _, body in templates for module in _modules(body)}) == 16
+    assert len({test for _, body in templates for test in _tests(body)}) == 16
+
+
 def test_bundled_templates_scope_module_and_test_paths_to_the_run() -> None:
     for _, body in smoke.load_templates():
+        modules, tests = _modules(body), _tests(body)
+        assert len(modules) == 1 and modules[0].endswith("_{run}.py")
+        assert len(tests) == 1 and tests[0].endswith("_{run}.py")
         assert "{run}" in body
 
 
@@ -602,6 +614,14 @@ def test_issue_specs_substitute_the_run_stamp_into_paths() -> None:
 
 def _paths(body: str) -> list[str]:
     return re.findall(r"`((?:smoke|tests)/[^`]+\.py)`", body)
+
+
+def _modules(body: str) -> list[str]:
+    return re.findall(r"`(smoke/[^`]+\.py)`", body)
+
+
+def _tests(body: str) -> list[str]:
+    return re.findall(r"`(tests/[^`]+\.py)`", body)
 
 
 def test_issue_specs_give_every_ticket_distinct_paths() -> None:
@@ -666,6 +686,621 @@ def test_seed_creates_issues_with_gh_in_the_scratch_repo(cfg: Any) -> None:
     argv, cwd, body = calls[0]
     assert argv[:3] == ["gh", "issue", "create"] and "T [smoke 1.1]" in argv
     assert (cwd, body) == (cfg.repo, "B")
+
+
+def _seed_calls(cfg: Any, n: int, stamp: str, **kwargs: Any) -> tuple[list[str], list[str]]:
+    calls: list[tuple[list[str], Path, str]] = []
+    urls: list[str] = []
+    smoke.seed(
+        cfg,
+        n,
+        run=lambda argv, cwd, body: (
+            calls.append((argv, cwd, body)) or f"https://github.com/o/r/issues/{len(calls)}"
+        ),
+        stamp=stamp,
+        emit=urls.append,
+        **kwargs,
+    )
+    titles = [argv[argv.index("--title") + 1] for argv, _, _ in calls]
+    return titles, [body for _, _, body in calls]
+
+
+def test_seed_full_pool_opens_distinct_titles_modules_and_pytest_files(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    titles, bodies = _seed_calls(cfg, 16, "143000")
+    modules = [_modules(body)[0] for body in bodies]
+    tests = [_tests(body)[0] for body in bodies]
+    assert len(titles) == len(set(titles)) == 16
+    assert len(modules) == len(set(modules)) == 16
+    assert len(tests) == len(set(tests)) == 16
+    assert all("_{run}" not in path for path in modules + tests)
+    assert all("143000_" in path for path in modules + tests)
+
+
+def test_seed_fewer_than_the_pool_opens_only_that_many(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    titles, bodies = _seed_calls(cfg, 3, "143000")
+    assert len(titles) == len(bodies) == 3
+    assert len(set(_modules(body)[0] for body in bodies)) == 3
+
+
+def test_seed_more_than_the_pool_cycles_templates_with_unique_titles_and_paths(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    titles, bodies = _seed_calls(cfg, 20, "143000")
+    modules = [_modules(body)[0] for body in bodies]
+    tests = [_tests(body)[0] for body in bodies]
+    assert len(titles) == len(set(titles)) == 20
+    assert len(modules) == len(set(modules)) == 20
+    assert len(tests) == len(set(tests)) == 20
+    assert all("143000_" in path for path in modules + tests)
+
+    def template(path: str) -> str:
+        return re.sub(r"_\d+_\d+\.py$", "", path)
+
+    assert template(modules[16]) == template(modules[0])
+    assert template(tests[16]) == template(tests[0])
+
+
+def test_seed_advances_a_rotation_cursor_across_runs(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    templates = [("A", "body a"), ("B", "body b"), ("C", "body c")]
+    seen = []
+    for n, stamp in [(1, "1"), (1, "2"), (2, "3"), (1, "4")]:
+        titles, _ = _seed_calls(cfg, n, stamp, templates=templates)
+        seen.append([title.split(" [smoke")[0] for title in titles])
+    assert seen == [["A"], ["B"], ["C", "A"], ["B"]]
+
+
+def test_seed_advances_the_cursor_only_past_issues_it_created(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    templates = [("A", "body a"), ("B", "body b")]
+    attempts = 0
+
+    def run(argv: list[str], cwd: Path, body: str) -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            raise smoke.SmokeError("gh issue create failed")
+        return "url"
+
+    with pytest.raises(smoke.SmokeError):
+        smoke.seed(cfg, 2, run=run, templates=templates, stamp="1", emit=lambda _: None)
+    titles, _ = _seed_calls(cfg, 1, "2", templates=templates)
+    assert titles == ["B [smoke 2.1]"]
+
+
+def test_seed_advances_the_cursor_before_emitting_each_url(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    templates = [("A", "a"), ("B", "b")]
+
+    def broken_emit(url: str) -> None:
+        raise BrokenPipeError("closed")
+
+    with pytest.raises(BrokenPipeError):
+        smoke.seed(
+            cfg,
+            1,
+            run=lambda argv, cwd, body: "url",
+            templates=templates,
+            stamp="1",
+            emit=broken_emit,
+        )
+    titles, _ = _seed_calls(cfg, 1, "2", templates=templates)
+    assert titles == ["B [smoke 2.1]"]
+
+
+def test_concurrent_seeds_serialize_cursor_updates(cfg: Any) -> None:
+    make_repo(cfg.repo)
+    templates = [("A", "a"), ("B", "b"), ("C", "c"), ("D", "d")]
+    second_entered = threading.Event()
+    guard = threading.Lock()
+    calls = 0
+    titles: list[str] = []
+
+    def run(argv: list[str], cwd: Path, body: str) -> str:
+        nonlocal calls
+        with guard:
+            calls += 1
+            call_number = calls
+            titles.append(argv[argv.index("--title") + 1].split(" [smoke")[0])
+        if call_number == 1:
+            second_entered.wait(timeout=0.2)
+        else:
+            second_entered.set()
+        return "url"
+
+    def seed_batch(stamp: str) -> None:
+        smoke.seed(cfg, 2, run=run, templates=templates, stamp=stamp, emit=lambda _: None)
+
+    threads = [threading.Thread(target=seed_batch, args=(stamp,)) for stamp in ("1", "2")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(titles) == ["A", "B", "C", "D"]
+
+
+def test_reset_clears_the_seed_rotation_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = _reset_cfg(tmp_path, monkeypatch)
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    smoke.seed(c, 1, run=lambda argv, cwd, body: "url", templates=[("A", "a")], stamp="1")
+    assert (c.root / smoke.SEED_CURSOR).exists()
+    smoke.reset(c)
+    assert not (c.root / smoke.SEED_CURSOR).exists()
+
+
+def test_seed_lock_sits_outside_wipe_targets(cfg: Any) -> None:
+    lock = cfg.root / smoke.SEED_LOCK
+    assert not any(lock.is_relative_to(target) for target in smoke.wipe_targets(cfg))
+
+
+def test_reset_waits_for_a_seed_before_wiping_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = _reset_cfg(tmp_path, monkeypatch)
+    monkeypatch.setattr(smoke, "_daemon_cli", _no_daemon)
+    cursor = c.root / smoke.SEED_CURSOR
+    cursor.parent.mkdir(parents=True)
+    cursor.write_text("3\n", encoding="utf-8")
+    errors: list[BaseException] = []
+    done = threading.Event()
+
+    def do_reset() -> None:
+        try:
+            smoke.reset(c)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            done.set()
+
+    with smoke._seed_lock(c):
+        thread = threading.Thread(target=do_reset)
+        thread.start()
+        assert not done.wait(timeout=0.3)
+        cursor.write_text("4\n", encoding="utf-8")
+    thread.join()
+    assert not errors
+    assert not cursor.exists()
+
+
+def _clone_with_remote(tmp_path: Path) -> tuple[Path, Path]:
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+    repo = tmp_path / "scratch"
+    git(tmp_path, "clone", "-q", str(remote), str(repo))
+    git(repo, "checkout", "-q", "-b", "main")
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "user.name", "T")
+    git(repo, "config", "commit.gpgsign", "false")
+    (repo / "README.md").write_text("x\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "push", "-q", "-u", "origin", "main")
+    return remote, repo
+
+
+@pytest.mark.parametrize("present", [("smoke", "tests"), ("smoke",), ("tests",)])
+def test_rollback_deletes_directories_commits_and_pushes_one_or_both(
+    tmp_path: Path, present: tuple[str, ...]
+) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    for name in present:
+        (repo / name).mkdir()
+        (repo / name / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    messages: list[str] = []
+    smoke.rollback(c, emit=messages.append)
+    assert not (repo / "smoke").exists() and not (repo / "tests").exists()
+    assert git(repo, "status", "--porcelain") == ""
+    assert "Remove seeded smoke scenarios" in git(repo, "log", "-1", "--pretty=%s")
+    tree = git(remote, "ls-tree", "-r", "--name-only", "main").splitlines()
+    assert tree == ["README.md"]
+    assert messages and "rolled back" in messages[0]
+
+
+def test_rollback_with_neither_directory_is_a_clear_noop(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    head = git(repo, "rev-parse", "HEAD")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    messages: list[str] = []
+    smoke.rollback(c, emit=messages.append)
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert len(git(remote, "log", "--oneline", "main").splitlines()) == 1
+    assert len(messages) == 1
+    assert "nothing to roll back" in messages[0]
+    assert "smoke/" in messages[0] and "tests/" in messages[0]
+
+
+def test_rollback_noop_leaves_a_non_default_branch_checked_out(tmp_path: Path) -> None:
+    _, repo = _clone_with_remote(tmp_path)
+    git(repo, "checkout", "-q", "-b", "feature")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    messages: list[str] = []
+    smoke.rollback(c, emit=messages.append)
+    assert git(repo, "branch", "--show-current") == "feature"
+    assert len(messages) == 1 and "nothing to roll back" in messages[0]
+
+
+def test_rollback_noop_ignores_untracked_dirs_on_a_non_default_branch(
+    tmp_path: Path,
+) -> None:
+    _, repo = _clone_with_remote(tmp_path)
+    git(repo, "checkout", "-q", "-b", "feature")
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    messages: list[str] = []
+    smoke.rollback(c, emit=messages.append)
+    assert git(repo, "branch", "--show-current") == "feature"
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert len(messages) == 1 and "nothing to roll back" in messages[0]
+
+
+def test_rollback_noop_leaves_a_detached_head_detached(tmp_path: Path) -> None:
+    _, repo = _clone_with_remote(tmp_path)
+    head = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "--detach", head)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+
+
+def test_rollback_removes_default_branch_dirs_while_on_a_feature_branch(
+    tmp_path: Path,
+) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "checkout", "-q", "-b", "feature", "HEAD~1")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert not (repo / "smoke").exists()
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+
+
+@pytest.mark.parametrize("removal", ["rmtree", "git-rm"])
+def test_rollback_removes_tracked_dirs_deleted_locally(tmp_path: Path, removal: str) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    for name in ("smoke", "tests"):
+        (repo / name).mkdir()
+        (repo / name / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    if removal == "rmtree":
+        shutil.rmtree(repo / "tests")
+    else:
+        git(repo, "rm", "-q", "-r", "tests")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert not (repo / "smoke").exists() and not (repo / "tests").exists()
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+
+
+def test_rollback_restores_already_moved_dirs_when_a_later_move_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    for name in ("smoke", "tests"):
+        (repo / name).mkdir()
+        (repo / name / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    real_move = smoke.shutil.move
+    calls = 0
+
+    def flaky_move(src: Any, dst: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("disk full")
+        return real_move(src, dst)
+
+    monkeypatch.setattr(smoke.shutil, "move", flaky_move)
+    with pytest.raises(OSError, match="disk full"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert (repo / "tests" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(remote, "ls-tree", "-r", "--name-only", "main").splitlines() == [
+        "README.md",
+        "smoke/seed.py",
+        "tests/seed.py",
+    ]
+
+
+def test_rollback_failure_restores_the_original_branch(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "checkout", "-q", "-b", "feature")
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert git(repo, "branch", "--show-current") == "feature"
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_rollback_failure_restores_a_detached_head(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    detached = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "--detach", detached)
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert git(repo, "rev-parse", "HEAD") == detached
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def _advance_remote(tmp_path: Path, remote: Path) -> None:
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(remote), str(other))
+    git(other, "config", "user.email", "t@example.com")
+    git(other, "config", "user.name", "T")
+    git(other, "config", "commit.gpgsign", "false")
+    (other / "remote.txt").write_text("y\n", encoding="utf-8")
+    git(other, "add", ".")
+    git(other, "commit", "-q", "-m", "remote change")
+    git(other, "push", "-q", "origin", "main")
+
+
+def test_rollback_does_not_force_push(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    seeded = git(repo, "rev-parse", "HEAD")
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert "smoke/seed.py" in git(remote, "ls-tree", "-r", "--name-only", "main")
+    assert git(repo, "rev-parse", "HEAD") == seeded
+    assert git(repo, "status", "--porcelain") == ""
+    assert (repo / "smoke" / "seed.py").exists()
+
+
+def test_rollback_retries_after_a_rejected_push_once_the_remote_is_merged(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    git(repo, "pull", "-q", "--ff-only")
+    smoke.rollback(c, emit=lambda _: None)
+    assert git(remote, "ls-tree", "-r", "--name-only", "main").splitlines() == [
+        "README.md",
+        "remote.txt",
+    ]
+    assert not (repo / "smoke").exists()
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_rollback_handles_one_tracked_directory_alongside_an_untracked_one(
+    tmp_path: Path,
+) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "u.py").write_text("y\n", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert not (repo / "smoke").exists() and not (repo / "tests").exists()
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+
+
+def test_rollback_restores_untracked_files_when_a_push_is_rejected(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "smoke" / "extra.txt").write_text("untracked\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "u.py").write_text("untracked\n", encoding="utf-8")
+    (repo / "other.txt").write_text("staged\n", encoding="utf-8")
+    git(repo, "add", "other.txt")
+    before = git(repo, "status", "--porcelain")
+    cached = git(repo, "diff", "--cached")
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").exists()
+    assert (repo / "smoke" / "extra.txt").read_text(encoding="utf-8") == "untracked\n"
+    assert (repo / "tests" / "u.py").exists()
+    assert git(repo, "status", "--porcelain") == before
+    assert git(repo, "diff", "--cached") == cached
+
+
+def test_rollback_restores_files_when_the_commit_fails(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "smoke" / "seed.py").write_text("edited\n", encoding="utf-8")
+    (repo / "smoke" / "new.py").write_text("new\n", encoding="utf-8")
+    (repo / "other.txt").write_text("staged\n", encoding="utf-8")
+    git(repo, "add", "smoke", "other.txt")
+    before = git(repo, "status", "--porcelain")
+    cached = git(repo, "diff", "--cached")
+    head = git(repo, "rev-parse", "HEAD")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="commit"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "edited\n"
+    assert (repo / "smoke" / "new.py").exists()
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "status", "--porcelain") == before
+    assert git(repo, "diff", "--cached") == cached
+
+
+def test_rollback_restores_files_when_the_index_is_locked(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "smoke" / "extra.txt").write_text("untracked\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "u.py").write_text("untracked\n", encoding="utf-8")
+    head = git(repo, "rev-parse", "HEAD")
+    lock = repo / ".git" / "index.lock"
+    lock.write_text("", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="index.lock"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").exists()
+    assert (repo / "smoke" / "extra.txt").exists()
+    assert (repo / "tests" / "u.py").exists()
+    assert git(repo, "rev-parse", "HEAD") == head
+    lock.unlink()
+    assert git(repo, "status", "--porcelain") == "?? smoke/extra.txt\n?? tests/"
+
+
+def test_restore_index_respects_an_existing_lock(tmp_path: Path) -> None:
+    backup = tmp_path / "backup"
+    backup.write_bytes(b"saved")
+    index = tmp_path / "index"
+    index.write_bytes(b"live")
+    lock = tmp_path / "index.lock"
+    lock.write_text("other process", encoding="utf-8")
+    smoke._restore_index(backup, index)
+    assert index.read_bytes() == b"live"
+    assert lock.read_text(encoding="utf-8") == "other process"
+    lock.unlink()
+    smoke._restore_index(backup, index)
+    assert index.read_bytes() == b"saved"
+    assert not lock.exists()
+
+
+def test_rollback_commits_only_the_smoke_directories(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    (repo / "other.txt").write_text("keep me\n", encoding="utf-8")
+    git(repo, "add", "other.txt")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+    assert "other.txt" in git(repo, "status", "--porcelain")
+    assert "other.txt" not in git(repo, "show", "--name-only", "--pretty=", "HEAD").splitlines()
+
+
+def test_rollback_refuses_the_checkouts_own_repo(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "fovea")
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x\n", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=repo)
+    with pytest.raises(smoke.SmokeError, match="checkout"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").exists()
+
+
+def test_rollback_refuses_a_repo_inside_a_wipe_target(tmp_path: Path) -> None:
+    root = tmp_path / "smoke"
+    repo = make_repo(root / "bin" / "scratch")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_seed.py").write_text("x\n", encoding="utf-8")
+    c = smoke.Config(root=root, repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="wipe"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "tests" / "test_seed.py").exists()
+
+
+def test_rollback_refuses_a_repo_with_inherited_instructions(tmp_path: Path) -> None:
+    (tmp_path / "CLAUDE.md").write_text("x\n", encoding="utf-8")
+    repo = make_repo(tmp_path / "scratch")
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x\n", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="CLAUDE.md"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").exists()
+
+
+@pytest.mark.parametrize("from_root", [True, False])
+def test_rollback_uses_the_bare_layouts_default_checkout_and_pushes(
+    tmp_path: Path, from_root: bool
+) -> None:
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    git(source, "config", "user.email", "t@example.com")
+    git(source, "config", "user.name", "T")
+    git(source, "config", "commit.gpgsign", "false")
+    (source / "README.md").write_text("x\n", encoding="utf-8")
+    git(source, "add", ".")
+    git(source, "commit", "-q", "-m", "init")
+    git(source, "remote", "add", "origin", str(remote))
+    git(source, "push", "-q", "-u", "origin", "main")
+    project = tmp_path / "project"
+    git(tmp_path, "clone", "-q", "--bare", str(remote), str(project / ".git"))
+    git(project / ".git", "worktree", "add", "-q", str(project / "main"), "main")
+    git(project / ".git", "config", "user.email", "t@example.com")
+    git(project / ".git", "config", "user.name", "T")
+    git(project / ".git", "config", "commit.gpgsign", "false")
+    main = project / "main"
+    (main / "smoke").mkdir()
+    (main / "smoke" / "seed.py").write_text("x\n", encoding="utf-8")
+    (main / "tests").mkdir()
+    (main / "tests" / "test_seed.py").write_text("x\n", encoding="utf-8")
+    git(main, "add", ".")
+    git(main, "commit", "-q", "-m", "seeded")
+    git(main, "push", "-q", "origin", "main")
+    c = smoke.Config(root=tmp_path / "smoke", repo=project if from_root else main, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert not (main / "smoke").exists() and not (main / "tests").exists()
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
 
 
 def test_changed_files_reports_new_modified_and_removed(tmp_path: Path) -> None:

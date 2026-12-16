@@ -6,6 +6,7 @@ Run through `scripts/smoke`, which supplies `--checkout`.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -14,9 +15,11 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -26,7 +29,7 @@ import yaml
 TEMPLATES_DIR = Path(__file__).resolve().parent / "smoke_templates"
 # XDG_DATA_HOME holds OpenCode's session database; its login lives elsewhere and survives a reset.
 ISOLATED = (
-    ("XDG_STATE_HOME", "state"),
+    ("FOVEA_STATE_DIR", "state"),
     ("XDG_CONFIG_HOME", "config"),
     ("XDG_DATA_HOME", "data"),
     ("CLAUDE_CONFIG_DIR", "claude"),
@@ -44,6 +47,7 @@ AGENT_SESSION_VARS = (
     "CLAUDE_CODE_SESSION_ID",
     "OPENCODE",
     "OPENCODE_SESSION_ID",
+    "CODEX_THREAD_ID",
     "HC_TERMINAL_ID",
 )
 
@@ -398,14 +402,20 @@ def stale_daemon(
     return None if config.exists() else state
 
 
-def reset(cfg: Config) -> None:
+def validate_scratch(cfg: Config) -> tuple[Path, Layout]:
     repo = cfg.require_repo()
     layout = resolve_layout(repo)
     refuse_checkout_repo(repo, cfg.checkout)
     refuse_repo_in_wipe_targets(cfg, repo)
     refuse_inherited_instructions(repo)
+    return repo, layout
+
+
+def reset(cfg: Config) -> None:
+    repo, layout = validate_scratch(cfg)
     stop_claude_daemon(cfg, os.environ)
-    wipe_state(cfg, trust=layout.main.parent)
+    with _seed_lock(cfg):
+        wipe_state(cfg, trust=layout.main.parent)
     env = apply_env(cfg, os.environ)
     fovea = cfg.checkout / ".venv" / "bin" / "fovea"
     res = subprocess.run(
@@ -436,7 +446,42 @@ def load_templates(directory: Path = TEMPLATES_DIR) -> list[Template]:
     return templates
 
 
-def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Template]:
+SEED_CURSOR = "state/seed-cursor"
+# Outside wipe_targets so a reset cannot delete the held lock or race a seed's cursor write.
+SEED_LOCK = ".seed-cursor.lock"
+
+
+@contextmanager
+def _seed_lock(cfg: Config) -> Iterator[None]:
+    path = cfg.root / SEED_LOCK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _read_seed_cursor(cfg: Config, pool_size: int) -> int:
+    if pool_size < 1:
+        return 0
+    try:
+        value = int((cfg.root / SEED_CURSOR).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+    return value % pool_size
+
+
+def _write_seed_cursor(cfg: Config, value: int) -> None:
+    path = cfg.root / SEED_CURSOR
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{value}\n", encoding="utf-8")
+
+
+def issue_specs(
+    n: int, templates: Sequence[Template], stamp: str, start: int = 0
+) -> list[Template]:
     """`{run}` becomes the run stamp and issue ordinal, so no earlier or sibling ticket can supply the code."""
     if n < 1:
         raise SmokeError(f"issue count must be positive, got {n}")
@@ -444,8 +489,8 @@ def issue_specs(n: int, templates: Sequence[Template], stamp: str) -> list[Templ
         raise SmokeError("no issue templates")
     return [
         (
-            f"{templates[i % len(templates)][0]} [smoke {stamp}.{i + 1}]",
-            templates[i % len(templates)][1].replace("{run}", f"{stamp}_{i + 1}"),
+            f"{templates[(start + i) % len(templates)][0]} [smoke {stamp}.{i + 1}]",
+            templates[(start + i) % len(templates)][1].replace("{run}", f"{stamp}_{i + 1}"),
         )
         for i in range(n)
     ]
@@ -467,12 +512,129 @@ def seed(
     emit: Callable[[str], object] = print,
 ) -> None:
     """Emit each URL as soon as its issue exists, so a mid-run failure still shows what was created."""
-    repo = cfg.require_repo()
-    cwd = resolve_layout(repo).work_dir
+    _, layout = validate_scratch(cfg)
+    cwd = layout.work_dir
+    pool = load_templates() if templates is None else templates
     run_stamp = stamp or f"{time.strftime('%H%M%S')}-{uuid.uuid4().hex}"
-    specs = issue_specs(n, load_templates() if templates is None else templates, run_stamp)
-    for title, body in specs:
-        emit(run(["gh", "issue", "create", "--title", title, "--body-file", "-"], cwd, body))
+    with _seed_lock(cfg):
+        start = _read_seed_cursor(cfg, len(pool))
+        specs = issue_specs(n, pool, run_stamp, start=start)
+        for offset, (title, body) in enumerate(specs, start=1):
+            url = run(["gh", "issue", "create", "--title", title, "--body-file", "-"], cwd, body)
+            _write_seed_cursor(cfg, (start + offset) % len(pool))
+            emit(url)
+
+
+def _restore_checkout(main: Path, branch: str, head: str, default: str) -> None:
+    if branch == default:
+        return
+    if branch:
+        _git(main, "switch", "-q", branch)
+    else:
+        _git(main, "switch", "-q", "--detach", head)
+
+
+def _target_tracked(main: Path, default: str, name: str) -> bool:
+    if _git(main, "ls-tree", "-d", "--name-only", default, "--", name).strip():
+        return True
+    return bool(_git(main, "ls-files", "--", name).strip())
+
+
+def _restore_index(backup: Path, index_path: Path) -> None:
+    lock = index_path.with_name(index_path.name + ".lock")
+    try:
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    except FileExistsError:
+        return
+    try:
+        with os.fdopen(fd, "wb") as out, backup.open("rb") as src:
+            shutil.copyfileobj(src, out)
+        os.replace(lock, index_path)
+    except BaseException:
+        lock.unlink(missing_ok=True)
+        raise
+
+
+def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
+    _, layout = validate_scratch(cfg)
+    main = layout.main
+    default = _default_branch(layout.repo)
+    original = _git(main, "branch", "--show-current")
+    original_head = "" if original else _git(main, "rev-parse", "--verify", "HEAD")
+    swapped = original != default
+    if swapped:
+        targets = [
+            name
+            for name in ("smoke", "tests")
+            if _git(main, "ls-tree", "-d", "--name-only", default, "--", name).strip()
+        ]
+        if targets:
+            _git(main, "switch", "-q", default)
+    else:
+        targets = ["smoke", "tests"]
+    present: list[str] = []
+    tracked: list[str] = []
+    for name in targets:
+        is_tracked = _target_tracked(main, default, name)
+        if is_tracked or (main / name).exists():
+            present.append(name)
+            if is_tracked:
+                tracked.append(name)
+    if not present:
+        emit("nothing to roll back: neither smoke/ nor tests/ exists")
+        return
+    local = [name for name in present if (main / name).exists()]
+    index_rel = Path(_git(main, "rev-parse", "--git-path", "index"))
+    index_path = index_rel if index_rel.is_absolute() else main / index_rel
+    index_lock = index_path.with_name(index_path.name + ".lock")
+    try:
+        if index_lock.exists():
+            raise SmokeError(f"cannot roll back while {index_lock} exists")
+        if not tracked:
+            for name in local:
+                shutil.rmtree(main / name)
+            emit(f"removed untracked {', '.join(f'{name}/' for name in local)}; nothing to commit")
+            return
+        with tempfile.TemporaryDirectory() as backup:
+            backup_dir = Path(backup)
+            moved: list[str] = []
+            committed = False
+            completed = False
+            try:
+                if index_path.exists():
+                    shutil.copyfile(index_path, backup_dir / "index")
+                for name in local:
+                    shutil.move(main / name, backup_dir / name)
+                    moved.append(name)
+                for name in tracked:
+                    if (main / name).exists() or _git(main, "ls-files", "--", name).strip():
+                        _git(main, "add", "-A", "--", name)
+                _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios", "--", *tracked)
+                committed = True
+                _git(main, "push", "origin", default)
+                completed = True
+            finally:
+                if not completed:
+                    if committed:
+                        try:
+                            _git(main, "reset", "--soft", "HEAD~1")
+                        except SmokeError:
+                            pass
+                    if (backup_dir / "index").exists():
+                        try:
+                            _restore_index(backup_dir / "index", index_path)
+                        except OSError:
+                            pass
+                    for name in moved:
+                        target = main / name
+                        if target.exists():
+                            shutil.rmtree(target)
+                        shutil.move(backup_dir / name, target)
+        emit(f"rolled back {', '.join(f'{name}/' for name in present)}")
+    except BaseException:
+        if swapped:
+            _restore_checkout(main, original, original_head, default)
+        raise
 
 
 SCAN_IGNORED = ("cache/",)
@@ -507,7 +669,7 @@ def append_entry(log: Path, stamp: str, files: Sequence[str], output: str) -> No
 
 def watch(cfg: Config, interval: float) -> None:
     env = apply_env(cfg, os.environ)
-    state = cfg.root / "state" / "fovea"
+    state = cfg.root / "state"
     log = cfg.root / WATCH_LOG
     log.parent.mkdir(parents=True, exist_ok=True)
     print(f"watching {state}; logging to {log} and here (Ctrl-C to stop)")
@@ -811,6 +973,10 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("seed", help="Open N scratch issues from templates")
     s.add_argument("n", type=int)
     sub.add_parser(
+        "rollback",
+        help="Delete smoke/ and tests/ from the scratch repo's default branch and push",
+    )
+    sub.add_parser(
         "check",
         help="Fail if a smoke-shell agent loads your ~/.claude/CLAUDE.md or ~/.agents skill",
     )
@@ -829,6 +995,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             reset(cfg)
         elif args.command == "seed":
             seed(cfg, args.n)
+        elif args.command == "rollback":
+            rollback(cfg)
         elif args.command == "check":
             return run_check(cfg)
         elif args.command == "watch":

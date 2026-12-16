@@ -306,7 +306,7 @@ def test_shim_warning_flags_entry_points_under_shims_or_with_shim_interpreters(t
     warnings = shims.shim_warnings(path, ROOT)
     assert warnings[0].startswith(f"fovea runs through a version-manager shim ({shim_dir / 'fovea'})")
     assert warnings[1].startswith(f"fovea-hook runs through a version-manager shim ({shim_dir / 'python3'})")
-    assert all(f"uv tool install --editable {ROOT}" in w for w in warnings)
+    assert all("uv tool install <clone>" in w for w in warnings)
 
     script(real_dir / "fovea-hook", "#!/usr/bin/env python3\n")
     assert shims.shim_warnings(path, ROOT)[1].startswith("fovea-hook runs through a version-manager shim (")

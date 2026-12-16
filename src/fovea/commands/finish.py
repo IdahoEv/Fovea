@@ -268,7 +268,9 @@ def _remove_checkout(
 
 def _manual_stop(caller: Record) -> str:
     native = caller.get("native_id", "")
-    return f"; remove with `opencode session delete {native}` or `fovea dismiss {caller['id']}`" if caller.get("tool") == "opencode" else ""
+    if caller.get("tool") == "opencode":
+        return f"; remove with `opencode session delete {native}` or `fovea dismiss {caller['id']}`"
+    return f"; remove with `fovea dismiss {caller['id']}`"
 
 
 def _refresh_pr(worktree: Path, record: Record, env: LifecycleEnv) -> str:

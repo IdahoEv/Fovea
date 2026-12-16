@@ -11,7 +11,7 @@
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FOVEA_SMOKE_ROOT` | `~/fovea-smoke` | Holds all smoke state. `reset` refuses `/`, `$HOME` and any directory that contains this checkout |
-| `FOVEA_SMOKE_REPO` | none; `reset`, `seed` and `check` need it | The scratch repo: a plain clone, or a bare layout's root or default-branch checkout. Must not be this repo |
+| `FOVEA_SMOKE_REPO` | none; `reset`, `seed`, `rollback` and `check` need it | The scratch repo: a plain clone, or a bare layout's root or default-branch checkout. Must not be this repo |
 
 Two scratch repo layouts are supported:
 
@@ -31,7 +31,8 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 | --- | --- | --- |
 | `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/`, `codex/`, `home/`, `gemini/config/` and `bin/` under the root; worktrees and local branches of the scratch repo |
 | `env` | Prints `export` lines for `eval "$(scripts/smoke env)"` | Nothing |
-| `seed N` | Opens N issues in the scratch repo | GitHub issues on the scratch repo |
+| `seed N` | Opens N issues in the scratch repo, advancing the rotation cursor | GitHub issues on the scratch repo; `$FOVEA_SMOKE_ROOT/state/seed-cursor` |
+| `rollback` | Deletes `smoke/` and `tests/` from the scratch repo's default branch, commits, and pushes | The scratch repo and its remote |
 | `watch [--interval S]` | Logs and prints `fovea list` each time Fovea state changes | `$FOVEA_SMOKE_ROOT/watch.log` |
 | `check` | Asks each agent whether your `~/.claude/CLAUDE.md` or an `~/.agents` skill is in its context. Exits 1 unless every probe is clean | One short model turn per agent per probe |
 
@@ -48,7 +49,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 | Export | Value | Why |
 | --- | --- | --- |
-| `XDG_STATE_HOME` | `$FOVEA_SMOKE_ROOT/state` | Fovea records, the install manifest and OpenCode's background-service registration |
+| `FOVEA_STATE_DIR` | `$FOVEA_SMOKE_ROOT/state` | Fovea records and the install manifest. OpenCode's own `XDG_STATE_HOME` stays real, so its subprocesses don't hang |
 | `XDG_DATA_HOME` | `$FOVEA_SMOKE_ROOT/data` | OpenCode's session database. Your OpenCode login isn't stored here and survives `reset`. gh extensions also live here, so they're unavailable in smoke shells |
 | `XDG_CONFIG_HOME` | `$FOVEA_SMOKE_ROOT/config` | Fovea settings and OpenCode's global config |
 | `OPENCODE_CONFIG_DIR` | `$FOVEA_SMOKE_ROOT/config/opencode` | Overrides any you export, which OpenCode would load as well |
@@ -68,13 +69,19 @@ agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_
 
 ### `seed N`
 
-Opens N issues through `gh issue create`, cycling through `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke <stamp>.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file, its requirements listed under `## Acceptance criteria`. The criteria require a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
+Opens N issues through `gh issue create`, cycling through the 16 templates in `scripts/smoke_templates/*.md`. The first line of each template, `# Title`, becomes the issue title, with `[smoke <stamp>.i]` appended. Each issue asks for a small module under `smoke/` with a pytest file, its requirements listed under `## Acceptance criteria`. The criteria require a behavior that the requested tests skip, so the review flow has a gap to flag. Each URL prints as soon as its issue exists. To add a scenario, drop a new template in that directory.
+
+`seed` remembers where the next run starts in `$FOVEA_SMOKE_ROOT/state/seed-cursor`, so successive `seed` calls walk the pool instead of reopening its first templates: with 16 scenarios, four parallel agents can run four batches before any scenario repeats. `seed N` starts at the cursor and cycles if N exceeds the remaining pool; the cursor advances as each issue is created. `reset` wipes `state/`, resetting the cursor to the first template.
 
 Every run generates a unique `HHMMSS`-and-UUID stamp. Each issue substitutes that stamp plus its 1-based ordinal for `{run}` in the templates' paths, so stamp `143000` gives the first issue `smoke/slug_143000_1.py` and `tests/test_slug_143000_1.py`. Earlier runs' merges stay on the default branch, but neither their files nor a sibling ticket's files can satisfy a freshly seeded ticket: each one needs new code. That is why the harness never rewinds the default branch, and never force-pushes the scratch repo. Keep `{run}` in the module and test paths of any template you add.
 
+### `rollback`
+
+Deletes `smoke/` and `tests/` from the scratch repo's default-branch checkout, commits the deletion, and pushes it to `origin` without force. It uses the same scratch-repo layout validation and refusal rules as `reset`, so it refuses a layout it cannot clean, the checkout's own repo, a repo inside a wipe target, and a repo that inherits instructions. When only one of the two directories exists, it deletes that one; when neither exists, it prints a clear no-op message and leaves the repo untouched. `rollback` does not move the seed rotation cursor; `reset` resets that along with the smoke state.
+
 ### `watch`
 
-Polls `$FOVEA_SMOKE_ROOT/state/fovea` every second, or every `--interval` seconds. On each change it appends this block to `watch.log` and prints it to stdout:
+Polls `$FOVEA_SMOKE_ROOT/state` every second, or every `--interval` seconds. On each change it appends this block to `watch.log` and prints it to stdout:
 
 ```text
 === 2026-12-10T12:00:00 open/Is3.json sessions/abc.json
@@ -115,7 +122,7 @@ eval "$(scripts/smoke env)"; cd "$FOVEA_SMOKE_REPO"
 claude      # or opencode; then /start an issue that seed opened
 ```
 
-When you're done, close the seeded issues on GitHub if you like. The next `reset` clears everything local.
+When you're done, run `scripts/smoke rollback` to remove the seeded implementations from the scratch repo, and close the seeded issues on GitHub if you like. The next `reset` clears everything local.
 
 ## Troubleshooting
 
