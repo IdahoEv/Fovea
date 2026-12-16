@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Mapping
 from datetime import datetime
@@ -59,6 +60,12 @@ def telemetry_log_dir(root: Path | None = None) -> Path:
 
 def telemetry_log_path(when: datetime, log_dir: Path | None = None) -> Path:
     return (log_dir or telemetry_log_dir()) / f"{when:%Y-%m}.jsonl"
+
+
+def worktree_state_dir(worktree: str | Path, root: Path | None = None) -> Path:
+    """Per-worktree scratch state, keyed by a hash of the resolved worktree path."""
+    digest = hashlib.sha256(str(Path(worktree).resolve()).encode("utf-8")).hexdigest()[:16]
+    return (root or state_root()) / "worktrees" / digest
 
 
 def projects_path(root: Path | None = None) -> Path:

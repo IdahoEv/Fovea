@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
 # github-review-state.sh [--pr N] [--local N[*]] [--bare] — print the review-rounds status line:
 #   Code Review Rounds: 2 local*, 1 Copilot, 0 Coderabbit
-# github-review-state.sh --set-local N[*] — record the session's local rounds for this worktree.
 #
-# The statusline shows this (--bare drops the "Code Review Rounds:" prefix). Local
-# rounds live in the session, so the review cycle records them with --set-local into
-# <git-dir>/local-review-rounds; without --local, that file is the local count.
+# Local rounds come from this workstream's `review.state` telemetry (source local): the
+# highest round started, with a * while the latest local event is a round start (the
+# cycle is still running). --local N[*] overrides it.
 #
 # Rounds = reviews each bot has submitted on the PR, not counting "job was not
-# started" billing notices (keep UNAVAILABLE_RE in step with github-review-poll.sh). The
-# local count is the caller's (it lives in the session, not in GitHub), passed
-# as --local; keep its trailing * if a local round is running. A * follows a
-# type's name when a round is in flight: Copilot while its latest review request
+# started" billing notices (keep UNAVAILABLE_RE in step with github-review-poll.sh).
+# A * follows a type's name when a round is in flight: Copilot while its latest review request
 # is newer than its latest review or notice (requests to bots are not in
 # reviewRequests, only in the timeline); CodeRabbit (reviews every push on its
 # own) while the head commit is newer than its last review.
@@ -24,26 +21,25 @@ while [ $# -gt 0 ]; do
     --pr)    pr="${2:?--pr needs a value}"; shift 2 ;;
     --local) local_n="${2:?--local needs a value}"; shift 2 ;;
     --bare)  bare=1; shift ;;
-    --set-local)
-      v="${2:?--set-local needs a value}"
-      [[ "$v" =~ ^[0-9]+\*?$ ]] || { echo "github-review-state: --set-local wants N or N*, got '$v'" >&2; exit 1; }
-      gd="$(git rev-parse --absolute-git-dir)"
-      printf '%s\n' "$v" > "$gd/local-review-rounds.tmp" && mv "$gd/local-review-rounds.tmp" "$gd/local-review-rounds"
-      # "<k-1>*" opens round k; a bare "<k>" closes it.
-      case "$v" in
-        *'*') wf_args=(review.round "round=$(( ${v%'*'} + 1 ))" state=start) ;;
-        *)    wf_args=(review.round "round=$v" state=end) ;;
-      esac
-      sha="$(git rev-parse HEAD 2>/dev/null || true)"
-      [ -z "$sha" ] || wf_args+=("sha=$sha")
-      if command -v wf-event.sh >/dev/null; then wf-event.sh "${wf_args[@]}" || true; fi
-      exit 0 ;;
-    *) echo "usage: github-review-state.sh [--pr N] [--local N[*]] [--bare] | --set-local N[*]" >&2; exit 1 ;;
+    *) echo "usage: github-review-state.sh [--pr N] [--local N[*]] [--bare]" >&2; exit 1 ;;
   esac
 done
+# Highest local round started in this workstream's telemetry; trailing * while that round is open.
+local_rounds_from_telemetry() {
+  local root ws log
+  root="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
+  ws="$(jq -r '.id // empty' "$root/.workstream.json" 2>/dev/null || true)"
+  log="${XDG_STATE_HOME:-$HOME/.local/state}/fovea/telemetry/log"
+  [ -n "$ws" ] && compgen -G "$log/*.jsonl" >/dev/null || return 0
+  cat "$log"/*.jsonl | { grep -F -- "$ws" || true; } | jq -rs --arg ws "$ws" '
+    [.[] | select(.type == "review.state" and .workstream_id == $ws and .source == "local")]
+    | sort_by([.time // "", .host_id // "", .seq // 0])
+    | (map(select(.change == "round_started") | .round // 0) | max // 0) as $n
+    | if $n == 0 then empty
+      else "\($n)\(if (last | .change) == "round_started" then "*" else "" end)" end' 2>/dev/null || true
+}
 if [ -z "$local_n" ]; then
-  gd="$(git rev-parse --absolute-git-dir 2>/dev/null || true)"
-  local_n="$(cat "$gd/local-review-rounds" 2>/dev/null || true)"
+  local_n="$(local_rounds_from_telemetry)"
   : "${local_n:=0}"
 fi
 [ -n "$pr" ] || pr="$(gh pr view --json number --jq .number 2>/dev/null || true)"

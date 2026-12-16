@@ -44,4 +44,4 @@ If the agent runs in the background, wait for its completion notice. Don't act o
 
 ## 3. Report
 
-Print the manager's report **unaltered, at top level** (session rules: tables) — then say the next step is `/open-pr`. The PR body's Review line comes from the counts the manager recorded with `pr-body.sh review-write`, not from this text. Do not re-review or second-guess the manager's triage.
+Print the manager's report **unaltered, at top level** (session rules: tables) — then say the next step is `/open-pr`. The PR body's Review line comes from the manager's `review-report.json`, not from this text. Do not re-review or second-guess the manager's triage.

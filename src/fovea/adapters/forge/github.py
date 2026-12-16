@@ -426,10 +426,27 @@ def edit_body(repo: str, number: int, body_file: Path, *, run: Runner = ex.run, 
         raise ForgeError(f"gh pr edit failed: {res.stderr.strip()}")
 
 
-def request_review(repo: str, number: int, reviewer: str, *, run: Runner = ex.run, cwd: str | None = None) -> bool:
+def request_review(repo: str, number: int, reviewer: str, *, run: Runner = ex.run, cwd: str | None = None) -> None:
+    """Request (or re-request) a bot's review; raises `ForgeError` with the reason when it is blocked."""
     handle = "@copilot" if reviewer == "copilot" else reviewer
     res = run(["gh", "pr", "edit", str(number), *_repo_args(repo), "--add-reviewer", handle], cwd=cwd, timeout=60)
-    return res.returncode == 0
+    if res.returncode != 0:
+        raise ForgeError(f"{reviewer} review request failed: {res.stderr.strip() or res.stdout.strip() or 'unknown error'}")
+
+
+def dispatch_review_workflow(
+    repo: str, workflow: str, number: int, *, run: Runner = ex.run, cwd: str | None = None
+) -> None:
+    """Run a review workflow against a PR; raises `ForgeError` when the repo has none by that name or it fails."""
+    probe = run(["gh", "workflow", "view", workflow, *_repo_args(repo)], cwd=cwd, timeout=60)
+    if probe.returncode != 0:
+        detail = probe.stderr.strip() or probe.stdout.strip()
+        if "could not find any workflows" in detail:
+            raise ForgeError(f"no {workflow} workflow in this repo")
+        raise ForgeError(f"could not look up the {workflow} workflow: {detail or 'unknown error'}")
+    res = run(["gh", "workflow", "run", workflow, *_repo_args(repo), "-f", f"pr_number={number}"], cwd=cwd, timeout=60)
+    if res.returncode != 0:
+        raise ForgeError(f"{workflow} dispatch failed: {res.stderr.strip() or 'unknown error'}")
 
 
 def close_pr(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None = None) -> None:
