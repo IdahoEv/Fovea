@@ -394,6 +394,7 @@ def reconcile(
     env: LifecycleEnv,
     clear_attention: bool,
     activity: str = "working",
+    preserve_ended: bool = False,
 ) -> ReconcileResult:
     """The `fovea prompt` / `fovea phase` reconciliation: reopen, report role, clear stale alerts."""
     now = env.now()
@@ -402,13 +403,15 @@ def reconcile(
     def mutate(rec: Record | None) -> Record:
         if rec is None:
             raise RecordError(f"no session record {session_id}")
+        if clear_attention:
+            state["cleared"] = attention.clear_entries(rec, now=now)
         if rec.get("state") == "ended":
+            if preserve_ended:
+                return rec
             state["demoted"] = rec.get("end_reason") == "replaced" and rec.get("role") == "helper"
             rec["state"] = "open"
             rec.pop("end_reason", None)
             state["reopened"] = True
-        if clear_attention:
-            state["cleared"] = attention.clear_entries(rec, now=now)
         if activity:
             rec["activity"] = {"value": activity, "updated_at": now}
         return rec
