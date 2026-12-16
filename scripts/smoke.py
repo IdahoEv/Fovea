@@ -888,7 +888,14 @@ def _probe(
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        proc.communicate()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            # A descendant outside the group (daemonized) still holds the pipes;
+            # abandon them rather than hang past the timeout forever.
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
         return 1, ""
     return proc.returncode, stdout
 

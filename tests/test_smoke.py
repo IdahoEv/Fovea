@@ -1637,6 +1637,31 @@ def test_probe_timeout_kills_the_probe_process_group(tmp_path: Path) -> None:
                 pass
 
 
+def test_probe_timeout_returns_when_a_daemonized_descendant_holds_stdout(
+    tmp_path: Path,
+) -> None:
+    pid_file = tmp_path / "daemon.pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen("
+        "[sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n"
+    )
+    try:
+        started = time.monotonic()
+        result = smoke._probe([sys.executable, "-c", code], tmp_path, {}, timeout=1)
+        elapsed = time.monotonic() - started
+        assert result == (1, "")
+        assert elapsed < 20
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
+
+
 @pytest.mark.parametrize(
     ("results", "code"),
     [
