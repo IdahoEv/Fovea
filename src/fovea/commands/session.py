@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from fovea.adapters.agent import codex as codex_agent
 from fovea.adapters.forge import github as forge
 from fovea.adapters.worktree import git
 from fovea.commands import runtime
@@ -50,6 +51,9 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     sweep = sub.add_parser("sweep", help="Destroy unlinked records whose sessions ended or were removed")
     runtime.add_session_args(sweep)
 
+    discover = sub.add_parser("discover", help="List Codex threads, running or not, and whether Fovea tracks them")
+    discover.add_argument("--dir", default=".", help="Directory whose state root to read")
+
     finish = subparsers.add_parser(
         "finish", help="Once the PR has landed: release this worktree's sessions and close its workstream"
     )
@@ -68,6 +72,20 @@ def _show(args: argparse.Namespace) -> int:
     resolution = runtime.resolve_session(args, env)
     print(f"session_id: {resolution.record['id']}")
     print(json.dumps(resolution.record, indent=2))
+    return 0
+
+
+def _discover(args: argparse.Namespace) -> int:
+    env = runtime.lifecycle_env(args.dir)
+    found = codex_agent.discover(codex_agent.config_dir())
+    tracked = {str(r.get("id")) for r in query.list_sessions(env.state_root)}
+    if not found:
+        print("no codex threads found")
+        return 0
+    for thread, live in found:
+        pid = f" pid={live.pid}" if live.pid else (" pid=shared" if live.shared else "")
+        mark = "tracked" if session_lc.session_id_of(codex_agent.TOOL, thread.id) in tracked else "untracked"
+        print(f"{thread.id}\t{live.state}{pid}\t{mark}\t{thread.cwd}")
     return 0
 
 
@@ -311,6 +329,7 @@ def handle(args: argparse.Namespace) -> int:
         "lead-check": _lead_check,
         "release": _release,
         "sweep": _sweep,
+        "discover": _discover,
     }
     try:
         return commands[args.session_cmd](args)

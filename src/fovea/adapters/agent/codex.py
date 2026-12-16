@@ -68,8 +68,8 @@ def lock_path(native_id: str, config: Path) -> Path:
 
 
 def probe_lock(path: Path) -> str | None:
-    """`"held"`, `"free"`, `"absent"`, or None when the file can't be read. A shared, non-blocking
-    request conflicts only with the writer's exclusive lock, so probing can't make a writer fail."""
+    """`"held"`, `"free"`, `"absent"`, or None when the file can't be read. The shared lock is dropped at once
+    and is requested without blocking, so the probe never waits on a writer."""
     try:
         fd = os.open(path, os.O_RDONLY)
     except FileNotFoundError:
@@ -154,6 +154,28 @@ def _held_ids(config: Path, prober: Prober) -> dict[str, str | None]:
     return {p.stem: prober(p) for p in locks.glob("*.lock")}
 
 
+def _liveness_map(config: Path, prober: Prober, finder: HolderFinder) -> dict[str, Liveness]:
+    """Liveness for every thread that has a lock file. A held lock is running whatever `thread/list` says; a
+    free one is a stale lock. A PID is recorded only when exactly one held lock has it open, because a shared
+    daemon holds every lock and would otherwise be attributed to the wrong thread."""
+    status = _held_ids(config, prober)
+    holders = {tid: finder(lock_path(tid, config)) for tid, s in status.items() if s == "held"}
+    uses = Counter(pid for pids in holders.values() for pid in (pids or []))
+    out: dict[str, Liveness] = {}
+    for tid, s in status.items():
+        if s == "free":
+            out[tid] = Liveness(NOT_RUNNING)
+        elif s != "held":
+            out[tid] = Liveness(UNKNOWN)
+        else:
+            pids = holders[tid] or []
+            if len(pids) == 1 and uses[pids[0]] == 1:
+                out[tid] = Liveness(RUNNING, pid=pids[0])
+            else:
+                out[tid] = Liveness(RUNNING, shared=len(pids) > 0)
+    return out
+
+
 def liveness(
     native_id: str,
     config: Path,
@@ -161,25 +183,8 @@ def liveness(
     prober: Prober = probe_lock,
     finder: HolderFinder = holder_pids,
 ) -> Liveness:
-    """Held lock is running whatever `thread/list` says; an unheld lock file is a stale lock; no lock file
-    or no way to read it is unknown."""
-    status = prober(lock_path(native_id, config))
-    if status == "free":
-        return Liveness(NOT_RUNNING)
-    if status != "held":
-        return Liveness(UNKNOWN)
-    own = finder(lock_path(native_id, config))
-    if not own:
-        return Liveness(RUNNING)
-    pid = own[0]
-    if len(own) > 1:
-        return Liveness(RUNNING, shared=True)
-    for tid, status_of in _held_ids(config, prober).items():
-        if tid == native_id or status_of != "held":
-            continue
-        if pid in (finder(lock_path(tid, config)) or []):
-            return Liveness(RUNNING, shared=True)
-    return Liveness(RUNNING, pid=pid)
+    """No lock file, or one that can't be read, is unknown."""
+    return _liveness_map(config, prober, finder).get(native_id, Liveness(UNKNOWN))
 
 
 def discover(
@@ -192,24 +197,8 @@ def discover(
     listed = threads(config)
     if not listed:
         return []
-    status = _held_ids(config, prober)
-    held = [tid for tid, s in status.items() if s == "held"]
-    holders = {tid: finder(lock_path(tid, config)) for tid in held}
-    uses = Counter(pid for pids in holders.values() for pid in (pids or []))
-    out: list[tuple[Thread, Liveness]] = []
-    for thread in listed:
-        s = status.get(thread.id, "absent")
-        if s == "free":
-            out.append((thread, Liveness(NOT_RUNNING)))
-        elif s != "held":
-            out.append((thread, Liveness(UNKNOWN)))
-        else:
-            pids = holders.get(thread.id) or []
-            if len(pids) == 1 and uses[pids[0]] == 1:
-                out.append((thread, Liveness(RUNNING, pid=pids[0])))
-            else:
-                out.append((thread, Liveness(RUNNING, shared=len(pids) > 0)))
-    return out
+    states = _liveness_map(config, prober, finder)
+    return [(t, states.get(t.id, Liveness(UNKNOWN))) for t in listed]
 
 
 def facts_from_payload(

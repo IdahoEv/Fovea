@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="SessionStart, SessionEnd, PermissionRequest, Notification, UserPromptSubmit, or Stop",
     )
-    parser.add_argument("--tool", default="claude", choices=[claude.TOOL, codex.TOOL], help="Agent tool whose hook payload this is")
+    parser.add_argument("--tool", default="claude", help="Agent tool whose hook payload this is")
     return parser
 
 
@@ -131,6 +131,9 @@ def main(
     args = parser.parse_args(list(argv) if argv is not None else None)
     if not args.event:
         parser.print_help()
+        return 0
+    if args.tool not in (claude.TOOL, codex.TOOL):
+        print(f"fovea-hook: unknown tool {args.tool!r}", file=sys.stderr)
         return 0
     event = normalize_event(args.event)
     if not event:

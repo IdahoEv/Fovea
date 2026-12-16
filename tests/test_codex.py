@@ -242,3 +242,34 @@ def test_scoped_state_dir_receives_every_codex_write(
 
 def test_a_hook_never_breaks_codex_on_an_empty_payload(codex_home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run_hook("SessionStart", {}, capsys) == ""
+
+
+def test_session_discover_lists_threads_with_liveness_and_tracking(
+    codex_home: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with writer(codex_home, "t1"):
+        assert cli.main(["session", "discover", "--dir", str(worktree)]) == 0
+        line = capsys.readouterr().out.strip()
+        assert line.startswith(f"t1\trunning pid={os.getpid()}\tuntracked\t")
+        run_hook("SessionStart", {"session_id": "t1", "cwd": str(worktree), "source": "startup"}, capsys)
+        assert cli.main(["session", "discover", "--dir", str(worktree)]) == 0
+        assert "\ttracked\t" in capsys.readouterr().out
+    assert cli.main(["session", "discover", "--dir", str(worktree)]) == 0
+    assert "t1\tnot_running\t" in capsys.readouterr().out
+
+
+def test_a_later_event_keeps_the_pid_recorded_at_session_start(
+    codex_home: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with writer(codex_home, "t1"):
+        run_hook("SessionStart", {"session_id": "t1", "cwd": str(worktree), "source": "startup"}, capsys)
+        started = query.read_session("codex-t1")
+        assert started is not None and (started.get("process") or {}).get("pid") == os.getpid()
+        run_hook("Stop", {"session_id": "t1", "cwd": str(worktree)}, capsys)
+        stopped = query.read_session("codex-t1")
+        assert stopped is not None and (stopped.get("process") or {}).get("pid") == os.getpid()
+
+
+def test_an_unknown_tool_never_breaks_the_hook(capsys: pytest.CaptureFixture[str]) -> None:
+    rc = hook.main(["Stop", "--tool", "nope"], stdin=io.StringIO("{}"), os_env={})
+    assert rc == 0
