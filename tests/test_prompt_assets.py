@@ -388,6 +388,12 @@ def test_review_state_script_orders_events_by_time_across_hosts(tmp_path: Path) 
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_state_script_ignores_other_workstreams(tmp_path: Path) -> None:
+    events = [{"workstream_id": "ws-10", "seq": 1, "source": "local", "change": "round_started", "round": 3}]
+    assert _state_script_rounds(tmp_path, events) == "0 local"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
 def test_review_state_script_without_telemetry_reports_zero_local_rounds(tmp_path: Path) -> None:
     assert _state_script_rounds(tmp_path, []) == "0 local"
 
