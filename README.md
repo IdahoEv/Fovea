@@ -35,9 +35,11 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 
 ```sh
 uv tool install <clone>              # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13 (--editable for Fovea development only)
-fovea install                        # OpenCode, Codex and Antigravity wrappers, config, the wm shim
+fovea install                        # OpenCode, Codex and Antigravity wrappers, config, hooks, the wm shim
 fovea install --check                # rerun the shim check alone
 ```
+
+Codex skips new hooks until you trust them: after installing, open Codex and approve them with `/hooks`.
 
 A non-editable install serves prompts and skills from a copy inside the tool environment. After `uv tool upgrade` or a reinstall, rerun `fovea install` so wrapper pointers follow it.
 

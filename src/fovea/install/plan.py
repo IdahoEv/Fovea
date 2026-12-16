@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from fovea.install import agy, assets, codex, shims
+from fovea.install import agy, assets, codex, hookfile, shims
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
@@ -23,7 +23,7 @@ ABSENT = {"__fovea_absent__": True}
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # "file" | "symlink" | "config"
+    kind: str  # "file" | "symlink" | "config" | "hook"
     path: str
     content: str = ""
     target: str = ""
@@ -38,6 +38,8 @@ class Outcome:
     clashes: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     config_pending: list[str] = field(default_factory=list)
+    hooks_pending: list[str] = field(default_factory=list)
+    hooks_changed: bool = False
 
 
 def sha256(text: str) -> str:
@@ -100,6 +102,10 @@ def plan(
     actions += _skill_wrappers(registry, codex.BACKEND, codex.skills_dir(codex_dir), clone)
     actions += _skill_wrappers(registry, agy.BACKEND, agy.skills_dir(agy_dir), clone)
     actions.append(Action("file", str(agy.hooks_path(agy_dir)), content=agy.hooks_text()))
+    actions += [
+        Action("hook", str(codex.hooks_path(codex_dir)), key=event, value=command)
+        for event, command in codex.hook_commands().items()
+    ]
     actions.append(Action("file", str(bin_dir / "wm"), content=shims.wm_text(interpreter), mode=0o755))
     config_path = oc.config_file(opencode_dir)
     current = oc.read_config(opencode_dir) if config_path.is_file() else {}
@@ -165,11 +171,12 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     owned = _owned(manifest)
     found: list[str] = []
     seen: set[str] = set()
-    planned = [a.path for a in actions if a.kind != "config"]
-    config_paths = {a.path for a in actions if a.kind == "config"}
+    merged = ("config", "hook")
+    planned = [a.path for a in actions if a.kind not in merged]
+    config_paths = {a.path for a in actions if a.kind in merged}
     for action in actions:
         path = Path(action.path)
-        if action.kind == "config":
+        if action.kind in merged:
             for other in planned:
                 if _paths_overlap(action.path, other):
                     found.append(
@@ -250,6 +257,58 @@ def _missing_dirs(paths: list[Path]) -> list[str]:
     return [str(p) for p in sorted(missing, key=lambda p: len(p.parts))]
 
 
+def _apply_hooks(
+    actions: list[Action], entries: list[dict[str, Any]], owned: dict[str, dict[str, Any]], outcome: Outcome
+) -> None:
+    if not actions:
+        return
+    path = Path(actions[0].path)
+    existed = path.exists()
+    try:
+        data = hookfile.load(path)
+    except hookfile.UnusableHooksFile as exc:
+        outcome.hooks_pending = [f"{path} {a.key}: {a.value} (file {exc}; edit by hand)" for a in actions]
+        return
+    changed: list[str] = []
+    for action in actions:
+        key = f"{action.path}#{action.key}"
+        entry = owned.get(key)
+        result = hookfile.add(data, action.key, action.value, entry["value"] if entry else None)
+        # A handler we did not add stays the user's, so uninstall leaves it.
+        if result == "present":
+            continue
+        if entry is None:
+            entry = {"kind": "hook", "path": action.path, "key": action.key}
+            entries.append(entry)
+            owned[key] = entry
+        entry["value"] = action.value
+        if not existed:
+            entry["created_file"] = True
+        changed.append(f"{action.path} [{action.key}]")
+    if changed:
+        mode = path.stat().st_mode & 0o777 if existed else 0o644
+        _write_atomic(path, json.dumps(data, indent=2) + "\n", mode)
+        outcome.written += changed
+        outcome.hooks_changed = True
+
+
+def _remove_hook(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
+    """False when the entry must stay in the manifest for a later retry."""
+    try:
+        data = hookfile.load(path)
+    except hookfile.UnusableHooksFile as exc:
+        outcome.skipped.append(f"{path} [{entry['key']}] file {exc}; edit by hand")
+        return False
+    if not hookfile.remove(data, entry["key"], entry["value"]):
+        return True
+    if entry.get("created_file") and data == {"hooks": {}}:
+        path.unlink()
+    else:
+        _write_atomic(path, json.dumps(data, indent=2) + "\n", path.stat().st_mode & 0o777)
+    outcome.written.append(f"{path} [{entry['key']}]")
+    return True
+
+
 def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -> Outcome:
     manifest = load_manifest(manifest_path)
     outcome = Outcome(clashes=clashes(actions, manifest))
@@ -257,7 +316,7 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
         return outcome
     owned = _owned(manifest)
     entries: list[dict[str, Any]] = list(manifest["entries"])
-    for directory in _missing_dirs([Path(a.path) for a in actions if a.kind in ("file", "symlink")]):
+    for directory in _missing_dirs([Path(a.path) for a in actions if a.kind != "config"]):
         if directory not in owned:
             entry: dict[str, Any] = {"kind": "dir", "path": directory}
             entries.append(entry)
@@ -300,6 +359,7 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
             else:
                 entries.append({"kind": "symlink", "path": action.path, "target": action.target})
             outcome.written.append(action.path)
+    _apply_hooks([a for a in actions if a.kind == "hook"], entries, owned, outcome)
     if config_actions:
         config_path = Path(config_actions[0].path)
         if not approve_config:
@@ -368,6 +428,9 @@ def uninstall(manifest_path: Path) -> Outcome:
                     keep.append(entry)
                 continue
             outcome.written.append(str(path))
+        elif entry["kind"] == "hook":
+            if path.is_file() and not _remove_hook(entry, path, outcome):
+                keep.append(entry)
         elif entry["kind"] == "config":
             if not path.is_file():
                 continue
