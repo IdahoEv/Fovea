@@ -281,3 +281,15 @@ def test_a_locked_checkout_without_a_calling_session_is_handed_back(
     assert finish(ws) == 3
 
     assert "handoff=locked" in capsys.readouterr().out
+
+
+def test_a_locked_checkout_whose_caller_tool_cannot_be_shut_down_is_handed_back(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    sid = start_caller(ws, "other", "x1")
+    monkeypatch.setattr("fovea.adapters.worktree.landing.locked_paths", lambda cwd: {str(ws)})
+
+    assert cli.main(["finish", "--session", sid, "--dir", str(ws)]) == 3
+
+    assert "handoff=locked" in capsys.readouterr().out

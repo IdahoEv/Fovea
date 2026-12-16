@@ -198,7 +198,8 @@ def _remove_checkout(
                      "sh", base_worktree, facts.branch, facts.head]
     if locked:
         # The agent's own shutdown is what removes a locked agent-view checkout; it keeps the branch.
-        assert probe is not None and caller is not None
+        if probe is None or caller is None:
+            raise Handoff("locked", f"{worktree} is locked and the calling session's tool cannot be shut down")
         result = probe.schedule_shutdown(caller, then=delete_branch)
         if not result.stopped:
             raise Handoff("locked", f"{worktree} is locked and the session could not be shut down: {result.detail}")

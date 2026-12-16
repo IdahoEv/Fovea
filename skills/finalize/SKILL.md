@@ -60,7 +60,7 @@ Act on the exit code:
   `fovea finish`.
 - **`ticket-unreadable`** — `gh` failed on the issue or PR. Report the error.
 - **`locked`** — a background agent-view session holds the worktree and no calling session
-  was identified. Don't force with `-f -f`. The user stops that session (`Ctrl+X` on its row
+  was identified, or it could not be shut down (see `detail=`). Don't force with `-f -f`. The user stops that session (`Ctrl+X` on its row
   in `claude agents`, or `claude stop <id>`), runs `git worktree unlock <worktree>`, then
   `fovea worktree prune --yes` sweeps it.
 - **`no-base-worktree`** / **`remove-failed`** — report `detail=` and `done=`; the user
