@@ -17,7 +17,7 @@ from fovea import cli
 from fovea.adapters.tracker import TrackerError, shortcut
 from fovea.record import query
 
-UNSTARTED, STARTED = 500, 501
+UNSTARTED, STARTED, REVIEW = 500, 501, 502
 REAL_SEND = shortcut._send  # captured before the offline fixture replaces it
 
 
@@ -44,8 +44,9 @@ class FakeShortcut:
             return failure, '{"message": "nope"}'
         kind, number = path.strip("/").split("/")
         if kind == "workflows":
-            states = [{"id": UNSTARTED, "name": "To Do", "type": "unstarted"},
-                      {"id": STARTED, "name": "In Development", "type": "started"}]
+            states = [{"id": REVIEW, "name": "In Review", "position": 30},
+                      {"id": UNSTARTED, "name": "To Do", "position": 10},
+                      {"id": STARTED, "name": "In Development", "position": 20}]
             return 200, json.dumps({"id": int(number), "states": states})
         story = self.stories.get(int(number))
         if story is None:
@@ -145,6 +146,22 @@ def test_a_failure_to_mark_warns_and_still_starts(
     warning = next(line for line in out.splitlines() if line.startswith("warning:"))
     assert "74618" in warning and reason in warning
     assert Path(value(out, "kickoff")).exists()
+
+
+@pytest.mark.parametrize(("current", "warns"), [(STARTED, False), (REVIEW, True)])
+def test_a_story_already_at_or_past_the_target_is_not_moved(
+    state_root: Path, repo: Path, fake: FakeShortcut, capsys: pytest.CaptureFixture[str],
+    current: int, warns: bool,
+) -> None:
+    configure()
+    fake.stories[74618]["workflow_state_id"] = current
+
+    rc, out, err = start(repo, capsys, "74618")
+
+    assert rc == 0, err
+    assert [method for method, *_ in fake.calls if method == "PUT"] == []
+    assert ("In Review" in out) is warns
+    assert ("warning:" in out) is warns
 
 
 @pytest.mark.parametrize(("failure", "reason"), [

@@ -71,7 +71,9 @@ def _story_and_states(number: str, send: Sender | None) -> tuple[dict[str, Any],
     story = _call("GET", f"/stories/{number}", send=send)
     try:
         workflow = _call("GET", f"/workflows/{int(story['workflow_id'])}", send=send)
-        states = [{"id": int(s["id"]), "name": str(s["name"])} for s in workflow["states"]]
+        states = [
+            {"id": int(s["id"]), "name": str(s["name"]), "position": int(s["position"])} for s in workflow["states"]
+        ]
     except (KeyError, TypeError, ValueError) as exc:
         raise TrackerError(f"Shortcut story {number} returned malformed output: {exc!r}") from exc
     return story, states
@@ -99,11 +101,17 @@ def mark_in_progress(
 ) -> None:
     if not state:
         raise TrackerError(f"{STATE_SETTING} is not set")
-    _, states = _story_and_states(number, send)
-    target = next((s["id"] for s in states if s["name"].casefold() == state.casefold()), None)
+    story, states = _story_and_states(number, send)
+    target = next((s for s in states if s["name"].casefold() == state.casefold()), None)
     if target is None:
         raise TrackerError(f"{STATE_SETTING}: the story's workflow has no state {state!r}")
-    _call("PUT", f"/stories/{number}", send=send, body={"workflow_state_id": target})
+    current = next((s for s in states if s["id"] == story.get("workflow_state_id")), None)
+    if current == target:
+        return
+    # A relaunch must not drag a story back out of review or done.
+    if current and current["position"] > target["position"]:
+        raise TrackerError(f"already in {current['name']!r}; not moved back to {target['name']!r}")
+    _call("PUT", f"/stories/{number}", send=send, body={"workflow_state_id": target["id"]})
 
 
 def describe_refs(ids: Sequence[str]) -> str:
