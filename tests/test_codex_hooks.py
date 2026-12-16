@@ -119,6 +119,17 @@ def test_uninstall_asks_for_retrust_when_a_later_hook_moves(
     assert TRUST in uninstall(capsys)
 
 
+def test_uninstall_asks_for_retrust_when_a_handler_in_our_group_moves(
+    codex_home: Path, install, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install()
+    data = read(codex_home)
+    data["hooks"]["Stop"][0]["hooks"].append(MINE["hooks"][0])
+    write(codex_home, data)
+    assert TRUST in uninstall(capsys)
+    assert read(codex_home) == {"hooks": {"Stop": [{"hooks": MINE["hooks"]}]}}
+
+
 def test_uninstall_is_silent_about_trust_when_nothing_moves(
     codex_home: Path, install, capsys: pytest.CaptureFixture[str]
 ) -> None:
