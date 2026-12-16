@@ -125,3 +125,17 @@ def test_next_round_cap_defaults_to_the_max_rounds_setting(
 
     assert first[:2] == (0, "round=1 last=1\n")
     assert second[:2] == (1, "cap=reached\n")
+
+
+def test_reset_reports_failure_when_the_counter_cannot_be_removed(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def deny(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(Path, "unlink", deny)
+
+    code, _, err = run(capsys, "review-unattended", "reset", "--dir", str(worktree))
+
+    assert code == 2
+    assert "cannot reset round counter" in err

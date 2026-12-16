@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fovea.commands import runtime
 from fovea.record import paths
+from fovea.record.locks import with_record_lock
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve
 
@@ -49,19 +50,24 @@ def handle(args: argparse.Namespace) -> int:
         return 0 if is_active(ctx) else 1
     counter = _counter(worktree)
     if args.action == "reset":
-        counter.unlink(missing_ok=True)
+        try:
+            with with_record_lock(worktree):
+                counter.unlink(missing_ok=True)
+        except OSError as exc:
+            return runtime.fail(f"cannot reset round counter {counter}: {exc}", 2)
         return 0
     if args.max is not None and args.max < 1:
         return runtime.fail("--max needs a positive integer", 2)
     configured = resolve("reviews.github.max_rounds", ctx, 5)
     cap = args.max if args.max is not None else int(configured)
-    n = _read(counter) + 1
-    if n > cap:
-        print("cap=reached")
-        return 1
     try:
-        counter.parent.mkdir(parents=True, exist_ok=True)
-        counter.write_text(f"{n}\n", encoding="utf-8")
+        with with_record_lock(worktree):
+            n = _read(counter) + 1
+            if n > cap:
+                print("cap=reached")
+                return 1
+            counter.parent.mkdir(parents=True, exist_ok=True)
+            counter.write_text(f"{n}\n", encoding="utf-8")
     except OSError as exc:
         return runtime.fail(f"cannot write round counter {counter}: {exc}", 2)
     print(f"round={n} last=1" if n == cap else f"round={n}")
