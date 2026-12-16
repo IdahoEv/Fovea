@@ -896,6 +896,10 @@ def _probe(
             for stream in (proc.stdout, proc.stderr):
                 if stream is not None:
                     stream.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
         return 1, ""
     return proc.returncode, stdout
 
