@@ -323,10 +323,11 @@ def unmerged_paths(cwd: str | Path) -> list[str]:
     return [line for line in _git_out(cwd, "diff", "--name-only", "--diff-filter=U").splitlines() if line]
 
 
-def porcelain_status(cwd: str | Path) -> str:
+def porcelain_status(cwd: str | Path) -> str | None:
+    """Raw `git status --porcelain`, or None when git could not report the state."""
     # Raw stdout: stripping would eat the leading space of an unstaged (" M") first line.
     res = _git(cwd, "status", "--porcelain")
-    return res.stdout if res.returncode == 0 else ""
+    return res.stdout if res.returncode == 0 else None
 
 
 def _staged_paths(cwd: str | Path) -> list[str]:
@@ -342,7 +343,10 @@ def unrelated_changes(cwd: str | Path, allowed_staged: set[str] | None = None) -
     A merge or rebase stages its clean changes alongside the unmerged conflicts, so callers
     pass the paths that were staged when the operation paused.
     """
-    for line in porcelain_status(cwd).splitlines():
+    status = porcelain_status(cwd)
+    if status is None:
+        return True
+    for line in status.splitlines():
         if line[:2] == "??" or (len(line) > 1 and line[1] != " "):
             return True
     if allowed_staged is None:

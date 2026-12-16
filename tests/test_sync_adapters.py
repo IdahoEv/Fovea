@@ -143,3 +143,18 @@ def test_unseen_remote_commits_fails_closed_when_the_count_is_unreadable(
     monkeypatch.setattr(git.ex, "run", _fake_run(responses, []))
     assert git.unseen_remote_commits(tmp_path, "feat") is True
 
+
+
+def test_porcelain_status_is_none_when_git_status_fails(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(git.ex, "run", _fake_run([ex.CommandResult(128, "", "fatal: index file corrupt")], []))
+    assert git.porcelain_status(tmp_path) is None
+
+
+def test_porcelain_status_keeps_the_raw_output_on_success(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(git.ex, "run", _fake_run([ex.CommandResult(0, " M a.txt\n", "")], []))
+    assert git.porcelain_status(tmp_path) == " M a.txt\n"
+
+
+def test_unrelated_changes_counts_an_unreadable_status_as_unrelated(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(git.ex, "run", _fake_run([ex.CommandResult(128, "", "fatal: index file corrupt")], []))
+    assert git.unrelated_changes(tmp_path) is True
