@@ -895,9 +895,11 @@ def _probe_agents(
     env = apply_env(cfg, os.environ if environ is None else environ)
     for name in (*AGENT_SESSION_VARS, "CLAUDE_CODE_PLUGIN_DIRS"):
         env.pop(name, None)
+    # OpenCode discovers project skills under $PWD, not the process cwd.
+    env["PWD"] = str(cwd)
     probes = {
         "claude": ["claude", "-p", question, "--model", "haiku"],
-        "opencode": ["opencode", "run", question],
+        "opencode": ["opencode", "run", "--standalone", question],
     }
     results: dict[str, bool | None] = {}
     for agent, argv in probes.items():

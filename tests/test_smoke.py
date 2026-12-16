@@ -1549,6 +1549,9 @@ def test_check_probes_each_agent_in_the_scratch_repo(tmp_path: Path) -> None:
     for argv, cwd, env in calls:
         assert cwd == repo
         assert "distinctive line" in " ".join(argv)
+        if argv[0] == "opencode":
+            assert "--standalone" in argv
+        assert env["PWD"] == str(repo)
         assert env["CLAUDE_CONFIG_DIR"] == str(c.root / "claude")
         assert (
             not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "CLAUDE_CODE_PLUGIN_DIRS"}
