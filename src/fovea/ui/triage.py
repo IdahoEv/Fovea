@@ -3,14 +3,22 @@ grouped and fitted to a terminal. Every view reads the same rows."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-from fovea.record.query import HostState, WorkstreamEntry
+from fovea.record.query import (
+    HostState,
+    WorkstreamEntry,
+    newer_schema,
+    readable_entry,
+    readable_session,
+)
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
+from fovea.ui.screens import ScreenTemplateError, render_list_rows
 from fovea.ui.snapshot import SCHEMA_VERSION
+from fovea.ui.templates import TemplateSyntaxError
 from fovea.ui.view import (
     GLYPHS,
     LATE_GROUP,
@@ -21,6 +29,7 @@ from fovea.ui.view import (
     build_rows,
     is_dir,
     seconds_old,
+    urgency_group,
 )
 
 LIST_REQUEST_CHARS = 80
@@ -39,22 +48,34 @@ def host_label(host_id: str) -> str:
 def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
     """A snapshot back as the host state and running checks it was taken from."""
     workstreams = tuple(
-        WorkstreamEntry(str(w.get("id", "")), str(w.get("path", "")), str(w.get("status", "")), w.get("record"),
-                        str(w.get("reason", "")))
+        readable_entry(WorkstreamEntry(
+            str(w.get("id", "")), str(w.get("path", "")), str(w.get("status", "")), w.get("record"),
+            str(w.get("reason", "")),
+        ))
         for w in snapshot.get("workstreams", [])
         if isinstance(w, dict)
     )
-    sessions = tuple(s for s in snapshot.get("sessions", []) if isinstance(s, dict))
+    received = [s for s in snapshot.get("sessions", []) if isinstance(s, dict)]
+    newer = {str(s.get("id", "")) for s in received if newer_schema(s)}
+    sessions = tuple(readable_session(s) for s in received)
     running = {
         str(c.get("session_id", "")): str(c.get("state", "unknown"))
         for c in snapshot.get("running_checks", [])
         if isinstance(c, dict)
     }
-    return HostState(sessions=sessions, workstreams=workstreams), running
+    running.update(dict.fromkeys(newer, "unknown"))
+    carried_readings = snapshot.get("readings")
+    readings = (
+        {str(k): v for k, v in carried_readings.items() if isinstance(v, dict)}
+        if isinstance(carried_readings, dict) else {}
+    )
+    return HostState(sessions=sessions, workstreams=workstreams, readings=readings), running
 
 
 def unreadable(snapshot: Mapping[str, Any]) -> str:
     """Why a host snapshot can't be interpreted, or "" when it can."""
+    if "sessions" not in snapshot and snapshot.get("collect_error"):
+        return str(snapshot["collect_error"])
     version = snapshot.get("schema_version")
     if not isinstance(version, int) or isinstance(version, bool):
         return "snapshot unreadable"
@@ -67,6 +88,13 @@ def is_current(read_at: str, now: str) -> bool:
     """A host report is substantiated only while recent; until a collector refreshes it, it is its last report."""
     old = seconds_old(read_at, now)
     return old is not None and old <= HOST_FRESH_SECONDS
+
+
+def is_stale(snapshot: Mapping[str, Any], now: str) -> bool:
+    """Its entries belong in the stale section: unreadable, last collection failed, or too old to stand for now."""
+    if unreadable(snapshot) or snapshot.get("collect_error"):
+        return True
+    return not is_current(str(snapshot.get("read_at", "")), now)
 
 
 def latest_per_host(snapshots: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -93,9 +121,14 @@ def build(
     projects: Mapping[str, str] | None = None,
     dir_exists: DirExists = is_dir,
     local_host: str = "",
+    settings_fallback: SettingsContext | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
 ) -> list[Row]:
     """Rows from the newest snapshot of each host, in urgency order, with unsubstantiated hosts' rows last
-    as the stale section. Directories are checked only on `local_host` (every host when it is unset)."""
+    as the stale section. Directories are checked only on `local_host` (every host when it is unset).
+    `settings_for` resolves a local folder's settings; other hosts' folders resolve nothing."""
+    if (settings_fallback is not None or settings_for is not None) and not local_host:
+        raise ValueError("build needs local_host when given local settings")
     rows: list[Row] = []
     for snapshot in latest_per_host(snapshots):
         host_id = str(snapshot.get("host_id", ""))
@@ -109,8 +142,15 @@ def build(
         unlinked = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
         carried = snapshot.get("projects")
         known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
-        built = build_rows(host, running, settings or {}, now, prs, known, exists, unlinked)
-        stale = not is_current(read_at, now)
+        local = not local_host or host_id == local_host
+        built = build_rows(
+            host, running, settings or {}, now, prs, known, exists, unlinked,
+            readings=host.readings,
+            # A threshold resolved from this checkout or cwd says nothing about another host's agents.
+            settings_fallback=settings_fallback if local else None,
+            settings_for=settings_for if local else None,
+        )
+        stale = is_stale(snapshot, now)
         rows.extend(_on_host(row, label, stale, read_at) for row in built)
     return sorted(rows, key=lambda r: (r.stale, r.group, r.since or "~", r.name))
 
@@ -122,8 +162,28 @@ def _anywhere(path: str) -> bool:
 def _on_host(row: Row, label: str, stale: bool, read_at: str) -> Row:
     """Only a stale entry carries its own read time; a current one was read with the list."""
     read_at = read_at if stale else ""
-    helpers = tuple(replace(h, host=label, stale=stale, read_at=read_at) for h in row.helpers)
+    if stale:
+        row = _last_seen(row)
+    helpers = tuple(
+        replace(_last_seen(h) if stale else h, host=label, stale=stale, read_at=read_at) for h in row.helpers
+    )
     return replace(row, host=label, stale=stale, read_at=read_at, helpers=helpers)
+
+
+def _last_seen(row: Row) -> Row:
+    """A stale row says what was last seen, never what is true now: no live status and no readiness."""
+    status, note, group, since = row.status, row.last_activity, row.group, row.since
+    if status in (*LIVE_STATUSES, "ended", "unknown"):
+        note = note if status == "unknown" else f"last seen {status}"
+        status = "unknown"
+    if row.ready_to_merge and not row.done:
+        group, since = urgency_group(list(row.alerts), False, status)
+    agent = f"{row.agent.removesuffix('?')}?" if row.agent else ""
+    tags = tuple(t for t in row.tags if t != "!" or row.alerts)
+    return replace(
+        row, status=status, last_activity=note, group=group, since=since, agent=agent, tags=tags,
+        status_since="", ready_to_merge=False, waiting_on_teammate=False, remaining=(),
+    )
 
 
 def filter_rows(rows: list[Row], *, project: str = "", host: str = "") -> list[Row]:
@@ -146,8 +206,12 @@ def _alert_text(alert: Alert, now: str) -> str:
     return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
 
 
+def _read_note(row: Row, now: str) -> str:
+    return f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
+
+
 def _status(row: Row, now: str, *, brief: bool = False) -> str:
-    read = f" [{row.host}, read {age(row.read_at, now) or '?'} ago]" if row.stale else ""
+    read = f" [{_read_note(row, now)}]" if row.stale else ""
     if row.status in LIVE_STATUSES and row.status_since:
         return f"{row.status} {age(row.status_since, now)}{read}"
     if row.last_activity and row.status in ("unknown", "ended") and not brief:
@@ -192,14 +256,100 @@ def render_row(row: Row, now: str, *, indent: str = "", width: int = 0) -> str:
     return _clip(join(_status(row, now, brief=True), ""), width)
 
 
-def _lines(rows: list[Row], now: str, show_helpers: bool, width: int, color: bool) -> list[str]:
-    lines: list[str] = []
+def _status_note(row: Row, now: str, *, brief: bool = False) -> str:
+    """The part of the legacy status segment a `list_row` template does not already show."""
+    bits: list[str] = []
+    if row.status in LIVE_STATUSES and row.status_since:
+        bits.append(age(row.status_since, now))
+    elif row.last_activity and row.status in ("unknown", "ended") and not brief:
+        bits.append(f"({row.last_activity})")
+    if row.stale:
+        bits.append(f"[{_read_note(row, now)}]")
+    return " ".join(bits)
+
+
+def _ctx_for(
+    row: Row,
+    settings: Mapping[str, SettingsContext] | None,
+    default: SettingsContext | None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
+) -> SettingsContext | None:
+    ctx = (settings or {}).get(row.workstream_id) if row.workstream_id else None
+    local = not local_host or row.host == host_label(local_host)
+    if ctx is None and local and settings_for is not None and row.path:
+        ctx = settings_for(row.path)
+    return ctx or default
+
+
+def _report(errors: list[str] | None, exc: Exception) -> None:
+    if errors is not None and str(exc) not in errors:
+        errors.append(str(exc))
+
+
+def _template_line(
+    row: Row, templ: str, now: str, *, indent: str = "", width: int = 0, main: bool = True
+) -> str:
+    hidden = [h for h in row.helpers if not h.alerts] if main else []
+    helpers = f"(+{len(hidden)} helper{'s' if len(hidden) > 1 else ''})" if hidden else ""
+
+    def join(note: str, summary: str) -> str:
+        parts = [f"{indent}{row.glyph}", f"{row.agent or '':<9}", templ, note, summary, helpers, _outcome(row, now)]
+        return "  ".join(p for p in parts if p)
+
+    full = join(_status_note(row, now), f"— {row.summary}" if row.summary else "")
+    if not width or len(full) <= width:
+        return full
+    for note in (_status_note(row, now), _status_note(row, now, brief=True)):
+        room = width - len(join(note, "")) - len("  — ")
+        if row.summary and room >= MIN_SUMMARY_CHARS:
+            return join(note, f"— {_clip(row.summary, room)}")
+        if len(join(note, "")) <= width:
+            return join(note, "")
+    return _clip(join(_status_note(row, now, brief=True), ""), width)
+
+
+def _lines(
+    rows: list[Row],
+    now: str,
+    show_helpers: bool,
+    width: int,
+    color: bool,
+    settings: Mapping[str, SettingsContext] | None = None,
+    default_settings: SettingsContext | None = None,
+    template_errors: list[str] | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
+) -> list[str]:
+    if settings is None and default_settings is None and settings_for is None:
+        lines: list[str] = []
+        for row in rows:
+            line = render_row(row, now, width=width)
+            lines.append(f"{GRAY}{line}{RESET}" if color and row.done else line)
+            lines.extend(
+                render_row(h, now, indent="  ", width=width) for h in row.helpers if show_helpers or h.alerts
+            )
+        return lines
+    flat: list[tuple[Row, bool]] = []
     for row in rows:
-        line = render_row(row, now, width=width)
-        lines.append(f"{GRAY}{line}{RESET}" if color and row.done else line)
-        lines.extend(
-            render_row(h, now, indent="  ", width=width) for h in row.helpers if show_helpers or h.alerts
-        )
+        flat.append((row, True))
+        flat.extend((h, False) for h in row.helpers if show_helpers or h.alerts)
+    if not flat:
+        return []
+    ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row, _ in flat]
+    fallback_ctx = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
+    try:
+        templated = render_list_rows([row for row, _ in flat], fallback_ctx, row_contexts=ctxs)
+    except (ScreenTemplateError, TemplateSyntaxError) as exc:
+        _report(template_errors, exc)
+        return _lines(rows, now, show_helpers, width, color)
+    lines = []
+    for (row, main), templ in zip(flat, templated, strict=True):
+        if templ.strip():
+            line = _template_line(row, templ, now, indent="" if main else "  ", width=width, main=main)
+        else:
+            line = render_row(row, now, indent="" if main else "  ", width=width)
+        lines.append(f"{GRAY}{line}{RESET}" if color and main and row.done else line)
     return lines
 
 
@@ -208,29 +358,76 @@ def _group_header(name: str, count: int, width: int) -> str:
     return _clip(name, width - len(suffix)) + suffix if width and len(name + suffix) > width else name + suffix
 
 
-def _section(rows: list[Row], now: str, show_helpers: bool, group_by: str, width: int, color: bool) -> list[str]:
+def _section(
+    rows: list[Row],
+    now: str,
+    show_helpers: bool,
+    group_by: str,
+    width: int,
+    color: bool,
+    settings: Mapping[str, SettingsContext] | None = None,
+    default_settings: SettingsContext | None = None,
+    template_errors: list[str] | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
+) -> list[str]:
     if group_by not in GROUP_KEYS:
-        return _lines(rows, now, show_helpers, width, color)
+        return _lines(
+            rows, now, show_helpers, width, color, settings, default_settings, template_errors, settings_for,
+            local_host,
+        )
     groups: dict[str, list[Row]] = {}
     for row in rows:
         groups.setdefault(getattr(row, group_by) or f"(no {group_by})", []).append(row)
     out: list[str] = []
     for name, members in groups.items():
         out.append(_group_header(name, len(members), width))
-        out.extend(f"  {line}" for line in _lines(members, now, show_helpers, max(0, width - 2) if width else 0, color))
+        out.extend(
+            f"  {line}"
+            for line in _lines(
+                members, now, show_helpers, max(0, width - 2) if width else 0, color,
+                settings, default_settings, template_errors, settings_for, local_host,
+            )
+        )
     return out
 
 
 def render_list(
-    rows: list[Row], now: str, *, show_helpers: bool = False, group_by: str = "", width: int = 0, color: bool = False
+    rows: list[Row],
+    now: str,
+    *,
+    show_helpers: bool = False,
+    group_by: str = "",
+    width: int = 0,
+    color: bool = False,
+    settings: Mapping[str, SettingsContext] | None = None,
+    default_settings: SettingsContext | None = None,
+    template_errors: list[str] | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
 ) -> str:
-    """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale"."""
+    """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale".
+
+    Given settings, each row's lead segment is its `list_row` template; the status note, summary,
+    helper count and outcome (alerts, readiness, notes) still follow it. A template error is
+    appended to `template_errors` and that section falls back to the legacy row."""
+    if settings_for is not None and not local_host:
+        raise ValueError("render_list needs local_host when given settings_for")
     if not rows:
         return "No open workstreams, worktrees or sessions."
     current = [r for r in rows if not r.stale]
     stale = [r for r in rows if r.stale]
-    out = _section(current, now, show_helpers, group_by, width, color)
+    out = _section(
+        current, now, show_helpers, group_by, width, color, settings, default_settings, template_errors,
+        settings_for, local_host,
+    )
     if stale:
         out.append(_group_header("Stale", len(stale), width))
-        out.extend(f"  {line}" for line in _lines(stale, now, show_helpers, max(0, width - 2) if width else 0, color))
+        out.extend(
+            f"  {line}"
+            for line in _lines(
+                stale, now, show_helpers, max(0, width - 2) if width else 0, color,
+                settings, default_settings, template_errors, settings_for, local_host,
+            )
+        )
     return "\n".join(out)

@@ -1,6 +1,6 @@
 # ADR-0009: Agent capability contract, fallbacks, and subagent question routing
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 agents row, §4 command support table, §6 M1a criterion 4, B1–B5, B7, B9, B13, B14, E10
 - **Sources:** [#289][i289] / PR #293 ([agents §Missing features][agents-feat], [agents §Feature inventory][agents-inv]), [`opencode-local.md`][oc-local], B1–B5, B7, B9, B13, B14
@@ -23,7 +23,7 @@
 | `parallel-subagents` | Parallel launches (up to 20) | Background subagent launches in batches | Run one subagent at a time |
 | `ask-user` | `AskUserQuestion` in main session | `question` tool in main session | Print full self-contained question and end turn; never assume approval |
 | `background-wait` | Background `github-review-poll.sh` | Unverified (`U`); uses fallback when unavailable | Print notice that the user must rerun `/github-review-comments` |
-| `session-launch` | `adapters/launcher/claude.py` (`claude --bg`) | `adapters/launcher/opencode.py` (`opencode run --title '<label>' "$(cat <kickoff>)"` on the shared server; `lifecycle.session.prepare_launch` writes `fovea-pending-launch.json` (`<git-dir>/` in M1a; `<state-root>/worktrees/<hash>/` in M1b per B9) before spawn and step 1 of `<kickoff>` runs `fovea prompt kickoff`) | Print worktree and kickoff paths |
+| `session-launch` | `adapters/launcher/claude.py` (`claude --bg`) | `adapters/launcher/opencode.py` builds the TUI or `opencode run` command under a Fovea-chosen ID; `adapters/launcher/display.py` opens it in a terminal tab or headlessly ([0004](0004-session-identity-launch-and-linking.md)); `lifecycle.session.prepare_launch` writes `fovea-pending-launch.json` (`<git-dir>/` in M1a; `<state-root>/worktrees/<hash>/` in M1b per B9) before the target opens and step 1 of `<kickoff>` runs `fovea prompt kickoff` | Print worktree and kickoff paths |
 | `plan-gate` | `--permission-mode plan` at launch | None; uses fallback | Ask for plan approval via blocking `question` with a notice that the gate rests on written rules |
 | `session-list` | `claude agents --json` + worktrees, PRs, Fovea records | `opencode session list --format json` per worktree + worktrees, PRs, Fovea records | Inspect worktrees and PRs only, and report that sessions weren't checked |
 | `session-close` | `claude rm` in background sessions; fallback in interactive sessions | None; uses fallback | Print the session ID and how to close or delete it (`opencode session delete <native_id>` / `fovea dismiss <id>`) |
@@ -66,5 +66,5 @@ Subagents on Claude Code and OpenCode cannot prompt the user directly. When a su
 [agents-feat]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#missing-features
 [agents-inv]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#feature-inventory
 [oc-local]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/workflow/adapters/opencode-local.md
-[roadmap-cmd]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#commands
-[roadmap-m2]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#milestone-2
+[roadmap-cmd]: ../fovea-roadmap.md#commands
+[roadmap-m2]: ../fovea-roadmap.md#milestone-2

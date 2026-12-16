@@ -48,14 +48,14 @@ report.
 
 ## Load the project's context
 
-Run `project-config.sh find governor.md`. It prints `<path><TAB><repo|overlay>`: the
-repo's `.claude/governor.md` if committed, else the per-machine overlay copy (kept outside
+Run `fovea project-config find governor.md`. It prints `<path><TAB><repo|overlay>`: the
+repo's `.claude/governor.md` if present, else the per-machine overlay copy (kept outside
 the checkout, for repos whose config can't be committed). Read that file and **say which
 one you loaded** ("Loaded governor.md from the overlay: <path>"). It carries the facts
 this command can't know: the people involved, the planning docs, the tracker, the sibling
 repos, the adjacent systems, and any project-specific standing responsibilities.
 
-**If it exits non-zero**, say so and offer `project-config.sh init`, which scaffolds a
+**If it exits non-zero**, say so and offer `fovea project-config init`, which scaffolds a
 `governor.md` template in the overlay (never in the repo). A file that still holds the
 template's `<name> — <one line…>` placeholders is unfilled: say so and help fill it in. Governing without it means
 guessing at the tracker and the team.
@@ -63,7 +63,7 @@ guessing at the tracker and the team.
 Also read the repo's `CLAUDE.md` for layout and conventions. Prefer `governor.md`
 where the two disagree — it's the file written for this purpose.
 
-**Announce personal project Claude assets.** Run `project-config.sh list`. When it
+**Announce personal project Claude assets.** Run `fovea project-config list`. When it
 prints paths, the per-project overlay carries personal agents, commands, or skills for
 this repo (outside the checkout, so they can't be committed). Say in your first reply
 that they exist and where. They are not registered with Claude Code: an agent is
@@ -73,6 +73,9 @@ same-named asset wins. Empty output means none — say nothing.
 
 ## Writing tickets
 
+- **Include a `Fovea Workstream Slug: <slug>` line in the body**, following the workstream
+  naming default printed in step 1. The owner edits it before `/start`, and `fovea start`
+  uses it instead of distilling the title.
 - **Always include concrete acceptance criteria** — observable conditions someone else
   could check, not restatements of the title.
 - **Skip ticket-type debates** (story vs. task vs. chore). Pick the obvious one and move

@@ -18,13 +18,13 @@ Prepares a worktree, workstream record and kickoff for a ticket, then launches a
 
 Run `fovea start <group> --session <id>` from the repository (any checkout of it). It:
 
-- fetches the tickets (tracker module: "Fetch a ticket"), names the workstream from the head ticket (see the naming default printed in step 1), and creates the worktree and branch beside the main checkout;
+- fetches the tickets (tracker module: "Fetch a ticket"), names the workstream from the head ticket's `Fovea Workstream Slug` line or its title (see the naming default printed in step 1), and creates the worktree and branch beside the main checkout;
 - writes `<worktree>/.workstream.json` (`stage: plan`) and the open-workstream index entry;
 - marks each ticket in progress;
 - renders the kickoff (step 1 of which runs `fovea prompt kickoff`) into the worktree's git dir;
 - writes the pending-launch file, then launches the session as the workstream's lead with the launcher for your agent (`launch.launcher`; `bg` on Claude Code on macOS, `opencode` on OpenCode, `none` elsewhere).
 
-Useful flags: `--slug "<2-5 words>"` when the head title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard (`mem-guard.sh`) can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
+Useful flags: `--slug "<2-5 words>"` to override the head ticket's slug line or when its title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
 
 It prints `worktree=`, `branch=`, `workstream=`, `kickoff=`, `launcher=`, `launched=` and, when known, `session=`.
 
@@ -34,9 +34,9 @@ Read each ticket back (tracker module: "Fetch a ticket"). If it is not in progre
 
 ### 4. Report
 
-One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). When `fovea start` printed `open=`, give that command: it is how the owner reaches a session that has no terminal. Do not move into the new worktree yourself; the launched session does the work.
+One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). When `launcher=none`, also tell the owner the hand-started session must run `fovea takeover --here` in the worktree to link as the workstream lead. When `fovea start` printed `open=`, give that command: it is how the owner reaches a session that has no terminal. Do not move into the new worktree yourself; the launched session does the work.
 
 ## Failures
 
 - A failed fetch, worktree creation or launch stops that group; report it and continue with the next group only if the failure was specific to that ticket.
-- On OpenCode, a launch runs `opencode run` in the background on the shared server; the new session links itself when its kickoff runs `fovea prompt kickoff`. Check with `fovea list`.
+- On OpenCode, `opencode` opens a TUI tab in Terminal.app when the caller runs in Apple_Terminal or iTerm.app on macOS, and runs headless elsewhere (including tmux and VS Code terminals). `opencode-terminal` forces a Terminal.app tab; `opencode-headless` forces detached `opencode run`. Fovea links its chosen session ID as soon as the target opens. Check with `fovea list`.

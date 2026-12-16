@@ -1,14 +1,8 @@
-```
-░▒▓████████▓▒░    ░░▒▒▒▒▒░░    ░▒▓█▓▒░░▒▓█▓▒░▒▓████████▓▒░░▒▓██████▓▒░
-░▒▓█▓▒░         ░▒▒▒▒▒▒▒▒▒▒▒░  ░▒▓█▓▒░░▒▓█▓▒░▒▓█▓▒░      ░▒▓█▓▒░░▒▓█▓▒░
-░▒▓█▓▒░        ░▒▒▒▒█████▒▒▒▒░  ░▒▓█▓▒▒▓█▓▒░░▒▓█▓▒░      ░▒▓█▓▒░░▒▓█▓▒░
-░▒▓██████▓▒░   ░▒▒▒███████▒▒▒░  ░▒▓█▓▒▒▓█▓▒░░▒▓██████▓▒░ ░▒▓████████▓▒░
-░▒▓█▓▒░        ░▒▒▒▒█████▒▒▒▒░   ░▒▓█▓▓█▓▒░ ░▒▓█▓▒░      ░▒▓█▓▒░░▒▓█▓▒░
-░▒▓█▓▒░         ░▒▒▒▒▒▒▒▒▒▒▒░    ░▒▓█▓▓█▓▒░ ░▒▓█▓▒░      ░▒▓█▓▒░░▒▓█▓▒░
-░▒▓█▓▒░           ░░▒▒▒▒▒░░       ░▒▓██▓▒░  ░▒▓████████▓▒░▒▓█▓▒░░▒▓█▓▒░
-```
+# Fovea: An Agentic Dev Workflow
 
-# Fovea: Stay Focused
+<p align="center">
+  <img src="img/logo.png" alt="Fovea logo">
+</p>
 
 ## Human Attention Is Your Bottleneck
 
@@ -29,7 +23,7 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 - Easy-to-read summaries always visible in all session lists
 - Tooling to bring the most urgent session to your attention
 - Tooling to help you initiate parallel work without generating time-consuming conflicts
-- Switch between agents. Out of claude tokens? Continue sessions in Opencode, Codex, or Antigravity with an uninterrupted process
+- Switch between agents (planned). Out of claude tokens? Continue sessions in Opencode, Codex, or Antigravity with an uninterrupted process
 
 ## Glossary
 
@@ -41,13 +35,27 @@ Fovea is an an agentic development workflow for maximizing your most limited res
 
 ```sh
 uv tool install --editable <clone>   # fovea and fovea-hook into ~/.local/bin, on their own Python 3.13
-fovea install                        # OpenCode wrappers and config, the wm shim
+fovea install                        # OpenCode, Codex and Antigravity wrappers, config, the wm shim
 fovea install --check                # rerun the shim check alone
 ```
 
 Keep `~/.local/bin` ahead of pyenv, asdf and mise `shims` directories on `PATH`; `fovea install` warns when `fovea`, `fovea-hook` or its interpreter resolves through one. On macOS every nested `#!` exec leaks about 1 KB of wired kernel memory until reboot ([pyenv/pyenv#3674](https://github.com/pyenv/pyenv/issues/3674)). A pyenv shim runs 14–16 scripts per call, so each statusline refresh or hook event leaks 15–21 KB and adds about 120 ms.
 
 Budget gate for the installed hot path: `FOVEA_BENCH=1 uv run pytest tests/test_hot_path_budget.py`.
+
+### Other hosts
+
+`fovea list` reads each configured host over `hc exec`. Name hosts as `hc machine ls` does, in `~/.config/fovea/config.yaml`:
+
+```yaml
+hosts:
+  tower:
+    command: /home/me/.local/bin/fovea              # default: fovea
+    path: /home/me/.local/bin:/home/me/.opencode/bin:/usr/bin:/bin  # fovea, hc and the agents
+    timeout: 8                                       # seconds
+```
+
+Each host needs at least one of these keys to be read. A host that can't be read shows its last data as stale. Its herdr core ID and Fovea host ID are bound on first read in `<state-root>/host-bindings.json`; after reinstalling a host, remove its entry there.
 
 ### Available Commands
 

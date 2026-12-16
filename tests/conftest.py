@@ -10,8 +10,10 @@ import pytest
 
 AGENT_ENV_VARS = (
     "HC_TERMINAL_ID",
+    "HC_SCOPE",
     "CLAUDECODE",
     "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_PID",
     "OPENCODE",
     "OPENCODE_SESSION_ID",
 )
@@ -31,6 +33,16 @@ def github_offline(monkeypatch: pytest.MonkeyPatch) -> None:
         raise ForgeError("GitHub is offline in tests")
 
     monkeypatch.setattr("fovea.commands.pr_cache.fetch_status", offline)
+
+
+@pytest.fixture(autouse=True)
+def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the real `hc`; tests that need one patch `herdr._run`."""
+
+    def absent(argv: list[str], **_: object) -> object:
+        raise FileNotFoundError("hc")
+
+    monkeypatch.setattr("fovea.adapters.ui.herdr._run", absent)
 
 
 @pytest.fixture

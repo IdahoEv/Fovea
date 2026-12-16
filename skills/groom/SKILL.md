@@ -15,7 +15,7 @@ conduct (reply style, stay in the primary worktree).
 
 ## Gather
 
-Locate the project's governor file with `project-config.sh find governor.md`; if it
+Locate the project's governor file with `fovea project-config find governor.md`; if it
 exits non-zero, say so and stop. Then, in parallel:
 
 - Open tickets from the tracker named there, with body, estimate, dependencies,
@@ -71,8 +71,9 @@ missing, propose options only where a sensible default exists, and don't invent 
 4. Show the exact edit, then confirm it with `AskUserQuestion`, putting the full text in
    the question. Apply only on a yes.
 5. Apply through the tracker: `gh issue edit` / `create` / `comment` on GitHub, the
-   Shortcut MCP tools on Shortcut. A split creates the new ticket and links it from the
-   original; confirm each.
+   Shortcut MCP tools on Shortcut. Every created or edited ticket body includes a
+   `Fovea Workstream Slug: <slug>` line, following the workstream naming default printed
+   in step 1. A split creates the new ticket and links it from the original; confirm each.
 6. Move to the next ticket. At the end, list refs as updated, split, parked, skipped.
 
 $ARGUMENTS

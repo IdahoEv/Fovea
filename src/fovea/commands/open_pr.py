@@ -141,10 +141,14 @@ def handle(args: argparse.Namespace) -> int:
         created = existing is None or existing.state != "open"
         if created:
             tickets = tuple(TicketFact(provider=str(t.get("provider")), id=str(t.get("id"))) for t in record.get("tickets", []))
-            naming = NamingContext(tickets=tickets, slug=str(record.get("slug", "")))
-            title = str(record.get("title") or "") or surface_name("pr", naming, ctx)
-            if tickets and record.get("title"):
-                title = f"{surface_name('key', naming, ctx)}: {record['title']}"
+            slug = str(record.get("slug", ""))
+            naming = NamingContext(tickets=tickets, slug=slug)
+            if slug:
+                title = surface_name("pr", naming, ctx)
+            else:
+                title = str(record.get("title") or "") or surface_name("pr", naming, ctx)
+                if tickets and record.get("title"):
+                    title = f"{surface_name('key', naming, ctx)}: {record['title']}"
             pr = forge.create_pr(repo, branch=branch, base=base, title=title, body_file=body_file,
                                  draft=args.draft, cwd=str(worktree))
         else:

@@ -17,6 +17,22 @@ _REFERENCE = re.compile(
     re.ASCII,
 )
 _ELLIPSIS = "…"
+STYLE_RESET = "\x1b[0m"
+_LINK_END = "\x1b]8;;\a"
+_ESCAPE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;[^\a]*\a")
+_CUT_ESCAPE = re.compile(r"\x1b(\[[0-9;]*|\][^\a]*)?$")
+
+
+def visible_width(text: str) -> int:
+    # An escape cut off at the end counts as hidden too, so width never shrinks as a line grows.
+    return len(_ESCAPE.sub("", _CUT_ESCAPE.sub("", text)))
+
+
+def closed_line(line: str) -> str:
+    """A width cut can land inside an escape sequence or leave a color or link open."""
+    whole = _CUT_ESCAPE.sub("", line)
+    open_link = whole.count("\x1b]8;;") % 2
+    return whole + (_LINK_END if open_link else "") + (STYLE_RESET if "\x1b" in whole else "")
 
 
 class TemplateSyntaxError(ValueError):
@@ -35,6 +51,9 @@ class TemplateValue:
     unavailable: str = ""
     quality: Literal["reported", "estimated", "lower_bound"] = "reported"
     stale: bool = False
+    style: str = ""
+    paint: Callable[[str], str] | None = None
+    """Adds markup to the text after width shortening, so a cut never lands inside it."""
 
 
 @dataclass(frozen=True)
@@ -43,8 +62,10 @@ class _DisplayValue:
     prefix: str = ""
     suffix: str = ""
 
+    paint: Callable[[str], str] | None = None
+
     def decorate(self, text: str) -> str:
-        return self.prefix + text + self.suffix
+        return self.prefix + (self.paint(text) if self.paint else text) + self.suffix
 
 
 @dataclass(frozen=True)
@@ -68,7 +89,9 @@ class _Field:
             prefix, suffix = "≥", " (incomplete)"
         if value.stale:
             suffix += " (stale)"
-        return _DisplayValue(value.text, prefix, suffix)
+        if value.style:
+            prefix, suffix = value.style + prefix, suffix + STYLE_RESET
+        return _DisplayValue(value.text, prefix, suffix, value.paint)
 
 
 class _Group(Enum):
@@ -232,6 +255,23 @@ def _shorten_field(
         return render_shortened(kept)
     texts[field.index] = best_text
     return best_line
+
+
+@dataclass(frozen=True)
+class FieldReference:
+    key: str
+    fallback: str | None
+
+
+def template_fields(template: str | Sequence[str]) -> list[FieldReference]:
+    """Each item a template refers to, once, in order of first appearance."""
+    fields: list[_Field] = []
+    for entry in (template,) if isinstance(template, str) else template:
+        _parse_entry(entry, fields)
+    first: dict[str, FieldReference] = {}
+    for field in fields:
+        first.setdefault(field.key, FieldReference(field.key, field.fallback))
+    return list(first.values())
 
 
 def render_line(

@@ -115,6 +115,14 @@ def test_pending_launch_is_written_before_spawn_and_consumed_once(
     assert not second.linked and "workstream_id" not in second.record and "role" not in second.record
 
 
+def test_pending_launch_never_records_the_callers_terminal(
+    env: LifecycleEnv, worktree: Path, ws: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HC_TERMINAL_ID", "caller-terminal")
+    target = session_lc.prepare_launch(worktree, tool="claude", workstream_id=ws["id"], role="lead", env=env)
+    assert "herdr" not in json.loads(target.read_text(encoding="utf-8"))
+
+
 def test_expired_pending_launch_is_deleted_without_linking(
     env: LifecycleEnv, worktree: Path, ws: dict[str, Any], clock: Clock
 ) -> None:
@@ -364,6 +372,15 @@ def test_talk_purpose_unlinks_but_agent_guess_never_overrides_user(
     assert rec["purpose"] == "talk" and "workstream_id" not in rec
     rec = session_lc.set_purpose(sid, "implement", source="agent", env=env)
     assert rec["purpose"] == "talk"
+
+
+def test_agent_governor_purpose_unlinks_a_linked_session(
+    env: LifecycleEnv, worktree: Path, ws: dict[str, Any]
+) -> None:
+    sid = _linked(env, worktree, ws, "claude", "gov-agent", "helper")
+    rec = session_lc.set_purpose(sid, "governor", source="agent", env=env)
+    assert rec["purpose"] == "governor" and rec["purpose_source"] == "agent"
+    assert "workstream_id" not in rec and "role" not in rec
 
 
 # --- /clear and fork carry-over ------------------------------------------------------------------

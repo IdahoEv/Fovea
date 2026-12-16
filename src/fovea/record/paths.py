@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+
+from fovea.remote_url import repo_key
 
 WORKSTREAM_FILENAME = ".workstream.json"
 PENDING_LAUNCH_FILENAME = "fovea-pending-launch.json"
@@ -73,6 +74,14 @@ def readings_path(session_id: str, root: Path | None = None) -> Path:
 
 def cache_host_path(host_id: str, root: Path | None = None) -> Path:
     return (root or state_root()) / "cache" / "hosts" / f"{_component(host_id, 'host id')}.json"
+
+
+def drop_copy_path(workstream_id: str, root: Path | None = None) -> Path:
+    return (root or state_root()) / "drops" / f"{_component(workstream_id, 'workstream id')}.json"
+
+
+def host_bindings_path(root: Path | None = None) -> Path:
+    return (root or state_root()) / "host-bindings.json"
 
 
 def cache_pr_path(owner: str, repo: str, number: int, root: Path | None = None) -> Path:
@@ -154,9 +163,6 @@ def info_exclude_path(gitdir: Path) -> Path:
     return common_dir(gitdir) / "info" / "exclude"
 
 
-_SLUG_RE = re.compile(r"(?:[:/])([^/:]+)/([^/]+?)(?:\.git)?/?$")
-
-
 def repo_slug(gitdir: Path, remote: str = "origin") -> str:
     """`owner/name` from the remote URL in the git config, else the repository directory name."""
     common = common_dir(gitdir)
@@ -170,8 +176,8 @@ def repo_slug(gitdir: Path, remote: str = "origin") -> str:
         if line.startswith("["):
             in_remote = line == f'[remote "{remote}"]'
         elif in_remote and line.startswith("url") and "=" in line:
-            m = _SLUG_RE.search(line.split("=", 1)[1].strip())
-            if m:
-                return f"{m.group(1)}/{m.group(2)}"
-    parent = common.parent if common.name == ".git" else common
+            key = repo_key(line.split("=", 1)[1].strip())
+            if key:
+                return key
+    parent = common.parent if common.name in (".git", ".bare") else common
     return parent.name.removesuffix(".git")

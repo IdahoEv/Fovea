@@ -1,6 +1,6 @@
 # ADR-0010: M1 telemetry recording subset and record-destruction gate
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 telemetry and migration rows, §6 M1a criterion 5, B8
 - **Sources:** [#279][i279] / PR #285 ([telemetry design][telemetry], [telemetry migration][telemetry-mig]), [#274][i274] ([lifecycle §Before a record is destroyed][lifecycle-destroy]), [roadmap §Telemetry][roadmap-tel], B8
@@ -60,4 +60,4 @@ The writer validates each event against its type allowlist, never stores prompts
 [telemetry]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea/telemetry-design.md
 [telemetry-mig]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workflow-telemetry-migration.md
 [lifecycle-destroy]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-lifecycle.md#before-a-record-is-destroyed
-[roadmap-tel]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea-roadmap.md#telemetry
+[roadmap-tel]: ../fovea-roadmap.md#telemetry

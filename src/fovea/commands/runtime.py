@@ -11,6 +11,7 @@ from typing import Any
 from fovea.adapters.agent import claude, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
+from fovea.contracts import StopResult
 from fovea.lifecycle import projects
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
@@ -45,6 +46,7 @@ def settings_for(
     base_config_path: str | None = None,
     xdg_config_home: str | Path | None = None,
     worktree: Path | None = None,
+    base_ref: str = "",
 ) -> SettingsContext:
     wt = worktree if worktree is not None else paths.find_worktree_root(cwd)
     gitdir = paths.git_dir(wt) if wt is not None else None
@@ -57,7 +59,7 @@ def settings_for(
         base_yaml = bp.read_text(encoding="utf-8")
         base_file = f"{bp} (base branch)"
     elif wt is not None and gitdir is not None and (paths.common_dir(gitdir) / "objects").is_dir():
-        ref = git.base_ref(wt)
+        ref = base_ref or git.base_ref(wt)
         base_yaml = git.show_file(wt, ref, ".fovea/config.yaml")
         base_file = f"{ref}:.fovea/config.yaml (base branch)"
     return _hook_settings_for(
@@ -103,6 +105,17 @@ class ClaudeProbe:
             background=self._background_ids,
         )
 
+    def stop_session(self, record: Record) -> StopResult:
+        proc = record.get("process") if isinstance(record.get("process"), dict) else {}
+        assert isinstance(proc, dict)
+        raw_pid = proc.get("pid")
+        pid = raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None
+        return claude.stop_session(
+            str(record.get("native_id", "")),
+            pid=pid,
+            process_started_at=str(proc.get("started_at", "")),
+        )
+
 
 class OpenCodeProbe:
     tool = "opencode"
@@ -129,6 +142,9 @@ class OpenCodeProbe:
             listed=self._listed,
         )
 
+    def stop_session(self, record: Record) -> StopResult:
+        return opencode.stop_session(str(record.get("native_id", "")))
+
 
 PROBES: dict[str, type[ClaudeProbe] | type[OpenCodeProbe]] = {"claude": ClaudeProbe, "opencode": OpenCodeProbe}
 
@@ -136,6 +152,13 @@ PROBES: dict[str, type[ClaudeProbe] | type[OpenCodeProbe]] = {"claude": ClaudePr
 def probe_for(tool: str) -> ClaudeProbe | OpenCodeProbe | None:
     cls = PROBES.get(tool)
     return cls() if cls is not None else None
+
+
+def env_caller_session_id() -> str:
+    tool = detect.calling_tool(os.environ)
+    probe = probe_for(tool)
+    native = probe.env_native_id() if probe is not None else ""
+    return session_lc.session_id_of(tool, native) if native else ""
 
 
 def running_check(caller_session_id: str = "") -> session_lc.RunningCheck:

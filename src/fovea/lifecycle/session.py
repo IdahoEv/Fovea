@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -189,9 +188,8 @@ def prepare_launch(
         declaration["purpose"] = purpose
     if launch_id:
         declaration["launch_id"] = launch_id
-    terminal = os.environ.get("HC_TERMINAL_ID", "")
-    if herdr or terminal:
-        declaration["herdr"] = herdr or {"terminal": terminal}
+    if herdr:
+        declaration["herdr"] = herdr
     return record_write.write_pending_launch(worktree, declaration, root=env.state_root)
 
 
@@ -498,9 +496,27 @@ def set_purpose(session_id: str, purpose: str, *, source: str, env: LifecycleEnv
     written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)
     current = written or query.read_session(session_id, env.state_root)
     assert current is not None
-    if written is not None and purpose in UNLINKING_PURPOSES and source != "agent":
+    if written is not None and purpose in UNLINKING_PURPOSES:
         return unlink(session_id, reason="purpose", env=env) or current
     return current
+
+
+def set_summary(session_id: str, text: str, *, source: str, env: LifecycleEnv) -> Record | None:
+    """Returns None, writing nothing, when `source` may not replace the user's own summary."""
+    summary = " ".join(text.split())
+    if not summary:
+        raise ValueError("the summary is empty")
+
+    def mutate(rec: Record | None) -> Record | None:
+        if rec is None:
+            raise RecordError(f"no session record {session_id}")
+        if source != "user" and rec.get("summary_source") == "user":
+            return None
+        rec["summary"] = summary
+        rec["summary_source"] = source
+        return rec
+
+    return record_write.update_session(session_id, mutate, root=env.state_root, now=env.now())
 
 
 def destroy(session_id: str, *, env: LifecycleEnv, tickets: list[dict[str, str]] | None = None) -> Record | None:

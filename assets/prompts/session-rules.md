@@ -28,8 +28,8 @@ These rules apply to every Fovea command and kickoff. `fovea prompt` prints them
 
 ## Agents other than Claude Code
 
-- Commands are written for Claude Code. On another agent, its backend adapter (printed below the settings) maps each Claude construct (skills, `fovea:<agent>` subagents, `AskUserQuestion`, `${CLAUDE_PLUGIN_ROOT}`) to that agent's equivalent. Follow the adapter's table.
+- Commands are written for Claude Code. On another agent, its backend adapter (printed below the settings) maps each Claude construct (skills, `fovea:<agent>` subagents, `AskUserQuestion`, `${CLAUDE_PLUGIN_ROOT}`) to that agent's equivalent. Follow the adapter's run protocol where it has one, then its construct map.
 
 ## Transitional tools (M1a)
 
-- Some commands call workflow scripts that still ship outside Fovea during M1a (for example `pr-body.sh`, `finalize-run.sh`, `sync-run.sh`, `merge-run.sh`, `request-review.sh`, `review-unattended.sh`, `project-config.sh`). If one is not on `PATH`, stop and report which one; do not improvise its job.
+- Some commands call workflow scripts that still ship outside Fovea during M1a (for example `pr-body.sh`, `finalize-run.sh`, `request-review.sh`, `review-unattended.sh`). If one is not on `PATH`, stop and report which one; do not improvise its job.

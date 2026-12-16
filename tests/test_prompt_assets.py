@@ -12,6 +12,8 @@ from typing import Any
 import pytest
 import yaml
 
+from fovea.install.assets import M1A_OPENCODE_COMMANDS
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ROOT / "skills"
 PROC_SKILLS = ROOT / "assets" / "skills"
@@ -37,8 +39,39 @@ CLAUDE_CONSTRUCTS = (
     "github-review-poll.sh", "Co-Authored-By", "mcp__shortcut__",
 )
 ALWAYS_PRESENT = {"fovea prompt <command>", "fovea phase", "fovea:<agent>", "${CLAUDE_PLUGIN_ROOT}"}
-PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|/Users/|wf-event\.sh")
+PERSONAL = re.compile(r"\bEvan\b|chezmoi|Notion|local-review-only|~/\.claude/|~/\.agents|/Users/|wf-event\.sh")
+# Docs the project or the host supplies, so they are not Fovea assets and cannot be path-checked here.
+PROJECT_DOCS = frozenset({
+    "CLAUDE.md", "AGENTS.md", "governor.md", "project-review.md", "workflow/adapters/claude-cloud.md",
+})
+PROJECT_DOC_PREFIXES = (".claude/",)
+FOLLOW_VERB = re.compile(r"(?i)\bfollow\w*")
+MD_DOC_REF = re.compile(r"`([^`\n]+\.md)`")
 LINE_LIMITS = {"command": 150, "skill": 200, "agent": 40, "session-rules": 100, "default": 40, "provider": 80}
+SCRIPT_SUFFIXES = (".sh", ".bash", ".zsh", ".py")
+SCRIPT_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_${}<>./~-])"
+    r"("
+    r"(?:\$\{[A-Za-z0-9_]+\}/|\$[A-Za-z0-9_]+/|<[A-Za-z0-9_-]+>/|~/|\.\.?/|/)?"
+    r"(?:[A-Za-z0-9_.-]+/)*"
+    r"[A-Za-z0-9_.-]+\.(?:sh|bash|zsh|py)"
+    r")"
+    r"(?!(?:\.[A-Za-z0-9_-]|[A-Za-z0-9_-]))"
+)
+# Transitional outside dotfiles helpers (ADR-0011). Shrinks to empty across #81 and N1-N8.
+EXTERNAL_HELPER_ALLOWLIST = frozenset({
+    "finalize-check.sh",
+    "finalize-run.sh",
+    "migrate-use-when.sh",
+    "pr-body.sh",
+    "prune-worktrees.sh",
+    "request-review.sh",
+    "review-unattended.sh",
+    "session-label.sh",
+    "wf-event.sh",
+})
+# Generic documentation placeholders in lint-command examples; never real scripts, so checked by exact token.
+GENERIC_PLACEHOLDER_REFS = frozenset({"path/to/file.py", "path/to/file.ts", "path/to/other.ts"})
 
 
 def frontmatter(path: Path) -> dict[str, Any]:
@@ -123,6 +156,105 @@ def test_every_referenced_agent_skill_and_plugin_path_exists() -> None:
             assert (PROC_SKILLS / skill / "SKILL.md").is_file(), f"{path.stem}: skill {skill} missing"
 
 
+def followed_docs(text: str) -> list[str]:
+    return [
+        ref
+        for line in text.splitlines()
+        if (verb := FOLLOW_VERB.search(line))
+        for ref in MD_DOC_REF.findall(line[verb.end():])
+    ]
+
+
+def is_known_doc(ref: str) -> bool:
+    target = re.sub(r"^(?:\$\{CLAUDE_PLUGIN_ROOT\}/|\./)+", "", ref)
+    return target in PROJECT_DOCS or target.startswith(PROJECT_DOC_PREFIXES) or (ROOT / target).is_file()
+
+
+def test_start_never_creates_a_missing_in_progress_label() -> None:
+    tracker = (PROMPTS / "providers" / "tracker" / "github.md").read_text(encoding="utf-8")
+    section = tracker.split("## Mark in progress", 1)[1].split("\n## ", 1)[0]
+    assert "start comment is enough" in section
+    assert "never create the label" in section and "`gh label create`" in section
+    skill = (SKILLS / "start" / "SKILL.md").read_text(encoding="utf-8")
+    step = next(line for line in skill.splitlines() if "Mark in progress" in line and "Fetch a ticket" in line)
+    assert "tracker module's \"Mark in progress\" action" in step
+    assert "start comment is enough" not in skill and "never create the label" not in skill
+    for path in shipped_prompt_files():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if "label create" in line:
+                assert "never" in line.lower(), f"{path.relative_to(ROOT)}: tells the agent to create a label"
+
+
+def test_unattended_stop_accepts_only_sign_off_and_no_valid_fixes() -> None:
+    text = (SKILLS / "github-review-comments" / "SKILL.md").read_text(encoding="utf-8")
+    stop = next(line for line in text.splitlines() if line.startswith("**Stop procedure"))
+    accept_clause = stop.split("Only acceptance stops")[1].split("Any other stop")[0]
+    assert "`fovea phase --review G ok --session <id>`" in accept_clause
+    assert "`fovea phase --review G next --session <id>`" in accept_clause
+    assert '"reviewer sign-off"' in accept_clause and '"no valid fixes"' in accept_clause
+    assert "if a GitHub round is running" in accept_clause and "if none is running" in accept_clause
+    assert "unless" not in accept_clause and "already accepted" not in accept_clause
+    reject_clause = stop.split("Any other stop")[1].split("Then run")[0]
+    for reason in ("round cap", "failed commit or push", "no PR", "poll timeout", "reviewer unavailable"):
+        assert reason in reject_clause, reason
+    assert "never run `--review G ok`" in reject_clause
+    exits = [line for line in text.splitlines() if "stop procedure" in line and "no valid fixes" in line]
+    assert len(exits) == 2, exits
+    for line in exits:
+        assert "records the round accepted" in line
+        assert "instead" in line
+    round_cap = next(line for line in text.splitlines() if "last=1" in line and "once the actions are posted" in line)
+    assert "files were pushed" in round_cap, round_cap
+
+
+def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
+    text = (PROMPTS / "backends" / "opencode.md").read_text(encoding="utf-8")
+    assert re.search(r"`<fovea_root>/skills/<name>/SKILL\.md` and follow it", text)
+    assert re.search(r"Never substitute a same-named command, skill, or script from another source", text)
+    assert "skills directory already links each shipped skill" in text
+    assert "`skills` config already points" not in text
+
+
+def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
+    named = {
+        span.strip("/").split()[0]
+        for path in PROMPTS.joinpath("kickoff").glob("*.md")
+        for span in re.findall(r"`(/[^`\n]*)`", path.read_text(encoding="utf-8"))
+    }
+    assert {"local-review-cycle", "open-pr", "github-review-comments", "land", "start"} <= named
+    for name in sorted(named):
+        assert name in REGISTRY, f"kickoff names /{name}, which is not a registered command"
+        assert "opencode" in REGISTRY[name]["agents"], f"kickoff names /{name}, which OpenCode cannot run"
+        assert name in M1A_OPENCODE_COMMANDS, f"kickoff names /{name}, which fovea install does not ship to OpenCode"
+        assert (SKILLS / name / "SKILL.md").is_file(), f"kickoff names /{name}, which has no SKILL.md"
+
+
+def test_followed_markdown_docs_are_shipped_or_project_owned() -> None:
+    problems = [
+        f"{path.relative_to(ROOT)}: follows {ref}"
+        for path in shipped_prompt_files()
+        for ref in followed_docs(path.read_text(encoding="utf-8"))
+        if not is_known_doc(ref)
+    ]
+    assert problems == [], "\n".join(problems)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Follow `merge.md` in full.", ["merge.md"]),
+    ("follow `merge-run.sh`, then `docs/local/notes.md`.", ["docs/local/notes.md"]),
+    ("Write the catalog to `<repo>/.scratch/audit.md`, following the convention.", []),
+    ("Read `.claude/governor.md` for the tracker.", []),
+])
+def test_followed_docs_names_every_doc_a_follow_line_points_at(text: str, expected: list[str]) -> None:
+    assert followed_docs(text) == expected
+
+
+def test_known_docs_cover_project_owned_paths_and_plugin_assets() -> None:
+    assert is_known_doc(".claude/finalize-notes.md")
+    assert is_known_doc("${CLAUDE_PLUGIN_ROOT}/skills/merge/SKILL.md")
+    assert not is_known_doc("merge.md")
+
+
 def test_command_skills_start_with_fovea_prompt() -> None:
     for name in command_skills() - {"implement", "talk"}:
         assert f"`fovea prompt {name}`" in (SKILLS / name / "SKILL.md").read_text(encoding="utf-8"), name
@@ -166,10 +298,17 @@ def test_construct_map_is_bidirectional(backend: str) -> None:
     assert not unused, f"{backend} rows for constructs no prompt uses: {sorted(unused)}"
 
 
+def test_agy_adapter_does_not_hardcode_the_default_wrapper_dir() -> None:
+    text = (PROMPTS / "backends" / "agy.md").read_text(encoding="utf-8")
+    assert "~/.gemini/config" not in text
+
+
 @pytest.mark.parametrize("backend", ["codex", "agy"])
 def test_sandboxed_backends_retry_on_eperm(backend: str) -> None:
     text = (PROMPTS / "backends" / f"{backend}.md").read_text(encoding="utf-8")
     assert "EPERM" in text and "EROFS" in text
+    if backend == "agy":
+        assert "ENOENT" in text and "FileNotFoundError" in text
 
 
 def test_shared_prompts_hold_no_personal_or_legacy_references() -> None:
@@ -336,7 +475,11 @@ def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> 
 
 
 @pytest.mark.parametrize(
-    "path", [SKILLS / "github-review-comments" / "SKILL.md", PROC_SKILLS / "github-review-procedure" / "SKILL.md"]
+    "path",
+    [
+        SKILLS / "github-review-comments" / "SKILL.md",
+        PROC_SKILLS / "github-review-procedure" / "SKILL.md",
+    ],
 )
 def test_github_rounds_start_with_next_before_any_accept(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
@@ -344,6 +487,25 @@ def test_github_rounds_start_with_next_before_any_accept(path: Path) -> None:
     accept = text.find("`fovea phase --review G ok")
     assert start != -1 and accept != -1 and start < accept
     assert not re.search(r"--review G <n>", text)
+
+
+def test_ticket_drafting_prompts_include_the_workstream_slug_line() -> None:
+    drafting = [
+        SKILLS / "governor" / "SKILL.md",
+        SKILLS / "groom" / "SKILL.md",
+        SKILLS / "project-review-apply" / "SKILL.md",
+        PROC_SKILLS / "project-review-apply-procedure" / "SKILL.md",
+    ]
+    for path in drafting:
+        assert "Fovea Workstream Slug: <slug>" in path.read_text(encoding="utf-8"), path
+    for name in ("governor", "groom", "project-review-apply"):
+        assert "naming" in REGISTRY[name]["defaults"], name
+
+    naming = (PROMPTS / "defaults" / "naming.md").read_text(encoding="utf-8")
+    assert "Fovea Workstream Slug: <slug>" in naming
+    assert "--slug" in naming and "head ticket" in naming
+    assert "later tickets" in naming and "falls back" in naming
+    assert "at most 30 characters" in naming
 
 
 def test_every_attn_call_names_its_cause_and_request() -> None:
@@ -361,3 +523,172 @@ def test_github_procedure_closes_the_round_when_no_comments_remain() -> None:
     text = (PROC_SKILLS / "github-review-procedure" / "SKILL.md").read_text(encoding="utf-8")
     exit_line = next(line for line in text.splitlines() if line.startswith("- **No unresolved comments**"))
     assert "`fovea phase --review G ok --session <id>`" in exit_line
+
+
+def _shipped_scripts(root: Path) -> tuple[set[str], set[str]]:
+    files: list[Path] = []
+    for folder in (root / "assets", root / "hooks"):
+        if folder.is_dir():
+            files += [p for p in folder.rglob("*") if p.is_file() and p.suffix in SCRIPT_SUFFIXES]
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        for entry in skills_dir.iterdir():
+            if entry.is_dir() and not entry.is_symlink():
+                files += [p for p in entry.rglob("*") if p.is_file() and p.suffix in SCRIPT_SUFFIXES]
+    rel_paths = {p.relative_to(root).as_posix() for p in files}
+    basenames = {p.name for p in files}
+    return rel_paths, basenames
+
+
+def _shipped_text_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        for entry in sorted(skills_dir.iterdir()):
+            if entry.is_dir() and not entry.is_symlink():
+                files += sorted(p for p in entry.rglob("*") if p.is_file())
+    for folder in (root / "assets", root / "agents", root / "hooks"):
+        if folder.is_dir():
+            files += sorted(p for p in folder.rglob("*") if p.is_file())
+    return files
+
+
+def audit_shipped_script_references(
+    root: Path = ROOT,
+    allowlist: frozenset[str] = EXTERNAL_HELPER_ALLOWLIST,
+) -> tuple[list[str], set[str]]:
+    """Return (unshipped_offenders, stale_allowlist_entries) across all shipped prompts, skills, and scripts."""
+    shipped_rel_paths, shipped_basenames = _shipped_scripts(root)
+    offenders: list[str] = []
+    used_allowlist: set[str] = set()
+
+    for path in _shipped_text_files(root):
+        rel_file = path.relative_to(root).as_posix()
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for match in SCRIPT_REF_RE.finditer(line):
+                token = match.group(1)
+                if token in GENERIC_PLACEHOLDER_REFS:
+                    continue
+                if "/" in token:
+                    normalized = token
+                    for prefix in ("${CLAUDE_PLUGIN_ROOT}/", "<fovea_root>/"):
+                        if normalized.startswith(prefix):
+                            normalized = normalized.removeprefix(prefix)
+                            break
+                    if normalized in shipped_rel_paths:
+                        continue
+                    offenders.append(f"{rel_file}:{lineno}: {token}")
+                elif token in shipped_basenames:
+                    continue
+                elif token in allowlist:
+                    used_allowlist.add(token)
+                else:
+                    offenders.append(f"{rel_file}:{lineno}: {token}")
+
+    stale = set(allowlist) - used_allowlist
+    return offenders, stale
+
+
+def test_shipped_files_do_not_name_retired_project_config_script() -> None:
+    named = [
+        f"{path.relative_to(ROOT)}:{lineno}"
+        for path in _shipped_text_files(ROOT)
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if "project-config.sh" in line
+    ]
+    assert named == []
+
+
+def test_shipped_prompts_and_skills_name_only_shipped_or_allowlisted_scripts() -> None:
+    _, shipped_basenames = _shipped_scripts(ROOT)
+    overlap = set(EXTERNAL_HELPER_ALLOWLIST) & shipped_basenames
+    assert not overlap, f"shipped scripts must leave EXTERNAL_HELPER_ALLOWLIST: {sorted(overlap)}"
+    offenders, stale = audit_shipped_script_references(ROOT, EXTERNAL_HELPER_ALLOWLIST)
+    assert not offenders, "Unshipped scripts outside EXTERNAL_HELPER_ALLOWLIST:\n" + "\n".join(offenders)
+    assert not stale, f"Unused EXTERNAL_HELPER_ALLOWLIST entries (shrink the allowlist): {sorted(stale)}"
+
+
+def test_helper_allowlist_entries_have_dispositions_in_adr_0011() -> None:
+    adr = (ROOT / "docs" / "adrs" / "0011-dotfiles-helper-script-dispositions.md").read_text(encoding="utf-8")
+    section = adr.split("## Helper dispositions", 1)[1].split("### Already-shipped scripts", 1)[0]
+    rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in section.splitlines()
+        if line.startswith("| `")
+    ]
+    valid_dispositions = {"`fovea` subcommand", "`assets/` script", "Dropped"}
+    adr_helpers: set[str] = set()
+    for row in rows:
+        assert len(row) == 5, row
+        helper, _callers, disposition, _replacement, ticket = row
+        name = helper.strip("`")
+        assert disposition in valid_dispositions, f"{name}: invalid disposition {disposition!r}"
+        assert ticket, f"{name}: missing M1b ticket"
+        adr_helpers.add(name)
+    assert len(adr_helpers) == 19
+    undocumented = set(EXTERNAL_HELPER_ALLOWLIST) - adr_helpers
+    assert not undocumented, f"Allowlisted helpers missing from ADR-0011: {sorted(undocumented)}"
+
+
+def test_script_audit_catches_unshipped_scripts_and_stale_allowlist(tmp_path: Path) -> None:
+    shipped = tmp_path / "assets" / "skills" / "demo" / "shipped-helper.sh"
+    shipped.parent.mkdir(parents=True)
+    shipped.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+
+    cmd = tmp_path / "skills" / "demo" / "SKILL.md"
+    cmd.parent.mkdir(parents=True)
+    cmd.write_text(
+        "Run `shipped-helper.sh`, `${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/shipped-helper.sh`, "
+        "`<fovea_root>/assets/skills/demo/shipped-helper.sh`, and `legacy-ok.sh`.\n"
+        "Example lint: `ruff check path/to/file.py`.\n",
+        encoding="utf-8",
+    )
+
+    offenders, stale = audit_shipped_script_references(tmp_path, frozenset({"legacy-ok.sh"}))
+    assert offenders == []
+    assert stale == set()
+
+    # Stale allowlist entries fail so follow-up tickets shrink the allowlist.
+    offenders, stale = audit_shipped_script_references(tmp_path, frozenset({"legacy-ok.sh", "retired.sh"}))
+    assert offenders == []
+    assert stale == {"retired.sh"}
+
+    # Unshipped bare names (including sentence-end punctuation), broken plugin paths, and outside paths fail.
+    cmd.write_text(
+        "Do not call unshipped-tool.sh.\n"
+        "Also avoid `extra-script.py`, `path/to/legacy-helper.sh`, "
+        "`${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/missing.sh`, and `~/.local/bin/legacy-ok.sh`.\n",
+        encoding="utf-8",
+    )
+    offenders, _ = audit_shipped_script_references(tmp_path, frozenset({"legacy-ok.sh"}))
+    assert offenders == [
+        "skills/demo/SKILL.md:1: unshipped-tool.sh",
+        "skills/demo/SKILL.md:2: extra-script.py",
+        "skills/demo/SKILL.md:2: path/to/legacy-helper.sh",
+        "skills/demo/SKILL.md:2: ${CLAUDE_PLUGIN_ROOT}/assets/skills/demo/missing.sh",
+        "skills/demo/SKILL.md:2: ~/.local/bin/legacy-ok.sh",
+    ]
+
+
+def test_script_audit_scans_every_shipped_asset_folder(tmp_path: Path) -> None:
+    registry = tmp_path / "assets" / "data" / "commands.yaml"
+    registry.parent.mkdir(parents=True)
+    registry.write_text("demo:\n  source: assets/prompts/demo.md\n  runs: data-helper.sh\n", encoding="utf-8")
+
+    offenders, _ = audit_shipped_script_references(tmp_path, frozenset())
+    assert offenders == ["assets/data/commands.yaml:3: data-helper.sh"]
+
+
+def test_unattended_kickoff_handles_first_review_poll_exits() -> None:
+    text = (PROMPTS / "kickoff" / "unattended.md").read_text(encoding="utf-8")
+    assert "${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.sh" in text
+    assert "unattended stop procedure" in text
+    exits = {line.strip().split("**")[1]: line for line in text.splitlines() if line.strip().startswith("- **")}
+    assert "run `/github-review-comments automatically`" in exits["0"]
+    assert "`fovea phase --review G" not in text
+    assert "stop" in exits["3"].lower()
+    assert '"reviewer sign-off"' in exits["3"]
+    assert "unattended stop procedure records the round accepted" in exits["3"]
+    assert "stop and report" in exits["any other exit"].lower()
+    assert "Then print" not in text and "Do not merge" not in text
+    assert "github-review-repair-agent" not in text

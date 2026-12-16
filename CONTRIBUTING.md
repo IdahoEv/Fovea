@@ -42,22 +42,22 @@ The real tool no longer behaves the way Fovea assumes.
 
 ## Smoke runs
 
-`scripts/smoke` runs the real workflow against isolated Fovea, Claude and OpenCode state, so a smoke run never reads or writes yours. The full manual, covering the env exports, what `reset` deletes, the log format and troubleshooting, is in [docs/smoke-harness.md](docs/smoke-harness.md).
+`scripts/smoke` runs the real workflow against isolated Fovea, Claude, OpenCode and Codex state, and installs agy wrappers under the smoke root with `--agy-dir`, so a smoke run never reads or writes yours. The full manual, covering the env exports, what `reset` deletes, the log format and troubleshooting, is in [docs/smoke-harness.md](docs/smoke-harness.md).
 
 **Prerequisites:** `uv`, `gh` logged in, and `claude` and `opencode` on `PATH`. You also need a scratch GitHub repo cloned **outside `$HOME`**. Claude reads every `CLAUDE.md` above its working directory, including `~/.claude/CLAUDE.md`, and `reset` refuses a repo that would pick one up.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FOVEA_SMOKE_ROOT` | `~/fovea-smoke` | All smoke state: `state/`, `config/`, `data/`, `claude/`, `bin/`, `watch.log` |
+| `FOVEA_SMOKE_ROOT` | `~/fovea-smoke` | All smoke state: `state/`, `config/`, `data/`, `claude/`, `codex/`, `home/`, `gemini/config/`, `bin/`, `watch.log` |
 | `FOVEA_SMOKE_REPO` | required by `reset`, `seed` and `check` | The scratch repo's main clone |
 
 | Command | Does |
 | --- | --- |
-| `reset` | Wipes the smoke state, config, Claude and bin dirs. Runs `fovea install` from this checkout into them, then removes the scratch repo's worktrees and every local branch except the default |
-| `env` | Prints the exports for `eval "$(scripts/smoke env)"`. These cover isolated `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `CLAUDE_CONFIG_DIR` and `OPENCODE_CONFIG_DIR`, your real `GH_CONFIG_DIR`, `OPENCODE_DISABLE_CLAUDE_CODE=1`, and this checkout first on `PATH` |
+| `reset` | Wipes the smoke state, config, Claude, Codex, OpenCode home, agy and bin dirs. Runs `fovea install` from this checkout into them, then removes the scratch repo's worktrees and every local branch except the default |
+| `env` | Prints the exports for `eval "$(scripts/smoke env)"`. These cover isolated `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR` and `OPENCODE_TEST_HOME`, your real `GH_CONFIG_DIR`, `OPENCODE_DISABLE_CLAUDE_CODE=1`, and this checkout first on `PATH` |
 | `seed N` | Opens N scratch issues from `scripts/smoke_templates/`. Each lists acceptance criteria for a small module plus a pytest file, and its requested tests leave a gap a reviewer should flag |
 | `watch` | Appends `fovea list` to `$FOVEA_SMOKE_ROOT/watch.log` and prints it on each state change, labeled with the time and the changed files |
-| `check` | Exits 1 if Claude or OpenCode in a smoke shell sees your `~/.claude/CLAUDE.md`. Costs one model turn per agent |
+| `check` | Exits 1 if Claude or OpenCode in a smoke shell sees your `~/.claude/CLAUDE.md` or an `~/.agents` skill. Costs one model turn per agent per probe |
 
 A typical session:
 

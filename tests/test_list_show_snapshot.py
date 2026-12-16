@@ -86,6 +86,62 @@ def two_agents(state_root: Path, repo: Path, tmp_path: Path, running: dict[str, 
     return {"wt_a": wt_a, "wt_b": wt_b, "ws_a": ws_a, "ws_b": ws_b, "sid_a": sid_a, "sid_b": sid_b}
 
 
+def write_user_config(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_show_header_and_list_row_follow_the_template_settings(
+    two_agents: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_user_config(
+        tmp_path,
+        'ui:\n  templates:\n    simple_list: "TITLE {goal}"\n    list_row: ["{ticket}", "{goal}"]\n',
+    )
+    rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"])
+    assert rc == 0 and out.splitlines()[0] == "≋ TITLE add widget"
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0 and "Is7" in text.splitlines()[0] and "add widget" in text.splitlines()[0]
+
+
+def test_invalid_templates_warn_without_breaking_list_or_show(
+    two_agents: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_user_config(tmp_path, "ui:\n  templates:\n    simple_list: {}\n    list_row: {}\n")
+    rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"])
+    assert rc == 0 and "warning: ui.templates.simple_list" in out and "≋ Is7 add widget" in out
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0 and "warning: ui.templates.list_row" in text and "add widget" in text
+
+
+def test_show_on_an_unreadable_workstream_keeps_repo_templates_and_quota_warning(
+    two_agents: dict[str, Any], state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.record.schema import utc_now
+
+    write_user_config(tmp_path, "ui:\n  quota_warning:\n    claude: 80\n")
+    wt_a = Path(two_agents["wt_a"])
+    (wt_a / ".fovea").mkdir(exist_ok=True)
+    (wt_a / ".fovea" / "config.yaml").write_text(
+        'ui:\n  templates:\n    simple_list: "TITLE {goal}"\n',
+        encoding="utf-8",
+    )
+    (wt_a / ".workstream.json").write_text("{not json", encoding="utf-8")
+    readings = state_root / "readings"
+    readings.mkdir(parents=True, exist_ok=True)
+    (readings / f"{two_agents['sid_a']}.json").write_text(
+        json.dumps({
+            "read_at": utc_now(), "tool": "claude", "session_id": two_agents["sid_a"],
+            "quota": {"5h": {"used_percentage": 96}, "7d": {"used_percentage": 10}},
+        }),
+        encoding="utf-8",
+    )
+    rc, out = run_cli(capsys, "show", two_agents["sid_a"])
+    assert rc == 0 and out.splitlines()[0].startswith("◇ TITLE ")
+    assert "[!] quota:" in out and "96%" in out
+
+
 def test_empty_state(state_root: Path, running: dict[str, str], capsys: pytest.CaptureFixture[str]) -> None:
     assert list_json(capsys) == []
     rc, out = run_cli(capsys, "list")
@@ -108,8 +164,9 @@ def test_two_agent_workstreams_render_agent_ticket_stage_and_activity(
 
     rc, text = run_cli(capsys, "list")
     assert rc == 0
-    assert "≋  claude     Is7 add widget  [WIP]  working" in text
-    assert "≋  opencode   Is8 fix login  [PLAN]  idle" in text
+    first, second = text.splitlines()[:2]
+    assert first.startswith("≋  claude") and "Is7" in first and "[WIP]" in first and "working" in first
+    assert second.startswith("≋  opencode") and "Is8" in second and "[PLAN]" in second and "idle" in second
 
 
 def test_attention_on_one_session_flags_only_its_row_and_sorts_first(
@@ -298,7 +355,7 @@ def test_list_filters_groups_and_fits_from_the_local_snapshot(
     lines = text.splitlines()
     assert rc == 0 and lines[0] == "acme/widget (2)" and max(len(line) for line in lines) <= 40
     rc, text = run_cli(capsys, "list", "--host", host_id[:4])
-    assert "Is7 add widget" in text
+    assert "Is7" in text and "add widget" in text
     for flag, value in (("--project", "acme/other"), ("--host", "zzzz")):
         rc, text = run_cli(capsys, "list", flag, value)
         assert rc == 0 and "No open workstreams" in text
@@ -338,7 +395,7 @@ def test_show_resolves_workstream_session_ticket_and_current_worktree(
     assert rc == 0 and detail["id"] == ws_a["id"] and detail["name"] == "Is7 add widget"
     [lead] = detail["sessions"]
     assert lead["id"] == two_agents["sid_a"] and lead["role"] == "lead"
-    assert lead["resume"] == "claude --resume c-a"
+    assert lead["resume"] == "claude --resume c-a" and lead["has_reading"] is False
 
     for ident in ("7", "Is7", "github#7"):
         rc, out = run_cli(capsys, "show", ident, "--json")
@@ -347,10 +404,10 @@ def test_show_resolves_workstream_session_ticket_and_current_worktree(
     rc, out = run_cli(capsys, "show", two_agents["sid_b"], "--json")
     session = json.loads(out)
     assert session["id"] == two_agents["sid_b"] and session["resume"] == "opencode --session ses_b"
-    assert session["workstream"]["id"] == two_agents["ws_b"]["id"]
+    assert session["has_reading"] is False and session["workstream"]["id"] == two_agents["ws_b"]["id"]
 
     rc, out = run_cli(capsys, "show", "--dir", str(two_agents["wt_b"]))
-    assert rc == 0 and "≋ Is8 fix login" in out and "opencode --session ses_b" in out
+    assert rc == 0 and "≋ [PLAN] Is8 fix login" in out and "opencode --session ses_b" in out
 
     rc, out = run_cli(capsys, "show", "999")
     assert rc == 1 and "no workstream or session" in out
@@ -425,3 +482,165 @@ def test_show_session_json_includes_transcript_path(
     ).record["id"]
     rc, out = run_cli(capsys, "show", sid, "--json")
     assert rc == 0 and json.loads(out)["transcript_path"] == "/t/c-t.jsonl"
+
+
+def test_default_show_title_includes_session_memory(
+    state_root: Path, repo: Path, running: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fovea.contracts import MemorySample
+
+    sid = str(session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="c-default-mem", cwd=str(repo), pid=4321), env=ENV
+    ).record["id"])
+    session_lc.set_purpose(sid, "default memory", source="user", env=ENV)
+    running[sid] = "running"
+
+    def fake_sample(_sessions: Any, **_kwargs: Any) -> MemorySample:
+        return MemorySample(
+            pressure_state="ok", available_mb=100, total_agent_rss_mb=630,
+            per_session_rss_mb={sid: 630},
+        )
+
+    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", fake_sample)
+    rc, out = run_cli(capsys, "show", sid)
+    assert rc == 0 and out.splitlines()[0].endswith("~630 MB")
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0 and "~630 MB" in text
+
+
+def test_list_and_show_use_one_memory_sample_per_command(
+    two_agents: dict[str, Any], repo: Path, tmp_path: Path, running: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fovea.contracts import MemorySample
+
+    sid = str(
+        session_lc.start(
+            AgentSessionFacts(
+                tool="claude", native_id="c-mem", cwd=str(repo), pid=4321,
+                process_started_at="Wed Dec 10 14:23:01 2026",
+            ),
+            env=ENV,
+        ).record["id"]
+    )
+    session_lc.set_purpose(sid, "governor", source="user", env=ENV)
+    running[sid] = "running"
+    write_user_config(
+        tmp_path,
+        'ui:\n  templates:\n    simple_list: "{goal} {memory}"\n'
+        '    list_row: ["{agent}", "{memory}", "{goal}"]\n',
+    )
+    calls: list[list[AgentSessionFacts]] = []
+
+    def fake_sample(sessions: Any, **_kwargs: Any) -> MemorySample:
+        calls.append(list(sessions))
+        return MemorySample(
+            pressure_state="ok", available_mb=100, total_agent_rss_mb=630,
+            per_session_rss_mb={sid: 630, two_agents["sid_a"]: 999},
+        )
+
+    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", fake_sample)
+
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0
+    lines = text.splitlines()
+    standalone_line = next(line for line in lines if "governor" in line)
+    assert "~630 MB" in standalone_line
+    workstream_lines = [line for line in lines if "add widget" in line or "fix login" in line]
+    assert workstream_lines and all("NA" in line and "~630 MB" not in line for line in workstream_lines)
+    assert len(calls) == 1
+    fact = next(fact for fact in calls[0] if fact.native_id == "c-mem")
+    assert (fact.pid, fact.process_started_at, fact.running_state, fact.cwd) == (
+        4321, "Wed Dec 10 14:23:01 2026", "running", str(repo),
+    )
+
+    calls.clear()
+    rc, out = run_cli(capsys, "show", sid)
+    assert rc == 0 and out.splitlines()[0].endswith("~630 MB")
+    assert len(calls) == 1
+
+    calls.clear()
+    rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"])
+    assert rc == 0 and out.splitlines()[0].endswith("NA")
+    assert len(calls) == 1
+
+    calls.clear()
+    rc, out = run_cli(capsys, "show", sid, "--json")
+    assert rc == 0 and json.loads(out)["memory"] == "~630 MB"
+    assert len(calls) == 1
+
+    calls.clear()
+    rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"], "--json")
+    assert rc == 0 and json.loads(out)["memory"] == "NA"
+    assert len(calls) == 1
+
+    entries = {entry["session_id"]: entry for entry in list_json(capsys) if entry.get("session_id")}
+    assert entries[sid]["memory"] == "~630 MB"
+    assert entries[two_agents["sid_a"]]["memory"] == "NA"
+
+
+def test_shared_server_memory_shows_na_and_failed_sample_degrades_to_na(
+    state_root: Path, repo: Path, tmp_path: Path, running: dict[str, str], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fovea.contracts import MemorySample
+
+    first = str(session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="distinct", cwd=str(repo), pid=1234), env=ENV
+    ).record["id"])
+    second = str(session_lc.start(AgentSessionFacts(tool="opencode", native_id="shared", cwd=str(repo)), env=ENV).record["id"])
+    session_lc.set_purpose(first, "distinct", source="user", env=ENV)
+    session_lc.set_purpose(second, "shared", source="user", env=ENV)
+    running.update({first: "running", second: "running"})
+    write_user_config(
+        tmp_path,
+        'ui:\n  templates:\n    simple_list: "{goal} {memory}"\n'
+        '    list_row: ["{memory}", "{goal}"]\n',
+    )
+
+    def shared_server(sessions: Any, **_kwargs: Any) -> MemorySample:
+        return MemorySample(
+            pressure_state="ok", available_mb=100, total_agent_rss_mb=630,
+            per_session_rss_mb={first: 630, second: None},
+        )
+
+    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", shared_server)
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0
+    lines = {goal: line for line in text.splitlines() for goal in ("distinct", "shared") if goal in line}
+    assert "~630 MB" in lines["distinct"] and "~630 MB" not in lines["shared"]
+    assert " NA " in lines["shared"]
+
+    def failed_sample(_sessions: Any, **_kwargs: Any) -> MemorySample:
+        raise RuntimeError("ps failed")
+
+    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", failed_sample)
+    rc, text = run_cli(capsys, "list")
+    assert rc == 0 and "~630 MB" not in text and text.count("NA") >= 2
+    rc, out = run_cli(capsys, "show", first)
+    assert rc == 0 and out.splitlines()[0].endswith("NA")
+
+
+def test_sessions_without_a_recorded_pid_are_na_without_sampling(
+    state_root: Path, repo: Path, running: dict[str, str], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sid = str(session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="no-pid", cwd=str(repo)), env=ENV
+    ).record["id"])
+    session_lc.set_purpose(sid, "no pid", source="user", env=ENV)
+    running[sid] = "running"
+
+    calls: list[Any] = []
+
+    def record_sample(*args: Any, **_kwargs: Any) -> Any:
+        calls.append(args)
+        raise AssertionError("unexpected sample")
+
+    monkeypatch.setattr("fovea.commands.snapshot.host_memory.sample_memory", record_sample)
+    rc, out = run_cli(capsys, "show", sid, "--json")
+    assert rc == 0 and json.loads(out)["memory"] == "NA"
+    entries = {entry["session_id"]: entry for entry in list_json(capsys) if entry.get("session_id")}
+    assert entries[sid]["memory"] == "NA"
+    assert calls == []

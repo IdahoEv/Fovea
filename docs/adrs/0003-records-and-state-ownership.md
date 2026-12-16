@@ -1,6 +1,6 @@
 # ADR-0003: Records and state ownership
 
-- **Status:** Proposed (draft, 2026-11-29)
+- **Status:** Accepted (2026-12-14)
 - **Milestone:** M1a
 - **Map items:** §1 concept and schema rows, §5, B8 (paths)
 - **Sources:** [#272][i272]/[#273][i273] ([concept][concept-two]), [#274][i274]+[#275][i275] / PR #278 ([schema][schema], [lifecycle][lifecycle-ws]), [#281][i281] / PR #287, B8
@@ -58,7 +58,7 @@ Tags follow [generated displays][schema-tags]: `PLAN`/`WIP`, review group (`L2�
 
 ## Deferred
 
-- M1b implementation of cross-host collector (`fovea snapshot --host-json` outputting `{schema_version: 0, host_id, herdr_core_id?, read_at, sessions, running_checks, workstreams, readings, unlinked_worktrees}`, B10; collector wraps `hc exec` in an external deadline and binds `(core_id, host_id)`), auto-registered known-project registry `<state-root>/projects.json` for unlinked worktree (`○`) discovery (`git worktree list` excluding main/deploy checkouts, B12), and on-demand Triage List build in `ui/view.py` (via `record/query.py`) over disposable `<state-root>/cache/hosts/<host_id>.json`, `<state-root>/cache/prs/<owner>__<repo>__<number>.json` (with `read_at`), and `<state-root>/readings/<session-id>.json` (B11).
+- M1b implementation of cross-host collector (`fovea snapshot --host-json` outputting `{schema_version: 0, host_id, herdr_core_id?, read_at, sessions, running_checks, workstreams, readings, unlinked_worktrees}`, B10; collector wraps `hc exec` in an external deadline and binds `(core_id, host_id)` in `<state-root>/host-bindings.json`, outside the disposable cache; a failed read keeps the cached snapshot and marks it with `collect_error`), auto-registered known-project registry `<state-root>/projects.json` for unlinked worktree (`○`) discovery (`git worktree list` excluding main/deploy checkouts, B12), and on-demand Triage List build in `ui/view.py` (via `record/query.py`) over disposable `<state-root>/cache/hosts/<host_id>.json`, `<state-root>/cache/prs/<owner>__<repo>__<number>.json` (with `read_at`), and `<state-root>/readings/<session-id>.json` (B11).
 - General step tracking: not approved ([concept][concept-steps]).
 
 [i272]: https://github.com/IdahoEv/dotfiles/issues/272

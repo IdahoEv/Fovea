@@ -12,10 +12,20 @@ from typing import Any
 
 import pytest
 
+from fovea.settings.layers import SettingsContext, load_yaml_with_lines
 from fovea.ui import triage
 
 FIXTURES = Path(__file__).parent / "fixtures" / "triage"
+ROOT = Path(__file__).resolve().parent.parent
 NOW = "2026-12-11T12:00:00Z"
+
+
+def screen_settings(user: str = "") -> SettingsContext:
+    defaults = (ROOT / "assets" / "defaults" / "config.yaml").read_text(encoding="utf-8")
+    layers = [load_yaml_with_lines(defaults, "defaults", "D")]
+    if user:
+        layers.append(load_yaml_with_lines(user, "user", "U"))
+    return SettingsContext(layers=tuple(layers))
 
 
 def load(name: str) -> Any:
@@ -72,12 +82,12 @@ def test_grouped_headers_fit_the_width(snapshot: dict[str, Any], prs: dict[str, 
 def test_urgency_order(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
     order = [(r.name, r.group) for r in rows_of(snapshot, prs=prs)]
     assert order == [
-        ("Fix login redirect", 1),        # question, oldest
+        ("fix login redirect", 1),        # question, oldest
         ("implement Is20-old-work", 1),   # permission, newer
-        ("Add slugify helper", 3),        # ready to merge, no agent running
-        ("Rate limiter", 7),              # idle; GitHub unavailable so not ready
+        ("add slugify helper", 3),        # ready to merge, no agent running
         ("governor widget", 7),
-        ("Docs pass", 8),                 # unknown, never idle
+        ("rate limiter", 7),              # idle; GitHub unavailable so not ready
+        ("docs pass", 8),                 # unknown, never idle
         ("talk docs", 8),
         ("ws-aaaaaaaaaaa5", 8),           # worktree gone
     ]
@@ -85,7 +95,7 @@ def test_urgency_order(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
 
 def test_unknown_is_never_shown_as_idle(snapshot: dict[str, Any]) -> None:
     by_name = {r.name: r for r in rows_of(snapshot)}
-    for name in ("Docs pass", "talk docs"):
+    for name in ("docs pass", "talk docs"):
         assert by_name[name].status == "unknown" and by_name[name].agent.endswith("?")
         assert by_name[name].last_activity.startswith("idle")
 
@@ -93,17 +103,17 @@ def test_unknown_is_never_shown_as_idle(snapshot: dict[str, Any]) -> None:
 def test_without_a_github_read_nothing_is_ready(snapshot: dict[str, Any]) -> None:
     ready = [r for r in rows_of(snapshot) if r.ready_to_merge]
     assert ready == []
-    slugify = next(r for r in rows_of(snapshot) if r.name == "Add slugify helper")
+    slugify = next(r for r in rows_of(snapshot) if r.name == "add slugify helper")
     assert slugify.remaining == ("GitHub state not read yet",) and slugify.group == 8
 
 
 def test_entries_carry_summary_project_and_host(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
     by_name = {r.name: r for r in rows_of(snapshot, prs=prs)}
-    assert by_name["Add slugify helper"].summary == "Slugify ticket titles for branch and folder names"
+    assert by_name["add slugify helper"].summary == "Slugify ticket titles for branch and folder names"
     assert by_name["governor widget"].summary == "Grooming the M1b backlog"
-    assert (by_name["Docs pass"].project, by_name["talk docs"].project) == ("acme/docs", "acme/docs")
+    assert (by_name["docs pass"].project, by_name["talk docs"].project) == ("acme/docs", "acme/docs")
     assert {r.host for r in by_name.values()} == {"4f1c2a9e"}
-    assert all(h.host == "4f1c2a9e" for h in by_name["Fix login redirect"].helpers)
+    assert all(h.host == "4f1c2a9e" for h in by_name["fix login redirect"].helpers)
 
 
 def test_workstream_project_prefers_the_caller_mapping(snapshot: dict[str, Any]) -> None:
@@ -124,7 +134,7 @@ def test_filter_by_project_and_host(snapshot: dict[str, Any]) -> None:
     rows = rows_of(snapshot, second_host(snapshot))
     docs = triage.filter_rows(rows, project="acme/docs")
     assert sorted((r.name, r.host) for r in docs) == [
-        ("Docs pass", "4f1c2a9e"), ("Docs pass", "9b8a7c6d"), ("talk docs", "4f1c2a9e"),
+        ("docs pass", "4f1c2a9e"), ("docs pass", "9b8a7c6d"), ("talk docs", "4f1c2a9e"),
     ]
     assert {r.host for r in triage.filter_rows(rows, host="9b8a")} == {"9b8a7c6d"}
     assert {r.host for r in triage.filter_rows(rows, host="9b8a7c6d5e4f30211203f4e5d6c7b8a9")} == {"9b8a7c6d"}
@@ -187,7 +197,7 @@ def test_every_source_fits_the_width(
 def test_helpers_stay_collapsed_unless_they_need_you_or_are_expanded(
     snapshot: dict[str, Any], prs: dict[str, Any]
 ) -> None:
-    login = next(r for r in rows_of(snapshot, prs=prs) if r.name == "Fix login redirect")
+    login = next(r for r in rows_of(snapshot, prs=prs) if r.name == "fix login redirect")
     needs_you = [h for h in login.helpers if h.alerts]
     assert needs_you and len(needs_you) < len(login.helpers)
 
@@ -201,3 +211,50 @@ def test_helpers_stay_collapsed_unless_they_need_you_or_are_expanded(
 
 def test_an_empty_list_says_so() -> None:
     assert triage.render_list([], NOW) == "No open workstreams, worktrees or sessions."
+
+
+def test_list_row_template_keeps_alerts_helpers_readiness_and_width(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    rows = rows_of(snapshot, prs=prs)
+    text = triage.render_list(rows, NOW, show_helpers=True, settings={}, default_settings=screen_settings())
+    assert 'question "Which redirect URL' in text  # alert outcome follows the template columns
+    assert "ready to merge" in text
+    assert "Slugify ticket titles" in text  # summary follows too
+    assert sum("↳" in line for line in text.splitlines()) == 2  # helper rows keep their glyph
+
+    narrow = triage.render_list(
+        rows, NOW, show_helpers=True, width=72, settings={}, default_settings=screen_settings()
+    )
+    assert max(len(line) for line in narrow.splitlines()) <= 72
+    assert "[!]" in narrow.splitlines()[0]
+
+
+def test_list_row_template_keeps_grouping_and_stale_section(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    rows = rows_of(*every_source(snapshot), prs=prs)
+    text = triage.render_list(
+        rows, NOW, group_by="host", width=100, settings={}, default_settings=screen_settings()
+    )
+    assert "Stale (" in text
+    assert "4f1c2a9e (" in text
+    assert "forgotten" in text
+
+
+def test_user_list_row_template_changes_the_list(snapshot: dict[str, Any], prs: dict[str, Any]) -> None:
+    ctx = screen_settings('ui:\n  templates:\n    list_row: ["{ticket}|{goal}"]\n')
+    text = triage.render_list(rows_of(snapshot, prs=prs), NOW, settings={}, default_settings=ctx)
+    assert "Is22|fix login redirect" in text
+
+
+def test_an_invalid_list_row_template_falls_back_and_is_reported(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    ctx = screen_settings("ui:\n  templates:\n    list_row: {}\n")
+    errors: list[str] = []
+    text = triage.render_list(
+        rows_of(snapshot, prs=prs), NOW, settings={}, default_settings=ctx, template_errors=errors
+    )
+    assert errors and "ui.templates.list_row" in errors[0]
+    assert "fix login redirect" in text and "≋" in text  # legacy row, screen not broken

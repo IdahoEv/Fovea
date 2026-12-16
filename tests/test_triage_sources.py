@@ -94,7 +94,7 @@ def test_an_old_host_report_moves_to_the_stale_section_with_its_read_time(snapsh
     assert {r.host for r in stale} == {"9b8a7c6d"}
     assert {r.read_at for r in stale} == {"2026-12-11T11:50:00Z"}
     assert rows[-len(stale):] == stale
-    login = next(r for r in stale if r.name == "Fix login redirect")
+    login = next(r for r in stale if r.name == "fix login redirect")
     assert login.alerts and "!" in login.tags
 
     text = triage.render_list(rows, NOW)
@@ -102,10 +102,36 @@ def test_an_old_host_report_moves_to_the_stale_section_with_its_read_time(snapsh
     assert tail and all(line.startswith("  ") and "[9b8a7c6d, read 10m ago]" in line for line in tail)
 
 
+def test_stale_entries_supply_no_current_status_or_readiness(snapshot: dict[str, Any]) -> None:
+    prs = json.loads((FIXTURES / "local-prs.json").read_text(encoding="utf-8"))
+    old = copy.deepcopy(snapshot)
+    old["read_at"] = "2026-12-11T11:50:00Z"
+    current = build(snapshot, prs=prs)
+    assert any(r.ready_to_merge for r in current)
+
+    rows = build(old, prs=prs)
+
+    every = [r for row in rows for r in (row, *row.helpers)]
+    assert not {r.status for r in every} & {"working", "waiting", "idle", "ended"}
+    assert not any(r.ready_to_merge or r.waiting_on_teammate or r.remaining or r.status_since for r in every)
+    assert not any("!" in r.tags and not r.alerts for r in every)
+    assert not any(r.agent and not r.agent.endswith("?") for r in every)
+    assert "ready to merge" not in triage.render_list(rows, NOW)
+    login = next(r for r in rows if r.name == "fix login redirect")
+    assert login.last_activity == "last seen working" and login.alerts
+
+
+def test_a_failed_collection_is_stale_however_recent_the_data(snapshot: dict[str, Any]) -> None:
+    other = remote(snapshot, "2026-12-11T11:59:30Z")
+    other["collect_error"] = "hc timed out"
+    rows = build(snapshot, other)
+    assert {r.host for r in rows if r.stale} == {"9b8a7c6d"}
+
+
 def test_a_recent_host_report_stays_in_the_main_list(snapshot: dict[str, Any]) -> None:
     rows = build(snapshot, remote(snapshot, "2026-12-11T11:59:30Z"))
     assert not any(r.stale for r in rows)
-    assert {r.host for r in rows if r.name == "Fix login redirect"} == {"4f1c2a9e", "9b8a7c6d"}
+    assert {r.host for r in rows if r.name == "fix login redirect"} == {"4f1c2a9e", "9b8a7c6d"}
 
 
 @pytest.mark.parametrize(
@@ -192,3 +218,40 @@ def test_cached_host_workstream_keeps_the_project_its_snapshot_carries(snapshot:
     rows = [r for r in build(snapshot, other) if r.workstream_id == "ws-aaaaaaaaaaa2" and r.host == "9b8a7c6d"]
     assert rows and {r.project for r in rows} == {"acme/remote"}
     assert triage.filter_rows(rows, project="acme/remote") == rows
+
+
+def test_received_records_of_a_newer_format_are_unreadable(snapshot: dict[str, Any]) -> None:
+    other = remote(snapshot, NOW)
+    other["workstreams"][0]["record"]["schema_version"] = 99
+    login = next(s for s in other["sessions"] if s["id"] == "opencode-ses_login")
+    login["schema_version"] = 99
+
+    rows = [r for r in build(other)]
+
+    workstream = next(r for r in rows if r.kind == "workstream")
+    assert (workstream.status, workstream.last_activity) == ("unreadable", "schema_version_unsupported")
+    session = next(r for r in (workstream, *workstream.helpers) if r.kind == "helper" and not r.alerts)
+    assert session.status == "unknown"
+
+
+def test_local_records_of_a_newer_format_are_unreadable(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "wt"
+    folder.mkdir()
+    (folder / ".workstream.json").write_text('{"schema_version": 99, "id": "ws-bbbbbbbbbbbb"}', encoding="utf-8")
+    index = paths.index_path("ws-bbbbbbbbbbbb")
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"schema_version": 0, "id": "ws-bbbbbbbbbbbb", "path": str(folder)}), encoding="utf-8")
+    paths.sessions_dir().mkdir(parents=True)
+    paths.session_path("claude-new").write_text(
+        json.dumps({"schema_version": 99, "id": "claude-new", "tool": "claude", "state": "open", "summary": "secret"}),
+        encoding="utf-8",
+    )
+
+    assert cli.main(["snapshot", "--host-json"]) == 0
+
+    out = json.loads(capsys.readouterr().out)
+    assert [(w["status"], w["reason"]) for w in out["workstreams"]] == [("unreadable", "schema_version_unsupported")]
+    assert [(s["id"], "summary" in s) for s in out["sessions"]] == [("claude-new", False)]
+    assert out["running_checks"] == [{"session_id": "claude-new", "state": "unknown"}]

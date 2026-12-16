@@ -130,3 +130,33 @@ def test_unparseable_output_is_a_forge_error() -> None:
 
     with pytest.raises(forge.ForgeError):
         forge.pr_status("acme/widget", 11, run=run)
+
+
+def test_delete_remote_branch_resolves_repo_when_slug_missing() -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: Any) -> ex.CommandResult:
+        calls.append(argv)
+        if argv[:3] == ["gh", "repo", "view"]:
+            return ex.CommandResult(0, "acme/widget\n", "")
+        if argv[:4] == ["gh", "api", "-X", "DELETE"]:
+            return ex.CommandResult(0, "", "")
+        if argv[:2] == ["gh", "api"]:
+            return ex.CommandResult(0, "abc123\n", "")
+        raise AssertionError(argv)
+
+    assert forge.delete_remote_branch("", "feat", "abc123", run=run) == ""
+    assert calls[0][:3] == ["gh", "repo", "view"]
+    assert "repos/acme/widget/git/ref/heads/feat" in calls[1]
+    assert "repos/acme/widget/git/refs/heads/feat" in calls[2]
+
+
+def test_delete_remote_branch_reports_when_repo_cannot_be_resolved() -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: Any) -> ex.CommandResult:
+        calls.append(argv)
+        return ex.CommandResult(1, "", "not a git repository")
+
+    assert forge.delete_remote_branch("", "feat", "abc123", run=run)
+    assert len(calls) == 1
