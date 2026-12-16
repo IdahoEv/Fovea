@@ -214,6 +214,21 @@ def test_uninstall_keeps_an_unparseable_file_for_a_later_retry(
     assert not (codex_home / "hooks.json").exists()
 
 
+def test_uninstall_keeps_a_directory_at_the_hooks_path_for_a_later_retry(
+    codex_home: Path, install, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install()
+    path = codex_home / "hooks.json"
+    good = path.read_text(encoding="utf-8")
+    path.unlink()
+    path.mkdir()
+    assert "is a directory" in uninstall(capsys)
+    path.rmdir()
+    path.write_text(good, encoding="utf-8")
+    uninstall(capsys)
+    assert not path.exists()
+
+
 def test_installed_hooks_record_a_codex_session(
     codex_home: Path, install, tmp_path: Path, worktree: Path, state_root: Path
 ) -> None:

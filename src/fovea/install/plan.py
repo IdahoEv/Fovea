@@ -441,7 +441,10 @@ def uninstall(manifest_path: Path) -> Outcome:
                 continue
             outcome.written.append(str(path))
         elif entry["kind"] == "hook":
-            if path.is_file() and not _remove_hook(entry, path, outcome):
+            if path.is_dir():
+                outcome.skipped.append(f"{path} [{entry['key']}] is a directory; left in place")
+                keep.append(entry)
+            elif path.is_file() and not _remove_hook(entry, path, outcome):
                 keep.append(entry)
         elif entry["kind"] == "config":
             if not path.is_file():
