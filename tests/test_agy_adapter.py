@@ -103,7 +103,6 @@ class TestHookPayload:
             ("PreInvocation", {"invocationNum": 0}, "user-prompt-submit"),
             ("PreInvocation", {}, "user-prompt-submit"),
             ("PreInvocation", {"invocationNum": 3}, ""),
-            ("PreInvocation", {}, ""),
             ("Stop", {}, "stop"),
             ("PostToolUse", {}, ""),
         ],
