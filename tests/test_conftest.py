@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
+
+import conftest
 
 # Run in a fresh interpreter: prints its own SYSTEM_PATH, then that of a child inheriting its environment.
 PROBE = """
@@ -24,3 +29,16 @@ def test_system_path_survives_an_inherited_environment() -> None:
     )
     parent, child = probe.stdout.splitlines()
     assert child == parent
+
+
+def test_real_git_dir_is_remembered_once_path_is_edited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fakes the macOS shim, so the behavior is also checked on Linux."""
+    monkeypatch.setenv("FOVEA_TEST_GIT_DIR", "")
+    monkeypatch.delenv("FOVEA_TEST_GIT_DIR")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    on_path = iter(["/usr/bin/git", "/toolchain/bin/git"])
+    monkeypatch.setattr(shutil, "which", lambda _: next(on_path))
+    found = subprocess.CompletedProcess([], 0, stdout="/toolchain/bin/git\n")
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: found)
+    assert [conftest._real_git_dir(), conftest._real_git_dir()] == ["/toolchain/bin"] * 2
