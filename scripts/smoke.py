@@ -539,6 +539,21 @@ def _target_tracked(main: Path, default: str, name: str) -> bool:
     return bool(_git(main, "ls-files", "--", name).strip())
 
 
+def _restore_index(backup: Path, index_path: Path) -> None:
+    lock = index_path.with_name(index_path.name + ".lock")
+    try:
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    except FileExistsError:
+        return
+    try:
+        with os.fdopen(fd, "wb") as out, backup.open("rb") as src:
+            shutil.copyfileobj(src, out)
+        os.replace(lock, index_path)
+    except BaseException:
+        lock.unlink(missing_ok=True)
+        raise
+
+
 def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
     _, layout = validate_scratch(cfg)
     main = layout.main
@@ -568,14 +583,17 @@ def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
         emit("nothing to roll back: neither smoke/ nor tests/ exists")
         return
     local = [name for name in present if (main / name).exists()]
+    index_rel = Path(_git(main, "rev-parse", "--git-path", "index"))
+    index_path = index_rel if index_rel.is_absolute() else main / index_rel
+    index_lock = index_path.with_name(index_path.name + ".lock")
     try:
+        if index_lock.exists():
+            raise SmokeError(f"cannot roll back while {index_lock} exists")
         if not tracked:
             for name in local:
                 shutil.rmtree(main / name)
             emit(f"removed untracked {', '.join(f'{name}/' for name in local)}; nothing to commit")
             return
-        index_rel = Path(_git(main, "rev-parse", "--git-path", "index"))
-        index_path = index_rel if index_rel.is_absolute() else main / index_rel
         with tempfile.TemporaryDirectory() as backup:
             backup_dir = Path(backup)
             moved: list[str] = []
@@ -603,7 +621,7 @@ def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
                             pass
                     if (backup_dir / "index").exists():
                         try:
-                            shutil.copyfile(backup_dir / "index", index_path)
+                            _restore_index(backup_dir / "index", index_path)
                         except OSError:
                             pass
                     for name in moved:

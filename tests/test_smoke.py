@@ -1202,6 +1202,22 @@ def test_rollback_restores_files_when_the_index_is_locked(tmp_path: Path) -> Non
     assert git(repo, "status", "--porcelain") == "?? smoke/extra.txt\n?? tests/"
 
 
+def test_restore_index_respects_an_existing_lock(tmp_path: Path) -> None:
+    backup = tmp_path / "backup"
+    backup.write_bytes(b"saved")
+    index = tmp_path / "index"
+    index.write_bytes(b"live")
+    lock = tmp_path / "index.lock"
+    lock.write_text("other process", encoding="utf-8")
+    smoke._restore_index(backup, index)
+    assert index.read_bytes() == b"live"
+    assert lock.read_text(encoding="utf-8") == "other process"
+    lock.unlink()
+    smoke._restore_index(backup, index)
+    assert index.read_bytes() == b"saved"
+    assert not lock.exists()
+
+
 def test_rollback_commits_only_the_smoke_directories(tmp_path: Path) -> None:
     remote, repo = _clone_with_remote(tmp_path)
     (repo / "smoke").mkdir()
