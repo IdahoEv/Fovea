@@ -891,6 +891,31 @@ def test_rollback_noop_leaves_a_non_default_branch_checked_out(tmp_path: Path) -
     assert len(messages) == 1 and "nothing to roll back" in messages[0]
 
 
+def test_rollback_noop_ignores_untracked_dirs_on_a_non_default_branch(
+    tmp_path: Path,
+) -> None:
+    _, repo = _clone_with_remote(tmp_path)
+    git(repo, "checkout", "-q", "-b", "feature")
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    messages: list[str] = []
+    smoke.rollback(c, emit=messages.append)
+    assert git(repo, "branch", "--show-current") == "feature"
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert len(messages) == 1 and "nothing to roll back" in messages[0]
+
+
+def test_rollback_noop_leaves_a_detached_head_detached(tmp_path: Path) -> None:
+    _, repo = _clone_with_remote(tmp_path)
+    head = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "--detach", head)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+
+
 def test_rollback_removes_default_branch_dirs_while_on_a_feature_branch(
     tmp_path: Path,
 ) -> None:
@@ -920,6 +945,25 @@ def test_rollback_failure_restores_the_original_branch(tmp_path: Path) -> None:
     with pytest.raises(smoke.SmokeError, match="push"):
         smoke.rollback(c, emit=lambda _: None)
     assert git(repo, "branch", "--show-current") == "feature"
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_rollback_failure_restores_a_detached_head(tmp_path: Path) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    detached = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "--detach", detached)
+    _advance_remote(tmp_path, remote)
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    with pytest.raises(smoke.SmokeError, match="push"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert git(repo, "rev-parse", "HEAD") == detached
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
     assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
     assert git(repo, "status", "--porcelain") == ""
 

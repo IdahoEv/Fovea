@@ -522,73 +522,85 @@ def seed(
             emit(url)
 
 
-def _rollback_targets(main: Path, default: str) -> list[str]:
-    return [
-        name
-        for name in ("smoke", "tests")
-        if (main / name).exists()
-        or _git(main, "ls-tree", "-d", "--name-only", default, "--", name).strip()
-    ]
+def _restore_checkout(main: Path, branch: str, head: str, default: str) -> None:
+    if branch == default:
+        return
+    if branch:
+        _git(main, "switch", "-q", branch)
+    else:
+        _git(main, "switch", "-q", "--detach", head)
 
 
 def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
     _, layout = validate_scratch(cfg)
     main = layout.main
     default = _default_branch(layout.repo)
-    if not _rollback_targets(main, default):
-        emit("nothing to roll back: neither smoke/ nor tests/ exists")
-        return
     original = _git(main, "branch", "--show-current")
-    if original != default:
-        _git(main, "switch", "-q", default)
-    present = [name for name in ("smoke", "tests") if (main / name).exists()]
+    original_head = "" if original else _git(main, "rev-parse", "--verify", "HEAD")
+    swapped = original != default
+    if swapped:
+        targets = [
+            name
+            for name in ("smoke", "tests")
+            if _git(main, "ls-tree", "-d", "--name-only", default, "--", name).strip()
+        ]
+        if targets:
+            _git(main, "switch", "-q", default)
+    else:
+        targets = ["smoke", "tests"]
+    present = [name for name in targets if (main / name).exists()]
     if not present:
-        if original and original != default:
-            _git(main, "switch", "-q", original)
+        if swapped and targets:
+            _restore_checkout(main, original, original_head, default)
         emit("nothing to roll back: neither smoke/ nor tests/ exists")
         return
-    tracked = [name for name in present if _git(main, "ls-files", "--", name).strip()]
-    if not tracked:
-        for name in present:
-            shutil.rmtree(main / name)
-        emit(f"removed untracked {', '.join(f'{name}/' for name in present)}; nothing to commit")
-        return
-    index_rel = Path(_git(main, "rev-parse", "--git-path", "index"))
-    index_path = index_rel if index_rel.is_absolute() else main / index_rel
-    with tempfile.TemporaryDirectory() as backup:
-        backup_dir = Path(backup)
-        if index_path.exists():
-            shutil.copyfile(index_path, backup_dir / "index")
-        for name in present:
-            shutil.move(main / name, backup_dir / name)
-        committed = False
-        completed = False
-        try:
-            _git(main, "add", "-A", "--", *tracked)
-            _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios", "--", *tracked)
-            committed = True
-            _git(main, "push", "origin", default)
-            completed = True
-        finally:
-            if not completed:
-                if committed:
-                    try:
-                        _git(main, "reset", "--soft", "HEAD~1")
-                    except SmokeError:
-                        pass
-                if (backup_dir / "index").exists():
-                    try:
-                        shutil.copyfile(backup_dir / "index", index_path)
-                    except OSError:
-                        pass
-                for name in present:
-                    target = main / name
-                    if target.exists():
-                        shutil.rmtree(target)
-                    shutil.move(backup_dir / name, target)
-                if original and original != default:
-                    _git(main, "switch", "-q", original)
-    emit(f"rolled back {', '.join(f'{name}/' for name in present)}")
+    try:
+        tracked = [name for name in present if _git(main, "ls-files", "--", name).strip()]
+        if not tracked:
+            for name in present:
+                shutil.rmtree(main / name)
+            emit(
+                f"removed untracked {', '.join(f'{name}/' for name in present)}; nothing to commit"
+            )
+            return
+        index_rel = Path(_git(main, "rev-parse", "--git-path", "index"))
+        index_path = index_rel if index_rel.is_absolute() else main / index_rel
+        with tempfile.TemporaryDirectory() as backup:
+            backup_dir = Path(backup)
+            if index_path.exists():
+                shutil.copyfile(index_path, backup_dir / "index")
+            for name in present:
+                shutil.move(main / name, backup_dir / name)
+            committed = False
+            completed = False
+            try:
+                _git(main, "add", "-A", "--", *tracked)
+                _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios", "--", *tracked)
+                committed = True
+                _git(main, "push", "origin", default)
+                completed = True
+            finally:
+                if not completed:
+                    if committed:
+                        try:
+                            _git(main, "reset", "--soft", "HEAD~1")
+                        except SmokeError:
+                            pass
+                    if (backup_dir / "index").exists():
+                        try:
+                            shutil.copyfile(backup_dir / "index", index_path)
+                        except OSError:
+                            pass
+                    for name in present:
+                        target = main / name
+                        if target.exists():
+                            shutil.rmtree(target)
+                        shutil.move(backup_dir / name, target)
+        emit(f"rolled back {', '.join(f'{name}/' for name in present)}")
+    except BaseException:
+        if swapped:
+            _restore_checkout(main, original, original_head, default)
+        raise
 
 
 SCAN_IGNORED = ("cache/",)
