@@ -194,7 +194,7 @@ def running_state(
     row = rows.get(native_id) if rows is not None else None
     if row is not None and row.killed:
         return NOT_RUNNING
-    if row is not None and row.running:
+    if row is not None and (row.running or row.not_fully_idle):
         return UNKNOWN
     if row is not None or lock == FREE:
         return NOT_RUNNING

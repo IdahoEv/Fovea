@@ -194,6 +194,11 @@ class TestRunningState:
         lock_file(root, CONV)
         assert agy.running_state(CONV, root) == agy.UNKNOWN
 
+    def test_idle_status_but_not_fully_idle_is_unknown(self, root: Path) -> None:
+        make_db(root)
+        add_row(root, CONV, status="CASCADE_RUN_STATUS_IDLE", not_fully_idle=1)
+        assert agy.running_state(CONV, root) == agy.UNKNOWN
+
     def test_session_before_its_first_prompt_is_unknown(self, root: Path) -> None:
         make_db(root)
         assert agy.running_state(CONV, root) == agy.UNKNOWN
