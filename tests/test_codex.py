@@ -86,7 +86,7 @@ def test_threads_is_none_without_a_readable_database(tmp_path: Path) -> None:
 def test_live_no_daemon_thread_is_running_with_its_exact_pid(tmp_path: Path) -> None:
     home = make_home(tmp_path, [("t1", "/w", 1, 0)])
     with writer(home, "t1"):
-        live = codex.liveness("t1", home, finder=holders({"t1": [4242]}))
+        live = codex.liveness("t1", home, finder=holders({"t1": [4242]}), per_thread=lambda pid: True)
     assert live == codex.Liveness(codex.RUNNING, pid=4242)
 
 
@@ -104,7 +104,7 @@ def test_shared_daemon_pid_is_running_but_never_attributed(tmp_path: Path) -> No
 def test_discover_attributes_a_pid_held_by_one_thread_only(tmp_path: Path) -> None:
     home = make_home(tmp_path, [("t1", "/w", 2, 0), ("t2", "/w", 1, 0)])
     with writer(home, "t1"), writer(home, "t2"):
-        found = {t.id: s for t, s in codex.discover(home, finder=holders({"t1": [11], "t2": [22]}))}
+        found = {t.id: s for t, s in codex.discover(home, finder=holders({"t1": [11], "t2": [22]}), per_thread=lambda pid: True)}
     assert found["t1"].pid == 11 and found["t2"].pid == 22
 
 
@@ -186,6 +186,7 @@ def test_calling_tool_recognizes_a_codex_thread_and_resolves_nested_hosts() -> N
 def codex_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state_root: Path) -> Path:
     home = make_home(tmp_path, [("t1", str(tmp_path), 5, 0)])
     monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setattr(codex, "is_per_thread_process", lambda pid, run=None: True)
     return home
 
 
@@ -273,3 +274,33 @@ def test_a_later_event_keeps_the_pid_recorded_at_session_start(
 def test_an_unknown_tool_never_breaks_the_hook(capsys: pytest.CaptureFixture[str]) -> None:
     rc = hook.main(["Stop", "--tool", "nope"], stdin=io.StringIO("{}"), os_env={})
     assert rc == 0
+
+
+def test_lone_daemon_holder_is_not_attributed_as_the_threads_pid(tmp_path: Path) -> None:
+    home = make_home(tmp_path, [("t1", "/w", 1, 0)])
+    with writer(home, "t1"):
+        live = codex.liveness("t1", home, finder=holders({"t1": [37846]}), per_thread=lambda pid: False)
+    assert live == codex.Liveness(codex.RUNNING, shared=True)
+
+
+def test_is_per_thread_process_reads_the_command_line() -> None:
+    def run_with(out: str) -> Any:
+        return lambda argv, **_: CommandResult(0, out, "")
+
+    assert codex.is_per_thread_process(5, run_with("codex exec --no-daemon x\n"))
+    assert not codex.is_per_thread_process(5, run_with("codex app-server\n"))
+
+
+def test_codex_probe_builds_the_liveness_map_once_per_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fovea.commands import runtime
+
+    calls: list[Path] = []
+
+    def fake_map(config: Path) -> dict[str, codex.Liveness]:
+        calls.append(config)
+        return {"a": codex.Liveness(codex.RUNNING), "b": codex.Liveness(codex.NOT_RUNNING)}
+
+    monkeypatch.setattr(codex, "liveness_map", fake_map)
+    check = runtime.running_check()
+    states = [check({"tool": "codex", "native_id": n}) for n in ("a", "b", "c")]
+    assert states == ["running", "not_running", "unknown"] and len(calls) == 1

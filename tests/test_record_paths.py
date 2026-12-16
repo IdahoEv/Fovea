@@ -110,3 +110,7 @@ def test_disposable_readings_and_caches_write_atomically(state_root: Path) -> No
     assert host is not None and host["sessions"] == []
     pr = query.read_cache_pr("acme", "widget", 4)
     assert pr is not None and pr["checks_passed"] is True
+
+
+def test_state_dir_expands_a_home_prefix() -> None:
+    assert paths.state_root({"FOVEA_STATE_DIR": "~/x"}) == Path.home() / "x"

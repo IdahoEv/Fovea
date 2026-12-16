@@ -19,7 +19,7 @@ def state_root(env: Mapping[str, str] | None = None) -> Path:
     source = os.environ if env is None else env
     explicit = source.get("FOVEA_STATE_DIR", "").strip()
     if explicit:
-        return Path(explicit)
+        return Path(explicit).expanduser()
     xdg = source.get("XDG_STATE_HOME", "").strip()
     base = Path(xdg) if xdg else Path.home() / ".local" / "state"
     return base / "fovea"

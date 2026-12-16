@@ -149,6 +149,9 @@ class OpenCodeProbe:
 class CodexProbe:
     tool = "codex"
 
+    def __init__(self) -> None:
+        self._states: dict[str, codex.Liveness] | None = None
+
     def env_native_id(self) -> str:
         return codex.env_native_id()
 
@@ -160,7 +163,9 @@ class CodexProbe:
         native = str(record.get("native_id", ""))
         if caller_native_id and native == caller_native_id:
             return session_lc.RUNNING
-        return codex.liveness(native, codex.config_dir()).state
+        if self._states is None:
+            self._states = codex.liveness_map(codex.config_dir())
+        return self._states.get(native, codex.Liveness(codex.UNKNOWN)).state
 
     def stop_session(self, record: Record) -> StopResult:
         return codex.stop_session(str(record.get("native_id", "")))

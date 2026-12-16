@@ -31,6 +31,7 @@ _STATE_DB = re.compile(r"^state_(\d+)\.sqlite$")
 Runner = Callable[..., ex.CommandResult]
 Prober = Callable[[Path], str | None]
 HolderFinder = Callable[[Path], list[int] | None]
+PerThreadCheck = Callable[[int], bool]
 
 
 @dataclass(frozen=True)
@@ -44,8 +45,9 @@ class Thread:
 
 @dataclass(frozen=True)
 class Liveness:
-    """`pid` is set only when exactly one process holds this thread's lock and no other thread's;
-    a daemon's PID is shared across threads and must never be recorded or signalled for one of them."""
+    """`pid` is set only when exactly one process holds this thread's lock and no other thread's, and its
+    command line is a `--no-daemon` run; a daemon's PID is shared across threads and must never be recorded
+    or signalled for one of them."""
 
     state: str
     pid: int | None = None
@@ -121,6 +123,14 @@ def _proc_holders(path: Path, proc_root: Path) -> list[int] | None:
     return sorted(found)
 
 
+def is_per_thread_process(pid: int, run: Runner = ex.run) -> bool:
+    try:
+        res = run(["ps", "-o", "command=", "-p", str(pid)], timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return res.returncode == 0 and "--no-daemon" in res.stdout
+
+
 def _state_db(config: Path) -> Path | None:
     versions = [
         (int(m.group(1)), p) for p in config.glob("state_*.sqlite") if (m := _STATE_DB.match(p.name))
@@ -154,10 +164,15 @@ def _held_ids(config: Path, prober: Prober) -> dict[str, str | None]:
     return {p.stem: prober(p) for p in locks.glob("*.lock")}
 
 
-def _liveness_map(config: Path, prober: Prober, finder: HolderFinder) -> dict[str, Liveness]:
+def liveness_map(
+    config: Path,
+    prober: Prober = probe_lock,
+    finder: HolderFinder = holder_pids,
+    per_thread: PerThreadCheck | None = None,
+) -> dict[str, Liveness]:
     """Liveness for every thread that has a lock file. A held lock is running whatever `thread/list` says; a
-    free one is a stale lock. A PID is recorded only when exactly one held lock has it open, because a shared
-    daemon holds every lock and would otherwise be attributed to the wrong thread."""
+    free one is a stale lock. A PID is recorded only when exactly one held lock has it open and it is a
+    `--no-daemon` process: a daemon with one loaded thread looks the same by lock evidence alone."""
     status = _held_ids(config, prober)
     holders = {tid: finder(lock_path(tid, config)) for tid, s in status.items() if s == "held"}
     uses = Counter(pid for pids in holders.values() for pid in (pids or []))
@@ -169,7 +184,7 @@ def _liveness_map(config: Path, prober: Prober, finder: HolderFinder) -> dict[st
             out[tid] = Liveness(UNKNOWN)
         else:
             pids = holders[tid] or []
-            if len(pids) == 1 and uses[pids[0]] == 1:
+            if len(pids) == 1 and uses[pids[0]] == 1 and (per_thread or is_per_thread_process)(pids[0]):
                 out[tid] = Liveness(RUNNING, pid=pids[0])
             else:
                 out[tid] = Liveness(RUNNING, shared=len(pids) > 0)
@@ -182,9 +197,10 @@ def liveness(
     *,
     prober: Prober = probe_lock,
     finder: HolderFinder = holder_pids,
+    per_thread: PerThreadCheck | None = None,
 ) -> Liveness:
     """No lock file, or one that can't be read, is unknown."""
-    return _liveness_map(config, prober, finder).get(native_id, Liveness(UNKNOWN))
+    return liveness_map(config, prober, finder, per_thread).get(native_id, Liveness(UNKNOWN))
 
 
 def discover(
@@ -192,12 +208,13 @@ def discover(
     *,
     prober: Prober = probe_lock,
     finder: HolderFinder = holder_pids,
+    per_thread: PerThreadCheck | None = None,
 ) -> list[tuple[Thread, Liveness]]:
     """Every unarchived thread with its liveness; threads whose lock can't be read stay `unknown`."""
     listed = threads(config)
     if not listed:
         return []
-    states = _liveness_map(config, prober, finder)
+    states = liveness_map(config, prober, finder, per_thread)
     return [(t, states.get(t.id, Liveness(UNKNOWN))) for t in listed]
 
 
