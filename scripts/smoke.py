@@ -533,6 +533,12 @@ def _restore_checkout(main: Path, branch: str, head: str, default: str) -> None:
         _git(main, "switch", "-q", "--detach", head)
 
 
+def _target_tracked(main: Path, default: str, name: str) -> bool:
+    if _git(main, "ls-tree", "-d", "--name-only", default, "--", name).strip():
+        return True
+    return bool(_git(main, "ls-files", "--", name).strip())
+
+
 def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
     _, layout = validate_scratch(cfg)
     main = layout.main
@@ -550,33 +556,40 @@ def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
             _git(main, "switch", "-q", default)
     else:
         targets = ["smoke", "tests"]
-    present = [name for name in targets if (main / name).exists()]
+    present: list[str] = []
+    tracked: list[str] = []
+    for name in targets:
+        is_tracked = _target_tracked(main, default, name)
+        if is_tracked or (main / name).exists():
+            present.append(name)
+            if is_tracked:
+                tracked.append(name)
     if not present:
-        if swapped and targets:
-            _restore_checkout(main, original, original_head, default)
         emit("nothing to roll back: neither smoke/ nor tests/ exists")
         return
+    local = [name for name in present if (main / name).exists()]
     try:
-        tracked = [name for name in present if _git(main, "ls-files", "--", name).strip()]
         if not tracked:
-            for name in present:
+            for name in local:
                 shutil.rmtree(main / name)
-            emit(
-                f"removed untracked {', '.join(f'{name}/' for name in present)}; nothing to commit"
-            )
+            emit(f"removed untracked {', '.join(f'{name}/' for name in local)}; nothing to commit")
             return
         index_rel = Path(_git(main, "rev-parse", "--git-path", "index"))
         index_path = index_rel if index_rel.is_absolute() else main / index_rel
         with tempfile.TemporaryDirectory() as backup:
             backup_dir = Path(backup)
-            if index_path.exists():
-                shutil.copyfile(index_path, backup_dir / "index")
-            for name in present:
-                shutil.move(main / name, backup_dir / name)
+            moved: list[str] = []
             committed = False
             completed = False
             try:
-                _git(main, "add", "-A", "--", *tracked)
+                if index_path.exists():
+                    shutil.copyfile(index_path, backup_dir / "index")
+                for name in local:
+                    shutil.move(main / name, backup_dir / name)
+                    moved.append(name)
+                for name in tracked:
+                    if (main / name).exists() or _git(main, "ls-files", "--", name).strip():
+                        _git(main, "add", "-A", "--", name)
                 _git(main, "commit", "-q", "-m", "Remove seeded smoke scenarios", "--", *tracked)
                 committed = True
                 _git(main, "push", "origin", default)
@@ -593,7 +606,7 @@ def rollback(cfg: Config, emit: Callable[[str], object] = print) -> None:
                             shutil.copyfile(backup_dir / "index", index_path)
                         except OSError:
                             pass
-                    for name in present:
+                    for name in moved:
                         target = main / name
                         if target.exists():
                             shutil.rmtree(target)

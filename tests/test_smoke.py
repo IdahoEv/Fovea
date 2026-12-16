@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -964,6 +965,60 @@ def test_rollback_removes_default_branch_dirs_while_on_a_feature_branch(
     smoke.rollback(c, emit=lambda _: None)
     assert not (repo / "smoke").exists()
     assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+
+
+@pytest.mark.parametrize("removal", ["rmtree", "git-rm"])
+def test_rollback_removes_tracked_dirs_deleted_locally(tmp_path: Path, removal: str) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    for name in ("smoke", "tests"):
+        (repo / name).mkdir()
+        (repo / name / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    if removal == "rmtree":
+        shutil.rmtree(repo / "tests")
+    else:
+        git(repo, "rm", "-q", "-r", "tests")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    smoke.rollback(c, emit=lambda _: None)
+    assert not (repo / "smoke").exists() and not (repo / "tests").exists()
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(remote, "ls-tree", "-r", "--name-only", "main") == "README.md"
+
+
+def test_rollback_restores_already_moved_dirs_when_a_later_move_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    remote, repo = _clone_with_remote(tmp_path)
+    for name in ("smoke", "tests"):
+        (repo / name).mkdir()
+        (repo / name / "seed.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "seeded")
+    git(repo, "push", "-q", "origin", "main")
+    c = smoke.Config(root=tmp_path / "smoke", repo=repo, checkout=ROOT)
+    real_move = smoke.shutil.move
+    calls = 0
+
+    def flaky_move(src: Any, dst: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("disk full")
+        return real_move(src, dst)
+
+    monkeypatch.setattr(smoke.shutil, "move", flaky_move)
+    with pytest.raises(OSError, match="disk full"):
+        smoke.rollback(c, emit=lambda _: None)
+    assert (repo / "smoke" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert (repo / "tests" / "seed.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(remote, "ls-tree", "-r", "--name-only", "main").splitlines() == [
+        "README.md",
+        "smoke/seed.py",
+        "tests/seed.py",
+    ]
 
 
 def test_rollback_failure_restores_the_original_branch(tmp_path: Path) -> None:
