@@ -99,6 +99,7 @@ def plan(
             actions.append(Action("symlink", str(opencode_dir / "skills" / skill_dir.name), target=str(skill_dir)))
     actions += _skill_wrappers(registry, codex.BACKEND, codex.skills_dir(codex_dir), clone)
     actions += _skill_wrappers(registry, agy.BACKEND, agy.skills_dir(agy_dir), clone)
+    actions.append(Action("file", str(agy.hooks_path(agy_dir)), content=agy.hooks_text()))
     actions.append(Action("file", str(bin_dir / "wm"), content=shims.wm_text(interpreter), mode=0o755))
     config_path = oc.config_file(opencode_dir)
     current = oc.read_config(opencode_dir) if config_path.is_file() else {}
