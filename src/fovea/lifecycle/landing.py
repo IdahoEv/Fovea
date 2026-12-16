@@ -75,7 +75,8 @@ def verdict(f: Facts) -> str:
     if f.pr_open_other:
         return "not-merged"
     if f.merged == "yes" or (f.merged == "no" and f.merge_commit_landed == "yes"):
-        return READY
+        # Both positive proofs read origin/<base>, which is only current when this run's fetch succeeded.
+        return READY if f.base_fetch == "ok" else "unknown"
     if (
         f.merged == "no"
         and f.merge_commit_landed == "no"

@@ -37,6 +37,8 @@ READY = landing_lc.Facts(
         ({"head_matches": "ahead", "local_commits_in_base": "yes", "base_fetch": "failed"}, "local-commits"),
         ({"head_matches": "ahead", "local_commits_in_base": "yes", "shallow": True}, "local-commits"),
         ({"merged": "no", "merge_commit_landed": "yes"}, "ready"),
+        ({"base_fetch": "failed"}, "unknown"),
+        ({"merged": "no", "merge_commit_landed": "yes", "base_fetch": "failed"}, "unknown"),
         ({"merged": "no", "merge_commit_landed": "no"}, "not-on-base"),
         ({"merged": "no", "merge_commit_landed": "no", "base_fetch": "failed"}, "squash-merged"),
         ({"merged": "no", "merge_commit_landed": "no", "base_source": "default_pr_base_gone"}, "squash-merged"),

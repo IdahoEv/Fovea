@@ -90,6 +90,10 @@ def handle(args: argparse.Namespace) -> int:
     if locked and caller is None:
         return _hand_off("locked", f"{worktree} is locked by an agent-view session; stop it, then `git worktree unlock`", [])
 
+    running = _other_running_sessions(args, record, caller, env)
+    if running:
+        return _hand_off("sessions-running", f"stop {', '.join(running)} before finishing; removing the worktree would strand them", [])
+
     done: list[str] = []
     try:
         _close_tickets(worktree, record, facts, args.ticket_closed, done)
@@ -173,6 +177,17 @@ def _calling_record(args: argparse.Namespace, record: Record, env: LifecycleEnv)
     caller = caller_id(args, env)
     found = query.read_session(caller, env.state_root) if caller else None
     return found if found is not None and found.get("workstream_id") == record["id"] else None
+
+
+def _other_running_sessions(args: argparse.Namespace, record: Record, caller: Record | None, env: LifecycleEnv) -> list[str]:
+    """Linked sessions other than the caller that are still running; closing the record only unlinks them."""
+    check = runtime.running_check(caller_id(args, env))
+    own = str(caller["id"]) if caller else ""
+    return [
+        str(rec["id"])
+        for rec in query.list_sessions(env.state_root)
+        if rec.get("workstream_id") == record["id"] and rec.get("id") != own and check(rec) == session_lc.RUNNING
+    ]
 
 
 def _close_record(args: argparse.Namespace, worktree: Path, record: Record, env: LifecycleEnv) -> None:

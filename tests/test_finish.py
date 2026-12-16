@@ -237,6 +237,23 @@ def test_the_calling_claude_session_is_shut_down_by_its_recorded_native_id(
     assert f"shutdown: {sid} scheduled" in capsys.readouterr().out
 
 
+def test_another_running_session_blocks_removal_before_anything_changes(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    caller = start_caller(ws, "claude", "caller-1")
+    other = start_caller(ws, "claude", "other-1")
+    monkeypatch.setattr(
+        "fovea.commands.runtime.running_check", lambda caller="": lambda rec: session_lc.RUNNING
+    )
+
+    assert cli.main(["finish", "--session", caller, "--dir", str(ws)]) == 3
+
+    out = capsys.readouterr().out
+    assert "handoff=sessions-running" in out and other in out and "done=\n" in out
+    assert record_kept(ws) and ws.is_dir()
+
+
 def test_a_calling_session_that_cannot_be_shut_down_is_reported(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
