@@ -223,6 +223,29 @@ def test_phase_attn_and_ok_affect_only_the_asking_session(
     assert query.read_session("claude-b") == before_b
 
 
+def test_phase_ok_preserves_ended_session(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = LifecycleEnv(clock=lambda: "2026-01-01T00:00:00Z")
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="a", cwd=str(worktree)), env=env)
+    alert = attention.raise_session("claude-a", cause="question", request="Which schema?", env=env)
+    session_lc.set_activity("claude-a", "idle", env=env)
+    ended = session_lc.end("claude-a", reason="unknown", env=env)
+    assert ended is not None and attention.open_entries(ended) == [alert]
+
+    rc, _ = _phase(capsys, "--ok", "--session", "claude-a", "--dir", str(worktree))
+
+    assert rc == 0
+    record = query.read_session("claude-a")
+    assert record is not None and attention.open_entries(record) == []
+    assert record["activity"] == ended["activity"]
+    assert record["state"] == "ended"
+    assert record["end_reason"] == "unknown"
+    [closed] = events("attention.closed")
+    assert closed["wait_id"] == alert["wait_id"]
+    assert (closed["cleared_by"], closed["resolution"]) == ("reply", "answered")
+
+
 @pytest.mark.parametrize("request_args", [(), ("--request", "  ")])
 def test_phase_attn_without_request_is_rejected(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], request_args: tuple[str, ...]

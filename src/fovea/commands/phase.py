@@ -76,6 +76,7 @@ def handle(args: argparse.Namespace) -> int:
     if args.attn and not args.request.strip():
         return runtime.fail("--attn needs --request: the question or approval being asked")
 
+    updates_worktree = bool(stage or args.plan_reviews or args.review or args.review_summary)
     session_record: dict[str, Any] | None = None
     try:
         resolution = runtime.resolve_session(args, env)
@@ -83,7 +84,12 @@ def handle(args: argparse.Namespace) -> int:
         if not (args.ok and args.workstream):
             return runtime.fail(str(exc))
     else:
-        result = session_lc.reconcile(resolution.record["id"], env=env, clear_attention=not args.attn)
+        result = session_lc.reconcile(
+            resolution.record["id"],
+            env=env,
+            clear_attention=not args.attn,
+            preserve_ended=args.ok and not (args.attn or updates_worktree),
+        )
         session_record = result.record
         print(f"session_id: {session_record['id']}")
         for line in result.messages:
@@ -91,7 +97,7 @@ def handle(args: argparse.Namespace) -> int:
 
     worktree = runtime.worktree_of(cwd)
     try:
-        if stage or args.plan_reviews or args.review or args.review_summary:
+        if updates_worktree:
             if worktree is None:
                 return runtime.fail(f"{cwd} is not inside a git worktree")
             if stage:

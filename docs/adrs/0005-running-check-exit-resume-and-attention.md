@@ -25,6 +25,8 @@ Because OpenCode has no `SessionEnd` or `Resume` hook and question dialogs on an
 2. **Role sync:** prints the session's current `role` (`lead` or `helper`), explicitly warning a former `lead` if takeover demoted it to `helper` while inactive (and running `lifecycle.lead.check` when an unlinked session invokes a workstream delivery/review command in a worktree with a `.workstream.json`; [0004](0004-session-identity-launch-and-linking.md)).
 3. **Clear stale `[!]`:** on `fovea prompt` and non-`--attn` `fovea phase` calls (`WIP`, `--plan-reviews`, `--ok`), clears any open `session.attention[]` entry on that session (`cleared_at` set, `attention.closed` logged), healing alerts left behind when an agent or dialog omitted `fovea phase --ok`.
 
+When `--ok` is the only action, an ended session keeps its state, end reason, and activity while its alert is cleared.
+
 ### End and destroy rules
 
 | Case | Rule |
