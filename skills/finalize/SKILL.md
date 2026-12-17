@@ -32,7 +32,7 @@ Act on the exit code:
   `not-on-base`: the base was rewritten or the merge reverted). Delete nothing.
 - **3** — `handoff=<reason>` with `detail=` and `done=` (steps already complete — don't redo
   them). Resolve just that reason (step 2), then re-run `fovea finish` (add `--ticket-closed`
-  after a Shortcut close).
+  after a Shortcut close). Relay any closing notice printed after `done=`.
 - **4** — `blocked: <reason>`: uncommitted or untracked files, or git cannot read the status.
   The record stays, the row shows `[!]` naming the blocker. List what is dirty and **stop**; don't
   discard work. If the repo has `.claude/finalize-notes.md`, read it first — it may name
@@ -64,15 +64,17 @@ Act on the exit code:
   was identified, or it could not be shut down (see `detail=`). Don't force with `-f -f`. The user stops that session (`Ctrl+X` on its row
   in `claude agents`, or `claude stop <id>`), runs `git worktree unlock <worktree>`, then
   re-run `fovea finish`.
+- **`sessions-running`** — relay `detail=`; the user stops the named sessions, then re-run
+  `fovea finish`. Don't remove the worktree by hand.
 - **`no-base-worktree`** — report `detail=` and `done=`; the user finishes by hand.
 - **`remove-failed`** — the record stays `cleanup-pending` (`[CLEANUP]` in `fovea list`). Report
   `detail=`; once its cause is fixed, `fovea finish` from the worktree, or `fovea finish
   --branch <branch>` from the base checkout if the worktree is gone, does only the removal.
-- **`branch-moved`** — a pending cleanup's checkout changed branch or gained commits, so the
-  workstream is active again. Report it and delete nothing; a later `fovea finish` proves the
-  merge again.
+- **`branch-moved`** — a pending cleanup's checkout changed branch or gained commits. Report
+  `detail=` and delete nothing. If `detail=` says `fovea finish` proves the merge again, the
+  workstream is active again; run that only with the recorded branch checked out.
 - **`no-record`** — a topic-branch worktree with no workstream record. Report it; `fovea worktree
-  prune` removes it once landed.
+  prune --yes` removes it once landed.
 
 To sweep every merged worktree and branch in the repo, run `fovea worktree prune` (dry run) and
 `fovea worktree prune --yes` to remove.

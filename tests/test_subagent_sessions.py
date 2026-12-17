@@ -99,3 +99,14 @@ def test_a_live_child_missing_from_the_top_level_list_is_not_removed(tmp_path: P
         return CommandResult(0, "[]" if argv[2] == "list" else "{}", "")
 
     assert opencode.running_state("ses_child", str(tmp_path), run=run) == "unknown"
+
+
+def test_an_unlisted_session_is_looked_up_without_exporting_its_transcript(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> CommandResult:
+        calls.append(argv)
+        return CommandResult(0, '{"data": {"id": "ses_child"}}', "")
+
+    assert opencode.running_state("ses_child", str(tmp_path), run=run, listed=lambda cwd: []) == "unknown"
+    assert calls == [["opencode", "api", "session.get", "--param", "sessionID=ses_child"]]

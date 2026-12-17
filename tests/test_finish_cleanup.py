@@ -288,3 +288,56 @@ def test_the_base_checkout_with_no_record_has_nothing_to_close(
     assert finish(repo) == 0
 
     assert "nothing to close" in capsys.readouterr().out
+
+
+def test_a_new_workstream_in_the_same_folder_leaves_the_pending_cleanup_resumable(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_landing(monkeypatch)
+    real = probes.delete_branch_at
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", lambda cwd, branch, tip: "ref is locked")
+    assert finish(ws) == 3
+    old = pending()[0]["id"]
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", real)
+    git(repo, "worktree", "add", "-q", "-b", "Is8-next", str(ws))
+    new = workstream_lc.create(ws, slug="next", tickets=[], branch="Is8-next", origin="ticket", env=ENV)
+    assert {e["id"] for e in query.list_index()} == {old, new["id"]}
+
+    assert finish(repo) == 0
+
+    assert not git_adapter.branch_exists(repo, BRANCH) and ws.is_dir()
+    assert [e["id"] for e in query.list_index()] == [new["id"]]
+
+
+def test_a_wrong_branch_from_the_base_does_not_report_nothing_to_close(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    refuse_removal(monkeypatch)
+    assert finish(ws) == 3
+    capsys.readouterr()
+
+    assert finish(repo, "--branch", "Is7-typo") == 1
+
+    shown = capsys.readouterr()
+    assert BRANCH in shown.err and "nothing to close" not in shown.out and pending()
+
+
+def test_one_of_several_pending_cleanups_is_chosen_by_branch(
+    ws: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    other = tmp_path / "Is8-next"
+    git(repo, "worktree", "add", "-q", "-b", "Is8-next", str(other))
+    workstream_lc.create(other, slug="next", tickets=[], branch="Is8-next", origin="ticket", env=ENV)
+    allow = refuse_removal(monkeypatch)
+    assert finish(ws) == 3 and finish(other) == 3
+    allow()
+    capsys.readouterr()
+
+    assert finish(repo) == 1
+    assert "pass --branch" in capsys.readouterr().err
+
+    assert finish(repo, "--branch", "Is8-next") == 0
+    assert not other.exists() and ws.is_dir()
+    assert [e["cleanup"]["branch"] for e in pending()] == [BRANCH]

@@ -13,7 +13,14 @@ from fovea.record import paths
 from fovea.record.files import atomic_write_json, file_lock, read_json
 from fovea.record.locks import with_record_lock, with_session_lock
 from fovea.record.migrate import convert_legacy, is_legacy, load_chain, recover_clobbered
-from fovea.record.query import list_index, read_index, read_last_good, read_projects, read_session
+from fovea.record.query import (
+    cleanup_of,
+    list_index,
+    read_index,
+    read_last_good,
+    read_projects,
+    read_session,
+)
 from fovea.record.schema import RecordError, check_schema_version, parse_time, utc_now, validate
 
 Record = dict[str, Any]
@@ -147,6 +154,17 @@ def remove_index(workstream_id: str, *, root: Path | None = None) -> None:
     paths.index_path(workstream_id, root).unlink(missing_ok=True)
 
 
+def _give_up_folder(entry: Record, root: Path | None) -> None:
+    """Another workstream now has this folder. A pending cleanup still owes its branch removal, so it keeps
+    its entry under a path that is never a checkout."""
+    workstream_id = str(entry["id"])
+    if not cleanup_of(entry):
+        remove_index(workstream_id, root=root)
+        return
+    moved = {**entry, "path": f"{entry['path']}.replaced-{workstream_id}"}
+    atomic_write_json(paths.index_path(workstream_id, root), moved)
+
+
 def _indexed_id(worktree: Path, root: Path | None) -> str:
     """The newest index entry's id for this worktree: a legacy writer that rewrites the record drops its id."""
     path = str(worktree.resolve())
@@ -213,7 +231,7 @@ def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | Non
         write_index(rec["id"], worktree, root=root, now=now)
     for other in list_index(root):
         if other.get("path") == path and other.get("id") != rec["id"]:
-            remove_index(str(other["id"]), root=root)
+            _give_up_folder(other, root)
     _register_quietly(worktree, root, now)
     return rec
 

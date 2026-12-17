@@ -82,11 +82,9 @@ def find(args: argparse.Namespace, worktree: Path | None, has_record: bool, env:
     entries = cleanup_lc.pending(env)
     found = [e for e in entries if e.path and Path(e.path).resolve() == here]
     if not found and not has_record:
-        found = [
-            e for e in entries
-            if Path(str((e.cleanup or {})["base_worktree"])).resolve() == here
-            and (not args.branch or args.branch == (e.cleanup or {})["branch"])
-        ]
+        owned = [e for e in entries if Path(str((e.cleanup or {})["base_worktree"])).resolve() == here]
+        # A `--branch` that matches none is reported by `resume`, not answered with "nothing to close".
+        found = [e for e in owned if (e.cleanup or {})["branch"] == args.branch] or owned
     return found
 
 

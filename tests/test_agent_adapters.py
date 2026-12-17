@@ -89,10 +89,10 @@ def test_claude_hook_payload_and_end_reasons(state_root: Path) -> None:
 
 def test_opencode_session_in_a_removed_directory_is_looked_up_by_id(tmp_path: Path) -> None:
     gone = str(tmp_path / "removed-worktree")
-    deleted = runner({"opencode session export ses_x": CommandResult(1, "", "Session not found: ses_x")})
+    deleted = runner({"opencode api session.get --param sessionID=ses_x": CommandResult(1, "", "Session not found: ses_x")})
     assert opencode.running_state("ses_x", gone, run=deleted) == "removed"
-    assert opencode.running_state("ses_x", gone, run=runner({"opencode session export ses_x": ok("{}")})) == "unknown"
-    down = runner({"opencode session export ses_x": CommandResult(1, "", "connection refused")})
+    assert opencode.running_state("ses_x", gone, run=runner({"opencode api session.get --param sessionID=ses_x": ok("{}")})) == "unknown"
+    down = runner({"opencode api session.get --param sessionID=ses_x": CommandResult(1, "", "connection refused")})
     assert opencode.running_state("ses_x", gone, run=down) == "unknown"
     assert opencode.running_state("ses_x", gone, caller_native_id="ses_x", run=deleted) == "running"
 
@@ -107,7 +107,7 @@ def test_opencode_running_state_from_session_list(tmp_path: Path) -> None:
     )
     run = runner({
         "opencode session list": ok(listing),
-        "opencode session export ses_gone": CommandResult(1, "", "Session not found: ses_gone"),
+        "opencode api session.get --param sessionID=ses_gone": CommandResult(1, "", "Session not found: ses_gone"),
     })
     assert opencode.listed_native_ids(str(tmp_path), run) == ["ses_new", "ses_old"]
     assert opencode.running_state("ses_gone", str(tmp_path), run=run) == "removed"

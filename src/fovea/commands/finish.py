@@ -58,7 +58,7 @@ def handle(args: argparse.Namespace) -> int:
         return finish_cleanup.resume(args, pending, env)
     if worktree is None or record is None:
         if worktree is not None and _is_leftover(worktree):
-            detail = f"no workstream record, but {worktree} is still checked out; `fovea worktree prune` removes it once landed"
+            detail = f"no workstream record, but {worktree} is still checked out; `fovea worktree prune --yes` removes it once landed"
             return shared.hand_off("no-record", detail, [])
         print("no workstream record here; nothing to close")
         return EXIT_OK
