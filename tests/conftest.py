@@ -85,6 +85,12 @@ def shortcut_offline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def opencode_parentless(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks a real OpenCode server for a session's parent."""
+    monkeypatch.setattr("fovea.commands.runtime.OpenCodeProbe.parent_native_id", lambda self, native_id: "")
+
+
+@pytest.fixture(autouse=True)
 def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reaches the real `hc`; tests that need one patch `herdr._run`."""
 

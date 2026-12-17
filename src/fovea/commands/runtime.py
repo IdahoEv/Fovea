@@ -136,6 +136,9 @@ class OpenCodeProbe:
     def env_native_id(self) -> str:
         return opencode.env_native_id()
 
+    def parent_native_id(self, native_id: str) -> str:
+        return opencode.parent_native_id(native_id)
+
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return opencode.listed_native_ids(cwd)
 

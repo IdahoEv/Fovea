@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention
+from fovea.lifecycle import attention, subagent
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.record import write as record_write
@@ -140,6 +140,8 @@ def _apply_declaration(rec: Record, declaration: Record) -> bool:
         rec["herdr"] = declaration["herdr"]
     if declaration.get("launch_id"):
         rec["launch_id"] = declaration["launch_id"]
+    if declaration.get("parent_id"):
+        rec["parent_id"] = declaration["parent_id"]
     return linked
 
 
@@ -588,7 +590,15 @@ def resolve_calling(
         return AgentSessionFacts(tool=tool, native_id=native_id, cwd=cwd, pid=pid, process_started_at=started)
 
     def ensure(native_id: str, via: str) -> Resolution:
-        result = start_from_pending(facts_for(native_id), env=env)
+        child = None
+        if query.read_session(session_id_of(tool, native_id), env.state_root) is None:
+            child = subagent.declaration_for(probe, tool, native_id, env.state_root)
+        # A child never consumes a pending launch: that one is waiting for a launched session.
+        result = (
+            start(facts_for(native_id), env=env, declaration=child, link_reason="subagent")
+            if child is not None
+            else start_from_pending(facts_for(native_id), env=env)
+        )
         return Resolution(result.record, result.created, via, result.messages)
 
     if explicit_id:

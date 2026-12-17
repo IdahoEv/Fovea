@@ -87,7 +87,7 @@ CATALOG: dict[str, EventSpec] = {
             "role": FieldSpec(required=True, enum=("lead", "helper")),
             "reason": FieldSpec(
                 required=True,
-                enum=("created", "declared", "promoted", "takeover", "lead_check", "resume", "fork", "clear"),
+                enum=("created", "declared", "promoted", "takeover", "lead_check", "resume", "fork", "clear", "subagent"),
             ),
             "replaced_session_id": FieldSpec(),
         }

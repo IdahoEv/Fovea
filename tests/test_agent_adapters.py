@@ -105,7 +105,10 @@ def test_opencode_running_state_from_session_list(tmp_path: Path) -> None:
             {"id": "ses_elsewhere", "directory": "/other", "time": {"updated": 9}},
         ]
     )
-    run = runner({"opencode session list": ok(listing)})
+    run = runner({
+        "opencode session list": ok(listing),
+        "opencode session export ses_gone": CommandResult(1, "", "Session not found: ses_gone"),
+    })
     assert opencode.listed_native_ids(str(tmp_path), run) == ["ses_new", "ses_old"]
     assert opencode.running_state("ses_gone", str(tmp_path), run=run) == "removed"
     assert opencode.running_state("ses_new", str(tmp_path), caller_native_id="ses_new", run=run) == "running"

@@ -84,6 +84,18 @@ def session_exists(native_id: str, run: Runner = ex.run) -> bool | None:
     return False if "session not found" in f"{res.stderr}{res.stdout}".lower() else None
 
 
+def parent_native_id(native_id: str, run: Runner = ex.run) -> str:
+    """The session that spawned this one as a subagent; "" for a top-level session or when that can't be told."""
+    argv = ["opencode", "api", "session.get", "--param", f"sessionID={native_id}"]
+    try:
+        res = run(argv, cwd=str(Path.home()), timeout=10)
+        data = json.loads(res.stdout or "{}") if res.returncode == 0 else {}
+    except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+        return ""
+    found = data.get("data", data) if isinstance(data, dict) else None
+    return str(found.get("parentID") or "") if isinstance(found, dict) else ""
+
+
 def running_state(
     native_id: str,
     cwd: str,
@@ -104,7 +116,8 @@ def running_state(
     ids = listed(cwd) if listed is not None else listed_native_ids(cwd, run)
     if ids is None:
         return UNKNOWN
-    return REMOVED if native_id not in ids else UNKNOWN
+    # The list holds top-level sessions only, so a subagent's child session is looked up by ID.
+    return REMOVED if native_id not in ids and session_exists(native_id, run) is False else UNKNOWN
 
 
 def stop_session(native_id: str) -> StopResult:
