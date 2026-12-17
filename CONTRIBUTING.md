@@ -53,6 +53,21 @@ The real tool no longer behaves the way Fovea assumes.
 3. Fix the adapter in `src/fovea/adapters/` that relied on the old behavior, with a unit test for the new behavior.
 4. Update the live test's expectation only after steps 2 and 3.
 
+## Releasing
+
+One release per milestone. Versions are `0.N.0` for milestone N until Fovea is used on a work machine or by a second person, which makes it 1.0.0. From then on, versions follow [SemVer](https://semver.org), so a breaking change bumps the major number.
+
+1. Run the [live contract tests](#live-contract-tests).
+2. In a PR, set the version in `pyproject.toml` and `.claude-plugin/plugin.json`, then run `uv lock`. Claude Code picks up a plugin update only when the `plugin.json` version changes.
+3. Merge once CI passes.
+4. Create the tag and release, with notes generated from merged PRs:
+
+   ```sh
+   gh release create vX.Y.Z --target main --title "vX.Y.Z (MN)" --generate-notes
+   ```
+
+The first release also uncomments the release badge in `README.md`.
+
 ## Smoke runs
 
 `scripts/smoke` runs the real workflow against isolated Fovea, Claude, OpenCode and Codex state, and installs agy wrappers under the smoke root with `--agy-dir`, so a smoke run never reads or writes yours. The full manual, covering the env exports, what `reset` deletes, the log format and troubleshooting, is in [docs/smoke-harness.md](docs/smoke-harness.md).
