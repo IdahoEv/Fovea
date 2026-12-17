@@ -165,6 +165,20 @@ def _configured_repos() -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
+def _safe_state_root() -> tuple[Path | None, str]:
+    raw = paths.state_root_source()
+    try:
+        resolved = raw.resolve()
+    except (OSError, RuntimeError):
+        return None, f"cannot resolve state root {raw}"
+    if resolved != raw.absolute():
+        return None, f"state root {raw} is a symlink"
+    home = Path.home().resolve()
+    if resolved == home or str(resolved) == resolved.anchor or home.is_relative_to(resolved):
+        return None, f"state root {raw} is home, root, or an ancestor of home"
+    return resolved, ""
+
+
 def _repo_git_dirs(clone: Path, repos: Sequence[str | Path]) -> tuple[list[str], list[str]]:
     dirs: set[str] = set()
     rejected: list[str] = []
@@ -217,6 +231,9 @@ def handle_install(args: argparse.Namespace) -> int:
     _warn([fallback_warning] if fallback_warning else [])
     opencode_dir = oc.config_dir().expanduser().resolve()
     repo_git_dirs, rejected_repos = _repo_git_dirs(clone, [*_configured_repos(), *args.repo])
+    state_root, state_root_problem = _safe_state_root()
+    if state_root_problem:
+        _warn([f"refusing sandbox allowlist: {state_root_problem}; use a real state directory and rerun"])
     _warn([
         f"not allowlisted: {path} (not a repo checkout root Fovea can verify)" for path in rejected_repos
     ])
@@ -228,7 +245,7 @@ def handle_install(args: argparse.Namespace) -> int:
         bin_dir=Path(args.bin_dir).expanduser().resolve(),
         interpreter=interpreter,
         herdr_dir=herdr.config_dir(),
-        state_root=paths.state_root(),
+        state_root=state_root,
         repo_git_dirs=repo_git_dirs,
         agy_cli_dir=agy.cli_dir(args.agy_dir),
     )
@@ -268,6 +285,8 @@ def handle_install(args: argparse.Namespace) -> int:
     if outcome.hooks_changed:
         print("Codex runs new hooks only once trusted: open Codex and approve them with /hooks.")
     _guidance(clone)
+    if state_root_problem and not args.dry_run:
+        return 1
     return 1 if approve and outcome.allowlist_unusable else 0
 
 

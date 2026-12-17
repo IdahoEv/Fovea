@@ -1166,25 +1166,26 @@ def test_install_grants_linked_worktree_with_matching_backlink(
     assert str((repo / ".git").resolve()) in roots
 
 
-def test_install_grants_the_resolved_state_root(
+def test_install_refuses_symlinked_or_home_state_root(
     dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import tomllib
-
-    from fovea.record import paths
-
     real = tmp_path / "real-state"
     real.mkdir()
     link = tmp_path / "link-state"
     link.symlink_to(real, target_is_directory=True)
     monkeypatch.setenv("FOVEA_STATE_DIR", str(link))
     rc, out = install(capsys, dirs, "--yes")
-    assert rc == 0, out
-    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
-        "writable_roots"
-    ]
-    assert str(real.resolve()) in roots and str(link) not in roots
-    assert paths.state_root() == real.resolve()
+    assert rc == 1, out
+    assert "refusing sandbox allowlist" in out and "symlink" in out
+    assert not (dirs["codex"] / "config.toml").exists()
+    assert not (dirs["agy"] / "settings.json").exists()
+
+    home_link = tmp_path / "home-link"
+    home_link.symlink_to(Path.home(), target_is_directory=True)
+    monkeypatch.setenv("FOVEA_STATE_DIR", str(home_link))
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 1, out
+    assert "refusing sandbox allowlist" in out
 
 
 def test_install_leaves_symlinked_codex_config_alone(

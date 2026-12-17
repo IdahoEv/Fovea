@@ -427,6 +427,8 @@ def reset(cfg: Config) -> None:
             str(cfg.root / BIN),
             "--agy-dir",
             str(cfg.root / AGY_CONFIG),
+            "--repo",
+            str(layout.main),
         ],
         env=env,
     )

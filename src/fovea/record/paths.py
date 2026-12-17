@@ -26,15 +26,19 @@ def _resolved(path: Path) -> Path:
         return path.absolute()
 
 
-def state_root(env: Mapping[str, str] | None = None) -> Path:
-    # Resolve here so runtime writes and the install allowlist name the same directory.
+def state_root_source(env: Mapping[str, str] | None = None) -> Path:
     source = os.environ if env is None else env
     explicit = source.get("FOVEA_STATE_DIR", "").strip()
     if explicit:
-        return _resolved(Path(explicit).expanduser())
+        return Path(explicit).expanduser()
     xdg = source.get("XDG_STATE_HOME", "").strip()
     base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
-    return _resolved(base / "fovea")
+    return base / "fovea"
+
+
+def state_root(env: Mapping[str, str] | None = None) -> Path:
+    # Resolve here so runtime writes and the install allowlist name the same directory.
+    return _resolved(state_root_source(env))
 
 
 def sessions_dir(root: Path | None = None) -> Path:

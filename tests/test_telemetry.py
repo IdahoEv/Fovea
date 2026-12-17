@@ -120,6 +120,17 @@ def test_jsonl_append_refuses_symlinked_log_and_telemetry_dir(tmp_path: Path) ->
         JsonlSink(linked_telemetry).append({"type": "x"})
 
 
+def test_jsonl_append_follows_an_explicit_symlinked_log_dir(tmp_path: Path) -> None:
+    real = tmp_path / "real-log"
+    real.mkdir()
+    linked = tmp_path / "linked-log"
+    linked.symlink_to(real, target_is_directory=True)
+    sink = JsonlSink(tmp_path / "telemetry", linked)
+    stored = sink.append({"type": "x"})
+    assert stored["seq"] == 1
+    assert list(real.glob("*.jsonl"))
+
+
 def test_concurrent_writers_never_duplicate_seq(state_root: Path) -> None:
     code = (
         "import sys\n"

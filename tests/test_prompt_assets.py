@@ -299,6 +299,7 @@ def test_sandboxed_backends_retry_on_eperm(backend: str) -> None:
     assert "EPERM" in text and "EROFS" in text
     if backend == "agy":
         assert "ENOENT" in text and "FileNotFoundError" in text
+        assert ".bare" in text
 
 
 def test_state_dir_recipe_expands_home_inside_quotes() -> None:

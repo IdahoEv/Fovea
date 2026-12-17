@@ -14,11 +14,11 @@ from typing import Any
 LOCK_FILENAME = ".writer.lock"
 
 
-def _prepare_dir(path: Path) -> None:
-    if path.is_symlink():
+def _prepare_dir(path: Path, *, allow_symlink: bool = False) -> None:
+    if not allow_symlink and path.is_symlink():
         raise OSError(f"{path} is a symlink")
     path.mkdir(parents=True, exist_ok=True)
-    if path.is_symlink():
+    if not allow_symlink and path.is_symlink():
         raise OSError(f"{path} is a symlink")
 
 
@@ -26,6 +26,7 @@ class JsonlSink:
     def __init__(self, telemetry_dir: Path, log_dir: Path | None = None) -> None:
         self.telemetry_dir = telemetry_dir
         self.host_path = telemetry_dir / "host.json"
+        self._explicit_log_dir = log_dir is not None
         self.log_dir = log_dir or telemetry_dir / "log"
 
     def _read_host(self) -> dict[str, Any]:
@@ -75,7 +76,7 @@ class JsonlSink:
             stored = {**event, "host_id": host["host_id"], "seq": host["seq"]}
             when = datetime.now(UTC)
             log_path = self.log_dir / f"{when:%Y-%m}.jsonl"
-            _prepare_dir(log_path.parent)
+            _prepare_dir(log_path.parent, allow_symlink=self._explicit_log_dir)
             line = json.dumps(stored, ensure_ascii=False, separators=(",", ":")) + "\n"
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
             fd = os.open(log_path, flags, 0o644)
