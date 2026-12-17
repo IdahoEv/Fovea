@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -36,6 +37,8 @@ ISOLATED = (
     ("CODEX_HOME", "codex"),
     # OpenCode finds ~/.agents and ~/.claude skills under its home; keep that empty while HOME stays real.
     ("OPENCODE_TEST_HOME", "home"),
+    # `fovea install` writes herdr-app mods under this path, defaulting to the owner's ~/.config/herdr-app.
+    ("HERDR_APP_HOME", "herdr-app"),
 )
 BIN = "bin"
 AGY_CONFIG = "gemini/config"
@@ -870,20 +873,42 @@ def verdict(output: str) -> bool | None:
     return None
 
 
-def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+def _probe(
+    argv: list[str], cwd: Path, env: dict[str, str], timeout: float = 300
+) -> tuple[int, str]:
+    proc = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
     try:
-        res = subprocess.run(
-            argv,
-            cwd=cwd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
+        stdout, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        # A timed-out probe must not orphan the children it spawned (e.g. the
+        # --standalone OpenCode server); kill the whole process group.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            # A descendant outside the group (daemonized) still holds the pipes;
+            # abandon them rather than hang past the timeout forever.
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
         return 1, ""
-    return res.returncode, res.stdout
+    return proc.returncode, stdout
 
 
 def _probe_agents(
@@ -900,9 +925,11 @@ def _probe_agents(
     env = apply_env(cfg, os.environ if environ is None else environ)
     for name in (*AGENT_SESSION_VARS, "CLAUDE_CODE_PLUGIN_DIRS"):
         env.pop(name, None)
+    # OpenCode discovers project skills under $PWD, not the process cwd.
+    env["PWD"] = str(cwd)
     probes = {
         "claude": ["claude", "-p", question, "--model", "haiku"],
-        "opencode": ["opencode", "run", question],
+        "opencode": ["opencode", "run", "--standalone", question],
     }
     results: dict[str, bool | None] = {}
     for agent, argv in probes.items():

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -57,6 +60,7 @@ def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
     assert env["CODEX_HOME"] == str(cfg.root / "codex")
     assert env["OPENCODE_TEST_HOME"] == str(cfg.root / "home")
+    assert env["HERDR_APP_HOME"] == str(cfg.root / "herdr-app")
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
     assert env["DISABLE_AUTOUPDATER"] == "1"
     assert env["FOVEA_CHECKOUT"] == str(ROOT)
@@ -1553,6 +1557,9 @@ def test_check_probes_each_agent_in_the_scratch_repo(tmp_path: Path) -> None:
     for argv, cwd, env in calls:
         assert cwd == repo
         assert "distinctive line" in " ".join(argv)
+        if argv[0] == "opencode":
+            assert "--standalone" in argv
+        assert env["PWD"] == str(repo)
         assert env["CLAUDE_CONFIG_DIR"] == str(c.root / "claude")
         assert (
             not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE", "CLAUDE_CODE_PLUGIN_DIRS"}
@@ -1602,14 +1609,67 @@ def test_check_counts_a_failed_agent_as_unknown(tmp_path: Path) -> None:
     assert results == {"claude": None, "opencode": None}
 
 
-def test_probe_reports_a_timeout_as_a_failed_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    def run(argv: list[str], **kw: Any) -> Any:
-        raise subprocess.TimeoutExpired(argv, kw.get("timeout", 0))
+def test_probe_reports_a_timeout_as_a_failed_run(tmp_path: Path) -> None:
+    argv = [sys.executable, "-c", "import time; time.sleep(60)"]
+    assert smoke._probe(argv, tmp_path, {}, timeout=1) == (1, "")
 
-    monkeypatch.setattr(smoke.subprocess, "run", run)
-    assert smoke._probe(["claude"], tmp_path, {}) == (1, "")
+
+def test_probe_timeout_kills_the_probe_process_group(tmp_path: Path) -> None:
+    pid_file = tmp_path / "grandchild.pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n"
+    )
+    try:
+        assert smoke._probe([sys.executable, "-c", code], tmp_path, {}, timeout=2) == (1, "")
+        grandchild = int(pid_file.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                os.kill(grandchild, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail(f"grandchild {grandchild} survived the probe timeout")
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
+
+
+def test_probe_timeout_returns_when_a_daemonized_descendant_holds_stdout(
+    tmp_path: Path,
+) -> None:
+    pid_file = tmp_path / "daemon.pid"
+    leader_file = tmp_path / "leader.pid"
+    code = (
+        "import os, subprocess, sys, time\n"
+        "child = subprocess.Popen("
+        "[sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        f"open({str(leader_file)!r}, 'w').write(str(os.getpid()))\n"
+        "time.sleep(60)\n"
+    )
+    try:
+        started = time.monotonic()
+        result = smoke._probe([sys.executable, "-c", code], tmp_path, {}, timeout=1)
+        elapsed = time.monotonic() - started
+        assert result == (1, "")
+        assert elapsed < 20
+        leader = int(leader_file.read_text(encoding="utf-8"))
+        with pytest.raises(ProcessLookupError):
+            os.kill(leader, 0)
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
 
 
 @pytest.mark.parametrize(
