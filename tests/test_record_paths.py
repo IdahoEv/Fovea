@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -9,7 +12,7 @@ import pytest
 from conftest import git
 from fovea.lifecycle import workstream
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import paths, query
+from fovea.record import locks, paths, query
 
 
 def test_state_root_honors_xdg_state_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -146,6 +149,30 @@ def test_runtime_files_live_under_state_root_not_git_dir(state_root: Path, workt
     assert not (gitdir / "fovea-record.lock").exists()
     assert not list(gitdir.glob("fovea-*.lock"))
     assert (paths.state_root() / "locks" / "worktrees").is_dir()
+
+
+def test_record_lock_waits_on_existing_legacy_git_dir_lock(state_root: Path, worktree: Path) -> None:
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    legacy = gitdir / paths.RECORD_LOCK_FILENAME
+    legacy.touch()
+    fd = os.open(legacy, os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    acquired = threading.Event()
+
+    def contend() -> None:
+        with locks.with_record_lock(worktree):
+            acquired.set()
+
+    thread = threading.Thread(target=contend, daemon=True)
+    try:
+        thread.start()
+        assert not acquired.wait(0.2)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    thread.join(timeout=2)
+    assert acquired.is_set()
 
 
 def test_last_good_falls_back_to_legacy_git_dir_copy(worktree: Path) -> None:

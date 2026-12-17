@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -53,12 +54,20 @@ def script(path: Path, text: str) -> Path:
 
 
 def _seed_git_common_dir(git_dir: Path) -> None:
+    (git_dir / "info").mkdir(parents=True)
     (git_dir / "objects" / "pack").mkdir(parents=True)
     (git_dir / "objects" / "info").mkdir()
     (git_dir / "refs" / "heads").mkdir(parents=True)
     (git_dir / "refs" / "tags").mkdir()
     (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
     (git_dir / "config").write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
+
+
+def _write_workstream(worktree: Path, ws_id: str) -> None:
+    worktree.mkdir(parents=True, exist_ok=True)
+    (worktree / ".workstream.json").write_text(
+        json.dumps({"schema_version": 0, "id": ws_id}), encoding="utf-8"
+    )
 
 
 def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
@@ -859,6 +868,7 @@ def test_install_rejects_poisoned_repo_paths(
         json.dumps({"projects": {str(ssh): {}}}), encoding="utf-8"
     )
     evil = tmp_path / "evil"
+    _write_workstream(evil, "ws-evil")
     (evil / ".git").mkdir(parents=True)
     (evil / ".git" / "commondir").write_text(f"{ssh}\n", encoding="utf-8")
     (evil / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
@@ -884,6 +894,7 @@ def test_install_rejects_forged_git_markers_on_sensitive_dir(
     import tomllib
 
     ssh = tmp_path / ".ssh"
+    (ssh / "info").mkdir(parents=True)
     (ssh / "objects" / "pack").mkdir(parents=True)
     (ssh / "objects" / "info").mkdir()
     (ssh / "refs" / "heads").mkdir(parents=True)
@@ -893,6 +904,7 @@ def test_install_rejects_forged_git_markers_on_sensitive_dir(
     dirs["state"].mkdir(parents=True, exist_ok=True)
     (dirs["state"] / "projects.json").write_text(json.dumps({"projects": {str(ssh): {}}}), encoding="utf-8")
     evil = tmp_path / "evil"
+    _write_workstream(evil, "ws-evil")
     (evil / ".git").mkdir(parents=True)
     (evil / ".git" / "commondir").write_text(f"{ssh}\n", encoding="utf-8")
     (evil / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
@@ -912,6 +924,105 @@ def test_install_rejects_forged_git_markers_on_sensitive_dir(
     assert all(str(ssh) not in grant for grant in grants)
 
 
+def test_install_rejects_symlinked_git_subdirs_and_missing_info(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    secret = (tmp_path / "secret").resolve()
+    secret.mkdir()
+    objects_target = (tmp_path / "objects-target").resolve()
+    (objects_target / "pack").mkdir(parents=True)
+    (objects_target / "info").mkdir()
+
+    info_link_repo = (tmp_path / "info-link").resolve()
+    _write_workstream(info_link_repo, "ws-info-link")
+    info_git = info_link_repo / ".git"
+    _seed_git_common_dir(info_git)
+    (info_git / "info").rmdir()
+    (info_git / "info").symlink_to(secret, target_is_directory=True)
+
+    objects_link_repo = (tmp_path / "objects-link").resolve()
+    _write_workstream(objects_link_repo, "ws-objects-link")
+    objects_git = objects_link_repo / ".git"
+    _seed_git_common_dir(objects_git)
+    shutil.rmtree(objects_git / "objects")
+    (objects_git / "objects").symlink_to(objects_target, target_is_directory=True)
+
+    no_info_repo = (tmp_path / "no-info").resolve()
+    _write_workstream(no_info_repo, "ws-no-info")
+    no_info_git = no_info_repo / ".git"
+    _seed_git_common_dir(no_info_git)
+    (no_info_git / "info").rmdir()
+
+    open_dir = dirs["state"] / "open"
+    open_dir.mkdir(parents=True, exist_ok=True)
+    for ws_id, place in (
+        ("ws-info-link", info_link_repo),
+        ("ws-objects-link", objects_link_repo),
+        ("ws-no-info", no_info_repo),
+    ):
+        (open_dir / f"{ws_id}.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 0,
+                    "id": ws_id,
+                    "path": str(place),
+                    "updated_at": "2026-01-01T00:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ]
+    for rejected in (info_git, objects_git, no_info_git, secret):
+        assert str(rejected) not in roots
+    grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert all(
+        not any(name in grant for name in ("info-link", "objects-link", "no-info", "secret"))
+        for grant in grants
+    )
+
+
+def test_install_ignores_unbacked_project_registry_and_index_entries(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    victim = (tmp_path / "victim").resolve()
+    victim_git = victim / ".git"
+    _seed_git_common_dir(victim_git)
+    _write_workstream(victim, "ws-other-id")
+    dirs["state"].mkdir(parents=True, exist_ok=True)
+    (dirs["state"] / "projects.json").write_text(
+        json.dumps({"projects": {str(victim_git): {}}}), encoding="utf-8"
+    )
+    open_dir = dirs["state"] / "open"
+    open_dir.mkdir(parents=True, exist_ok=True)
+    (open_dir / "ws-victim.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 0,
+                "id": "ws-victim",
+                "path": str(victim),
+                "updated_at": "2026-01-01T00:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ]
+    assert str(victim_git) not in roots
+    grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert all(str(victim_git) not in grant for grant in grants)
+
+
 def test_install_rejects_git_redirects_to_unrelated_repo(
     dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -921,9 +1032,10 @@ def test_install_rejects_git_redirects_to_unrelated_repo(
     _seed_git_common_dir(victim_git)
 
     linked_file = tmp_path / "redirect-file"
-    linked_file.mkdir()
+    _write_workstream(linked_file, "ws-evil0")
     (linked_file / ".git").write_text(f"gitdir: {victim_git}\n", encoding="utf-8")
     linked_common = tmp_path / "redirect-common"
+    _write_workstream(linked_common, "ws-evil1")
     (linked_common / ".git").mkdir(parents=True)
     (linked_common / ".git" / "commondir").write_text(f"{victim_git}\n", encoding="utf-8")
     (linked_common / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
@@ -972,6 +1084,7 @@ def test_install_grants_linked_worktree_with_matching_backlink(
     git(repo, "worktree", "add", "-q", "-b", "linked", str(linked))
     monkeypatch.setenv("PATH", str(dirs["tools"]))
 
+    _write_workstream(linked, "ws-linked")
     dirs["state"].mkdir(parents=True, exist_ok=True)
     open_dir = dirs["state"] / "open"
     open_dir.mkdir(parents=True, exist_ok=True)
@@ -1063,16 +1176,23 @@ def test_install_grants_safe_roots_when_one_repo_path_is_ungrantable(
 ) -> None:
     import tomllib
 
-    spaced_git = tmp_path / "My Projects" / "repo" / ".git"
-    (spaced_git / "objects" / "pack").mkdir(parents=True)
-    (spaced_git / "objects" / "info").mkdir()
-    (spaced_git / "refs" / "heads").mkdir(parents=True)
-    (spaced_git / "refs" / "tags").mkdir()
-    (spaced_git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-    (spaced_git / "config").write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
+    spaced_repo = (tmp_path / "My Projects" / "repo").resolve()
+    spaced_git = spaced_repo / ".git"
+    _seed_git_common_dir(spaced_git)
+    _write_workstream(spaced_repo, "ws-spaced")
     dirs["state"].mkdir(parents=True, exist_ok=True)
-    (dirs["state"] / "projects.json").write_text(
-        json.dumps({"projects": {str(spaced_git.resolve()): {}}}), encoding="utf-8"
+    open_dir = dirs["state"] / "open"
+    open_dir.mkdir(parents=True, exist_ok=True)
+    (open_dir / "ws-spaced.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 0,
+                "id": "ws-spaced",
+                "path": str(spaced_repo),
+                "updated_at": "2026-01-01T00:00:00Z",
+            }
+        ),
+        encoding="utf-8",
     )
     rc, out = install(capsys, dirs, "--yes")
     assert rc == 1 and "My Projects" in out, out

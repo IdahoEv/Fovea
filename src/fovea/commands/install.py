@@ -8,6 +8,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from fovea.commands import runtime
 from fovea.install import agy, assets, codex, herdr, shims
@@ -31,6 +32,27 @@ def manifest_path() -> Path:
     return paths.state_root() / "install-manifest.json"
 
 
+_GIT_COMMON_DIRS = (
+    ("info",),
+    ("objects",),
+    ("objects", "pack"),
+    ("objects", "info"),
+    ("refs",),
+    ("refs", "heads"),
+    ("refs", "tags"),
+)
+
+
+def _real_git_layout(root: Path) -> bool:
+    for parts in _GIT_COMMON_DIRS:
+        node = root
+        for part in parts:
+            node = node / part
+            if node.is_symlink() or not node.is_dir():
+                return False
+    return not any((root / name).is_symlink() for name in ("HEAD", "config", "info/exclude"))
+
+
 def _real_git_common_dir(resolved: Path) -> bool:
     """Git's own layout, beyond the three markers a fake repo can forge in seconds.
 
@@ -41,7 +63,7 @@ def _real_git_common_dir(resolved: Path) -> bool:
     # A common dir never redirects; a commondir file belongs to a linked worktree's gitdir.
     if (resolved / "commondir").exists() or (resolved / "commondir").is_symlink():
         return False
-    if any(not (resolved / sub).is_dir() for sub in ("objects/pack", "objects/info", "refs/heads", "refs/tags")):
+    if not _real_git_layout(resolved):
         return False
     try:
         head = (resolved / "HEAD").read_text(encoding="utf-8").strip()
@@ -125,6 +147,19 @@ def _worktree_common_dir(place: str | Path) -> Path | None:
     return common
 
 
+def _trusted_worktree_common_dir(entry: dict[str, Any], state: Path) -> Path | None:
+    """A worktree's common dir, only when its open-workstream record backs the index entry.
+
+    State-root registries are agent-writable, so a path alone never earns a sandbox grant."""
+    place = entry.get("path")
+    if not isinstance(place, str) or not place:
+        return None
+    common = _worktree_common_dir(place)
+    if common is None:
+        return None
+    return common if query.load_workstream_entry(entry, root=state).status == "ok" else None
+
+
 def _repo_git_dirs(state: Path, clone: Path) -> list[str]:
     dirs: set[str] = set()
 
@@ -132,14 +167,9 @@ def _repo_git_dirs(state: Path, clone: Path) -> list[str]:
         if common is not None:
             dirs.add(str(common))
 
-    # Project keys are registered common dirs; index entries and the clone are worktrees.
-    for key in query.read_projects(state).get("projects", {}):
-        if isinstance(key, str):
-            add(_valid_common_dir(Path(key)))
+    # The open-workstream index is the only repo-path source; project keys alone are ignored.
     for entry in query.list_index(state):
-        place = entry.get("path")
-        if isinstance(place, str) and place:
-            add(_worktree_common_dir(place))
+        add(_trusted_worktree_common_dir(entry, state))
     add(_worktree_common_dir(clone))
     return sorted(dirs)
 
@@ -162,8 +192,8 @@ def _guidance(clone: Path) -> None:
     print('Claude Code statusline: add to ~/.claude/settings.json:')
     print('  "statusLine": {"type": "command", "command": "fovea statusline", "refreshInterval": 5}')
     print(f"Sandbox allowlist: Codex writable_roots and agy permission grants cover state root {state}")
-    print("  and each known repo's git dir. agy launches also need `--add-dir` for those paths (terminal sandbox).")
-    print("  Rerun `fovea install` after Fovea registers a new repo so its git dir joins the allowlist.")
+    print("  and each open workstream's repo git dir. agy launches also need `--add-dir` for those paths (terminal sandbox).")
+    print("  Rerun `fovea install` after starting a workstream so its repo's git dir joins the allowlist.")
 
 
 def _warn(warnings: list[str]) -> None:
