@@ -90,11 +90,11 @@ def upsert(path: Path, entry: Action, *, root: Path | None = None) -> None:
     # Resolved, so a symlinked queue is updated in place and every alias takes the same lock.
     path = path.resolve()
     digest = hashlib.sha256(str(path).encode()).hexdigest()[:16]
-    with file_lock((root or paths.state_root()) / "locks" / "pending" / f"{digest}.lock"):
-        _upsert_locked(path, entry)
+    with file_lock((root or paths.state_root()) / "locks" / "pending" / f"{digest}.lock", root=root):
+        _upsert_locked(path, entry, root=root)
 
 
-def _upsert_locked(path: Path, entry: Action) -> None:
+def _upsert_locked(path: Path, entry: Action, *, root: Path | None = None) -> None:
     lines = _lines(path)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
     span = _table_span(lines)
@@ -109,5 +109,5 @@ def _upsert_locked(path: Path, entry: Action) -> None:
                 break
         else:
             lines.insert(end, _format(entry))
-    atomic_write_text(path, "\n".join(lines) + "\n")
+    atomic_write_text(path, "\n".join(lines) + "\n", root=root)
     os.chmod(path, mode)

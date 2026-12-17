@@ -368,8 +368,16 @@ def read_sync_state(state_path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _reject_symlinked_state_path(path: Path) -> None:
+    for node in path.parents:
+        if node.is_symlink():
+            raise OSError(f"{node} is a symlink")
+
+
 def _write_sync_state(state_path: Path, state: dict[str, Any]) -> None:
+    _reject_symlinked_state_path(state_path)
     state_path.parent.mkdir(parents=True, exist_ok=True)
+    _reject_symlinked_state_path(state_path)
     fd, tmp = tempfile.mkstemp(dir=state_path.parent, prefix=f".{state_path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -424,6 +432,7 @@ def mark_pending_push(head: str, *, state_path: Path) -> None:
 
 def clear_sync_state(state_path: Path) -> None:
     try:
+        _reject_symlinked_state_path(state_path)
         state_path.unlink(missing_ok=True)
     except OSError:
         pass

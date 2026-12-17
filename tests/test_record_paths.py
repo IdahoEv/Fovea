@@ -152,6 +152,41 @@ def test_runtime_files_live_under_state_root_not_git_dir(state_root: Path, workt
     assert (paths.state_root() / "locks" / "worktrees").is_dir()
 
 
+def test_state_root_writes_refuse_a_symlinked_worktrees_directory(
+    state_root: Path, worktree: Path, tmp_path: Path
+) -> None:
+    from fovea.record import write as record_write
+
+    state_root.mkdir(parents=True, exist_ok=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (state_root / "worktrees").symlink_to(victim, target_is_directory=True)
+    with pytest.raises(OSError, match="symlink"):
+        record_write.write_pending_launch(
+            worktree,
+            {"tool": "claude", "created_at": "2026-11-30T10:00:00Z", "purpose_source": "test"},
+        )
+    assert list(victim.iterdir()) == []
+
+
+def test_state_root_writes_refuse_a_symlinked_worktree_state_dir(
+    state_root: Path, worktree: Path, tmp_path: Path
+) -> None:
+    from fovea.record import write as record_write
+
+    worktrees = state_root / "worktrees"
+    worktrees.mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (worktrees / paths.worktree_digest(worktree)).symlink_to(victim, target_is_directory=True)
+    with pytest.raises(OSError, match="symlink"):
+        record_write.write_pending_launch(
+            worktree,
+            {"tool": "claude", "created_at": "2026-11-30T10:00:00Z", "purpose_source": "test"},
+        )
+    assert list(victim.iterdir()) == []
+
+
 def test_destroy_survives_read_only_git_dir(state_root: Path, worktree: Path) -> None:
     from fovea.record import write as record_write
 

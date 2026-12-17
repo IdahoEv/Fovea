@@ -22,11 +22,11 @@ def session_lock_path(session_id: str, root: Path | None = None) -> Path:
 @contextmanager
 def with_record_lock(worktree: str | Path, root: Path | None = None) -> Iterator[Path]:
     """Hold the per-worktree lock guarding `.workstream.json` and the pending-launch file."""
-    with file_lock(worktree_lock_path(worktree, root)):
+    with file_lock(worktree_lock_path(worktree, root), root=root):
         yield Path(worktree)
 
 
 @contextmanager
 def with_session_lock(session_id: str, root: Path | None = None) -> Iterator[str]:
-    with file_lock(session_lock_path(session_id, root)):
+    with file_lock(session_lock_path(session_id, root), root=root):
         yield session_id

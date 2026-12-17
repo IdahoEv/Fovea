@@ -182,6 +182,7 @@ def handle_start(args: argparse.Namespace) -> int:
             design_gate=str(resolve("workflow.design_gate", runtime.settings_for(worktree)) or ""),
             unattended=review_unattended.is_active(runtime.settings_for(worktree)),
         ),
+        root=env.state_root,
     )
     print(f"worktree={worktree}")
     print(f"branch={branch}")
@@ -253,7 +254,11 @@ def handle_discuss(args: argparse.Namespace) -> int:
     env = runtime.lifecycle_env(main)
     kickoff = paths.worktree_state_dir(main, env.state_root) / f"fovea-kickoff-discuss-{surface_name('branch', naming, ctx)}.md"
     about = f"\n{args.about}\n" if args.about else ""
-    atomic_write_text(kickoff, assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about))
+    atomic_write_text(
+        kickoff,
+        assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about),
+        root=env.state_root,
+    )
     with _without_guard_override():
         outcome = launch.launch_session(
             launcher=launcher, worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk",

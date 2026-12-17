@@ -11,9 +11,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from fovea.record import paths
 
-def atomic_write_text(path: Path, text: str) -> None:
+
+def atomic_write_text(path: Path, text: str, *, root: Path | None = None) -> None:
+    paths.reject_symlinked_state_path(path, root)
     path.parent.mkdir(parents=True, exist_ok=True)
+    paths.reject_symlinked_state_path(path, root)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -29,8 +33,8 @@ def atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
-def atomic_write_json(path: Path, data: Any) -> None:
-    atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+def atomic_write_json(path: Path, data: Any, *, root: Path | None = None) -> None:
+    atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", root=root)
 
 
 def read_json(path: Path) -> Any:
@@ -38,9 +42,11 @@ def read_json(path: Path) -> Any:
 
 
 @contextmanager
-def file_lock(lock_path: Path) -> Iterator[Path]:
+def file_lock(lock_path: Path, *, root: Path | None = None) -> Iterator[Path]:
+    paths.reject_symlinked_state_path(lock_path, root)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    paths.reject_symlinked_state_path(lock_path, root)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield lock_path

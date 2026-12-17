@@ -79,7 +79,10 @@ def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
 
 
 def install(capsys: pytest.CaptureFixture[str], dirs: dict[str, Path], *args: str) -> tuple[int, str]:
-    return run(capsys, "install", *args, "--bin-dir", str(dirs["bin"]), "--agy-dir", str(dirs["agy"]))
+    return run(
+        capsys, "install", *args, "--bin-dir", str(dirs["bin"]), "--agy-dir", str(dirs["agy"]),
+        "--agy-cli-dir", str(dirs["agy"]),
+    )
 
 
 def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
@@ -496,7 +499,10 @@ def test_install_reports_a_clash_without_writing_anything(
 def test_install_rejects_overlapping_codex_and_agy_config_dirs(
     dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", str(dirs["codex"]))
+    rc, out = run(
+        capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", str(dirs["codex"]),
+        "--agy-cli-dir", str(dirs["agy"]),
+    )
     assert rc == 1 and "planned more than once" in out
     assert not dirs["codex"].exists()
     assert not (dirs["oc"] / "commands").exists()
@@ -508,7 +514,8 @@ def test_install_rejects_a_planned_path_under_a_planned_symlink(
 ) -> None:
     skill_link = dirs["oc"] / "skills" / "terse-docs"
     rc, out = run(
-        capsys, "install", "--yes", "--bin-dir", str(skill_link), "--agy-dir", str(dirs["agy"])
+        capsys, "install", "--yes", "--bin-dir", str(skill_link), "--agy-dir", str(dirs["agy"]),
+        "--agy-cli-dir", str(dirs["agy"]),
     )
     assert rc == 1 and "overlaps planned path" in out
     assert not dirs["oc"].exists()
@@ -777,7 +784,10 @@ def test_relative_agy_dir_uninstalls_from_any_directory(
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(work)
-    rc, out = run(capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", "agycfg")
+    rc, out = run(
+        capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", "agycfg",
+        "--agy-cli-dir", str(dirs["agy"]),
+    )
     assert rc == 0, out
     assert (work / "agycfg" / "skills" / "start" / "SKILL.md").is_file()
     monkeypatch.chdir(elsewhere)
@@ -957,6 +967,21 @@ def test_agy_cli_dir_defaults_to_antigravity_cli_with_an_override(tmp_path: Path
     assert agy.cli_dir() == default
     assert agy.cli_dir(str(tmp_path / "x")) == (tmp_path / "x").resolve()
     assert agy.cli_dir("") == default
+
+
+def test_agy_dir_override_leaves_cli_settings_in_the_antigravity_cli_dir(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    rc, out = run(
+        capsys, "install", "--yes", "--bin-dir", str(dirs["bin"]), "--agy-dir", str(dirs["agy"])
+    )
+    assert rc == 0, out
+    cli_settings = home / ".gemini" / "antigravity-cli" / "settings.json"
+    assert "permissions" in json.loads(cli_settings.read_text(encoding="utf-8"))
+    assert not (dirs["agy"] / "settings.json").exists()
+    assert "userSettings" in json.loads((dirs["agy"] / "config.json").read_text(encoding="utf-8"))
 
 
 def test_install_reconciles_unrepeated_repo_flag_and_says_so(

@@ -14,25 +14,25 @@ from fovea.record.schema import utc_now
 
 def write_reading(session_id: str, data: dict[str, Any], root: Path | None = None) -> Path:
     path = paths.readings_path(session_id, root)
-    atomic_write_json(path, {"read_at": utc_now(), **data})
+    atomic_write_json(path, {"read_at": utc_now(), **data}, root=root)
     return path
 
 
 def write_cache_host(host_id: str, data: dict[str, Any], root: Path | None = None) -> Path:
     path = paths.cache_host_path(host_id, root)
-    atomic_write_json(path, {"read_at": utc_now(), **data})
+    atomic_write_json(path, {"read_at": utc_now(), **data}, root=root)
     return path
 
 
 @contextmanager
 def host_cache_lock(root: Path | None = None) -> Iterator[None]:
     """Held while comparing and replacing cached host entries or the host bindings."""
-    with file_lock((root or paths.state_root()) / "cache" / "hosts.lock"):
+    with file_lock((root or paths.state_root()) / "cache" / "hosts.lock", root=root):
         yield
 
 
 def write_host_bindings(bindings: dict[str, str], root: Path | None = None) -> None:
-    atomic_write_json(paths.host_bindings_path(root), {"schema_version": 0, "bindings": bindings})
+    atomic_write_json(paths.host_bindings_path(root), {"schema_version": 0, "bindings": bindings}, root=root)
 
 
 def remove_cache_file(path: Path) -> None:
@@ -42,5 +42,5 @@ def remove_cache_file(path: Path) -> None:
 def write_cache_pr(owner: str, repo: str, number: int, data: dict[str, Any], root: Path | None = None) -> Path:
     """Written as given: a failed refresh keeps the last successful `read_at`, so this must not stamp one."""
     path = paths.cache_pr_path(owner, repo, number, root)
-    atomic_write_json(path, data)
+    atomic_write_json(path, data, root=root)
     return path

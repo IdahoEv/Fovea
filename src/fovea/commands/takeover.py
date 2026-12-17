@@ -97,7 +97,7 @@ def handle(args: argparse.Namespace) -> int:
     calling_tool = runtime.calling_tool(args)
     launcher = args.launcher or str(resolve("launch.launcher", runtime.settings_for(cwd, calling_tool=calling_tool)))
     kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff-takeover.md"
-    atomic_write_text(kickoff, kickoff_text(record, worktree, replaced))
+    atomic_write_text(kickoff, kickoff_text(record, worktree, replaced), root=env.state_root)
     outcome = launch.launch_session(
         launcher=launcher,
         worktree=worktree,

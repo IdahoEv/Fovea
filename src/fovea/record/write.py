@@ -48,13 +48,13 @@ def register_project(location: str | Path, root: Path | None = None, now: str | 
     projects_file = paths.projects_path(root)
     if common in read_projects(root).get("projects", {}):
         return common
-    with file_lock(projects_file.with_name(projects_file.name + ".lock")):
+    with file_lock(projects_file.with_name(projects_file.name + ".lock"), root=root):
         data = _read_projects_strict(projects_file)
         projects = data.setdefault("projects", {})
         if common not in projects:
             projects[common] = {"registered_at": now or utc_now()}
             data["schema_version"] = 0
-            atomic_write_json(projects_file, data)
+            atomic_write_json(projects_file, data, root=root)
     return common
 
 
@@ -70,7 +70,7 @@ def write_session(record: Record, *, root: Path | None = None, now: str | None =
     stamp = now or utc_now()
     rec = {**record, "updated_at": stamp}
     validate("session", rec)
-    atomic_write_json(paths.session_path(rec["id"], root), rec)
+    atomic_write_json(paths.session_path(rec["id"], root), rec, root=root)
     if isinstance(rec.get("cwd"), str) and rec["cwd"]:
         _register_quietly(rec["cwd"], root, stamp)
     return rec
@@ -119,7 +119,7 @@ def write_index(workstream_id: str, worktree: str | Path, *, root: Path | None =
         "updated_at": now or utc_now(),
     }
     validate("index", entry)
-    atomic_write_json(paths.index_path(workstream_id, root), entry)
+    atomic_write_json(paths.index_path(workstream_id, root), entry, root=root)
     return entry
 
 
@@ -168,7 +168,7 @@ def _write_record_and_last_good(worktree: Path, rec: Record, root: Path | None =
     If the record write then fails, the copy is dropped so a write the caller saw fail is never recovered.
     """
     last_good = paths.last_good_path(worktree, root)
-    atomic_write_json(last_good, rec)
+    atomic_write_json(last_good, rec, root=root)
     try:
         atomic_write_json(paths.workstream_path(worktree), rec)
     except OSError:
@@ -293,7 +293,7 @@ def write_pending_launch(worktree: str | Path, declaration: Record, *, root: Pat
             raise RecordError(f"pending launch needs {key!r}")
     target = paths.pending_launch_path(worktree, root)
     with with_record_lock(worktree, root):
-        atomic_write_json(target, declaration)
+        atomic_write_json(target, declaration, root=root)
     return target
 
 

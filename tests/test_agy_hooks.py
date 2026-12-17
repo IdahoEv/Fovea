@@ -29,7 +29,10 @@ def agy_dir(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 
 
 def install(agy_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    rc = cli.main(["install", "--yes", "--bin-dir", str(tmp_path / "bin"), "--agy-dir", str(agy_dir)])
+    rc = cli.main([
+        "install", "--yes", "--bin-dir", str(tmp_path / "bin"),
+        "--agy-dir", str(agy_dir), "--agy-cli-dir", str(agy_dir),
+    ])
     assert rc == 0, capsys.readouterr()
 
 

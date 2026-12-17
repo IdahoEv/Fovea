@@ -115,10 +115,10 @@ def test_close_after_a_clobber_logs_the_title_and_removes_the_last_good_copy(
 def fail_writes_to(monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
     real_write = write.atomic_write_json
 
-    def failing(path: Path, data: Any) -> None:
+    def failing(path: Path, data: Any, **kwargs: Any) -> None:
         if path == target:
             raise OSError(f"{path.parent} is read-only")
-        real_write(path, data)
+        real_write(path, data, **kwargs)
 
     monkeypatch.setattr(write, "atomic_write_json", failing)
 

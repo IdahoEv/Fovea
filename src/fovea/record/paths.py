@@ -41,6 +41,20 @@ def state_root(env: Mapping[str, str] | None = None) -> Path:
     return _resolved(state_root_source(env))
 
 
+def reject_symlinked_state_path(path: Path, root: Path | None = None) -> None:
+    """Refuse a state-root path with a symlinked ancestor, which redirects writes outside the root."""
+    anchor = root or state_root()
+    try:
+        relative = path.relative_to(anchor)
+    except ValueError:
+        return
+    node = anchor
+    for part in relative.parts[:-1]:
+        node = node / part
+        if node.is_symlink():
+            raise OSError(f"{node} is a symlink")
+
+
 def sessions_dir(root: Path | None = None) -> Path:
     return (root or state_root()) / "sessions"
 
@@ -90,6 +104,7 @@ def worktree_state_dir(worktree: str | Path, root: Path | None = None) -> Path:
 def clear_worktree_state(worktree: str | Path, root: Path | None = None) -> None:
     """Remove per-worktree scratch state when its worktree is removed or a path is reused."""
     target = worktree_state_dir(worktree, root)
+    reject_symlinked_state_path(target, root)
     if target.is_symlink() or target.is_file():
         target.unlink(missing_ok=True)
     elif target.is_dir():

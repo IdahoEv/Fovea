@@ -137,6 +137,7 @@ def handle(args: argparse.Namespace) -> int:
         atomic_write_text(
             body_file,
             build_body(record, worktree=worktree, values=values, tool=tool, issues=issues, draft=args.draft, root=env.state_root),
+            root=env.state_root,
         )
         existing = forge.find_pr(repo, branch, cwd=str(worktree))
         created = existing is None or existing.state != "open"

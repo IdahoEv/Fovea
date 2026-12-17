@@ -29,7 +29,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 | Command | Does | Touches |
 | --- | --- | --- |
-| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/`, `codex/`, `home/`, `gemini/config/` and `bin/` under the root; worktrees and local branches of the scratch repo |
+| `reset` | Wipes the smoke state, reinstalls Fovea from this checkout, and cleans the scratch repo | `state/`, `config/`, `data/`, `claude/`, `codex/`, `home/`, `gemini/config/`, `gemini/antigravity-cli/` and `bin/` under the root; worktrees and local branches of the scratch repo |
 | `env` | Prints `export` lines for `eval "$(scripts/smoke env)"` | Nothing |
 | `seed N` | Opens N issues in the scratch repo, advancing the rotation cursor | GitHub issues on the scratch repo; `$FOVEA_SMOKE_ROOT/state/seed-cursor` |
 | `rollback` | Deletes `smoke/` and `tests/` from the scratch repo's default branch, commits, and pushes | The scratch repo and its remote |
@@ -40,9 +40,9 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 1. Refuses, before deleting anything, if the scratch repo is a layout it can't clean, holds this checkout, sits inside a directory `reset` wipes, or has a `CLAUDE.md` above any of its worktrees.
 2. Stops the smoke profile's Claude daemon with `claude daemon stop --any` under the smoke env, which also terminates its background sessions, and reports the daemon PID and session count, or that nothing was running. Only the smoke profile is affected: your own daemon and sessions keep running. A missing `claude` binary or a daemon that isn't running is fine; any other stop failure aborts `reset` before anything is deleted.
-3. Deletes and recreates `state/`, `config/`, `data/`, `claude/`, `codex/`, `home/`, `gemini/config/` and `bin/` under the root. `watch.log` survives.
+3. Deletes and recreates `state/`, `config/`, `data/`, `claude/`, `codex/`, `home/`, `gemini/config/`, `gemini/antigravity-cli/` and `bin/` under the root. `watch.log` survives.
 4. Writes `claude/.claude.json`, with onboarding done and the default-branch checkout's parent directory trusted, because Fovea creates worktrees beside that checkout.
-5. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin --agy-dir $FOVEA_SMOKE_ROOT/gemini/config --repo <default-branch checkout>` under the smoke env, so the OpenCode, Codex and agy wrappers, hooks, config, `wm` shim and allowlist land under the root and cover the scratch repo.
+5. Runs `fovea install --yes --bin-dir $FOVEA_SMOKE_ROOT/bin --agy-dir $FOVEA_SMOKE_ROOT/gemini/config --agy-cli-dir $FOVEA_SMOKE_ROOT/gemini/antigravity-cli --repo <default-branch checkout>` under the smoke env, so the OpenCode, Codex and agy wrappers, hooks, config, `wm` shim and allowlist land under the root and cover the scratch repo.
 6. Removes every worktree of the scratch repo except the default-branch checkout, switches that checkout to the default branch, and deletes every other local branch. Remote branches and issues are left alone.
 
 ### `env`
@@ -65,7 +65,7 @@ Commands below are run from the checkout root. Each one uses that checkout's cod
 
 HOME stays unchanged: Claude can't find its login under a different HOME. OpenCode discovers `~/.agents` and `~/.claude` skills from its home, so `OPENCODE_TEST_HOME` points that home at the empty `home/` directory instead. Claude has no override for `~/.agents` skills; `check` probes both agents for them.
 
-agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_SMOKE_ROOT/gemini/config` to `fovea install`; a manual install in a smoke shell needs the same flag. This isolates only the wrappers `fovea install` writes; an `agy` process started in a smoke shell still uses `~/.gemini/config`.
+agy has no config-dir environment variable, so `reset` passes `--agy-dir $FOVEA_SMOKE_ROOT/gemini/config` and `--agy-cli-dir $FOVEA_SMOKE_ROOT/gemini/antigravity-cli` to `fovea install`; a manual install in a smoke shell needs the same flags. This isolates only the wrappers and settings `fovea install` writes; an `agy` process started in a smoke shell still uses `~/.gemini/config`.
 
 ### `seed N`
 

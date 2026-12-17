@@ -25,6 +25,9 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     inst.add_argument("--bin-dir", default=str(Path.home() / ".local" / "bin"), help="Where to write the wm shim")
     inst.add_argument("--agy-dir", default=None, help="agy config dir (default ~/.gemini/config)")
     inst.add_argument(
+        "--agy-cli-dir", default=None, help="agy CLI data dir (default ~/.gemini/antigravity-cli)"
+    )
+    inst.add_argument(
         "--repo", action="append", default=[], metavar="PATH",
         help=(
             "Repo checkout whose git dir joins the sandbox allowlist for this install run (repeatable; "
@@ -266,7 +269,7 @@ def handle_install(args: argparse.Namespace) -> int:
         herdr_dir=herdr.config_dir(),
         state_root=state_root,
         repo_git_dirs=repo_git_dirs,
-        agy_cli_dir=agy.cli_dir(args.agy_dir),
+        agy_cli_dir=agy.cli_dir(args.agy_cli_dir),
         reconcile_repos=not config_problem,
     )
     if args.dry_run:
