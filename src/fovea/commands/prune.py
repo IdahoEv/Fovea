@@ -16,7 +16,7 @@ from fovea.commands import runtime
 from fovea.contracts import WorktreeFacts
 from fovea.lifecycle import landing as landing_lc
 from fovea.lifecycle import session as session_lc
-from fovea.record import query
+from fovea.record import paths, query
 
 SKIP_REASONS = {
     "no-pr": "unmerged: no pull request",
@@ -128,6 +128,7 @@ def _remove(directory: Path, candidate: Candidate, delete_remote: bool) -> str:
             git.remove_worktree(main, candidate.path)
         except git.GitError as exc:
             return str(exc)
+        paths.clear_worktree_state(candidate.path)
     else:
         again = _proof(Path(main), candidate.branch, "")
         if again.skip or again.head != candidate.head:

@@ -301,6 +301,22 @@ def test_sandboxed_backends_retry_on_eperm(backend: str) -> None:
         assert "ENOENT" in text and "FileNotFoundError" in text
 
 
+def test_state_dir_recipe_expands_home_inside_quotes() -> None:
+    for path in (
+        PROC_SKILLS / "local-review-cycle-procedure" / "SKILL.md",
+        SKILLS / "open-pr" / "SKILL.md",
+    ):
+        text = path.read_text(encoding="utf-8")
+        assert "${XDG_STATE_HOME:-$HOME/.local/state}" in text
+        assert "${XDG_STATE_HOME:-~/.local/state}" not in text
+
+
+def test_architecture_reviewer_keeps_generic_compatibility_check() -> None:
+    text = (AGENTS / "pr-reviewer-architecture.md").read_text(encoding="utf-8")
+    assert "compatibility and migration costs" in text
+    assert "In Fovea before 1.0.0" in text
+
+
 def test_shared_prompts_hold_no_personal_or_legacy_references() -> None:
     offenders = [
         f"{p.relative_to(ROOT)}:{n}: {line.strip()[:80]}"

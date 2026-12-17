@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fovea.commands import runtime
 from fovea.record import paths
+from fovea.record.files import atomic_write_text
 from fovea.record.locks import with_record_lock
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve
@@ -66,8 +67,7 @@ def handle(args: argparse.Namespace) -> int:
             if n > cap:
                 print("cap=reached")
                 return 1
-            counter.parent.mkdir(parents=True, exist_ok=True)
-            counter.write_text(f"{n}\n", encoding="utf-8")
+            atomic_write_text(counter, f"{n}\n")
     except OSError as exc:
         return runtime.fail(f"cannot write round counter {counter}: {exc}", 2)
     print(f"round={n} last=1" if n == cap else f"round={n}")

@@ -13,6 +13,7 @@ from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths
+from fovea.record.files import atomic_write_text
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve
 
@@ -96,8 +97,7 @@ def handle(args: argparse.Namespace) -> int:
     calling_tool = runtime.calling_tool(args)
     launcher = args.launcher or str(resolve("launch.launcher", runtime.settings_for(cwd, calling_tool=calling_tool)))
     kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff-takeover.md"
-    kickoff.parent.mkdir(parents=True, exist_ok=True)
-    kickoff.write_text(kickoff_text(record, worktree, replaced), encoding="utf-8")
+    atomic_write_text(kickoff, kickoff_text(record, worktree, replaced))
     outcome = launch.launch_session(
         launcher=launcher,
         worktree=worktree,

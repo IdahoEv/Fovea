@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -80,6 +81,15 @@ def worktree_digest(worktree: str | Path) -> str:
 def worktree_state_dir(worktree: str | Path, root: Path | None = None) -> Path:
     """Per-worktree scratch state, keyed by a hash of the resolved worktree path."""
     return (root or state_root()) / "worktrees" / worktree_digest(worktree)
+
+
+def clear_worktree_state(worktree: str | Path, root: Path | None = None) -> None:
+    """Remove per-worktree scratch state when its worktree is removed or a path is reused."""
+    target = worktree_state_dir(worktree, root)
+    if target.is_symlink() or target.is_file():
+        target.unlink(missing_ok=True)
+    elif target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
 
 
 def projects_path(root: Path | None = None) -> Path:

@@ -40,6 +40,28 @@ def test_pr_body_reads_draft_and_report_from_state_root(state_root: Path, worktr
     assert "- local: 2 rounds; 3 fixed, 1 dismissed, 0 deferred" in body
 
 
+def test_worktree_remove_and_add_clear_per_worktree_state(
+    state_root: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.record import paths
+
+    assert cli.main(["worktree", "add", "Is9-thing", "--base", "main", "--dir", str(repo)]) == 0
+    wt = Path(capsys.readouterr().out.strip().splitlines()[-1])
+    state_dir = paths.worktree_state_dir(wt, state_root)
+    state_dir.mkdir(parents=True)
+    (state_dir / "pr-draft.json").write_text('{"summary": ["stale"]}', encoding="utf-8")
+    assert cli.main(["worktree", "remove", "Is9-thing", "--force", "--dir", str(repo)]) == 0
+    assert not state_dir.exists()
+
+    state_dir.mkdir(parents=True)
+    (state_dir / "review-report.json").write_text('{"rounds": 9}', encoding="utf-8")
+    assert cli.main([
+        "worktree", "add", "Is9-other", "--name", "Is9-thing", "--base", "main", "--dir", str(repo)
+    ]) == 0
+    assert Path(capsys.readouterr().out.strip().splitlines()[-1]) == wt
+    assert not state_dir.exists()
+
+
 def test_worktree_add_seeds_synced_paths_and_round_trips(
     state_root: Path, repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -15,6 +15,13 @@ def config_dir(override: str | None = None) -> Path:
     return Path(explicit).expanduser().resolve() if explicit else (Path.home() / ".gemini" / "config").resolve()
 
 
+def cli_dir(override: str | None = None) -> Path:
+    explicit = (override or "").strip()
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    return (Path.home() / ".gemini" / "antigravity-cli").resolve()
+
+
 def skills_dir(directory: Path) -> Path:
     return directory / "skills"
 

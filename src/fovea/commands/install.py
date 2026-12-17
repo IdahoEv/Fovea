@@ -35,7 +35,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def manifest_path() -> Path:
-    return paths.state_root() / "install-manifest.json"
+    return config_root() / "install-manifest.json"
 
 
 _GIT_COMMON_DIRS = (
@@ -162,13 +162,16 @@ def _configured_repos() -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
-def _repo_git_dirs(clone: Path, repos: Sequence[str | Path]) -> list[str]:
+def _repo_git_dirs(clone: Path, repos: Sequence[str | Path]) -> tuple[list[str], list[str]]:
     dirs: set[str] = set()
+    rejected: list[str] = []
     for place in (clone, *repos):
         common = _worktree_common_dir(place)
         if common is not None:
             dirs.add(str(common))
-    return sorted(dirs)
+        elif place != clone:
+            rejected.append(str(place))
+    return sorted(dirs), list(dict.fromkeys(rejected))
 
 
 def _confirm(changes: list[str]) -> bool:
@@ -209,6 +212,10 @@ def handle_install(args: argparse.Namespace) -> int:
     interpreter, fallback_warning = shims.wm_interpreter(search_path, sys.executable)
     _warn([fallback_warning] if fallback_warning else [])
     opencode_dir = oc.config_dir().expanduser().resolve()
+    repo_git_dirs, rejected_repos = _repo_git_dirs(clone, [*_configured_repos(), *args.repo])
+    _warn([
+        f"not allowlisted: {path} (not a repo checkout root Fovea can verify)" for path in rejected_repos
+    ])
     actions = install_plan.plan(
         clone=clone,
         opencode_dir=opencode_dir,
@@ -218,7 +225,8 @@ def handle_install(args: argparse.Namespace) -> int:
         interpreter=interpreter,
         herdr_dir=herdr.config_dir(),
         state_root=paths.state_root(),
-        repo_git_dirs=_repo_git_dirs(clone, [*_configured_repos(), *args.repo]),
+        repo_git_dirs=repo_git_dirs,
+        agy_cli_dir=agy.cli_dir(args.agy_dir),
     )
     if args.dry_run:
         for action in actions:
@@ -233,7 +241,8 @@ def handle_install(args: argparse.Namespace) -> int:
         print("Nothing written. Move or delete the files above (for example a dotfiles copy) and rerun.", file=sys.stderr)
         return 1
     config_changes = [f"{a.key} = {a.value!r}" for a in actions if a.kind == "config"]
-    config_changes += [f"{a.path} [{a.key}] += {a.value!r}" for a in actions if a.kind in ("toml-roots", "json-roots")]
+    allowlist_actions = [a for a in actions if a.kind in ("toml-roots", "json-roots")]
+    config_changes += install_plan.allowlist_pending(allowlist_actions, manifest)
     approve = bool(args.yes) or (bool(config_changes) and _confirm(config_changes))
     outcome = install_plan.apply(actions, manifest_path(), approve_config=approve)
     for path in outcome.written:

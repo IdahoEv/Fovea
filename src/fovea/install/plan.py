@@ -92,6 +92,7 @@ def plan(
     herdr_dir: Path | None = None,
     state_root: Path | None = None,
     repo_git_dirs: Sequence[str] = (),
+    agy_cli_dir: Path | None = None,
 ) -> list[Action]:
     actions: list[Action] = []
     registry = assets.commands()
@@ -132,7 +133,9 @@ def plan(
             Action("toml-roots", str(codex.config_path(codex_dir)), key="sandbox_workspace_write.writable_roots", value=roots)
         )
         grants = [f"write_file({root}/**)" for root in roots]
-        actions.append(Action("json-roots", str(agy.settings_path(agy_dir)), key="permissions.allow", value=grants))
+        actions.append(
+            Action("json-roots", str(agy.settings_path(agy_cli_dir or agy_dir)), key="permissions.allow", value=grants)
+        )
         actions.append(
             Action("json-roots", str(agy.config_path(agy_dir)), key="userSettings.globalPermissionGrants.allow", value=grants)
         )
@@ -347,18 +350,6 @@ def _remove_hook(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     return True
 
 
-def _would_add(text: str, action: Action, values: list[str]) -> list[str] | None:
-    """Values `action` would add to `text`, or None when the file cannot be edited as-is."""
-    try:
-        if action.kind == "toml-roots":
-            _new, added, _created_section = sandbox.codex_roots_add(text, values)
-        else:
-            _new, added, _created_parents = sandbox.json_list_add(text, action.key, values)
-    except sandbox.UnusableAllowlistFile:
-        return None
-    return added
-
-
 def _grant_rejection(value: str) -> str | None:
     """Why one agy `write_file(<root>/**)` grant cannot be interpolated safely, else None."""
     if not (value.startswith("write_file(") and value.endswith("/**)")):
@@ -369,82 +360,157 @@ def _grant_rejection(value: str) -> str | None:
     return None
 
 
+def _grant_present(text: str, dotted: str, value: str) -> bool:
+    try:
+        _new, added, _parents = sandbox.json_list_add(text, dotted, [value])
+    except sandbox.UnusableAllowlistFile:
+        return False
+    return not added
+
+
+def _allowlist_values(text: str, action: Action) -> tuple[list[str], list[str], list[str]]:
+    """Planned values, values safe to add, and rejection messages for absent ungrantable values."""
+    values = [str(v) for v in action.value]
+    if action.kind != "json-roots":
+        return values, values, []
+    desired: list[str] = []
+    addable: list[str] = []
+    rejected: list[str] = []
+    for value in values:
+        reason = _grant_rejection(value)
+        if reason is None:
+            desired.append(value)
+            addable.append(value)
+        elif _grant_present(text, action.key, value):
+            desired.append(value)
+        else:
+            rejected.append(f"{action.path} [{action.key}] {value}: {reason}; edit by hand")
+    return desired, addable, rejected
+
+
+def _allowlist_entry_key(action: Action) -> str:
+    return f"{action.path}#{action.key}"
+
+
+def _allowlist_transform(
+    text: str, action: Action, entry: dict[str, Any] | None, desired: list[str], addable: list[str]
+) -> tuple[str, list[str], list[str], bool]:
+    """Apply additions and reconcile stale manifest-owned values in one in-memory edit."""
+    old_added = [str(v) for v in (entry or {}).get("added", [])]
+    desired_set = set(desired)
+    stale = [v for v in old_added if v not in desired_set]
+    old_section = bool((entry or {}).get("created_section"))
+    old_parents = [str(p) for p in (entry or {}).get("created_parents", [])]
+    work = text
+    if stale:
+        if action.kind == "toml-roots":
+            work = sandbox.codex_roots_remove(work, stale, old_section)
+        else:
+            work = sandbox.json_list_remove(work, action.key, stale, old_parents)
+    if action.kind == "toml-roots":
+        new_text, added, created_section = sandbox.codex_roots_add(work, addable)
+        return new_text, added, [], old_section or created_section
+    new_text, added, created_parents = sandbox.json_list_add(work, action.key, addable)
+    parents = [*old_parents, *(p for p in created_parents if p not in old_parents)]
+    return new_text, added, parents, False
+
+
+def _allowlist_pending_key(action: Action) -> str:
+    return f"{action.path} [{action.key}] += {json.dumps(action.value)}"
+
+
+def allowlist_pending(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
+    """Allowlist actions that would write, including removals of stale manifest-owned grants."""
+    owned = _owned(manifest)
+    pending: list[str] = []
+    for action in actions:
+        path = Path(action.path)
+        try:
+            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        except (OSError, ValueError):
+            pending.append(_allowlist_pending_key(action))
+            continue
+        desired, addable, rejected = _allowlist_values(text, action)
+        entry = owned.get(_allowlist_entry_key(action))
+        try:
+            new_text, _added, _parents, _section = _allowlist_transform(text, action, entry, desired, addable)
+        except sandbox.UnusableAllowlistFile:
+            pending.append(_allowlist_pending_key(action))
+            continue
+        desired_set = set(desired)
+        stale = entry is not None and any(str(v) not in desired_set for v in entry.get("added", []))
+        if new_text != text or stale or rejected:
+            pending.append(_allowlist_pending_key(action))
+    return pending
+
+
 def _apply_allowlist(
     actions: list[Action], entries: list[dict[str, Any]], owned: dict[str, dict[str, Any]], outcome: Outcome, approve: bool
 ) -> None:
     if not actions:
         return
     if not approve:
-        for action in actions:
-            path = Path(action.path)
-            try:
-                text = path.read_text(encoding="utf-8") if path.is_file() else ""
-            except (OSError, ValueError):
-                outcome.allowlist_pending.append(f"{action.path} [{action.key}] += {json.dumps(action.value)}")
-                continue
-            added = _would_add(text, action, [str(v) for v in action.value])
-            if added is None or added:
-                outcome.allowlist_pending.append(f"{action.path} [{action.key}] += {json.dumps(action.value)}")
+        manifest = {"entries": entries}
+        outcome.allowlist_pending = allowlist_pending(actions, manifest)
         return
     for action in actions:
         path = Path(action.path)
-        values = [str(v) for v in action.value]
-        link = _symlink_ancestor(path)
-        if link is not None or path.is_symlink():
-            where = f"{path} is a symlink" if path.is_symlink() else f"{link} is a symlink ancestor"
-            outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: {where}; edit by hand")
-            continue
-        if action.kind == "json-roots":
-            checked = [(v, _grant_rejection(v)) for v in values]
-            for value, reason in checked:
-                if reason is not None:
-                    outcome.allowlist_unusable.append(f"{action.path} [{action.key}] {value}: {reason}; edit by hand")
-            values = [v for v, reason in checked if reason is None]
-            if not values:
-                continue
         existed = path.is_file()
         try:
             text = path.read_text(encoding="utf-8") if existed else ""
         except (OSError, ValueError) as exc:
             outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: could not read ({exc}); edit by hand")
             continue
+        desired, addable, rejected = _allowlist_values(text, action)
+        outcome.allowlist_unusable.extend(rejected)
+        entry = owned.get(_allowlist_entry_key(action))
         try:
-            if action.kind == "toml-roots":
-                new_text, added, created_section = sandbox.codex_roots_add(text, values)
-                created_parents: list[str] = []
-            else:
-                new_text, added, created_parents = sandbox.json_list_add(text, action.key, values)
-                created_section = False
+            new_text, added, created_parents, created_section = _allowlist_transform(
+                text, action, entry, desired, addable
+            )
         except sandbox.UnusableAllowlistFile as exc:
             outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: {exc}; edit by hand")
             continue
-        owned_key = f"{action.path}#{action.key}"
-        if not added:
-            continue
-        mode = path.stat().st_mode & 0o777 if existed else 0o644
-        try:
-            _write_atomic(path, new_text, mode)
-        except OSError as exc:
-            outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: could not write ({exc}); rerun install")
-            continue
-        outcome.written.append(f"{action.path} [{action.key}]")
-        entry = owned.get(owned_key)
+        changed_text = new_text != text
+        if changed_text:
+            link = _symlink_ancestor(path)
+            if link is not None or path.is_symlink():
+                where = f"{path} is a symlink" if path.is_symlink() else f"{link} is a symlink ancestor"
+                outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: {where}; edit by hand")
+                continue
+            mode = path.stat().st_mode & 0o777 if existed else 0o644
+            try:
+                _write_atomic(path, new_text, mode)
+            except OSError as exc:
+                outcome.allowlist_unusable.append(
+                    f"{action.path} [{action.key}]: could not write ({exc}); rerun install"
+                )
+                continue
+            outcome.written.append(f"{action.path} [{action.key}]")
+        old_added = [str(v) for v in (entry or {}).get("added", [])]
+        desired_set = set(desired)
+        owned_added = [v for v in old_added if v in desired_set]
+        for value in added:
+            if value not in owned_added:
+                owned_added.append(value)
         if entry is None:
+            if not owned_added and not created_parents and not created_section:
+                continue
             entry = {
                 "kind": action.kind,
                 "path": action.path,
                 "key": action.key,
-                "added": added,
+                "added": owned_added,
                 "created_parents": created_parents,
                 "created_section": created_section,
                 "created_file": not existed,
             }
             entries.append(entry)
-            owned[owned_key] = entry
+            owned[_allowlist_entry_key(action)] = entry
         else:
-            entry["added"] = [*entry.get("added", []), *[v for v in added if v not in entry.get("added", [])]]
-            entry["created_parents"] = [*entry.get("created_parents", []), *[p for p in created_parents if p not in entry.get("created_parents", [])]]
-            entry["created_section"] = bool(entry.get("created_section")) or created_section
+            entry["added"] = owned_added
+            entry["created_parents"] = created_parents
+            entry["created_section"] = created_section
 
 
 def _remove_allowlist(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:

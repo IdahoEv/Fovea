@@ -23,6 +23,7 @@ from fovea.install import assets
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
+from fovea.record.files import atomic_write_text
 from fovea.record.schema import RecordError
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve
@@ -170,9 +171,9 @@ def handle_start(args: argparse.Namespace) -> int:
             print(f"warning: could not mark {ticket.id} in progress: {exc}")
 
     kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff.md"
-    kickoff.parent.mkdir(parents=True, exist_ok=True)
     ref = tracker.describe_refs([t.id for t in tickets])
-    kickoff.write_text(
+    atomic_write_text(
+        kickoff,
         documents.render_kickoff(
             kickoff_templates(),
             ref=ref,
@@ -181,7 +182,6 @@ def handle_start(args: argparse.Namespace) -> int:
             design_gate=str(resolve("workflow.design_gate", runtime.settings_for(worktree)) or ""),
             unattended=review_unattended.is_active(runtime.settings_for(worktree)),
         ),
-        encoding="utf-8",
     )
     print(f"worktree={worktree}")
     print(f"branch={branch}")
@@ -252,9 +252,8 @@ def handle_discuss(args: argparse.Namespace) -> int:
         return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
     env = runtime.lifecycle_env(main)
     kickoff = paths.worktree_state_dir(main, env.state_root) / f"fovea-kickoff-discuss-{surface_name('branch', naming, ctx)}.md"
-    kickoff.parent.mkdir(parents=True, exist_ok=True)
     about = f"\n{args.about}\n" if args.about else ""
-    kickoff.write_text(assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about), encoding="utf-8")
+    atomic_write_text(kickoff, assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about))
     with _without_guard_override():
         outcome = launch.launch_session(
             launcher=launcher, worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk",

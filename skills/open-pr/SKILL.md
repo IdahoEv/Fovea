@@ -26,7 +26,7 @@ Run from the workstream's worktree. Stop if the tree is dirty (commit or ask fir
 
 ### 2. Draft the two model sections
 
-Unless `pr-draft.json` for the current HEAD already exists in the worktree state dir (`${FOVEA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/fovea}/worktrees/<hash>/`, where `<hash>` is the first 16 hex chars of the SHA-256 of the resolved worktree path — compute with `python3 -c 'import hashlib,pathlib,subprocess; print(hashlib.sha256(str(pathlib.Path(subprocess.check_output(["git","rev-parse","--show-toplevel"],text=True).strip()).resolve()).encode()).hexdigest()[:16])'`; create the dir first — the local review cycle writes it there), write it yourself from `git diff origin/<base>...HEAD` only:
+Unless `pr-draft.json` for the current HEAD already exists in the worktree state dir (`${FOVEA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fovea}/worktrees/<hash>/`, where `<hash>` is the first 16 hex chars of the SHA-256 of the resolved worktree path — compute with `python3 -c 'import hashlib,pathlib,subprocess; print(hashlib.sha256(str(pathlib.Path(subprocess.check_output(["git","rev-parse","--show-toplevel"],text=True).strip()).resolve()).encode()).hexdigest()[:16])'`; create the dir first — the local review cycle writes it there), write it yourself from `git diff origin/<base>...HEAD` only:
 
 ```json
 {"base": "origin/<base>", "head": "<sha>", "summary": ["<at most 3 one-line bullets>"], "judgment": ["<at most 3 items, or none>"]}

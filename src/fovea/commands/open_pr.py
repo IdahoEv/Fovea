@@ -18,6 +18,7 @@ from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths
+from fovea.record.files import atomic_write_text
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
 from fovea.telemetry import query as telemetry_query
@@ -133,10 +134,9 @@ def handle(args: argparse.Namespace) -> int:
             git.push(worktree, branch)
         head = git.head_sha(worktree)
         body_file = paths.worktree_state_dir(worktree, env.state_root) / "fovea-pr-body.md"
-        body_file.parent.mkdir(parents=True, exist_ok=True)
-        body_file.write_text(
+        atomic_write_text(
+            body_file,
             build_body(record, worktree=worktree, values=values, tool=tool, issues=issues, draft=args.draft, root=env.state_root),
-            encoding="utf-8",
         )
         existing = forge.find_pr(repo, branch, cwd=str(worktree))
         created = existing is None or existing.state != "open"

@@ -435,7 +435,7 @@ def test_install_writes_no_codex_wrappers_under_agents_skills(
     dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert install(capsys, dirs, "--yes")[0] == 0
-    manifest = json.loads((dirs["state"] / "install-manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((dirs["config"] / "install-manifest.json").read_text(encoding="utf-8"))
     assert not any(Path(e["path"]).is_relative_to(Path.home() / ".agents") for e in manifest["entries"])
 
 
@@ -632,7 +632,7 @@ def test_uninstall_retries_a_skill_dir_holding_a_kept_file(
     assert run(capsys, "uninstall")[0] == 0
     assert not (dirs[key] / "skills" / "start").exists()
     assert not dirs[key].exists()
-    assert not (dirs["state"] / "install-manifest.json").exists()
+    assert not (dirs["config"] / "install-manifest.json").exists()
 
 
 @pytest.mark.parametrize("key", ["codex", "agy"])
@@ -647,11 +647,11 @@ def test_uninstall_keeps_a_directory_placed_where_a_wrapper_file_was(
     assert rc == 1 and "is a directory" in out
     assert wrapper.is_dir()
     assert not (dirs[key] / "skills" / "pick" / "SKILL.md").exists()
-    assert (dirs["state"] / "install-manifest.json").exists()
+    assert (dirs["config"] / "install-manifest.json").exists()
     wrapper.rmdir()
     assert run(capsys, "uninstall")[0] == 0
     assert not dirs[key].exists()
-    assert not (dirs["state"] / "install-manifest.json").exists()
+    assert not (dirs["config"] / "install-manifest.json").exists()
 
 
 @pytest.mark.parametrize("key", ["codex", "agy"])
@@ -670,7 +670,7 @@ def test_uninstall_refuses_wrappers_under_a_symlinked_parent(
     rc, out = run(capsys, "uninstall")
     assert rc == 1 and f"{start} is a symlink" in out
     assert (outside / "SKILL.md").read_text(encoding="utf-8") == installed
-    assert (dirs["state"] / "install-manifest.json").exists()
+    assert (dirs["config"] / "install-manifest.json").exists()
 
 
 @pytest.mark.parametrize("key", ["codex", "agy"])
@@ -688,7 +688,7 @@ def test_uninstall_refuses_a_symlink_placed_where_a_wrapper_file_was(
     assert rc == 1 and f"{wrapper} is a symlink" in out
     assert outside.read_text(encoding="utf-8") == installed
     assert wrapper.is_symlink()
-    assert (dirs["state"] / "install-manifest.json").exists()
+    assert (dirs["config"] / "install-manifest.json").exists()
 
 
 @pytest.mark.parametrize("key", ["codex", "agy"])
@@ -700,7 +700,7 @@ def test_uninstall_drops_a_recorded_dir_that_is_already_gone(
         wrapper.unlink()
     (dirs[key] / "skills" / "start").rmdir()
     assert run(capsys, "uninstall")[0] == 0
-    assert not (dirs["state"] / "install-manifest.json").exists()
+    assert not (dirs["config"] / "install-manifest.json").exists()
 
 
 def test_relative_codex_home_uninstalls_from_any_directory(
@@ -848,6 +848,96 @@ def test_install_writes_sandbox_allowlist_and_uninstall_removes_only_its_entries
     assert json.loads((dirs["agy"] / "config.json").read_text(encoding="utf-8"))["userSettings"][
         "globalPermissionGrants"
     ]["allow"] == ["command(git status)"]
+
+
+def test_install_manifest_lives_outside_agent_writable_state_root(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    assert (dirs["config"] / "install-manifest.json").is_file()
+    assert not (dirs["state"] / "install-manifest.json").exists()
+
+
+def test_install_reconciles_removed_repo_grants_and_keeps_user_entries(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    first = (tmp_path / "first").resolve()
+    second = (tmp_path / "second").resolve()
+    _seed_git_common_dir(first / ".git")
+    _seed_git_common_dir(second / ".git")
+    dirs["codex"].mkdir(parents=True)
+    (dirs["codex"] / "config.toml").write_text(
+        '[sandbox_workspace_write]\nwritable_roots = ["/mine"]\n', encoding="utf-8"
+    )
+    _write_install_repos(dirs, [first, second])
+    assert install(capsys, dirs, "--yes")[0] == 0
+    _write_install_repos(dirs, [second])
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))[
+        "sandbox_workspace_write"
+    ]["writable_roots"]
+    assert "/mine" in roots
+    assert str((second / ".git").resolve()) in roots
+    assert str((first / ".git").resolve()) not in roots
+    grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert any(str((second / ".git").resolve()) in grant for grant in grants)
+    assert all(str((first / ".git").resolve()) not in grant for grant in grants)
+
+
+def test_install_accepts_symlinked_config_that_already_has_the_grants(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.record import paths
+
+    state = str(dirs["state"].resolve())
+    clone_git = str(paths.common_dir(paths.git_dir(ROOT)))  # type: ignore[arg-type]
+    target = tmp_path / "dotfiles-config.toml"
+    target.write_text(
+        f'[sandbox_workspace_write]\nwritable_roots = ["{state}", "{clone_git}"]\n', encoding="utf-8"
+    )
+    dirs["codex"].mkdir(parents=True)
+    (dirs["codex"] / "config.toml").symlink_to(target)
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    assert "not editable" not in out
+    assert target.read_text(encoding="utf-8").startswith("[sandbox_workspace_write]\n")
+
+
+def test_second_interactive_install_does_not_prompt_for_noop_allowlist(
+    dirs: dict[str, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert install(capsys, dirs, "--yes")[0] == 0
+    capsys.readouterr()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def fail_input(*args: object, **kwargs: object) -> str:
+        raise AssertionError("prompted for no-op allowlist changes")
+
+    monkeypatch.setattr("builtins.input", fail_input)
+    rc, out = install(capsys, dirs)
+    assert rc == 0, out
+    assert "Apply them?" not in out
+
+
+def test_install_warns_when_an_explicit_repo_cannot_be_verified(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "not-a-repo"
+    rc, out = install(capsys, dirs, "--yes", "--repo", str(bad))
+    assert rc == 0, out
+    assert f"not allowlisted: {bad}" in out
+
+
+def test_agy_cli_dir_defaults_to_antigravity_cli_with_an_override(tmp_path: Path) -> None:
+    from fovea.install import agy
+
+    default = (Path.home() / ".gemini" / "antigravity-cli").resolve()
+    assert agy.cli_dir() == default
+    assert agy.cli_dir(str(tmp_path / "x")) == (tmp_path / "x").resolve()
+    assert agy.cli_dir("") == default
 
 
 def test_allowlist_waits_for_approval(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
