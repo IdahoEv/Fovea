@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from types import ModuleType
+
+_ADAPTERS = ("github", "shortcut")
 
 
 class TrackerError(Exception):
@@ -18,8 +21,6 @@ class Unsupported(TrackerError):
 
 
 def for_provider(name: str) -> ModuleType:
-    if name != "github":
-        raise Unsupported(f"provider '{name}' cannot list or create issues")
-    from fovea.adapters.tracker import github
-
-    return github
+    if name not in _ADAPTERS:
+        raise Unsupported(f"provider '{name}' has no tracker adapter")
+    return import_module(f"{__name__}.{name}")
