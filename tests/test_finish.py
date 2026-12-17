@@ -12,6 +12,7 @@ from conftest import git, stub_landing
 from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
 from fovea.contracts import AgentSessionFacts, StopResult, TicketFact
+from fovea.lifecycle import attention
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -359,3 +360,40 @@ def test_an_unlinked_session_inside_the_worktree_blocks_removal(
 
     out = capsys.readouterr().out
     assert "handoff=sessions-running" in out and "claude-stray-1" in out
+
+
+def link(ws: Path, tool: str, native_id: str) -> str:
+    record = query.read_workstream(ws)
+    assert record is not None
+    session_lc.start(
+        AgentSessionFacts(tool=tool, native_id=native_id, cwd=str(ws)),
+        env=ENV,
+        declaration={"workstream_id": record.record["id"], "purpose_source": "launcher", "role": "helper"},
+    )
+    return f"{tool}-{native_id}"
+
+
+def test_finish_destroys_linked_sessions_whose_state_is_unknown(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    lead = start_caller(ws, "opencode", "ses_lead")
+    helper = link(ws, "opencode", "ses_helper")
+    printed = link(ws, "claude", "print-1")
+    caller = link(ws, "opencode", "ses_caller")
+    asking = link(ws, "opencode", "ses_asking")
+    attention.raise_session(asking, cause="question", request="Which DB?", env=ENV)
+    monkeypatch.setattr(
+        "fovea.commands.runtime.running_check",
+        lambda mine="": lambda rec: session_lc.RUNNING if rec["id"] == mine else session_lc.UNKNOWN,
+    )
+
+    assert cli.main(["finish", "--session", caller, "--dir", str(ws)]) == 0
+
+    out = capsys.readouterr().out
+    assert [query.read_session(sid) for sid in (lead, helper, printed)] == [None, None, None]
+    for sid, native in ((caller, "ses_caller"), (asking, "ses_asking")):
+        assert query.read_session(sid) is not None
+        assert out.count(f"fovea dismiss {sid}") == 1 and f"opencode session delete {native}" in out
+    assert out.count("The workstream is finalized. This session is safe to close.") == 2
+    assert f"fovea dismiss {helper}" not in out

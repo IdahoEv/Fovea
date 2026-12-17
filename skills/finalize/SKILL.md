@@ -25,7 +25,8 @@ close, base pull, release of this workstream's sessions and its record, worktree
 and shutdown of this session. Nothing changes until the merge is proven and the worktree is clean.
 Act on the exit code:
 
-- **0** — done. Relay the printed lines (including any `not shut down:` line) and stop. Write no report.
+- **0** — done. Relay the printed lines (including any `not shut down:` line and closing notice) and
+  stop. Write no report.
 - **2** — `stopped=<verdict>` with `reason=`: nothing was touched. Relay why (`no-pr`/`not-merged`:
   nothing to finalize yet; `local-commits`: work the PR never contained, named in `reason=`;
   `not-on-base`: the base was rewritten or the merge reverted). Delete nothing.

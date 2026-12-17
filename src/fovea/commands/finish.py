@@ -16,7 +16,7 @@ from fovea.adapters.worktree import git
 from fovea.adapters.worktree import landing as probes
 from fovea.commands import landing as collect_landing
 from fovea.commands import runtime
-from fovea.commands.session import caller_id, print_release
+from fovea.commands.session import caller_id, print_closing_notice, print_release
 from fovea.lifecycle import finish as finish_lc
 from fovea.lifecycle import landing as landing_lc
 from fovea.lifecycle import pr as pr_lc
@@ -101,7 +101,7 @@ def handle(args: argparse.Namespace) -> int:
         if pulled:
             raise Handoff("needs-pull", f"`git -C {base_worktree} pull --ff-only` failed: {pulled}")
         done.append("pull")
-        _close_record(args, worktree, record, env)
+        kept = _close_record(args, worktree, record, env)
         done.append("record")
         shutdown = _remove_checkout(worktree, base_worktree, facts, caller, locked, done)
     except Handoff as exc:
@@ -111,6 +111,8 @@ def handle(args: argparse.Namespace) -> int:
     print(f"Finished {branch} ({landed}): {', '.join(done)}")
     print(f"closed: {record['id']}")
     print(shutdown)
+    for sid in dict.fromkeys(kept + ([str(caller["id"])] if caller else [])):
+        print_closing_notice(sid)
     return EXIT_OK
 
 
@@ -191,16 +193,17 @@ def _can_shut_down(caller: Record) -> bool:
 def _sessions_not_stopped(
     args: argparse.Namespace, worktree: Path, record: Record, caller: Record | None, env: LifecycleEnv
 ) -> list[str]:
-    """Sessions other than the caller, linked to the workstream or running inside the worktree, not proven stopped;
-    closing the record only unlinks them."""
+    """Sessions other than the caller that removing the worktree would strand. A linked session in an unknown
+    state is finished with its workstream; an unlinked one inside the worktree is not."""
     check = runtime.running_check(caller_id(args, env))
     own = str(caller["id"]) if caller else ""
     blocking = []
     for rec in query.list_sessions(env.state_root):
-        if rec.get("id") == own or not (rec.get("workstream_id") == record["id"] or _inside(rec, worktree)):
+        linked = rec.get("workstream_id") == record["id"]
+        if rec.get("id") == own or not (linked or _inside(rec, worktree)):
             continue
         state = check(rec)
-        if state == session_lc.RUNNING or (state == session_lc.UNKNOWN and rec.get("state") != "ended"):
+        if state == session_lc.RUNNING or (state == session_lc.UNKNOWN and not linked and rec.get("state") != "ended"):
             blocking.append(str(rec["id"]))
     return blocking
 
@@ -215,20 +218,23 @@ def _inside(rec: Record, folder: Path) -> bool:
         return False
 
 
-def _close_record(args: argparse.Namespace, worktree: Path, record: Record, env: LifecycleEnv) -> None:
-    """Release the workstream's sessions and close its record."""
+def _close_record(args: argparse.Namespace, worktree: Path, record: Record, env: LifecycleEnv) -> list[str]:
+    """Release the workstream's sessions and close its record. Returns the session records that outlive it."""
     finish_lc.release(worktree, env=env)
+    caller = caller_id(args, env)
     report = session_lc.release_for_close(
         str(record["id"]),
         outcome="finished",
-        running_check=runtime.running_check(caller_id(args, env)),
+        running_check=runtime.running_check(caller),
         env=env,
         tickets=workstream_lc.ticket_refs(record),
+        caller_id=caller,
     )
     print_release(report)
     pr_state = _refresh_pr(worktree, record, env)
     reviews_lc.finish_stage(worktree, env=env)
     workstream_lc.close(worktree, outcome="finished", env=env, pr_state=pr_state)
+    return report.unlinked + report.kept
 
 
 def _remove_checkout(
@@ -262,15 +268,7 @@ def _remove_checkout(
     result = probe.schedule_shutdown(caller)
     if result.stopped:
         return f"shutdown: {caller['id']} scheduled"
-    hint = _manual_stop(caller)
-    return f"not shut down: {caller['id']} ({result.detail.replace('_', ' ')}){hint}"
-
-
-def _manual_stop(caller: Record) -> str:
-    native = caller.get("native_id", "")
-    if caller.get("tool") == "opencode":
-        return f"; remove with `opencode session delete {native}` or `fovea dismiss {caller['id']}`"
-    return f"; remove with `fovea dismiss {caller['id']}`"
+    return f"not shut down: {caller['id']} ({result.detail.replace('_', ' ')})"
 
 
 def _refresh_pr(worktree: Path, record: Record, env: LifecycleEnv) -> str:

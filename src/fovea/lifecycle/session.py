@@ -638,25 +638,25 @@ def release_for_close(
     running_check: RunningCheck,
     env: LifecycleEnv,
     tickets: list[dict[str, str]] | None = None,
+    caller_id: str = "",
 ) -> ReleaseReport:
-    """Before `/finalize` or drop destroys a workstream: destroy linked sessions confirmed not running,
-    and unlink (never destroy) those running or that can't be checked."""
+    """Before `/finalize` or drop destroys a workstream: destroy linked sessions not known to be running,
+    since some agents can never confirm a stop. The caller, running sessions and open alerts are unlinked."""
     report = ReleaseReport()
     reason = "finished" if outcome == "finished" else "dropped"
     for rec in query.list_sessions(env.state_root):
         if rec.get("workstream_id") != workstream_id:
             continue
         state = running_check(rec)
-        if state in (NOT_RUNNING, REMOVED) or (rec.get("state") == "ended" and state != RUNNING):
-            if attention.open_entries(rec) and state != REMOVED:
-                unlink(rec["id"], reason=reason, env=env)
-                report.kept.append(rec["id"])
-                continue
-            destroy(rec["id"], env=env, tickets=tickets)
-            report.destroyed.append(rec["id"])
-        else:
+        if state == RUNNING or rec["id"] == caller_id:
             unlink(rec["id"], reason=reason, env=env)
             report.unlinked.append(rec["id"])
+        elif attention.open_entries(rec) and state != REMOVED:
+            unlink(rec["id"], reason=reason, env=env)
+            report.kept.append(rec["id"])
+        else:
+            destroy(rec["id"], env=env, tickets=tickets)
+            report.destroyed.append(rec["id"])
     return report
 
 
