@@ -38,6 +38,9 @@ def _real_git_common_dir(resolved: Path) -> bool:
     must not qualify however complete its forged contents are."""
     if resolved.name != ".bare" and not resolved.name.endswith(".git"):
         return False
+    # A common dir never redirects; a commondir file belongs to a linked worktree's gitdir.
+    if (resolved / "commondir").exists() or (resolved / "commondir").is_symlink():
+        return False
     if any(not (resolved / sub).is_dir() for sub in ("objects/pack", "objects/info", "refs/heads", "refs/tags")):
         return False
     try:
@@ -69,7 +72,7 @@ def _real_git_common_dir(resolved: Path) -> bool:
 
 
 def _valid_common_dir(candidate: Path) -> Path | None:
-    """`candidate` resolved, only when it really is a git common dir outside home/root.
+    """A canonical git common dir outside home/root, never a symlink redirect.
 
     Registered paths and `.git`/`commondir` files are agent-writable, so they must never
     flow unvalidated into sandbox writable roots."""
@@ -77,32 +80,67 @@ def _valid_common_dir(candidate: Path) -> Path | None:
         resolved = candidate.resolve()
     except (OSError, RuntimeError):
         return None
+    if resolved != candidate:
+        return None
     if resolved == Path.home() or str(resolved) == resolved.anchor:
         return None
     return resolved if _real_git_common_dir(resolved) else None
 
 
+def _worktree_common_dir(place: str | Path) -> Path | None:
+    """The common dir a registered worktree owns, rejecting redirects to unrelated repos.
+
+    A `.git` directory is its own common dir. A `.git` file must name a gitdir under
+    `<common>/worktrees/` whose `gitdir` file points back at this worktree's `.git`."""
+    worktree = Path(place)
+    try:
+        if worktree.resolve() != worktree:
+            return None
+    except (OSError, RuntimeError):
+        return None
+    dot_git = worktree / ".git"
+    if dot_git.is_symlink():
+        return None
+    if dot_git.is_dir():
+        return _valid_common_dir(dot_git)
+    if not dot_git.is_file():
+        return None
+    gitdir = paths.git_dir(worktree)
+    if gitdir is None:
+        return None
+    common = _valid_common_dir(paths.common_dir(gitdir))
+    if common is None or gitdir.parent != common / "worktrees":
+        return None
+    try:
+        backlink = Path((gitdir / "gitdir").read_text(encoding="utf-8").strip())
+    except OSError:
+        return None
+    if not backlink.is_absolute():
+        backlink = gitdir / backlink
+    try:
+        if backlink.resolve() != dot_git.resolve():
+            return None
+    except (OSError, RuntimeError):
+        return None
+    return common
+
+
 def _repo_git_dirs(state: Path, clone: Path) -> list[str]:
     dirs: set[str] = set()
 
-    def add(place: str | Path) -> None:
-        # Places arrive as worktrees (index, clone) or as git dirs already (projects keys).
-        candidate = Path(place)
-        gitdir = candidate if (candidate / "HEAD").exists() else paths.git_dir(candidate)
-        if gitdir is None:
-            return
-        common = _valid_common_dir(paths.common_dir(gitdir))
+    def add(common: Path | None) -> None:
         if common is not None:
             dirs.add(str(common))
 
+    # Project keys are registered common dirs; index entries and the clone are worktrees.
     for key in query.read_projects(state).get("projects", {}):
         if isinstance(key, str):
-            add(key)
+            add(_valid_common_dir(Path(key)))
     for entry in query.list_index(state):
         place = entry.get("path")
         if isinstance(place, str) and place:
-            add(place)
-    add(clone)
+            add(_worktree_common_dir(place))
+    add(_worktree_common_dir(clone))
     return sorted(dirs)
 
 

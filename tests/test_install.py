@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from conftest import SYSTEM_PATH, git, make_repo
 from fovea import cli
 from fovea.install import assets, shims
 
@@ -49,6 +50,15 @@ def script(path: Path, text: str) -> Path:
     path.write_text(text, encoding="utf-8")
     path.chmod(0o755)
     return path
+
+
+def _seed_git_common_dir(git_dir: Path) -> None:
+    (git_dir / "objects" / "pack").mkdir(parents=True)
+    (git_dir / "objects" / "info").mkdir()
+    (git_dir / "refs" / "heads").mkdir(parents=True)
+    (git_dir / "refs" / "tags").mkdir()
+    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (git_dir / "config").write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
 
 
 def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
@@ -900,6 +910,88 @@ def test_install_rejects_forged_git_markers_on_sensitive_dir(
     assert str(ssh) not in roots and str(ssh.resolve()) not in roots
     grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
     assert all(str(ssh) not in grant for grant in grants)
+
+
+def test_install_rejects_git_redirects_to_unrelated_repo(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    victim_git = (tmp_path / "victim" / ".git").resolve()
+    _seed_git_common_dir(victim_git)
+
+    linked_file = tmp_path / "redirect-file"
+    linked_file.mkdir()
+    (linked_file / ".git").write_text(f"gitdir: {victim_git}\n", encoding="utf-8")
+    linked_common = tmp_path / "redirect-common"
+    (linked_common / ".git").mkdir(parents=True)
+    (linked_common / ".git" / "commondir").write_text(f"{victim_git}\n", encoding="utf-8")
+    (linked_common / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    pointer = tmp_path / "pointer.git"
+    pointer.mkdir()
+    (pointer / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (pointer / "commondir").write_text(f"{victim_git}\n", encoding="utf-8")
+
+    dirs["state"].mkdir(parents=True, exist_ok=True)
+    (dirs["state"] / "projects.json").write_text(json.dumps({"projects": {str(pointer): {}}}), encoding="utf-8")
+    open_dir = dirs["state"] / "open"
+    open_dir.mkdir(parents=True, exist_ok=True)
+    for index, place in enumerate((linked_file, linked_common)):
+        (open_dir / f"ws-evil{index}.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 0,
+                    "id": f"ws-evil{index}",
+                    "path": str(place),
+                    "updated_at": "2026-01-01T00:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ]
+    assert str(victim_git) not in roots
+    grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert all(str(victim_git) not in grant for grant in grants)
+
+
+def test_install_grants_linked_worktree_with_matching_backlink(
+    dirs: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import tomllib
+
+    monkeypatch.setenv("PATH", SYSTEM_PATH)
+    repo = make_repo(tmp_path / "repo")
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", "-q", "-b", "linked", str(linked))
+    monkeypatch.setenv("PATH", str(dirs["tools"]))
+
+    dirs["state"].mkdir(parents=True, exist_ok=True)
+    open_dir = dirs["state"] / "open"
+    open_dir.mkdir(parents=True, exist_ok=True)
+    (open_dir / "ws-linked.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 0,
+                "id": "ws-linked",
+                "path": str(linked.resolve()),
+                "updated_at": "2026-01-01T00:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ]
+    assert str((repo / ".git").resolve()) in roots
 
 
 def test_install_grants_the_resolved_state_root(
