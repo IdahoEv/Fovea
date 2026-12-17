@@ -150,7 +150,7 @@ def _check_checkout(workstream_id: str, worktree: Path, cleanup: dict[str, Any],
     has_record = paths.workstream_path(worktree).is_file()
     if git.current_branch(worktree) != branch or git.head_sha(worktree, f"refs/heads/{branch}") != cleanup["head"]:
         detail = f"{worktree} has changed since it was finished; check its commits"
-        if has_record:
+        if has_record and _is_own_record(worktree, workstream_id, branch):
             cleanup_lc.reopen(workstream_id, env=env)
             detail += ", then `fovea finish` from the worktree proves the merge again"
         raise shared.Handoff("branch-moved", detail)
@@ -161,3 +161,12 @@ def _check_checkout(workstream_id: str, worktree: Path, cleanup: dict[str, Any],
         else:
             finish_lc.release(worktree, env=env)
     return blocker
+
+
+def _is_own_record(worktree: Path, workstream_id: str, branch: str) -> bool:
+    """Whether the folder still holds this workstream; a reused folder's record must not reactivate it."""
+    try:
+        read = query.read_workstream(worktree)
+    except query.UnreadableRecord:
+        return False
+    return read is not None and (read.record.get("id") == workstream_id or read.record.get("branch") == branch)

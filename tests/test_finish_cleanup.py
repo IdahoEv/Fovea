@@ -353,6 +353,8 @@ def test_a_legacy_record_in_a_reused_folder_does_not_take_the_finished_id(
     git(repo, "worktree", "add", "-q", "-b", "Is8-next", str(ws))
     paths.workstream_path(ws).write_text('{"ticket": 8, "branch": "Is8-next", "phase": "PLAN"}', encoding="utf-8")
 
+    assert finish(repo, "--branch", BRANCH) == 3 and pending()
+
     new = workstream_lc.ensure_v0(ws, env=ENV)
 
     assert new is not None and new["id"] != old
