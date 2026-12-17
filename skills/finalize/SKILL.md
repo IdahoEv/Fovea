@@ -64,8 +64,9 @@ Act on the exit code:
   was identified, or it could not be shut down (see `detail=`). Don't force with `-f -f`. The user stops that session (`Ctrl+X` on its row
   in `claude agents`, or `claude stop <id>`), runs `git worktree unlock <worktree>`, then
   re-run `fovea finish`.
-- **`sessions-running`** — relay `detail=`; the user stops the named sessions, then re-run
-  `fovea finish`. Don't remove the worktree by hand.
+- **`sessions-running`** — relay `detail=`; the user stops the named sessions and runs `fovea
+  dismiss <id>` for any still named after that (a stopped OpenCode session stays named), then
+  re-run `fovea finish`. Don't remove the worktree by hand.
 - **`no-base-worktree`** — report `detail=` and `done=`; the user finishes by hand.
 - **`remove-failed`** — the record stays `cleanup-pending` (`[CLEANUP]` in `fovea list`). Report
   `detail=`; once its cause is fixed, `fovea finish` from the worktree, or `fovea finish

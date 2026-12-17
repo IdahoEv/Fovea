@@ -341,3 +341,19 @@ def test_one_of_several_pending_cleanups_is_chosen_by_branch(
     assert finish(repo, "--branch", "Is8-next") == 0
     assert not other.exists() and ws.is_dir()
     assert [e["cleanup"]["branch"] for e in pending()] == [BRANCH]
+
+
+def test_a_legacy_record_in_a_reused_folder_does_not_take_the_finished_id(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_landing(monkeypatch)
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", lambda cwd, branch, tip: "ref is locked")
+    assert finish(ws) == 3
+    old = pending()[0]["id"]
+    git(repo, "worktree", "add", "-q", "-b", "Is8-next", str(ws))
+    paths.workstream_path(ws).write_text('{"ticket": 8, "branch": "Is8-next", "phase": "PLAN"}', encoding="utf-8")
+
+    new = workstream_lc.ensure_v0(ws, env=ENV)
+
+    assert new is not None and new["id"] != old
+    assert {e["id"] for e in query.list_index()} == {old, new["id"]}

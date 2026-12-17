@@ -165,10 +165,17 @@ def _give_up_folder(entry: Record, root: Path | None) -> None:
     atomic_write_json(paths.index_path(workstream_id, root), moved)
 
 
-def _indexed_id(worktree: Path, root: Path | None) -> str:
+def _indexed_id(worktree: Path, branch: str, root: Path | None) -> str:
     """The newest index entry's id for this worktree: a legacy writer that rewrites the record drops its id."""
     path = str(worktree.resolve())
-    entries = [e for e in list_index(root) if e.get("path") == path and isinstance(e.get("id"), str)]
+    entries = [
+        e
+        for e in list_index(root)
+        if e.get("path") == path
+        and isinstance(e.get("id"), str)
+        # A pending cleanup for another branch is a finished workstream whose folder was reused.
+        and (cleanup_of(e) or {}).get("branch", branch) == branch
+    ]
     return str(max(entries, key=lambda e: str(e.get("updated_at", "")))["id"]) if entries else ""
 
 
@@ -195,7 +202,7 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | N
         if last_good is not None:
             converted = convert_legacy(data, branch=branch, now=now, new_id=last_good["id"])
             return recover_clobbered(converted, last_good), True
-        ws_id = new_id or _indexed_id(worktree, root) or new_workstream_id()
+        ws_id = new_id or _indexed_id(worktree, branch, root) or new_workstream_id()
         return convert_legacy(data, branch=branch, now=now, new_id=ws_id), True
     return data, False
 
