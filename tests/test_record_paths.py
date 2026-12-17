@@ -136,7 +136,10 @@ def test_runtime_files_live_under_state_root_not_git_dir(state_root: Path, workt
     workstream.create(
         worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
     )
-    for helper in (paths.last_good_path, paths.pending_launch_path, paths.review_report_path, paths.pr_draft_path):
+    for helper in (
+        paths.last_good_path, paths.pending_launch_path, paths.review_report_path,
+        paths.pr_draft_path, paths.sync_state_path,
+    ):
         located = helper(worktree)
         assert located.parent == paths.worktree_state_dir(worktree)
         assert state_root.resolve() in located.parents or str(located).startswith(str(state_root))
@@ -146,6 +149,7 @@ def test_runtime_files_live_under_state_root_not_git_dir(state_root: Path, workt
     assert gitdir is not None
     assert not (gitdir / "fovea-workstream.json").exists()
     assert not (gitdir / "fovea-pending-launch.json").exists()
+    assert not paths.legacy_sync_state_path(gitdir).exists()
     assert not (gitdir / "fovea-record.lock").exists()
     assert not list(gitdir.glob("fovea-*.lock"))
     assert (paths.state_root() / "locks" / "worktrees").is_dir()

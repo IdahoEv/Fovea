@@ -15,6 +15,7 @@ PENDING_LAUNCH_FILENAME = "fovea-pending-launch.json"
 LAST_GOOD_FILENAME = "fovea-workstream.json"
 REVIEW_REPORT_FILENAME = "review-report.json"
 PR_DRAFT_FILENAME = "pr-draft.json"
+SYNC_STATE_FILENAME = "fovea-sync-state.json"
 RECORD_LOCK_FILENAME = "fovea-record.lock"
 
 
@@ -193,6 +194,14 @@ def review_report_path(worktree: str | Path, root: Path | None = None) -> Path:
 
 def pr_draft_path(worktree: str | Path, root: Path | None = None) -> Path:
     return worktree_state_dir(worktree, root) / PR_DRAFT_FILENAME
+
+
+def sync_state_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / SYNC_STATE_FILENAME
+
+
+def legacy_sync_state_path(gitdir: Path) -> Path:
+    return gitdir / SYNC_STATE_FILENAME
 
 
 def info_exclude_path(gitdir: Path) -> Path:

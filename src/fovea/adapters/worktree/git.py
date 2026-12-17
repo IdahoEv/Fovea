@@ -358,14 +358,25 @@ def unrelated_changes(cwd: str | Path, allowed_staged: set[str] | None = None) -
 _SYNC_STATE_FILE = "fovea-sync-state.json"
 
 
-def _sync_state_path(cwd: str | Path) -> Path | None:
+def _legacy_sync_state_path(cwd: str | Path) -> Path | None:
     git_dir = _git_out(cwd, "rev-parse", "--absolute-git-dir")
     return Path(git_dir) / _SYNC_STATE_FILE if git_dir else None
 
 
-def read_sync_state(cwd: str | Path) -> dict[str, Any]:
-    """The sync state recorded in this worktree's git dir, or {} when absent or unreadable."""
-    path = _sync_state_path(cwd)
+def _remove_legacy_sync_state(cwd: str | Path) -> None:
+    # Best-effort: the git dir is read-only inside Codex/agy sandboxes.
+    legacy = _legacy_sync_state_path(cwd)
+    if legacy is None:
+        return
+    try:
+        legacy.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def read_sync_state(cwd: str | Path, state_path: Path) -> dict[str, Any]:
+    """The sync state at `state_path`, or a pre-relocation copy in the git dir, or {}."""
+    path = state_path if state_path.is_file() else _legacy_sync_state_path(cwd)
     if path is None or not path.is_file():
         return {}
     try:
@@ -375,15 +386,16 @@ def read_sync_state(cwd: str | Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _write_sync_state(cwd: str | Path, state: dict[str, Any]) -> None:
-    path = _sync_state_path(cwd)
-    if path is not None:
-        path.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+def _write_sync_state(cwd: str | Path, state_path: Path, state: dict[str, Any]) -> None:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+    _remove_legacy_sync_state(cwd)
 
 
 def start_sync_state(
     cwd: str | Path,
     *,
+    state_path: Path,
     branch: str,
     method: str,
     base_ref: str,
@@ -392,52 +404,50 @@ def start_sync_state(
     state: dict[str, Any] = {"branch": branch, "method": method, "base_ref": base_ref}
     if lease_oid is not None:
         state["lease_oid"] = lease_oid
-    _write_sync_state(cwd, state)
+    _write_sync_state(cwd, state_path, state)
 
 
-def record_conflict_state(cwd: str | Path, conflict_paths: list[str]) -> None:
-    state = read_sync_state(cwd)
+def record_conflict_state(cwd: str | Path, conflict_paths: list[str], *, state_path: Path) -> None:
+    state = read_sync_state(cwd, state_path)
     state["conflict_paths"] = sorted(set(conflict_paths))
     state["allowed_staged"] = sorted(set(conflict_paths) | set(_staged_paths(cwd)))
-    _write_sync_state(cwd, state)
+    _write_sync_state(cwd, state_path, state)
 
 
-def clear_conflict_state(cwd: str | Path) -> None:
-    state = read_sync_state(cwd)
+def clear_conflict_state(cwd: str | Path, *, state_path: Path) -> None:
+    state = read_sync_state(cwd, state_path)
     if "conflict_paths" not in state and "allowed_staged" not in state:
         return
     state.pop("conflict_paths", None)
     state.pop("allowed_staged", None)
     if state:
-        _write_sync_state(cwd, state)
+        _write_sync_state(cwd, state_path, state)
     else:
-        clear_sync_state(cwd)
+        clear_sync_state(cwd, state_path=state_path)
 
 
-def mark_pending_push(cwd: str | Path, head: str) -> None:
-    state = read_sync_state(cwd)
+def mark_pending_push(cwd: str | Path, head: str, *, state_path: Path) -> None:
+    state = read_sync_state(cwd, state_path)
     state["pending_head"] = head
-    _write_sync_state(cwd, state)
+    _write_sync_state(cwd, state_path, state)
 
 
-def clear_sync_state(cwd: str | Path) -> None:
-    path = _sync_state_path(cwd)
-    if path is None:
-        return
+def clear_sync_state(cwd: str | Path, *, state_path: Path) -> None:
     try:
-        path.unlink()
+        state_path.unlink(missing_ok=True)
     except OSError:
         pass
+    _remove_legacy_sync_state(cwd)
 
 
-def unpushed_sync(cwd: str | Path, branch: str, base_ref: str) -> bool:
+def unpushed_sync(cwd: str | Path, branch: str, base_ref: str, *, state_path: Path) -> bool:
     """A completed sync result on `branch` that `origin/<branch>` does not have yet.
 
     A branch with no remote ref counts: its first push may be the one that failed. A
     recorded pending push proves the local sync result was never published, even when
     another writer integrated the same base into `origin/<branch>`.
     """
-    state = read_sync_state(cwd)
+    state = read_sync_state(cwd, state_path)
     pending = state.get("pending_head")
     if (
         state.get("branch") == branch

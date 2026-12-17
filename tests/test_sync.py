@@ -21,6 +21,7 @@ from fovea.commands.sync import handle as sync_handle
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 ENV = LifecycleEnv()
@@ -140,7 +141,7 @@ def set_sync_method(value: str) -> None:
 
 
 def sync_state_path(wt: Path) -> Path:
-    return Path(git(wt, "rev-parse", "--absolute-git-dir")) / "fovea-sync-state.json"
+    return paths.sync_state_path(wt)
 
 
 def stub_pr_list(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
@@ -217,6 +218,35 @@ def test_conflict_hands_back_with_files_and_pushes_nothing(sync_world: SimpleNam
     assert out["next"] == "fovea sync --finish"
     assert git(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD")
     assert remote_head(sync_world, "feat") == before
+
+
+def test_sync_state_lives_under_state_root_not_git_dir(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "conflict"
+    state_path = sync_state_path(wt)
+    assert state_path.is_file()
+    assert state_path == paths.worktree_state_dir(wt) / paths.SYNC_STATE_FILENAME
+    gitdir = Path(git(wt, "rev-parse", "--absolute-git-dir"))
+    assert not (gitdir / paths.SYNC_STATE_FILENAME).exists()
+
+
+def test_sync_state_reads_and_retires_legacy_git_dir_copy(sync_world: SimpleNamespace) -> None:
+    wt = conflicting_branch(sync_world)
+    result, out = sync(wt)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert out["handoff"] == "conflict"
+    state_path = sync_state_path(wt)
+    legacy = Path(git(wt, "rev-parse", "--absolute-git-dir")) / paths.SYNC_STATE_FILENAME
+    legacy.write_text(state_path.read_text(encoding="utf-8"), encoding="utf-8")
+    state_path.unlink()
+    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
+    git(wt, "add", "shared.txt")
+    result, _ = sync(wt, "--finish")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not state_path.exists()
+    assert not legacy.exists()
 
 
 def test_finish_commits_the_resolution_and_pushes(sync_world: SimpleNamespace) -> None:
