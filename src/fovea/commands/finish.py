@@ -95,6 +95,7 @@ def handle(args: argparse.Namespace) -> int:
         return _hand_off("sessions-running", f"stop {', '.join(running)} before finishing; removing the worktree would strand them", [])
 
     done: list[str] = []
+    kept: list[str] = []
     try:
         _close_tickets(worktree, record, facts, args.ticket_closed, done)
         pulled = probes.pull_ff_only(base_worktree, facts.base)
@@ -105,15 +106,22 @@ def handle(args: argparse.Namespace) -> int:
         done.append("record")
         shutdown = _remove_checkout(worktree, base_worktree, facts, caller, locked, done)
     except Handoff as exc:
-        return _hand_off(exc.reason, exc.detail, done)
+        code = _hand_off(exc.reason, exc.detail, done)
+        # A retry finds no record, so this is the only chance to name what outlived it.
+        _print_closing_notices(kept)
+        return code
 
     landed = f"PR #{facts.pr.number}, merged as {facts.pr.merge_commit[:7]}" if facts.pr else facts.branch
     print(f"Finished {branch} ({landed}): {', '.join(done)}")
     print(f"closed: {record['id']}")
     print(shutdown)
-    for sid in dict.fromkeys(kept + ([str(caller["id"])] if caller else [])):
-        print_closing_notice(sid)
+    _print_closing_notices(kept + ([str(caller["id"])] if caller else []))
     return EXIT_OK
+
+
+def _print_closing_notices(session_ids: list[str]) -> None:
+    for sid in dict.fromkeys(session_ids):
+        print_closing_notice(sid)
 
 
 def _reason(verdict: str, worktree: Path) -> str:

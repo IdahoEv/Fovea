@@ -121,8 +121,6 @@ def _release(args: argparse.Namespace) -> int:
         caller_id=caller,
     )
     print_release(report)
-    for sid in report.unlinked + report.kept:
-        print_closing_notice(sid)
     return 0
 
 

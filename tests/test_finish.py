@@ -397,3 +397,32 @@ def test_finish_destroys_linked_sessions_whose_state_is_unknown(
         assert out.count(f"fovea dismiss {sid}") == 1 and f"opencode session delete {native}" in out
     assert out.count("The workstream is finalized. This session is safe to close.") == 2
     assert f"fovea dismiss {helper}" not in out
+
+
+def test_a_handoff_after_the_record_closes_still_names_how_to_remove_kept_records(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", lambda cwd, branch, tip: "ref is locked")
+    asking = link(ws, "opencode", "ses_asking")
+    attention.raise_session(asking, cause="question", request="Which DB?", env=ENV)
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda mine="": lambda rec: session_lc.UNKNOWN)
+
+    assert finish(ws) == 3
+
+    out = capsys.readouterr().out
+    assert "handoff=remove-failed" in out and f"fovea dismiss {asking}" in out
+
+
+def test_releasing_sessions_by_hand_does_not_announce_a_finalized_workstream(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    helper = link(ws, "opencode", "ses_busy")
+    record = query.read_workstream(ws)
+    assert record is not None
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda mine="": lambda rec: session_lc.RUNNING)
+
+    assert cli.main(["session", "release", "--workstream", record.record["id"], "--dir", str(ws)]) == 0
+
+    out = capsys.readouterr().out
+    assert f"unlinked: {helper}" in out and "finalized" not in out
