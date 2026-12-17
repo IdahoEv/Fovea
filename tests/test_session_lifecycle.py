@@ -211,7 +211,7 @@ def _linked(env: LifecycleEnv, worktree: Path, ws: dict[str, Any], tool: str, na
     return session_lc.session_id_of(tool, native)
 
 
-def test_release_destroys_stopped_and_unlinks_running_or_unknown(
+def test_release_destroys_stopped_and_unknown_and_unlinks_running(
     env: LifecycleEnv, worktree: Path, ws: dict[str, Any], state_root: Path
 ) -> None:
     stopped = _linked(env, worktree, ws, "claude", "stopped", "lead")
@@ -224,13 +224,12 @@ def test_release_destroys_stopped_and_unlinks_running_or_unknown(
         ws["id"], outcome="finished", running_check=lambda r: states[r["id"]], env=env,
         tickets=[{"provider": "github", "id": "7"}],
     )
-    assert sorted(report.destroyed) == sorted([stopped, removed])
-    assert sorted(report.unlinked) == sorted([running, unsure])
-    for sid in (stopped, removed):
+    assert sorted(report.destroyed) == sorted([stopped, removed, unsure])
+    assert report.unlinked == [running]
+    for sid in (stopped, removed, unsure):
         assert query.read_session(sid) is None
-    for sid in (running, unsure):
-        rec = query.read_session(sid)
-        assert rec is not None and "workstream_id" not in rec and "role" not in rec
+    rec = query.read_session(running)
+    assert rec is not None and "workstream_id" not in rec and "role" not in rec
 
     by_type: dict[str, list[dict[str, Any]]] = {}
     for e in events(state_root):
@@ -238,9 +237,25 @@ def test_release_destroys_stopped_and_unlinks_running_or_unknown(
     destroyed = {e["session_id"]: e for e in by_type["session.destroyed"]}
     assert destroyed[stopped]["transcript_path"] == "/t/stopped.jsonl"
     assert destroyed[removed]["transcript_gap"] == "unsupported"
+    assert destroyed[unsure]["transcript_gap"] == "unsupported"
     assert destroyed[stopped]["tickets"] == [{"provider": "github", "id": "7"}]
-    assert {e["session_id"] for e in by_type["session.unlinked"]} == {running, unsure}
+    assert {e["session_id"] for e in by_type["session.unlinked"]} == {running}
     assert all(e["reason"] == "finished" for e in by_type["session.unlinked"])
+
+
+def test_release_keeps_the_caller_and_alerted_sessions_when_their_state_is_unknown(
+    env: LifecycleEnv, worktree: Path, ws: dict[str, Any]
+) -> None:
+    caller = _linked(env, worktree, ws, "claude", "printing", "lead")
+    asking = _linked(env, worktree, ws, "opencode", "ses_asking")
+    attention.raise_session(asking, cause="question", request="Which DB?", env=env)
+
+    report = session_lc.release_for_close(
+        ws["id"], outcome="finished", running_check=lambda r: session_lc.UNKNOWN, env=env, caller_id=caller
+    )
+
+    assert report.unlinked == [caller] and report.kept == [asking] and report.destroyed == []
+    assert query.read_session(caller) is not None and query.read_session(asking) is not None
 
 
 def test_release_keeps_the_finished_cwd_until_the_session_links_again(

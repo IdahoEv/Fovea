@@ -73,15 +73,48 @@ def listed_native_ids(
     return None if items is None else [str(item["id"]) for item in items]
 
 
+def _session_get(native_id: str, run: Runner, timeout: float) -> ex.CommandResult:
+    argv = ["opencode", "api", "session.get", "--param", f"sessionID={native_id}"]
+    return run(argv, cwd=str(Path.home()), timeout=timeout)
+
+
+def _not_found(res: ex.CommandResult) -> bool:
+    if "session not found" in f"{res.stderr}{res.stdout}".lower():
+        return True
+    try:
+        data = json.loads(res.stdout or "{}")
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("_tag") == "SessionNotFoundError"
+
+
 def session_exists(native_id: str, run: Runner = ex.run) -> bool | None:
     """Whether OpenCode still has the session, from any directory; None if that can't be told."""
     try:
-        res = run(["opencode", "session", "export", native_id], cwd=str(Path.home()), timeout=30)
+        res = _session_get(native_id, run, timeout=10)
     except (OSError, TimeoutError, subprocess.TimeoutExpired):
         return None
     if res.returncode == 0:
         return True
-    return False if "session not found" in f"{res.stderr}{res.stdout}".lower() else None
+    return False if _not_found(res) else None
+
+
+def parent_native_id(native_id: str, run: Runner = ex.run) -> str | None:
+    """The session that spawned this one as a subagent; "" for a top-level session, None when that can't be told."""
+    try:
+        res = _session_get(native_id, run, timeout=10)
+    except (OSError, TimeoutError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None
+    try:
+        data = json.loads(res.stdout or "{}")
+    except ValueError:
+        return None
+    found = data.get("data", data) if isinstance(data, dict) else None
+    if not isinstance(found, dict):
+        return None
+    return str(found.get("parentID") or "")
 
 
 def running_state(
@@ -104,7 +137,8 @@ def running_state(
     ids = listed(cwd) if listed is not None else listed_native_ids(cwd, run)
     if ids is None:
         return UNKNOWN
-    return REMOVED if native_id not in ids else UNKNOWN
+    # The list holds top-level sessions only, so a subagent's child session is looked up by ID.
+    return REMOVED if native_id not in ids and session_exists(native_id, run) is False else UNKNOWN
 
 
 def stop_session(native_id: str) -> StopResult:

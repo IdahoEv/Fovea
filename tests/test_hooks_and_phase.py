@@ -861,8 +861,8 @@ def test_finish_closes_the_workstream_and_releases_its_sessions(
     assert [e["outcome"] for e in events("workstream.closed")] == ["finished"]
 
 
-def test_finish_outside_a_workstream_is_a_no_op(
+def test_finish_in_a_checkout_without_a_workstream_record_is_handed_back(
     state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 0
-    assert "no workstream" in capsys.readouterr().out
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 3
+    assert "handoff=no-record" in capsys.readouterr().out

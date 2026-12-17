@@ -268,12 +268,13 @@ def close_removed(
     env: LifecycleEnv,
     drop_reason: str = "",
     pr_state: str = "stale",
+    outcome: str = "dropped",
 ) -> None:
-    """Close a dropped workstream whose worktree, and so its record file, is already gone: log
+    """Close a workstream whose worktree, and so its record file, is already gone: log
     `workstream.closed` from `record` when one was readable, then remove the index entry.
     A failed log leaves the entry."""
     if record is not None and env.emitter.enabled:
         _log_closed(
-            record, repo=repo, outcome="dropped", drop_reason=drop_reason, pr_state=pr_state, env=env
+            record, repo=repo, outcome=outcome, drop_reason=drop_reason, pr_state=pr_state, env=env
         )
     record_write.remove_index(workstream_id, root=env.state_root)

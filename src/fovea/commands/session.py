@@ -111,12 +111,14 @@ def _release(args: argparse.Namespace) -> int:
     worktree = runtime.worktree_for_workstream(args.workstream)
     read = query.read_workstream(worktree) if worktree is not None else None
     tickets = workstream_lc.ticket_refs(read.record) if read is not None else None
+    caller = caller_id(args, env)
     report = session_lc.release_for_close(
         args.workstream,
         outcome=args.outcome,
-        running_check=runtime.running_check(caller_id(args, env)),
+        running_check=runtime.running_check(caller),
         env=env,
         tickets=tickets,
+        caller_id=caller,
     )
     print_release(report)
     return 0
@@ -126,11 +128,21 @@ def print_release(report: session_lc.ReleaseReport) -> None:
     for sid in report.destroyed:
         print(f"destroyed: {sid}")
     for sid in report.unlinked + report.kept:
-        rec = query.read_session(sid)
-        tool = rec.get("tool", "") if rec else ""
-        native = rec.get("native_id", "") if rec else ""
-        hint = f" (remove with `opencode session delete {native}` or `fovea dismiss {sid}`)" if tool == "opencode" else ""
-        print(f"unlinked: {sid}{hint}")
+        print(f"unlinked: {sid}")
+
+
+def print_closing_notice(session_id: str) -> None:
+    """For a record that outlives its workstream: how to remove it if it lingers."""
+    record = query.read_session(session_id)
+    if record is None:
+        return
+    opencode = record.get("tool") == "opencode"
+    cannot = " Fovea cannot close OpenCode sessions for you." if opencode else ""
+    delete = f" (or `opencode session delete {record.get('native_id', '')}`)" if opencode else ""
+    print(
+        f"{session_id}: The workstream is finalized. This session is safe to close.{cannot} "
+        f"If it still appears in `fovea list`, run `fovea dismiss {session_id}`{delete}."
+    )
 
 
 def _sweep(args: argparse.Namespace) -> int:

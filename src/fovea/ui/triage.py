@@ -51,7 +51,7 @@ def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
     workstreams = tuple(
         readable_entry(WorkstreamEntry(
             str(w.get("id", "")), str(w.get("path", "")), str(w.get("status", "")), w.get("record"),
-            str(w.get("reason", "")),
+            str(w.get("reason", "")), w.get("cleanup"),
         ))
         for w in snapshot.get("workstreams", [])
         if isinstance(w, dict)

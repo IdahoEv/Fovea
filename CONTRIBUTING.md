@@ -37,7 +37,7 @@ Run them when you change a fake or the adapter code that calls the tool, after u
 
 | Suite | Checks | Needs | Cost |
 | --- | --- | --- | --- |
-| `tests/test_live_opencode.py` | `session list` is scoped to the working directory, and its item shape; `session export` works from any directory, and exits 1 with `Session not found` for an unknown or deleted ID; `run --session` creates that ID in `$PWD` | `opencode` on `PATH` | Free: sessions are imported, and `run` uses a nonexistent model so no model call is made |
+| `tests/test_live_opencode.py` | `session list` is scoped to the working directory, and its item shape; `api session.get` works from any directory, and exits 1 with `Session not found` for an unknown or deleted ID; `run --session` creates that ID in `$PWD` | `opencode` on `PATH` | Free: sessions are imported, and `run` uses a nonexistent model so no model call is made |
 | `tests/test_live_claude.py` | `claude --bg` ignores `--session-id`; `agents --json` lists the session by `sessionId`; the SessionStart hook payload has the fields Fovea reads | `claude` on `PATH`, logged in | One short turn on `haiku`, about 10 seconds |
 
 A suite skips with the reason when its binary is missing or, for `claude`, not logged in.

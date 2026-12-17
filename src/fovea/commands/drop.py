@@ -201,6 +201,22 @@ def _resumed_facts(
     )
 
 
+def _finished_copy(entry: WorkstreamEntry, env: LifecycleEnv) -> drop_lc.Saved | None:
+    """A finished workstream awaiting cleanup carries what a saved drop copy would."""
+    if entry.cleanup is None:
+        return None
+    return {
+        "record": entry.cleanup["record"],
+        "index": query.read_index(entry.id, env.state_root),
+        "context": {
+            "branch": entry.cleanup["branch"],
+            "main": entry.cleanup["base_worktree"],
+            "repo": entry.cleanup.get("repo", ""),
+            "name": _workstream_name(entry),
+        },
+    }
+
+
 def _workstream_name(entry: WorkstreamEntry) -> str:
     if entry.record is None:
         return entry.id
@@ -219,7 +235,7 @@ def _gather_for(kind: str, obj: Any, env: LifecycleEnv, check: session_lc.Runnin
         )
     if isinstance(obj, WorkstreamEntry):
         if obj.status == "gone":
-            saved = drop_lc.load(obj.id, env)
+            saved = drop_lc.load(obj.id, env) or _finished_copy(obj, env)
             if saved is not None:
                 return _resumed_facts(obj, saved, check, env)
             return Facts(

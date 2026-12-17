@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention
+from fovea.lifecycle import attention, subagent
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.record import write as record_write
@@ -140,6 +140,10 @@ def _apply_declaration(rec: Record, declaration: Record) -> bool:
         rec["herdr"] = declaration["herdr"]
     if declaration.get("launch_id"):
         rec["launch_id"] = declaration["launch_id"]
+    if declaration.get("parent_id"):
+        rec["parent_id"] = declaration["parent_id"]
+    if declaration.get("parent_unresolved"):
+        rec["parent_unresolved"] = True
     return linked
 
 
@@ -206,6 +210,7 @@ def start(
     env: LifecycleEnv,
     declaration: Record | None = None,
     link_reason: str = "declared",
+    apply_existing: bool = False,
 ) -> StartResult:
     """Create (or refresh) the record for a session, applying a launcher declaration on creation."""
     now = env.now()
@@ -218,6 +223,10 @@ def start(
             outcome["created"] = True
             if declaration is not None:
                 outcome["linked"] = _apply_declaration(rec, declaration)
+        elif apply_existing and rec.get("parent_unresolved"):
+            rec.pop("parent_unresolved", None)
+            if declaration is not None:
+                outcome["linked"] = _apply_declaration(rec, _preserving_existing_link(declaration, rec))
         _refresh_facts(rec, facts)
         return rec
 
@@ -232,17 +241,36 @@ def start(
     return StartResult(written, outcome["created"], outcome["linked"], tuple(messages))
 
 
+def _take_pending_launch(cwd: str, tool: str, env: LifecycleEnv) -> Record | None:
+    worktree = paths.find_worktree_root(cwd) if cwd else None
+    if worktree is None:
+        return None
+    return record_write.take_pending_launch(worktree, tool, now=env.now(), root=env.state_root)
+
+
+def _preserving_existing_link(declaration: Record, existing: Record) -> Record:
+    preserved = dict(declaration)
+    if existing.get("workstream_id") or existing.get("purpose") in UNLINKING_PURPOSES:
+        preserved.pop("workstream_id", None)
+        preserved.pop("role", None)
+    if existing.get("purpose"):
+        preserved.pop("purpose", None)
+        preserved.pop("purpose_source", None)
+    return preserved
+
+
+def _recovered_declaration(existing: Record, pending: Record | None) -> Record | None:
+    if pending is None:
+        return None
+    return _preserving_existing_link(pending, existing)
+
+
 def start_from_pending(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
     """First sight of a session: consume a matching pending launch for its worktree, else stay unlinked."""
     existing = query.read_session(session_id_of(facts.tool, facts.native_id), env.state_root)
     if existing is not None:
         return start(facts, env=env)
-    worktree = paths.find_worktree_root(facts.cwd) if facts.cwd else None
-    declaration = (
-        record_write.take_pending_launch(worktree, facts.tool, now=env.now(), root=env.state_root)
-        if worktree is not None
-        else None
-    )
+    declaration = _take_pending_launch(facts.cwd, facts.tool, env)
     return start(facts, env=env, declaration=declaration, link_reason="declared")
 
 
@@ -588,7 +616,30 @@ def resolve_calling(
         return AgentSessionFacts(tool=tool, native_id=native_id, cwd=cwd, pid=pid, process_started_at=started)
 
     def ensure(native_id: str, via: str) -> Resolution:
-        result = start_from_pending(facts_for(native_id), env=env)
+        existing = query.read_session(session_id_of(tool, native_id), env.state_root)
+        if existing is None or existing.get("parent_unresolved"):
+            lookup = subagent.declaration_for(probe, tool, native_id, env.state_root)
+            if lookup.unresolved:
+                declaration: Record = {**(lookup.declaration or {}), "parent_unresolved": True}
+            else:
+                declaration = lookup.declaration or {}
+            if lookup.unresolved or lookup.declaration is not None:
+                # A child never consumes a pending launch: that one is waiting for a launched session.
+                result = start(
+                    facts_for(native_id), env=env, declaration=declaration,
+                    link_reason="subagent", apply_existing=True,
+                )
+            elif existing is not None:
+                pending = _take_pending_launch(cwd, tool, env)
+                result = start(
+                    facts_for(native_id), env=env,
+                    declaration=_recovered_declaration(existing, pending),
+                    link_reason="declared", apply_existing=True,
+                )
+            else:
+                result = start_from_pending(facts_for(native_id), env=env)
+        else:
+            result = start_from_pending(facts_for(native_id), env=env)
         return Resolution(result.record, result.created, via, result.messages)
 
     if explicit_id:
@@ -638,25 +689,25 @@ def release_for_close(
     running_check: RunningCheck,
     env: LifecycleEnv,
     tickets: list[dict[str, str]] | None = None,
+    caller_id: str = "",
 ) -> ReleaseReport:
-    """Before `/finalize` or drop destroys a workstream: destroy linked sessions confirmed not running,
-    and unlink (never destroy) those running or that can't be checked."""
+    """Before `/finalize` or drop destroys a workstream: destroy linked sessions not known to be running,
+    since some agents can never confirm a stop. The caller, running sessions and open alerts are unlinked."""
     report = ReleaseReport()
     reason = "finished" if outcome == "finished" else "dropped"
     for rec in query.list_sessions(env.state_root):
         if rec.get("workstream_id") != workstream_id:
             continue
         state = running_check(rec)
-        if state in (NOT_RUNNING, REMOVED) or (rec.get("state") == "ended" and state != RUNNING):
-            if attention.open_entries(rec) and state != REMOVED:
-                unlink(rec["id"], reason=reason, env=env)
-                report.kept.append(rec["id"])
-                continue
-            destroy(rec["id"], env=env, tickets=tickets)
-            report.destroyed.append(rec["id"])
-        else:
+        if state == RUNNING or rec["id"] == caller_id:
             unlink(rec["id"], reason=reason, env=env)
             report.unlinked.append(rec["id"])
+        elif attention.open_entries(rec) and state != REMOVED:
+            unlink(rec["id"], reason=reason, env=env)
+            report.kept.append(rec["id"])
+        else:
+            destroy(rec["id"], env=env, tickets=tickets)
+            report.destroyed.append(rec["id"])
     return report
 
 

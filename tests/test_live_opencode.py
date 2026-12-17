@@ -78,25 +78,25 @@ def test_session_list_item_shape(oc: OpenCode, dirs: tuple[Path, Path]) -> None:
     assert isinstance(item["updated"], (int, float))
 
 
-def test_session_export_succeeds_from_any_directory(oc: OpenCode, dirs: tuple[Path, Path]) -> None:
+def test_session_get_succeeds_from_any_directory(oc: OpenCode, dirs: tuple[Path, Path]) -> None:
     a, b = dirs
     sid = oc.import_session(a)
 
-    res = oc.run(["opencode", "session", "export", sid], cwd=str(b), timeout=60)
+    res = oc.run(["opencode", "api", "session.get", "--param", f"sessionID={sid}"], cwd=str(b), timeout=60)
 
     assert res.returncode == 0, res.stderr
-    assert json.loads(res.stdout)["info"]["id"] == sid
+    assert json.loads(res.stdout)["data"]["id"] == sid
     assert opencode.session_exists(sid, oc.run) is True
 
 
 @pytest.mark.parametrize("deleted", [False, True], ids=["unknown", "deleted"])
-def test_session_export_of_missing_session(oc: OpenCode, dirs: tuple[Path, Path], deleted: bool) -> None:
+def test_session_get_of_missing_session(oc: OpenCode, dirs: tuple[Path, Path], deleted: bool) -> None:
     a, b = dirs
     sid = oc.import_session(a) if deleted else oc.new_id()
     if deleted:
         oc.run(["opencode", "session", "delete", sid], cwd=str(a), timeout=60)
 
-    res = oc.run(["opencode", "session", "export", sid], cwd=str(b), timeout=60)
+    res = oc.run(["opencode", "api", "session.get", "--param", f"sessionID={sid}"], cwd=str(b), timeout=60)
 
     assert res.returncode == 1
     assert "session not found" in f"{res.stderr}{res.stdout}".lower()

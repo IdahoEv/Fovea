@@ -27,7 +27,7 @@ M1a implements recording only — no general analytics queries, reports, dashboa
 | `workstream.updated` | Description/title/slug/ticket edits | Same description fields with all current values |
 | `workstream.stage` | `lifecycle.reviews.set_stage`, or `finish_stage` once the PR is merged | `stage` (`plan`, `wip`, `review`, `done`) |
 | `workstream.closed` | `lifecycle.workstream.finish` or `drop`, before destroying record | `outcome` (`finished`, `dropped`), `stage`, `repo`, `slug`, `title`, `tickets`, `prs`, `pr_state` (`refreshed`, `stale`) (`+ drop_reason` when dropped) |
-| `session.linked` | Join workstream or change `role` | `role` (`lead`, `helper`), `reason` (`created`, `declared`, `promoted`, `takeover`, `lead_check`, `resume`, `fork`, `clear`) |
+| `session.linked` | Join workstream or change `role` | `role` (`lead`, `helper`), `reason` (`created`, `declared`, `promoted`, `takeover`, `lead_check`, `resume`, `fork`, `clear`, `subagent`) |
 | `session.unlinked` | Leave workstream | `reason` (`purpose`, `finished`, `dropped`, `gone`) |
 | `session.destroyed` | Final log before deleting session record | `tool`, `native_id`, and `transcript_path` (full path, never truncated) **or** `transcript_gap: "unsupported"` (B8); plus `workstream_id` and `tickets` if linked |
 | `attention.opened` | `lifecycle.attention.raise_entry` | `wait_id`, `scope` (`session`, `workstream`), `cause` |

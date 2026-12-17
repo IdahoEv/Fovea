@@ -484,10 +484,12 @@ def workstream_row(
     settings_fallback: SettingsContext | None = None,
 ) -> Row:
     # An unreadable record may be another workstream's, so it supplies nothing.
-    record = (entry.record or {}) if entry.status == "ok" else {}
+    record = (entry.record or {}) if entry.status == "ok" or entry.cleanup else {}
     lead = lead_of(linked)
     lead_running = running.get(str(lead.get("id")), UNKNOWN) if lead else ""
-    if entry.status != "ok":
+    if entry.cleanup and lead is None:
+        status, note = "none", "cleanup pending; rerun `fovea finish`"
+    elif entry.status != "ok":
         status, note = entry.status, entry.reason
     elif lead is None:
         status, note = "none", "no lead session"
@@ -505,11 +507,13 @@ def workstream_row(
     values = resolve_all(ctx) if ctx is not None and entry.status == "ok" else {}
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
     ready = readiness.ready
-    done = entry.status == "ok" and tag_rules.is_done(record)
+    done = bool(entry.cleanup) or (entry.status == "ok" and tag_rules.is_done(record))
     group, since = urgency_group(alerts, ready, status)
     if entry.status != "ok" or done:
         group = LATE_GROUP if not alerts else group
-    if record:
+    if entry.cleanup:
+        row_tags = (["!"] if alerts else []) + ["CLEANUP"]
+    elif record:
         row_tags = tag_rules.workstream_tags(record, attention=bool(alerts), ready_to_merge=ready)
     else:
         row_tags = ["!"] if alerts else []
@@ -547,7 +551,7 @@ def workstream_row(
         done=done,
         ticket=workstream_key(record, ctx or SettingsContext(layers=())),
         goal=(format_text(str(record.get("slug", "")), "words") or str(record.get("title", ""))
-              if entry.status == "ok" else entry.id),
+              if entry.status == "ok" or entry.cleanup else entry.id),
         pr=current_pr_number(record),
         pr_url=_current_pr_url(record),
         ticket_url=_ticket_url(record),

@@ -13,7 +13,14 @@ from fovea.record import paths
 from fovea.record.files import atomic_write_json, file_lock, read_json
 from fovea.record.locks import with_record_lock, with_session_lock
 from fovea.record.migrate import convert_legacy, is_legacy, load_chain, recover_clobbered
-from fovea.record.query import list_index, read_index, read_last_good, read_projects, read_session
+from fovea.record.query import (
+    cleanup_of,
+    list_index,
+    read_index,
+    read_last_good,
+    read_projects,
+    read_session,
+)
 from fovea.record.schema import RecordError, check_schema_version, parse_time, utc_now, validate
 
 Record = dict[str, Any]
@@ -123,14 +130,52 @@ def write_index(workstream_id: str, worktree: str | Path, *, root: Path | None =
     return entry
 
 
+def mark_cleanup(workstream_id: str, cleanup: Record, *, root: Path | None = None, now: str | None = None) -> None:
+    """Record on the index entry that only the checkout's removal is left."""
+    entry = read_index(workstream_id, root)
+    if entry is None:
+        raise RecordError(f"no index entry for {workstream_id}")
+    updated = {**entry, "cleanup": cleanup, "updated_at": now or utc_now()}
+    validate("index", updated)
+    atomic_write_json(paths.index_path(workstream_id, root), updated)
+
+
+def clear_cleanup(workstream_id: str, *, root: Path | None = None, now: str | None = None) -> None:
+    entry = read_index(workstream_id, root)
+    if entry is None or "cleanup" not in entry:
+        return
+    updated = {k: v for k, v in entry.items() if k != "cleanup"}
+    updated["updated_at"] = now or utc_now()
+    validate("index", updated)
+    atomic_write_json(paths.index_path(workstream_id, root), updated)
+
+
 def remove_index(workstream_id: str, *, root: Path | None = None) -> None:
     paths.index_path(workstream_id, root).unlink(missing_ok=True)
 
 
-def _indexed_id(worktree: Path, root: Path | None) -> str:
+def _give_up_folder(entry: Record, root: Path | None) -> None:
+    """Another workstream now has this folder. A pending cleanup still owes its branch removal, so it keeps
+    its entry under a path that is never a checkout."""
+    workstream_id = str(entry["id"])
+    if not cleanup_of(entry):
+        remove_index(workstream_id, root=root)
+        return
+    moved = {**entry, "path": f"{entry['path']}.replaced-{workstream_id}"}
+    atomic_write_json(paths.index_path(workstream_id, root), moved)
+
+
+def _indexed_id(worktree: Path, branch: str, root: Path | None) -> str:
     """The newest index entry's id for this worktree: a legacy writer that rewrites the record drops its id."""
     path = str(worktree.resolve())
-    entries = [e for e in list_index(root) if e.get("path") == path and isinstance(e.get("id"), str)]
+    entries = [
+        e
+        for e in list_index(root)
+        if e.get("path") == path
+        and isinstance(e.get("id"), str)
+        # A pending cleanup for another branch is a finished workstream whose folder was reused.
+        and (cleanup_of(e) or {}).get("branch", branch) == branch
+    ]
     return str(max(entries, key=lambda e: str(e.get("updated_at", "")))["id"]) if entries else ""
 
 
@@ -157,7 +202,7 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | N
         if last_good is not None:
             converted = convert_legacy(data, branch=branch, now=now, new_id=last_good["id"])
             return recover_clobbered(converted, last_good), True
-        ws_id = new_id or _indexed_id(worktree, root) or new_workstream_id()
+        ws_id = new_id or _indexed_id(worktree, branch, root) or new_workstream_id()
         return convert_legacy(data, branch=branch, now=now, new_id=ws_id), True
     return data, False
 
@@ -190,7 +235,7 @@ def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | Non
         write_index(rec["id"], worktree, root=root, now=now)
     for other in list_index(root):
         if other.get("path") == path and other.get("id") != rec["id"]:
-            remove_index(str(other["id"]), root=root)
+            _give_up_folder(other, root)
     _register_quietly(worktree, root, now)
     return rec
 
