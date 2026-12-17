@@ -100,7 +100,8 @@ def test_pending_launch_is_written_before_spawn_and_consumed_once(
         worktree, tool="opencode", workstream_id=ws["id"], role="lead", purpose="implement", env=env, launch_id="l1"
     )
     pending = json.loads(target.read_text(encoding="utf-8"))
-    assert target == paths.git_dir(worktree) / "fovea-pending-launch.json"  # type: ignore[operator]
+    assert target == paths.pending_launch_path(worktree, env.state_root)
+    assert paths.state_root() in target.parents
     assert pending == {
         "tool": "opencode", "purpose_source": "launcher", "created_at": clock(),
         "workstream_id": ws["id"], "role": "lead", "purpose": "implement", "launch_id": "l1",

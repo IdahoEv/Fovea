@@ -13,7 +13,7 @@ Follow the pr-reviewer-contract skill: the caller's diff scope, finding-line for
 - Whether responsibilities and boundaries remain clear; dependencies point the right way.
 - Whether interfaces, state ownership, and data flow fit the problem and existing architecture.
 - New coupling, duplication, leaky abstractions, unnecessary layers, or a simpler viable design.
-- Compatibility and migration costs when changing public contracts.
+- Design costs when changing public contracts, including compatibility and migration costs. In Fovea before 1.0.0, flag legacy read fallbacks, cross-version locks, old-path cleanup, or dual-path support unless the current milestone explicitly requires a migration for a non-Fovea writer.
 
 Do not flag a pattern merely because you prefer another style. A design concern is a finding only when you can explain the concrete cost or failure of the current approach and a credible alternative. Keep routine logic bugs to `pr-reviewer-correctness` and failure-path analysis to `pr-reviewer-robustness`.
 

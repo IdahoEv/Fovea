@@ -26,7 +26,7 @@ Run from the workstream's worktree. Stop if the tree is dirty (commit or ask fir
 
 ### 2. Draft the two model sections
 
-Unless `$(git rev-parse --git-dir)/pr-draft.json` already exists for the current HEAD (the local review cycle writes it), write it yourself from `git diff origin/<base>...HEAD` only:
+Unless `pr-draft.json` for the current HEAD already exists in the worktree state dir (`fovea state-dir`; create the dir first — the local review cycle writes it there), write it yourself from `git diff origin/<base>...HEAD` only:
 
 ```json
 {"base": "origin/<base>", "head": "<sha>", "summary": ["<at most 3 one-line bullets>"], "judgment": ["<at most 3 items, or none>"]}

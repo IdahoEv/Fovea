@@ -558,7 +558,7 @@ def test_claude_launch_leaves_linking_to_the_session_start_hook(
     def fake_launch(spec: LaunchSpec) -> LaunchResult:
         gitdir = paths.git_dir(worktree)
         assert gitdir is not None
-        seen["pending"] = json.loads((gitdir / "fovea-pending-launch.json").read_text(encoding="utf-8"))
+        seen["pending"] = json.loads(paths.pending_launch_path(worktree).read_text(encoding="utf-8"))
         seen["native_id"] = spec.native_id
         return LaunchResult(tool="claude", launched=True, launcher_name="bg")
 

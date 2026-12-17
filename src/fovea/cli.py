@@ -33,6 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
         session,
         snapshot,
         start,
+        state_dir,
         statusline,
         sync,
         takeover,
@@ -48,8 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
     for module in (
         config, phase, session, takeover, describe, template, clear, snapshot, pr_cache, project_config, prompt,
-        drop, finish, install, start, open_pr, request_review, review_unattended, merge, worktree, statusline,
-        sync, tracker, repo_facts, project_review, panel,
+        drop, finish, install, start, state_dir, open_pr, request_review, review_unattended, merge, worktree,
+        statusline, sync, tracker, repo_facts, project_review, panel,
     ):
         module.register_parser(subparsers)
     return parser
@@ -77,6 +78,7 @@ def handlers() -> dict[str, Handler]:
         session,
         snapshot,
         start,
+        state_dir,
         statusline,
         sync,
         takeover,
@@ -109,6 +111,7 @@ def handlers() -> dict[str, Handler]:
         "uninstall": install.handle_uninstall,
         "start": start.handle_start,
         "discuss": start.handle_discuss,
+        "state-dir": state_dir.handle,
         "open-pr": open_pr.handle,
         "request-review": request_review.handle,
         "review-unattended": review_unattended.handle,

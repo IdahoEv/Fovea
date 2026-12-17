@@ -86,7 +86,7 @@ def set_stage(worktree: str | Path, stage: str, *, env: LifecycleEnv) -> Record:
 
 def finish_stage(worktree: str | Path, *, env: LifecycleEnv) -> Record | None:
     """Advance to `done` when the latest PR is merged and none is open; otherwise leave the stage as it is."""
-    read = query.read_workstream(worktree, now=env.now())
+    read = query.read_workstream(worktree, now=env.now(), root=env.state_root)
     if read is None:
         return None
     prs = [p for p in read.record.get("prs", []) if isinstance(p, dict)]
@@ -132,7 +132,7 @@ def plan(worktree: str | Path, reviewers: list[tuple[str, str]], *, env: Lifecyc
 
     written = record_write.update_workstream(worktree, mutate, root=env.state_root, now=now)
     if written is None:
-        read = query.read_workstream(worktree)
+        read = query.read_workstream(worktree, root=env.state_root)
         if read is None:
             raise RecordError(f"no workstream record in {worktree}")
         return read.record
@@ -216,7 +216,7 @@ def summary(
     counts: dict[str, int] | None = None,
 ) -> None:
     """Log a cycle summary (`fixed`, `dismissed`, `deferred`, `findings_count`) without touching the record."""
-    read = query.read_workstream(worktree)
+    read = query.read_workstream(worktree, root=env.state_root)
     if read is None:
         raise RecordError(f"no workstream record in {worktree}")
     fields: dict[str, Any] = {"source": normalize_source(source), "change": "summary"}

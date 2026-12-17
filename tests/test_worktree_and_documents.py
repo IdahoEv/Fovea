@@ -12,6 +12,56 @@ from fovea.contracts import TicketFact
 from fovea.ui import documents
 
 
+def test_pr_body_reads_draft_and_report_from_state_root(state_root: Path, worktree: Path) -> None:
+    import json
+
+    from fovea.commands.open_pr import build_body
+    from fovea.record import paths
+
+    draft = paths.pr_draft_path(worktree, state_root)
+    draft.parent.mkdir(parents=True, exist_ok=True)
+    draft.write_text(
+        json.dumps({"summary": ["Shipped the widget"], "judgment": ["Sound"]}), encoding="utf-8"
+    )
+    report = paths.review_report_path(worktree, state_root)
+    report.write_text(
+        json.dumps({"rounds": 2, "fixed": 3, "dismissed": 1, "deferred": 0}), encoding="utf-8"
+    )
+    body = build_body(
+        {"id": "ws-x", "tickets": [{"provider": "github", "id": "7"}], "reviews": []},
+        worktree=worktree,
+        values={},
+        tool="claude",
+        issues=[],
+        draft=False,
+        root=state_root,
+    )
+    assert "Shipped the widget" in body
+    assert "- local: 2 rounds; 3 fixed, 1 dismissed, 0 deferred" in body
+
+
+def test_worktree_remove_and_add_clear_per_worktree_state(
+    state_root: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.record import paths
+
+    assert cli.main(["worktree", "add", "Is9-thing", "--base", "main", "--dir", str(repo)]) == 0
+    wt = Path(capsys.readouterr().out.strip().splitlines()[-1])
+    state_dir = paths.worktree_state_dir(wt, state_root)
+    state_dir.mkdir(parents=True)
+    (state_dir / "pr-draft.json").write_text('{"summary": ["stale"]}', encoding="utf-8")
+    assert cli.main(["worktree", "remove", "Is9-thing", "--force", "--dir", str(repo)]) == 0
+    assert not state_dir.exists()
+
+    state_dir.mkdir(parents=True)
+    (state_dir / "review-report.json").write_text('{"rounds": 9}', encoding="utf-8")
+    assert cli.main([
+        "worktree", "add", "Is9-other", "--name", "Is9-thing", "--base", "main", "--dir", str(repo)
+    ]) == 0
+    assert Path(capsys.readouterr().out.strip().splitlines()[-1]) == wt
+    assert not state_dir.exists()
+
+
 def test_worktree_add_seeds_synced_paths_and_round_trips(
     state_root: Path, repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

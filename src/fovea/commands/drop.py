@@ -417,13 +417,14 @@ def _close_pr(facts: Facts) -> str:
     return ""
 
 
-def _remove_worktree(facts: Facts) -> str:
+def _remove_worktree(facts: Facts, env: LifecycleEnv) -> str:
     if not Path(facts.path).is_dir():
         return ""
     try:
         git.remove_worktree(facts.main, facts.path, force=True)
     except git.GitError as exc:
         return str(exc)
+    paths.clear_worktree_state(facts.path, env.state_root)
     return ""
 
 
@@ -509,7 +510,7 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
                     else ""
                 ),
             ),
-            Step("remove the worktree", f"worktree {facts.path}", lambda: _remove_worktree(facts)),
+            Step("remove the worktree", f"worktree {facts.path}", lambda: _remove_worktree(facts, env)),
             Step(
                 "delete the local branch",
                 f"local branch {facts.branch}",

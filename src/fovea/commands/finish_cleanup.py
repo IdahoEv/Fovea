@@ -43,6 +43,7 @@ def remove_checkout(
         done.append("worktree and branch removal scheduled with session shutdown")
         return f"shutdown: {caller['id']} scheduled"
     _remove_folder(base, worktree)
+    paths.clear_worktree_state(worktree, env.state_root)
     done.append("worktree removed")
     held = next((w.path for w in git.list_worktrees(base, git_dirs=False) if w.branch == branch), "")
     if held:

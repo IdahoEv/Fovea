@@ -71,11 +71,17 @@ def test_dry_run_lists_removals_and_every_skip_reason_and_changes_nothing(
 def test_yes_removes_only_the_proven_worktrees_and_branches(
     trees: dict[str, Path], repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    from fovea.record import paths
+
+    state_dir = paths.worktree_state_dir(trees["merged"])
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "pr-draft.json").write_text("{}", encoding="utf-8")
     out = run(capsys, "--yes", "--dir", str(repo))
 
     assert "REMOVED merged" in out and "REMOVED orphan-merged" in out
     assert not trees["merged"].exists() and not git_adapter.branch_exists(repo, "merged")
     assert not git_adapter.branch_exists(repo, "orphan-merged")
+    assert not state_dir.exists()
     for kept in ("dirty", "unmerged", "unpushed", "locked", "busy"):
         assert trees[kept].is_dir() and git_adapter.branch_exists(repo, kept)
 
