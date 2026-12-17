@@ -98,6 +98,9 @@ def test_a_clean_finish_removes_the_worktree_and_branch_and_closes_the_record(
     ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stub_landing(monkeypatch)
+    state_dir = paths.worktree_state_dir(ws)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "review-report.json").write_text("{}", encoding="utf-8")
 
     assert finish(ws) == 0
 
@@ -105,6 +108,7 @@ def test_a_clean_finish_removes_the_worktree_and_branch_and_closes_the_record(
     assert "worktree removed" in out and "branch deleted" in out
     assert not ws.exists() and not git_adapter.branch_exists(repo, BRANCH)
     assert query.read_workstream(ws) is None
+    assert not state_dir.exists()
 
 
 def test_a_failed_base_pull_hands_off_before_closing_the_record(

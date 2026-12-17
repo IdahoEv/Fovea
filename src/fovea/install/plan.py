@@ -32,6 +32,7 @@ class Action:
     key: str = ""
     value: Any = None
     mode: int = 0o644
+    reconcile: bool = True
 
 
 @dataclass
@@ -93,6 +94,7 @@ def plan(
     state_root: Path | None = None,
     repo_git_dirs: Sequence[str] = (),
     agy_cli_dir: Path | None = None,
+    reconcile_repos: bool = True,
 ) -> list[Action]:
     actions: list[Action] = []
     registry = assets.commands()
@@ -130,14 +132,23 @@ def plan(
     if state_root is not None:
         roots = [str(Path(state_root).expanduser().resolve()), *repo_git_dirs]
         actions.append(
-            Action("toml-roots", str(codex.config_path(codex_dir)), key="sandbox_workspace_write.writable_roots", value=roots)
+            Action(
+                "toml-roots", str(codex.config_path(codex_dir)),
+                key="sandbox_workspace_write.writable_roots", value=roots, reconcile=reconcile_repos,
+            )
         )
         grants = [f"write_file({root}/**)" for root in roots]
         actions.append(
-            Action("json-roots", str(agy.settings_path(agy_cli_dir or agy_dir)), key="permissions.allow", value=grants)
+            Action(
+                "json-roots", str(agy.settings_path(agy_cli_dir or agy_dir)),
+                key="permissions.allow", value=grants, reconcile=reconcile_repos,
+            )
         )
         actions.append(
-            Action("json-roots", str(agy.config_path(agy_dir)), key="userSettings.globalPermissionGrants.allow", value=grants)
+            Action(
+                "json-roots", str(agy.config_path(agy_dir)),
+                key="userSettings.globalPermissionGrants.allow", value=grants, reconcile=reconcile_repos,
+            )
         )
     return actions
 
@@ -398,7 +409,7 @@ def _allowlist_transform(
     """Apply additions and reconcile stale manifest-owned values in one in-memory edit."""
     old_added = [str(v) for v in (entry or {}).get("added", [])]
     desired_set = set(desired)
-    stale = [v for v in old_added if v not in desired_set]
+    stale = [v for v in old_added if v not in desired_set] if action.reconcile else []
     old_section = bool((entry or {}).get("created_section"))
     old_parents = [str(p) for p in (entry or {}).get("created_parents", [])]
     work = text
@@ -450,7 +461,7 @@ def allowlist_pending(actions: list[Action], manifest: dict[str, Any]) -> list[s
             continue
         desired_set = set(desired)
         old_added = [str(v) for v in (entry or {}).get("added", [])]
-        stale = [v for v in old_added if v not in desired_set]
+        stale = [v for v in old_added if v not in desired_set] if action.reconcile else []
         if new_text != text or stale or rejected:
             pending.append(_allowlist_change_key(action, added, stale, rejected))
     return pending
@@ -486,7 +497,7 @@ def _apply_allowlist(
         changed_text = new_text != text
         old_added = [str(v) for v in (entry or {}).get("added", [])]
         desired_set = set(desired)
-        stale = [v for v in old_added if v not in desired_set]
+        stale = [v for v in old_added if v not in desired_set] if action.reconcile else []
         if changed_text:
             link = _symlink_ancestor(path)
             if link is not None or path.is_symlink():
@@ -502,7 +513,7 @@ def _apply_allowlist(
                 )
                 continue
             outcome.written.append(_allowlist_change_key(action, added, stale, []).strip())
-        owned_added = [v for v in old_added if v in desired_set]
+        owned_added = [v for v in old_added if (v in desired_set or not action.reconcile)]
         for value in added:
             if value not in owned_added:
                 owned_added.append(value)

@@ -310,6 +310,7 @@ def test_state_dir_recipe_expands_home_inside_quotes() -> None:
         text = path.read_text(encoding="utf-8")
         assert "${XDG_STATE_HOME:-$HOME/.local/state}" in text
         assert "${XDG_STATE_HOME:-~/.local/state}" not in text
+        assert "python3 -I -c" in text
 
 
 def test_compatibility_policy_does_not_claim_fovea_has_no_version() -> None:

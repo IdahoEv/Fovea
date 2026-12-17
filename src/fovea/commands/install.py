@@ -157,12 +157,28 @@ def _worktree_common_dir(place: str | Path) -> Path | None:
     return common
 
 
-def _configured_repos() -> list[str]:
-    """Repos the owner listed in `install.repos` (user layer only)."""
-    value = resolve("install.repos", load_context(), [])
+def _configured_repos() -> tuple[list[str], str]:
+    """Repos the owner listed in `install.repos` (user layer only), or a config problem."""
+    ctx = load_context()
+    user = next((layer for layer in ctx.layers if layer.code == "U"), None)
+    if user is None:
+        return [], ""
+    if user.parse_error:
+        return [], (
+            f"cannot read install.repos from {user.file}: {user.parse_error}; "
+            "keeping existing allowlist grants"
+        )
+    if "install.repos" in user.values:
+        raw = user.values["install.repos"]
+        if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+            return [], (
+                f"install.repos in {user.file} must be a list of paths; "
+                "keeping existing allowlist grants"
+            )
+    value = resolve("install.repos", ctx, [])
     if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str)]
+        return [], f"install.repos in {user.file} must be a list of paths; keeping existing allowlist grants"
+    return [item for item in value if isinstance(item, str)], ""
 
 
 def _safe_state_root() -> tuple[Path | None, str]:
@@ -230,7 +246,10 @@ def handle_install(args: argparse.Namespace) -> int:
     interpreter, fallback_warning = shims.wm_interpreter(search_path, sys.executable)
     _warn([fallback_warning] if fallback_warning else [])
     opencode_dir = oc.config_dir().expanduser().resolve()
-    repo_git_dirs, rejected_repos = _repo_git_dirs(clone, [*_configured_repos(), *args.repo])
+    configured_repos, config_problem = _configured_repos()
+    if config_problem:
+        _warn([config_problem])
+    repo_git_dirs, rejected_repos = _repo_git_dirs(clone, [*configured_repos, *args.repo])
     state_root, state_root_problem = _safe_state_root()
     if state_root_problem:
         _warn([f"refusing sandbox allowlist: {state_root_problem}; use a real state directory and rerun"])
@@ -248,6 +267,7 @@ def handle_install(args: argparse.Namespace) -> int:
         state_root=state_root,
         repo_git_dirs=repo_git_dirs,
         agy_cli_dir=agy.cli_dir(args.agy_dir),
+        reconcile_repos=not config_problem,
     )
     if args.dry_run:
         for action in actions:

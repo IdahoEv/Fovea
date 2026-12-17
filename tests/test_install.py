@@ -906,6 +906,25 @@ def test_install_accepts_symlinked_config_that_already_has_the_grants(
     assert target.read_text(encoding="utf-8").startswith("[sandbox_workspace_write]\n")
 
 
+def test_invalid_install_repos_warns_and_keeps_existing_grants(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    repo = (tmp_path / "repo").resolve()
+    _seed_git_common_dir(repo / ".git")
+    _write_install_repos(dirs, [repo])
+    assert install(capsys, dirs, "--yes")[0] == 0
+    (dirs["config"] / "config.yaml").write_text("install:\n  repos: /not-a-list\n", encoding="utf-8")
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    assert "install.repos" in out and "keeping existing allowlist grants" in out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))[
+        "sandbox_workspace_write"
+    ]["writable_roots"]
+    assert str((repo / ".git").resolve()) in roots
+
+
 def test_second_interactive_install_does_not_prompt_for_noop_allowlist(
     dirs: dict[str, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
