@@ -64,8 +64,15 @@ Act on the exit code:
   was identified, or it could not be shut down (see `detail=`). Don't force with `-f -f`. The user stops that session (`Ctrl+X` on its row
   in `claude agents`, or `claude stop <id>`), runs `git worktree unlock <worktree>`, then
   `fovea worktree prune --yes` sweeps it.
-- **`no-base-worktree`** / **`remove-failed`** — report `detail=` and `done=`; the user
-  finishes by hand. After `remove-failed` the record is already closed.
+- **`no-base-worktree`** — report `detail=` and `done=`; the user finishes by hand.
+- **`remove-failed`** — the record stays `cleanup-pending` (`[CLEANUP]` in `fovea list`). Report
+  `detail=`; once its cause is fixed, `fovea finish` from the worktree, or from the base
+  checkout if the worktree is gone, does only the removal. `locked` after the `record` step
+  resumes the same way.
+- **`branch-moved`** — a pending cleanup's checkout changed branch or gained commits. Report it
+  and delete nothing.
+- **`no-record`** — a topic-branch worktree with no workstream record. Report it; `fovea worktree
+  prune` removes it once landed.
 
 To sweep every merged worktree and branch in the repo, run `fovea worktree prune` (dry run) and
 `fovea worktree prune --yes` to remove.

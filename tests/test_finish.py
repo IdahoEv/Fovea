@@ -135,7 +135,7 @@ def test_a_branch_that_cannot_be_deleted_is_reported_after_the_worktree_goes(
     assert not ws.exists() and git_adapter.branch_exists(repo, BRANCH)
 
 
-def test_a_worktree_git_refuses_to_remove_is_handed_back_with_the_record_closed(
+def test_a_worktree_git_refuses_to_remove_is_handed_back_with_the_record_kept(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stub_landing(monkeypatch)
@@ -149,7 +149,7 @@ def test_a_worktree_git_refuses_to_remove_is_handed_back_with_the_record_closed(
 
     out = capsys.readouterr().out
     assert "handoff=remove-failed" in out and "done=pull,record" in out
-    assert ws.is_dir() and not record_kept(ws)
+    assert ws.is_dir() and record_kept(ws)
 
 
 def test_a_workstream_recorded_for_another_branch_is_refused_before_any_change(
@@ -296,7 +296,7 @@ def test_a_locked_checkout_is_removed_by_the_callers_shutdown_then_the_branch_go
     assert cli.main(["finish", "--session", sid, "--dir", str(ws)]) == 0
 
     [call] = calls
-    assert call["native_id"] == "me" and "update-ref" in " ".join(call["then"])  # type: ignore[arg-type]
+    assert call["native_id"] == "me" and "--cleanup" in call["then"]  # type: ignore[operator]
     assert ws.is_dir() and git_adapter.branch_exists(ws, BRANCH)
 
 

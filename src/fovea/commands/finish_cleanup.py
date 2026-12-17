@@ -1,0 +1,158 @@
+"""Remove a finished workstream's checkout and branch, and resume that removal after a failure."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Any
+
+from fovea.adapters.worktree import git
+from fovea.adapters.worktree import landing as probes
+from fovea.commands import finish_shared as shared
+from fovea.commands import runtime
+from fovea.commands.session import caller_id
+from fovea.lifecycle import cleanup as cleanup_lc
+from fovea.lifecycle import finish as finish_lc
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths, query
+from fovea.telemetry.events import TelemetryError
+
+Record = runtime.Record
+Entry = query.WorkstreamEntry
+
+
+def remove_checkout(
+    workstream_id: str, cleanup: dict[str, Any], worktree: Path, caller: Record | None, locked: bool,
+    done: list[str], env: LifecycleEnv,
+) -> str:
+    """Remove the worktree and branch from the base checkout, delete the record, then schedule the caller's
+    shutdown. Returns the line reporting the shutdown."""
+    base, branch, head = (str(cleanup[k]) for k in ("base_worktree", "branch", "head"))
+    probe = runtime.probe_for(str(caller.get("tool", ""))) if caller else None
+    if locked:
+        # The agent's own shutdown is what removes a locked agent-view checkout; it keeps the branch.
+        if probe is None or caller is None:
+            raise shared.Handoff("locked", f"{worktree} is locked and the calling session's tool cannot be shut down")
+        then = [sys.executable, "-m", "fovea.cli", "finish", "--cleanup", workstream_id, "--dir", base]
+        result = probe.schedule_shutdown(caller, then=then)
+        if not result.stopped:
+            raise shared.Handoff("locked", f"{worktree} is locked and the session could not be shut down: {result.detail}")
+        done.append("worktree and branch removal scheduled with session shutdown")
+        return f"shutdown: {caller['id']} scheduled"
+    _remove_folder(base, worktree)
+    done.append("worktree removed")
+    failure = probes.delete_branch_at(base, branch, head)
+    if failure:
+        raise shared.Handoff("remove-failed", f"worktree removed; branch not deleted: {failure}")
+    done.append("branch deleted")
+    _complete(workstream_id, cleanup, env)
+    if probe is None or caller is None:
+        return "shutdown: no calling session"
+    result = probe.schedule_shutdown(caller)
+    if result.stopped:
+        return f"shutdown: {caller['id']} scheduled"
+    return f"not shut down: {caller['id']} ({result.detail.replace('_', ' ')})"
+
+
+def _remove_folder(base: str, worktree: Path) -> None:
+    if not shared.is_registered(base, worktree):
+        if worktree.exists():
+            raise shared.Handoff("remove-failed", f"git no longer knows {worktree}; check it and delete it by hand")
+        return
+    try:
+        git.remove_worktree(base, worktree)
+    except git.GitError as exc:
+        raise shared.Handoff("remove-failed", str(exc)) from exc
+
+
+def _complete(workstream_id: str, cleanup: dict[str, Any], env: LifecycleEnv) -> None:
+    try:
+        cleanup_lc.complete(workstream_id, cleanup, env=env)
+    except (OSError, TelemetryError) as exc:
+        raise shared.Handoff("remove-failed", f"checkout removed; record not closed: {exc}") from exc
+
+
+def find(args: argparse.Namespace, worktree: Path | None, has_record: bool, env: LifecycleEnv) -> list[Entry]:
+    """Pending cleanups for this folder; from a base checkout with no record of its own, the ones it owns."""
+    here = (worktree or Path(args.dir)).resolve()
+    entries = cleanup_lc.pending(env)
+    found = [e for e in entries if e.path and Path(e.path).resolve() == here]
+    if not found and not has_record:
+        found = [
+            e for e in entries
+            if Path(str((e.cleanup or {})["base_worktree"])).resolve() == here
+            and (not args.branch or args.branch == (e.cleanup or {})["branch"])
+        ]
+    return found
+
+
+def resume(args: argparse.Namespace, found: list[Entry], env: LifecycleEnv) -> int:
+    if len(found) > 1:
+        branches = ", ".join(str((e.cleanup or {})["branch"]) for e in found)
+        return runtime.fail(f"several cleanups are pending; pass --branch with one of: {branches}", code=shared.EXIT_USAGE)
+    [entry] = found
+    cleanup = entry.cleanup or {}
+    branch, base = str(cleanup["branch"]), str(cleanup["base_worktree"])
+    if args.branch and args.branch != branch:
+        return runtime.fail(f"the pending cleanup is for '{branch}', not '{args.branch}'", code=shared.EXIT_USAGE)
+    done: list[str] = []
+    try:
+        worktree = Path(entry.path)
+        blocker = _check_checkout(worktree, cleanup, env)
+        if blocker:
+            return shared.blocked(blocker)
+        caller_session = caller_id(args, env)
+        caller = shared.calling_record(caller_session, worktree, entry.id, env)
+        locked = str(worktree) in probes.locked_paths(base)
+        if locked and (caller is None or not shared.can_shut_down(caller)):
+            raise shared.Handoff("locked", shared.locked_detail(worktree))
+        kept = [str(s) for s in cleanup.get("kept", [])]
+        running = shared.sessions_not_stopped(caller_session, worktree, entry.id, caller, env, released=kept)
+        if running:
+            raise shared.Handoff("sessions-running", shared.stranded_detail(running))
+        shutdown = remove_checkout(entry.id, cleanup, worktree, caller, locked, done, env)
+    except shared.Handoff as exc:
+        return shared.hand_off(exc.reason, exc.detail, done)
+    print(f"Finished {branch} (cleanup resumed): {', '.join(done)}")
+    print(f"{'pending' if locked else 'closed'}: {entry.id}")
+    print(shutdown)
+    shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []))
+    return shared.EXIT_OK
+
+
+def run_scheduled(args: argparse.Namespace, env: LifecycleEnv) -> int:
+    """The command a session's shutdown runs once its locked checkout is gone: no caller to check or stop."""
+    entry = next((e for e in cleanup_lc.pending(env) if e.id == args.cleanup), None)
+    if entry is None:
+        print("no pending cleanup; nothing to close")
+        return shared.EXIT_OK
+    cleanup = entry.cleanup or {}
+    done: list[str] = []
+    try:
+        worktree = Path(entry.path)
+        blocker = _check_checkout(worktree, cleanup, env)
+        if blocker:
+            return shared.blocked(blocker)
+        remove_checkout(entry.id, cleanup, worktree, None, False, done, env)
+    except shared.Handoff as exc:
+        return shared.hand_off(exc.reason, exc.detail, done)
+    print(f"closed: {entry.id}")
+    return shared.EXIT_OK
+
+
+def _check_checkout(worktree: Path, cleanup: dict[str, Any], env: LifecycleEnv) -> str:
+    """Recheck a checkout that is still there before removing it; returns what blocks removal."""
+    if not worktree.is_dir() or not shared.is_registered(str(cleanup["base_worktree"]), worktree):
+        return ""
+    branch = str(cleanup["branch"])
+    if git.current_branch(worktree) != branch or git.head_sha(worktree, f"refs/heads/{branch}") != cleanup["head"]:
+        raise shared.Handoff("branch-moved", f"{worktree} has changed since it was finished; check its commits")
+    has_record = paths.workstream_path(worktree).is_file()
+    blocker = shared.cleanup_blocker(worktree)
+    if has_record:
+        if blocker:
+            finish_lc.hold(worktree, blocker, env=env)
+        else:
+            finish_lc.release(worktree, env=env)
+    return blocker

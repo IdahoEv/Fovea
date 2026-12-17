@@ -123,6 +123,16 @@ def write_index(workstream_id: str, worktree: str | Path, *, root: Path | None =
     return entry
 
 
+def mark_cleanup(workstream_id: str, cleanup: Record, *, root: Path | None = None, now: str | None = None) -> None:
+    """Record on the index entry that only the checkout's removal is left."""
+    entry = read_index(workstream_id, root)
+    if entry is None:
+        raise RecordError(f"no index entry for {workstream_id}")
+    updated = {**entry, "cleanup": cleanup, "updated_at": now or utc_now()}
+    validate("index", updated)
+    atomic_write_json(paths.index_path(workstream_id, root), updated)
+
+
 def remove_index(workstream_id: str, *, root: Path | None = None) -> None:
     paths.index_path(workstream_id, root).unlink(missing_ok=True)
 
