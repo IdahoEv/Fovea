@@ -47,7 +47,7 @@ The writer validates each event against its type allowlist, never stores prompts
 ## Consequences
 
 - Every destroyed session and closed workstream is permanently recorded with its tickets and transcript pointer (or explicit gap reason) from day one of Fovea use.
-- Recording `review.state` in M1a (E7) allows PR body generation (`ui/documents.py`) to read review round and summary events (`fixed`, `dismissed`, `deferred`, `findings_count`) from the telemetry log alongside `<worktree>/.workstream.json` (`reviews[]`) and `review-report.json` (`<git-dir>/` in M1a; `<state-root>/worktrees/<hash>/` in M1b per B9).
+- Recording `review.state` in M1a (E7) allows PR body generation (`ui/documents.py`) to read review round and summary events (`fixed`, `dismissed`, `deferred`, `findings_count`) from the telemetry log alongside `<worktree>/.workstream.json` (`reviews[]`) and `review-report.json` (`<state-root>/worktrees/<hash>/` per B9).
 
 ## Deferred
 

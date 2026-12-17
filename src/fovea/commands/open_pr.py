@@ -18,6 +18,7 @@ from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths
+from fovea.record.files import atomic_write_text
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
 from fovea.telemetry import query as telemetry_query
@@ -75,10 +76,10 @@ def build_body(
     tool: str,
     issues: list[str],
     draft: bool,
+    root: Path | None = None,
 ) -> str:
-    gitdir = paths.git_dir(worktree) or worktree
-    pr_draft = _json_file(gitdir / "pr-draft.json") or {}
-    report = _json_file(gitdir / "review-report.json")
+    pr_draft = _json_file(paths.pr_draft_path(worktree, root)) or {}
+    report = _json_file(paths.review_report_path(worktree, root))
     summaries = telemetry_query.review_summaries(_telemetry_log_dir(values), str(record.get("id", "")))
     tickets = [t for t in record.get("tickets", []) if not issues or str(t.get("id")) in issues]
     disclosure = ""
@@ -132,10 +133,11 @@ def handle(args: argparse.Namespace) -> int:
         if not args.no_push:
             git.push(worktree, branch)
         head = git.head_sha(worktree)
-        body_file = (gitdir or worktree) / "fovea-pr-body.md"
-        body_file.write_text(
-            build_body(record, worktree=worktree, values=values, tool=tool, issues=issues, draft=args.draft),
-            encoding="utf-8",
+        body_file = paths.worktree_state_dir(worktree, env.state_root) / "fovea-pr-body.md"
+        atomic_write_text(
+            body_file,
+            build_body(record, worktree=worktree, values=values, tool=tool, issues=issues, draft=args.draft, root=env.state_root),
+            root=env.state_root,
         )
         existing = forge.find_pr(repo, branch, cwd=str(worktree))
         created = existing is None or existing.state != "open"

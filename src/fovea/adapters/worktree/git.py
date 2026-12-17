@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -355,35 +357,43 @@ def unrelated_changes(cwd: str | Path, allowed_staged: set[str] | None = None) -
     return any(path not in allowed_staged for path in _staged_paths(cwd))
 
 
-_SYNC_STATE_FILE = "fovea-sync-state.json"
-
-
-def _sync_state_path(cwd: str | Path) -> Path | None:
-    git_dir = _git_out(cwd, "rev-parse", "--absolute-git-dir")
-    return Path(git_dir) / _SYNC_STATE_FILE if git_dir else None
-
-
-def read_sync_state(cwd: str | Path) -> dict[str, Any]:
-    """The sync state recorded in this worktree's git dir, or {} when absent or unreadable."""
-    path = _sync_state_path(cwd)
-    if path is None or not path.is_file():
+def read_sync_state(state_path: Path) -> dict[str, Any]:
+    """The sync state at `state_path`, or {} when absent or unreadable."""
+    if not state_path.is_file():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def _write_sync_state(cwd: str | Path, state: dict[str, Any]) -> None:
-    path = _sync_state_path(cwd)
-    if path is not None:
-        path.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+def _reject_symlinked_state_path(path: Path) -> None:
+    for node in path.parents:
+        if node.is_symlink():
+            raise OSError(f"{node} is a symlink")
+
+
+def _write_sync_state(state_path: Path, state: dict[str, Any]) -> None:
+    _reject_symlinked_state_path(state_path)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    _reject_symlinked_state_path(state_path)
+    fd, tmp = tempfile.mkstemp(dir=state_path.parent, prefix=f".{state_path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(state, sort_keys=True))
+        os.replace(tmp, state_path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def start_sync_state(
-    cwd: str | Path,
     *,
+    state_path: Path,
     branch: str,
     method: str,
     base_ref: str,
@@ -392,52 +402,50 @@ def start_sync_state(
     state: dict[str, Any] = {"branch": branch, "method": method, "base_ref": base_ref}
     if lease_oid is not None:
         state["lease_oid"] = lease_oid
-    _write_sync_state(cwd, state)
+    _write_sync_state(state_path, state)
 
 
-def record_conflict_state(cwd: str | Path, conflict_paths: list[str]) -> None:
-    state = read_sync_state(cwd)
+def record_conflict_state(cwd: str | Path, conflict_paths: list[str], *, state_path: Path) -> None:
+    state = read_sync_state(state_path)
     state["conflict_paths"] = sorted(set(conflict_paths))
     state["allowed_staged"] = sorted(set(conflict_paths) | set(_staged_paths(cwd)))
-    _write_sync_state(cwd, state)
+    _write_sync_state(state_path, state)
 
 
-def clear_conflict_state(cwd: str | Path) -> None:
-    state = read_sync_state(cwd)
+def clear_conflict_state(*, state_path: Path) -> None:
+    state = read_sync_state(state_path)
     if "conflict_paths" not in state and "allowed_staged" not in state:
         return
     state.pop("conflict_paths", None)
     state.pop("allowed_staged", None)
     if state:
-        _write_sync_state(cwd, state)
+        _write_sync_state(state_path, state)
     else:
-        clear_sync_state(cwd)
+        clear_sync_state(state_path)
 
 
-def mark_pending_push(cwd: str | Path, head: str) -> None:
-    state = read_sync_state(cwd)
+def mark_pending_push(head: str, *, state_path: Path) -> None:
+    state = read_sync_state(state_path)
     state["pending_head"] = head
-    _write_sync_state(cwd, state)
+    _write_sync_state(state_path, state)
 
 
-def clear_sync_state(cwd: str | Path) -> None:
-    path = _sync_state_path(cwd)
-    if path is None:
-        return
+def clear_sync_state(state_path: Path) -> None:
     try:
-        path.unlink()
+        _reject_symlinked_state_path(state_path)
+        state_path.unlink(missing_ok=True)
     except OSError:
         pass
 
 
-def unpushed_sync(cwd: str | Path, branch: str, base_ref: str) -> bool:
+def unpushed_sync(cwd: str | Path, branch: str, base_ref: str, *, state_path: Path) -> bool:
     """A completed sync result on `branch` that `origin/<branch>` does not have yet.
 
     A branch with no remote ref counts: its first push may be the one that failed. A
     recorded pending push proves the local sync result was never published, even when
     another writer integrated the same base into `origin/<branch>`.
     """
-    state = read_sync_state(cwd)
+    state = read_sync_state(state_path)
     pending = state.get("pending_head")
     if (
         state.get("branch") == branch

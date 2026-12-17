@@ -66,7 +66,7 @@ Run `fovea phase --attn --cause <question|design-gate> --request "<the question>
 
 If the first architecture review returns `DESIGN: unsound`, stop before changing code and ask the user whether to keep or rework the design. Include the concrete alternative and trade-offs. This gate applies only when the reviewer demonstrates a materially better alternative—not for style preferences.
 
-Once the first architecture review returns `DESIGN: sound` (or, when no architecture reviewer was selected, once round 1 starts), launch one background subagent to draft the PR body's two model sections: Summary (at most 3 one-line `- ` bullets) and Needs your judgment (at most 3 one-line items, or `none`), from the `BASE...HEAD` diff only. State `git rev-parse HEAD` to it literally as `<sha>` and tell it to diff against that sha; it writes `$(git rev-parse --git-dir)/pr-draft.json` as `{"base": "<BASE>", "head": "<sha>", "summary": ["..."], "judgment": ["..."]}`. Don't wait for it. Fix commits make the draft stale; in Finish, if HEAD moved, launch the same subagent once more at the final HEAD.
+Once the first architecture review returns `DESIGN: sound` (or, when no architecture reviewer was selected, once round 1 starts), launch one background subagent to draft the PR body's two model sections: Summary (at most 3 one-line `- ` bullets) and Needs your judgment (at most 3 one-line items, or `none`), from the `BASE...HEAD` diff only. State `git rev-parse HEAD` to it literally as `<sha>` and tell it to diff against that sha; it writes `pr-draft.json` into the worktree state dir (print it with `fovea state-dir`; create the dir first) as `{"base": "<BASE>", "head": "<sha>", "summary": ["..."], "judgment": ["..."]}`. Don't wait for it. Fix commits make the draft stale; in Finish, if HEAD moved, launch the same subagent once more at the final HEAD.
 
 If significant, well-supported findings remain after the `Rounds: N` cap, stop and ask the user. Summarize what remains and the likely structural cause; do not silently extend the cycle.
 
@@ -78,7 +78,7 @@ If significant, well-supported findings remain after the `Rounds: N` cap, stop a
 - Record the cycle totals with `fovea phase --review-summary L --fixed <n> --dismissed <n> --deferred <n> --findings <n> --session <id>`; counts are triaged findings, so a finding raised by two reviewers counts once. A failure surfaced by `FULL` and fixed here still counts.
 - Report reviewers selected and why, rounds, findings fixed/dismissed/deferred (with validity), overlap count (findings raised by ≥2 reviewers), test status (including baseline failures), and commits added. Keep output terse: one line per round (`R<k>: N fixed / M dismissed or deferred`).
 - List dismissed findings with the reason for each, and deferred findings with the issue filed for each; do not implement them. Dismissed-with-reasons is mandatory — no report or PR note without it.
-- Write `$(git rev-parse --git-dir)/review-report.json` as `{"rounds": <n>, "fixed": <n>, "dismissed": <n>, "deferred": <n>, "reviewers": ["<agent>", ...]}`; `/open-pr` renders it as the PR body's Review line.
+- Write `review-report.json` in the same worktree state dir as `pr-draft.json` (§3) as `{"rounds": <n>, "fixed": <n>, "dismissed": <n>, "deferred": <n>, "reviewers": ["<agent>", ...]}`; `/open-pr` renders it as the PR body's Review line.
 - End by stating `/open-pr` is the next step. The report stays in this session; the PR body carries only the one-line Review summary written above.
 
 ## Guardrails

@@ -133,6 +133,8 @@ def test_confirming_the_one_summary_removes_worktree_branches_and_records(
 ) -> None:
     wt = wt_of(ws)
     world.pr = PrFacts(number=35, state="open")
+    paths.worktree_state_dir(wt).mkdir(parents=True, exist_ok=True)
+    (paths.worktree_state_dir(wt) / "review-report.json").write_text("{}", encoding="utf-8")
     answer(monkeypatch, "y")
 
     assert drop(ws) == 0
@@ -141,6 +143,7 @@ def test_confirming_the_one_summary_removes_worktree_branches_and_records(
     assert "Drop workstream" in out and "closes PR #35 without merging" in out
     assert out.rstrip().endswith(f"dropped: {ws['id']}")
     assert not wt.exists()
+    assert not paths.worktree_state_dir(wt).exists()
     assert BRANCH not in git(repo, "branch", "--list", BRANCH)
     assert query.read_index(ws["id"]) is None
     assert ("close_pr", 35) in world.calls and ("delete_remote_branch", BRANCH) in world.calls

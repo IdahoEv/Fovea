@@ -25,6 +25,7 @@ from fovea.adapters.worktree import git
 from fovea.commands import runtime
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle.context import settings_for as _lifecycle_settings_for
+from fovea.record import paths
 from fovea.settings.resolve import resolve
 from fovea.settings.schema import VALID_SYNC_METHODS
 
@@ -139,8 +140,9 @@ def _push_and_report(
     worktree: Path, branch: str, base_ref: str, method: str, expected_oid: str | None
 ) -> int:
     err = git.push_branch(worktree, branch, method, expected_oid=expected_oid)
+    state_path = paths.sync_state_path(worktree)
     if err:
-        git.mark_pending_push(worktree, git.head_sha(worktree))
+        git.mark_pending_push(git.head_sha(worktree), state_path=state_path)
         fetched = git.fetch_branch(worktree, branch)
         if fetched == "ok" and _diverged_from_remote(worktree, branch, method):
             return _handoff(
@@ -150,7 +152,7 @@ def _push_and_report(
                 _reconcile_command(branch, method),
             )
         return _handoff("push-failed", err, base_ref, method)
-    git.clear_sync_state(worktree)
+    git.clear_sync_state(state_path)
     _record_pushed_head(worktree)
     print(_summary(branch, base_ref, method, worktree))
     return EXIT_OK
@@ -159,6 +161,7 @@ def _push_and_report(
 def _sync_current_branch(worktree: Path, branch: str, base_ref: str, method: str) -> int:
     """`origin/<base>` is already in HEAD; publish local work or hand off a diverged remote."""
     fetched = git.fetch_branch(worktree, branch)
+    state_path = paths.sync_state_path(worktree)
     if fetched == "error":
         return _usage_error(f"git fetch origin {branch} failed")
     if fetched == "absent":
@@ -181,12 +184,14 @@ def _sync_current_branch(worktree: Path, branch: str, base_ref: str, method: str
                 _reconcile_command(branch, method),
             )
         if git.is_ancestor(worktree, "HEAD", remote_ref):
-            git.clear_sync_state(worktree)
+            git.clear_sync_state(state_path)
             print(f"{branch} is up to date with {base_ref}")
             return EXIT_OK
     expected = git.head_sha(worktree, remote_ref) if fetched == "ok" else ""
     lease = expected if method == "rebase" else None
-    git.start_sync_state(worktree, branch=branch, method=method, base_ref=base_ref, lease_oid=lease)
+    git.start_sync_state(
+        state_path=state_path, branch=branch, method=method, base_ref=base_ref, lease_oid=lease
+    )
     return _push_and_report(worktree, branch, base_ref, method, lease)
 
 
@@ -197,6 +202,7 @@ def handle(args: argparse.Namespace) -> int:
     if not top:
         return _usage_error("not inside a git worktree")
     worktree = Path(top)
+    state_path = paths.sync_state_path(worktree)
     try:
         method = _sync_method(worktree, args)
     except git.BaseRefError as exc:
@@ -210,7 +216,7 @@ def handle(args: argparse.Namespace) -> int:
     kind = git.operation_kind(worktree)
     paused = bool(kind) or bool(git.unmerged_paths(worktree))
     finish_method = kind or method
-    state = git.read_sync_state(worktree)
+    state = git.read_sync_state(state_path)
 
     # A rebase in progress has a detached HEAD, so --finish reads the branch only
     # after the rebase completes.
@@ -254,10 +260,10 @@ def handle(args: argparse.Namespace) -> int:
             if result.returncode != 0:
                 files = git.unmerged_paths(worktree)
                 if files:
-                    git.record_conflict_state(worktree, files)
+                    git.record_conflict_state(worktree, files, state_path=state_path)
                 return _handoff("unresolved", _last_line(result.stderr or result.stdout), base_ref,
                                 finish_method, ",".join(files))
-            git.clear_conflict_state(worktree)
+            git.clear_conflict_state(state_path=state_path)
     elif paused:
         return _usage_error(
             "a merge or rebase is already in progress; resolve it, then run fovea sync --finish"
@@ -270,7 +276,7 @@ def handle(args: argparse.Namespace) -> int:
         return _usage_error(f"on the base branch ({base}); run /sync from a feature worktree")
 
     if args.finish:
-        if not paused and not git.unpushed_sync(worktree, branch, base_ref):
+        if not paused and not git.unpushed_sync(worktree, branch, base_ref, state_path=state_path):
             return _usage_error(
                 "--finish needs a merge or rebase in progress or an unpushed sync; "
                 "run fovea sync without it"
@@ -298,7 +304,7 @@ def handle(args: argparse.Namespace) -> int:
             )
         if not state or state.get("branch") != branch:
             git.start_sync_state(
-                worktree, branch=branch, method=finish_method, base_ref=base_ref,
+                state_path=state_path, branch=branch, method=finish_method, base_ref=base_ref,
                 lease_oid=finish_lease,
             )
         return _push_and_report(
@@ -318,7 +324,7 @@ def handle(args: argparse.Namespace) -> int:
 
     expected: str | None
     if method == "merge":
-        git.start_sync_state(worktree, branch=branch, method=method, base_ref=base_ref)
+        git.start_sync_state(state_path=state_path, branch=branch, method=method, base_ref=base_ref)
         result = git.merge_ref(worktree, base_ref)
         expected = None
     else:
@@ -338,15 +344,15 @@ def handle(args: argparse.Namespace) -> int:
             )
         expected = git.head_sha(worktree, f"refs/remotes/origin/{branch}") if fetched == "ok" else ""
         git.start_sync_state(
-            worktree, branch=branch, method=method, base_ref=base_ref, lease_oid=expected
+            state_path=state_path, branch=branch, method=method, base_ref=base_ref, lease_oid=expected
         )
         result = git.rebase_ref(worktree, base_ref)
     if result.returncode != 0:
         files = git.unmerged_paths(worktree)
         if not files:
             git.abort_operation(worktree, method)
-            git.clear_sync_state(worktree)
+            git.clear_sync_state(state_path)
             return _usage_error(f"git {method} {base_ref} failed: {_last_line(result.stderr or result.stdout)}")
-        git.record_conflict_state(worktree, files)
+        git.record_conflict_state(worktree, files, state_path=state_path)
         return _handoff("conflict", f"{method} of {base_ref} conflicts", base_ref, method, ",".join(files))
     return _push_and_report(worktree, branch, base_ref, method, expected)

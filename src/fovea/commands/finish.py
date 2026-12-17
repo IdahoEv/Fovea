@@ -24,7 +24,7 @@ from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import query
+from fovea.record import paths, query
 
 Record = runtime.Record
 EXIT_OK, EXIT_USAGE, EXIT_STOP, EXIT_HANDOFF, EXIT_BLOCKED = 0, 1, 2, 3, 4
@@ -103,7 +103,7 @@ def handle(args: argparse.Namespace) -> int:
         done.append("pull")
         _close_record(args, worktree, record, env)
         done.append("record")
-        shutdown = _remove_checkout(worktree, base_worktree, facts, caller, locked, done)
+        shutdown = _remove_checkout(worktree, base_worktree, facts, caller, locked, done, env)
     except Handoff as exc:
         return _hand_off(exc.reason, exc.detail, done)
 
@@ -232,7 +232,8 @@ def _close_record(args: argparse.Namespace, worktree: Path, record: Record, env:
 
 
 def _remove_checkout(
-    worktree: Path, base_worktree: str, facts: landing_lc.Facts, caller: Record | None, locked: bool, done: list[str]
+    worktree: Path, base_worktree: str, facts: landing_lc.Facts, caller: Record | None, locked: bool,
+    done: list[str], env: LifecycleEnv,
 ) -> str:
     """Remove the worktree and branch from the base checkout, then schedule the caller's shutdown.
     Returns the line reporting the shutdown."""
@@ -252,6 +253,7 @@ def _remove_checkout(
         git.remove_worktree(base_worktree, worktree)
     except git.GitError as exc:
         raise Handoff("remove-failed", str(exc)) from exc
+    paths.clear_worktree_state(worktree, env.state_root)
     done.append("worktree removed")
     failure = probes.delete_branch_at(base_worktree, facts.branch, facts.head)
     if failure:

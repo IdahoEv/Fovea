@@ -15,6 +15,13 @@ def config_dir(override: str | None = None) -> Path:
     return Path(explicit).expanduser().resolve() if explicit else (Path.home() / ".gemini" / "config").resolve()
 
 
+def cli_dir(override: str | None = None) -> Path:
+    explicit = (override or "").strip()
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    return (Path.home() / ".gemini" / "antigravity-cli").resolve()
+
+
 def skills_dir(directory: Path) -> Path:
     return directory / "skills"
 
@@ -25,6 +32,14 @@ def wrapper_text(name: str, clone: Path, description: str) -> str:
 
 def hooks_path(directory: Path) -> Path:
     return directory / "hooks.json"
+
+
+def settings_path(directory: Path) -> Path:
+    return directory / "settings.json"
+
+
+def config_path(directory: Path) -> Path:
+    return directory / "config.json"
 
 
 def hooks_text() -> str:

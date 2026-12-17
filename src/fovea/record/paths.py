@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -13,17 +14,45 @@ from fovea.remote_url import repo_key
 WORKSTREAM_FILENAME = ".workstream.json"
 PENDING_LAUNCH_FILENAME = "fovea-pending-launch.json"
 LAST_GOOD_FILENAME = "fovea-workstream.json"
-RECORD_LOCK_FILENAME = "fovea-record.lock"
+REVIEW_REPORT_FILENAME = "review-report.json"
+PR_DRAFT_FILENAME = "pr-draft.json"
+SYNC_STATE_FILENAME = "fovea-sync-state.json"
 
 
-def state_root(env: Mapping[str, str] | None = None) -> Path:
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path.absolute()
+
+
+def state_root_source(env: Mapping[str, str] | None = None) -> Path:
     source = os.environ if env is None else env
     explicit = source.get("FOVEA_STATE_DIR", "").strip()
     if explicit:
         return Path(explicit).expanduser()
     xdg = source.get("XDG_STATE_HOME", "").strip()
-    base = Path(xdg) if xdg else Path.home() / ".local" / "state"
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
     return base / "fovea"
+
+
+def state_root(env: Mapping[str, str] | None = None) -> Path:
+    # Resolve here so runtime writes and the install allowlist name the same directory.
+    return _resolved(state_root_source(env))
+
+
+def reject_symlinked_state_path(path: Path, root: Path | None = None) -> None:
+    """Refuse a state-root path with a symlinked ancestor, which redirects writes outside the root."""
+    anchor = root or state_root()
+    try:
+        relative = path.relative_to(anchor)
+    except ValueError:
+        return
+    node = anchor
+    for part in relative.parts[:-1]:
+        node = node / part
+        if node.is_symlink():
+            raise OSError(f"{node} is a symlink")
 
 
 def sessions_dir(root: Path | None = None) -> Path:
@@ -62,10 +91,24 @@ def telemetry_log_path(when: datetime, log_dir: Path | None = None) -> Path:
     return (log_dir or telemetry_log_dir()) / f"{when:%Y-%m}.jsonl"
 
 
+def worktree_digest(worktree: str | Path) -> str:
+    """The one hash keying per-worktree state dirs and locks alike."""
+    return hashlib.sha256(str(Path(worktree).resolve()).encode("utf-8")).hexdigest()[:16]
+
+
 def worktree_state_dir(worktree: str | Path, root: Path | None = None) -> Path:
     """Per-worktree scratch state, keyed by a hash of the resolved worktree path."""
-    digest = hashlib.sha256(str(Path(worktree).resolve()).encode("utf-8")).hexdigest()[:16]
-    return (root or state_root()) / "worktrees" / digest
+    return (root or state_root()) / "worktrees" / worktree_digest(worktree)
+
+
+def clear_worktree_state(worktree: str | Path, root: Path | None = None) -> None:
+    """Remove per-worktree scratch state when its worktree is removed or a path is reused."""
+    target = worktree_state_dir(worktree, root)
+    reject_symlinked_state_path(target, root)
+    if target.is_symlink() or target.is_file():
+        target.unlink(missing_ok=True)
+    elif target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
 
 
 def projects_path(root: Path | None = None) -> Path:
@@ -161,12 +204,24 @@ def workstream_path(worktree: str | Path) -> Path:
     return Path(worktree) / WORKSTREAM_FILENAME
 
 
-def pending_launch_path(gitdir: Path) -> Path:
-    return gitdir / PENDING_LAUNCH_FILENAME
+def pending_launch_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / PENDING_LAUNCH_FILENAME
 
 
-def last_good_path(gitdir: Path) -> Path:
-    return gitdir / LAST_GOOD_FILENAME
+def last_good_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / LAST_GOOD_FILENAME
+
+
+def review_report_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / REVIEW_REPORT_FILENAME
+
+
+def pr_draft_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / PR_DRAFT_FILENAME
+
+
+def sync_state_path(worktree: str | Path, root: Path | None = None) -> Path:
+    return worktree_state_dir(worktree, root) / SYNC_STATE_FILENAME
 
 
 def info_exclude_path(gitdir: Path) -> Path:

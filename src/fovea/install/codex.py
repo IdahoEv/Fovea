@@ -25,6 +25,10 @@ def hooks_path(directory: Path) -> Path:
     return directory / "hooks.json"
 
 
+def config_path(directory: Path) -> Path:
+    return directory / "config.toml"
+
+
 def hook_commands() -> dict[str, str]:
     return dict(assets.load_yaml("assets", "data", "hooks.yaml")["codex"])
 

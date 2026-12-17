@@ -10,6 +10,7 @@ from typing import Any
 
 from fovea.adapters.worktree import git
 from fovea.commands import prune, runtime
+from fovea.record import paths
 from fovea.settings.resolve import resolve_all
 
 
@@ -89,6 +90,7 @@ def create(directory: Path, branch: str, *, name: str = "", base: str = "") -> t
     rules = sync_rules(main)
     target = main.parent / (name or branch.replace("/", "-"))
     git.add_worktree(main, target, branch, start_point)
+    paths.clear_worktree_state(target)
     return target, seed(main, target, rules)
 
 
@@ -119,6 +121,7 @@ def handle(args: argparse.Namespace) -> int:
         if target.is_main:
             return runtime.fail("refusing to remove the main checkout")
         git.remove_worktree(directory, target.path, force=args.force)
+        paths.clear_worktree_state(target.path)
         print(f"removed: {target.path}")
         return 0
     except git.GitError as exc:
