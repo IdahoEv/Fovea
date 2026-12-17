@@ -114,6 +114,54 @@ def test_a_confirmed_top_level_session_clears_its_unresolved_marker(ws: Path) ->
     assert "parent_id" not in top and "parent_unresolved" not in top
 
 
+def test_a_confirmed_top_level_session_consumes_its_pending_launch(ws: Path) -> None:
+    session_lc.prepare_launch(ws, tool="opencode", workstream_id="ws-0123456789ab", role="lead", env=ENV)
+    failed = calling(ws, "ses_top", {"ses_top": None})
+    assert "workstream_id" not in failed and failed.get("parent_unresolved") is True
+
+    top = calling(ws, "ses_top", {})
+
+    assert (top["workstream_id"], top["role"]) == ("ws-0123456789ab", "lead")
+    assert "parent_unresolved" not in top
+    assert "workstream_id" not in calling(ws, "ses_launched", {})
+
+
+def test_recovering_a_launch_keeps_an_explicit_link_and_purpose(ws: Path) -> None:
+    record = query.read_workstream(ws)
+    assert record is not None
+    real_ws = str(record.record["id"])
+    session_lc.prepare_launch(
+        ws, tool="opencode", workstream_id="ws-0123456789ab", role="lead", purpose="implement", env=ENV
+    )
+    calling(ws, "ses_top", {"ses_top": None})
+    sid = "opencode-ses_top"
+    session_lc.link(sid, real_ws, "helper", reason="takeover", env=ENV)
+    session_lc.set_purpose(sid, "review", source="user", env=ENV)
+
+    top = calling(ws, "ses_top", {})
+
+    assert (top["workstream_id"], top["role"]) == (real_ws, "helper")
+    assert (top["purpose"], top["purpose_source"]) == ("review", "user")
+    assert "parent_unresolved" not in top
+    assert "workstream_id" not in calling(ws, "ses_launched", {})
+
+
+def test_a_child_of_an_unresolved_parent_stays_unresolved_until_the_parent_links(ws: Path) -> None:
+    ws_id = start(ws, "ses_lead", linked=True)
+    parent = calling(ws, "ses_mid", {"ses_mid": None})
+    assert parent.get("parent_unresolved") is True
+
+    child = calling(ws, "ses_child", {"ses_child": "ses_mid"})
+    assert "workstream_id" not in child and child.get("parent_unresolved") is True
+    assert child["parent_id"] == "opencode-ses_mid"
+
+    session_lc.link("opencode-ses_mid", ws_id, "helper", reason="takeover", env=ENV)
+    linked = calling(ws, "ses_child", {"ses_child": "ses_mid"})
+
+    assert (linked["workstream_id"], linked["role"]) == (ws_id, "helper")
+    assert "parent_unresolved" not in linked
+
+
 def test_the_adapter_reads_the_parent_from_the_server() -> None:
     def run(argv: list[str], **_: object) -> CommandResult:
         cases = {

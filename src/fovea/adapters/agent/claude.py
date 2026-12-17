@@ -267,6 +267,7 @@ def schedule_shutdown(
     env: Mapping[str, str] | None = None,
     spawn: Spawner | None = None,
     then: list[str] | None = None,
+    cwd: str | Path | None = None,
 ) -> StopResult:
     """Remove the calling session with a detached `claude rm`, which runs once this process and the caller's
     turn have returned. The target is the recorded native id (resolved to its job id when one is on file), never
@@ -288,6 +289,7 @@ def schedule_shutdown(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            cwd=cwd,
         )
     except OSError as exc:
         return StopResult(stopped=False, detail=f"spawn_failed: {exc}")

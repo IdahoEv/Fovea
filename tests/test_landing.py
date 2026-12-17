@@ -152,6 +152,13 @@ def test_shutdown_removes_the_session_by_job_id_not_the_launch_id(
     assert argv[-1] == "job-abc" and "claude rm" in argv[2]
 
 
+def test_shutdown_starts_the_follow_up_from_the_given_directory(tmp_path: Path) -> None:
+    spawned: list[dict[str, object]] = []
+    claude.schedule_shutdown("native-1", spawn=lambda argv, **kw: spawned.append(kw), then=["true"], cwd=tmp_path)
+
+    assert spawned[0]["cwd"] == tmp_path
+
+
 def test_shutdown_falls_back_to_the_native_id_and_reports_a_spawn_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     spawned: list[list[str]] = []
     assert claude.schedule_shutdown("native-9", spawn=lambda argv, **_: spawned.append(argv)).stopped

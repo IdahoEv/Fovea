@@ -16,6 +16,7 @@ from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
 from fovea.adapters.worktree import landing as probes
 from fovea.contracts import AgentSessionFacts, StopResult
+from fovea.lifecycle import attention
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -114,11 +115,11 @@ def test_a_locked_checkout_stays_pending_until_the_shutdown_command_removes_it(
     ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub_landing(monkeypatch)
-    calls: list[list[str]] = []
+    calls: list[tuple[list[str], object]] = []
     monkeypatch.setattr("fovea.adapters.worktree.landing.locked_paths", lambda cwd: {str(ws)})
     monkeypatch.setattr(
         "fovea.adapters.agent.claude.schedule_shutdown",
-        lambda native_id, **kw: calls.append(kw["then"]) or StopResult(stopped=True),
+        lambda native_id, **kw: calls.append((kw["then"], kw.get("cwd"))) or StopResult(stopped=True),
     )
     sid = "claude-me"
     record = query.read_workstream(ws)
@@ -130,8 +131,9 @@ def test_a_locked_checkout_stays_pending_until_the_shutdown_command_removes_it(
     )
     assert cli.main(["finish", "--session", sid, "--dir", str(ws)]) == 0
     assert pending() and git_adapter.branch_exists(repo, BRANCH)
-    [then] = calls
+    [(then, cwd)] = calls
     assert then[:3] == [sys.executable, "-m", "fovea.cli"]
+    assert cwd is not None and Path(str(cwd)).resolve() == repo.resolve()
 
     git(repo, "worktree", "remove", str(ws))
     assert cli.main(then[3:]) == 0
@@ -386,6 +388,57 @@ def test_drop_of_a_finished_workstream_leaves_a_reused_legacy_folder_alone(
     assert ws.is_dir() and git_adapter.branch_exists(repo, "Is8-next")
     assert not git_adapter.branch_exists(repo, BRANCH)
     assert paths.workstream_path(ws).is_file() and query.list_index() == []
+
+
+def test_a_scheduled_cleanup_stops_while_a_session_is_running(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    refuse_removal(monkeypatch)
+    assert finish(ws) == 3
+    record = query.read_workstream(ws)
+    assert record is not None
+    ws_id = str(record.record["id"])
+    helper = "opencode-ses_child"
+    session_lc.start(AgentSessionFacts(tool="opencode", native_id="ses_child", cwd=str(ws)), env=ENV)
+    session_lc.link(helper, ws_id, "helper", reason="takeover", env=ENV)
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller="": lambda rec: session_lc.RUNNING)
+    capsys.readouterr()
+
+    assert cli.main(["finish", "--cleanup", ws_id, "--dir", str(repo)]) == 3
+
+    assert "handoff=sessions-running" in capsys.readouterr().out
+    assert ws.is_dir() and pending()
+    kept = query.read_session(helper)
+    assert kept is not None and kept.get("workstream_id") == ws_id
+
+
+def test_a_released_helper_is_persisted_when_removal_fails_again(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    allow = refuse_removal(monkeypatch)
+    assert finish(ws) == 3
+    record = query.read_workstream(ws)
+    assert record is not None
+    ws_id = str(record.record["id"])
+    helper = "opencode-ses_helper"
+    session_lc.start(AgentSessionFacts(tool="opencode", native_id="ses_helper", cwd=str(ws)), env=ENV)
+    session_lc.link(helper, ws_id, "helper", reason="takeover", env=ENV)
+    attention.raise_session(helper, cause="question", request="Which DB?", env=ENV)
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller="": lambda rec: session_lc.UNKNOWN)
+    capsys.readouterr()
+
+    assert finish(repo) == 3
+
+    assert "handoff=remove-failed" in capsys.readouterr().out and pending()
+    allow()
+    capsys.readouterr()
+    assert finish(repo) == 0
+
+    assert not ws.exists() and query.list_index() == []
+    kept = query.read_session(helper)
+    assert kept is not None and "workstream_id" not in kept and kept.get("finished_cwd") == str(ws)
 
 
 def test_a_cleanup_retry_releases_sessions_linked_after_the_failed_finish(

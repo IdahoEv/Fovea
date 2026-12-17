@@ -37,7 +37,7 @@ def remove_checkout(
         if probe is None or caller is None:
             raise shared.Handoff("locked", f"{worktree} is locked and the calling session's tool cannot be shut down")
         then = [sys.executable, "-m", "fovea.cli", "finish", "--cleanup", workstream_id, "--dir", base]
-        result = probe.schedule_shutdown(caller, then=then)
+        result = probe.schedule_shutdown(caller, then=then, cwd=base)
         if not result.stopped:
             raise shared.Handoff("locked", f"{worktree} is locked and the session could not be shut down: {result.detail}")
         done.append("worktree and branch removal scheduled with session shutdown")
@@ -94,7 +94,12 @@ def _release_new_links(
         caller_id=caller,
     )
     print_release(report)
-    return report.unlinked + report.kept
+    released = report.unlinked + report.kept
+    if released:
+        kept = [str(s) for s in cleanup.get("kept", [])]
+        cleanup["kept"] = kept + [s for s in released if s not in kept]
+        cleanup_lc.mark(workstream_id, cleanup, env=env)
+    return released
 
 
 def find(args: argparse.Namespace, worktree: Path | None, has_record: bool, env: LifecycleEnv) -> list[Entry]:
@@ -162,6 +167,10 @@ def run_scheduled(args: argparse.Namespace, env: LifecycleEnv) -> int:
         blocker = _check_checkout(entry.id, worktree, cleanup, env)
         if blocker:
             return shared.blocked(blocker)
+        kept = [str(s) for s in cleanup.get("kept", [])]
+        running = shared.sessions_not_stopped("", worktree, entry.id, None, env, released=kept)
+        if running:
+            raise shared.Handoff("sessions-running", shared.stranded_detail(running))
         new_notices = _release_new_links(entry.id, cleanup, "", env)
         remove_checkout(entry.id, cleanup, worktree, None, False, done, env)
     except shared.Handoff as exc:

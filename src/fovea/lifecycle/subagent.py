@@ -43,6 +43,8 @@ def declaration_for(
         if found is not None:
             if found.get("workstream_id"):
                 declaration.update(workstream_id=found["workstream_id"], role="helper")
+            elif found.get("parent_unresolved"):
+                return ChildDeclaration(declaration, unresolved=True)
             break
         next_parent = probe.parent_native_id(ancestor)
         if next_parent is None:

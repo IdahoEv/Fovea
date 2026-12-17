@@ -241,17 +241,32 @@ def start(
     return StartResult(written, outcome["created"], outcome["linked"], tuple(messages))
 
 
+def _take_pending_launch(cwd: str, tool: str, env: LifecycleEnv) -> Record | None:
+    worktree = paths.find_worktree_root(cwd) if cwd else None
+    if worktree is None:
+        return None
+    return record_write.take_pending_launch(worktree, tool, now=env.now(), root=env.state_root)
+
+
+def _recovered_declaration(existing: Record, pending: Record | None) -> Record | None:
+    if pending is None:
+        return None
+    declaration = dict(pending)
+    if existing.get("workstream_id"):
+        declaration.pop("workstream_id", None)
+        declaration.pop("role", None)
+    if existing.get("purpose"):
+        declaration.pop("purpose", None)
+        declaration.pop("purpose_source", None)
+    return declaration
+
+
 def start_from_pending(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
     """First sight of a session: consume a matching pending launch for its worktree, else stay unlinked."""
     existing = query.read_session(session_id_of(facts.tool, facts.native_id), env.state_root)
     if existing is not None:
         return start(facts, env=env)
-    worktree = paths.find_worktree_root(facts.cwd) if facts.cwd else None
-    declaration = (
-        record_write.take_pending_launch(worktree, facts.tool, now=env.now(), root=env.state_root)
-        if worktree is not None
-        else None
-    )
+    declaration = _take_pending_launch(facts.cwd, facts.tool, env)
     return start(facts, env=env, declaration=declaration, link_reason="declared")
 
 
@@ -601,7 +616,7 @@ def resolve_calling(
         if existing is None or existing.get("parent_unresolved"):
             lookup = subagent.declaration_for(probe, tool, native_id, env.state_root)
             if lookup.unresolved:
-                declaration: Record = {"parent_unresolved": True}
+                declaration: Record = {**(lookup.declaration or {}), "parent_unresolved": True}
             else:
                 declaration = lookup.declaration or {}
             if lookup.unresolved or lookup.declaration is not None:
@@ -611,9 +626,11 @@ def resolve_calling(
                     link_reason="subagent", apply_existing=True,
                 )
             elif existing is not None:
+                pending = _take_pending_launch(cwd, tool, env)
                 result = start(
-                    facts_for(native_id), env=env, declaration=declaration,
-                    link_reason="subagent", apply_existing=True,
+                    facts_for(native_id), env=env,
+                    declaration=_recovered_declaration(existing, pending),
+                    link_reason="declared", apply_existing=True,
                 )
             else:
                 result = start_from_pending(facts_for(native_id), env=env)

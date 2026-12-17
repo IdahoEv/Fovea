@@ -117,8 +117,10 @@ class ClaudeProbe:
             process_started_at=str(proc.get("started_at", "")),
         )
 
-    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
-        return claude.schedule_shutdown(str(record.get("native_id", "")), then=then)
+    def schedule_shutdown(
+        self, record: Record, then: list[str] | None = None, cwd: str | Path | None = None
+    ) -> StopResult:
+        return claude.schedule_shutdown(str(record.get("native_id", "")), then=then, cwd=cwd)
 
 
 class OpenCodeProbe:
@@ -153,7 +155,9 @@ class OpenCodeProbe:
     def stop_session(self, record: Record) -> StopResult:
         return opencode.stop_session(str(record.get("native_id", "")))
 
-    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+    def schedule_shutdown(
+        self, record: Record, then: list[str] | None = None, cwd: str | Path | None = None
+    ) -> StopResult:
         return opencode.schedule_shutdown(str(record.get("native_id", "")))
 
 
@@ -182,7 +186,9 @@ class CodexProbe:
     def stop_session(self, record: Record) -> StopResult:
         return codex.stop_session(str(record.get("native_id", "")))
 
-    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+    def schedule_shutdown(
+        self, record: Record, then: list[str] | None = None, cwd: str | Path | None = None
+    ) -> StopResult:
         return StopResult(stopped=False, detail="unsupported")
 
 
@@ -216,7 +222,9 @@ class AgyProbe:
     def stop_session(self, record: Record) -> StopResult:
         return agy.stop_session(str(record.get("native_id", "")))
 
-    def schedule_shutdown(self, record: Record, then: list[str] | None = None) -> StopResult:
+    def schedule_shutdown(
+        self, record: Record, then: list[str] | None = None, cwd: str | Path | None = None
+    ) -> StopResult:
         return StopResult(stopped=False, detail="unsupported")
 
 
