@@ -31,6 +31,43 @@ def manifest_path() -> Path:
     return paths.state_root() / "install-manifest.json"
 
 
+def _real_git_common_dir(resolved: Path) -> bool:
+    """Git's own layout, beyond the three markers a fake repo can forge in seconds.
+
+    The name check is load-bearing: a sensitive directory itself (never `.git`-shaped)
+    must not qualify however complete its forged contents are."""
+    if resolved.name != ".bare" and not resolved.name.endswith(".git"):
+        return False
+    if any(not (resolved / sub).is_dir() for sub in ("objects/pack", "objects/info", "refs/heads", "refs/tags")):
+        return False
+    try:
+        head = (resolved / "HEAD").read_text(encoding="utf-8").strip()
+        config = (resolved / "config").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if head.startswith("ref:"):
+        ref = head.partition(":")[2].strip()
+        if (
+            not ref.startswith("refs/")
+            or ".." in ref
+            or ref.endswith(("/", ".lock"))
+            or any(ch in ref for ch in " ~^:?*[\\")
+        ):
+            return False
+    elif len(head) not in (40, 64) or any(ch not in "0123456789abcdefABCDEF" for ch in head):
+        return False
+    section = ""
+    for raw in config.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            section = line.lower()
+        elif section == "[core]" and "=" in line:
+            key, _, value = line.partition("=")
+            if key.strip().lower() == "repositoryformatversion" and value.strip() in ("0", "1"):
+                return True
+    return False
+
+
 def _valid_common_dir(candidate: Path) -> Path | None:
     """`candidate` resolved, only when it really is a git common dir outside home/root.
 
@@ -42,9 +79,7 @@ def _valid_common_dir(candidate: Path) -> Path | None:
         return None
     if resolved == Path.home() or str(resolved) == resolved.anchor:
         return None
-    if (resolved / "HEAD").is_file() and (resolved / "objects").is_dir() and (resolved / "refs").is_dir():
-        return resolved
-    return None
+    return resolved if _real_git_common_dir(resolved) else None
 
 
 def _repo_git_dirs(state: Path, clone: Path) -> list[str]:

@@ -113,7 +113,19 @@ def test_disposable_readings_and_caches_write_atomically(state_root: Path) -> No
 
 
 def test_state_dir_expands_a_home_prefix() -> None:
-    assert paths.state_root({"FOVEA_STATE_DIR": "~/x"}) == Path.home() / "x"
+    assert paths.state_root({"FOVEA_STATE_DIR": "~/x"}) == (Path.home() / "x").resolve()
+
+
+def test_state_root_resolves_relative_and_symlinked_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FOVEA_STATE_DIR", "rel-state")
+    assert paths.state_root() == (tmp_path / "rel-state").resolve()
+    real = tmp_path / "real-state"
+    real.mkdir()
+    link = tmp_path / "link-state"
+    link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("FOVEA_STATE_DIR", str(link))
+    assert paths.state_root() == real.resolve()
 
 
 def test_runtime_files_live_under_state_root_not_git_dir(state_root: Path, worktree: Path) -> None:

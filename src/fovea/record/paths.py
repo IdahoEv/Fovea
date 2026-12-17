@@ -18,14 +18,22 @@ PR_DRAFT_FILENAME = "pr-draft.json"
 RECORD_LOCK_FILENAME = "fovea-record.lock"
 
 
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path.absolute()
+
+
 def state_root(env: Mapping[str, str] | None = None) -> Path:
+    # Resolve here so runtime writes and the install allowlist name the same directory.
     source = os.environ if env is None else env
     explicit = source.get("FOVEA_STATE_DIR", "").strip()
     if explicit:
-        return Path(explicit).expanduser()
+        return _resolved(Path(explicit).expanduser())
     xdg = source.get("XDG_STATE_HOME", "").strip()
-    base = Path(xdg) if xdg else Path.home() / ".local" / "state"
-    return base / "fovea"
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
+    return _resolved(base / "fovea")
 
 
 def sessions_dir(root: Path | None = None) -> Path:

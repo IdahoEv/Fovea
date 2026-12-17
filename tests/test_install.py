@@ -868,6 +868,61 @@ def test_install_rejects_poisoned_repo_paths(
     assert all(str(ssh) not in grant for grant in grants)
 
 
+def test_install_rejects_forged_git_markers_on_sensitive_dir(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    ssh = tmp_path / ".ssh"
+    (ssh / "objects" / "pack").mkdir(parents=True)
+    (ssh / "objects" / "info").mkdir()
+    (ssh / "refs" / "heads").mkdir(parents=True)
+    (ssh / "refs" / "tags").mkdir()
+    (ssh / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (ssh / "config").write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
+    dirs["state"].mkdir(parents=True, exist_ok=True)
+    (dirs["state"] / "projects.json").write_text(json.dumps({"projects": {str(ssh): {}}}), encoding="utf-8")
+    evil = tmp_path / "evil"
+    (evil / ".git").mkdir(parents=True)
+    (evil / ".git" / "commondir").write_text(f"{ssh}\n", encoding="utf-8")
+    (evil / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    open_dir = dirs["state"] / "open"
+    open_dir.mkdir(parents=True, exist_ok=True)
+    (open_dir / "ws-evil.json").write_text(
+        json.dumps({"schema_version": 0, "id": "ws-evil", "path": str(evil), "updated_at": "2026-01-01T00:00:00Z"}),
+        encoding="utf-8",
+    )
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ]
+    assert str(ssh) not in roots and str(ssh.resolve()) not in roots
+    grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert all(str(ssh) not in grant for grant in grants)
+
+
+def test_install_grants_the_resolved_state_root(
+    dirs: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    from fovea.record import paths
+
+    real = tmp_path / "real-state"
+    real.mkdir()
+    link = tmp_path / "link-state"
+    link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("FOVEA_STATE_DIR", str(link))
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))["sandbox_workspace_write"][
+        "writable_roots"
+    ]
+    assert str(real.resolve()) in roots and str(link) not in roots
+    assert paths.state_root() == real.resolve()
+
+
 def test_install_leaves_symlinked_codex_config_alone(
     dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -917,9 +972,12 @@ def test_install_grants_safe_roots_when_one_repo_path_is_ungrantable(
     import tomllib
 
     spaced_git = tmp_path / "My Projects" / "repo" / ".git"
-    (spaced_git / "objects").mkdir(parents=True)
-    (spaced_git / "refs").mkdir()
+    (spaced_git / "objects" / "pack").mkdir(parents=True)
+    (spaced_git / "objects" / "info").mkdir()
+    (spaced_git / "refs" / "heads").mkdir(parents=True)
+    (spaced_git / "refs" / "tags").mkdir()
     (spaced_git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (spaced_git / "config").write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
     dirs["state"].mkdir(parents=True, exist_ok=True)
     (dirs["state"] / "projects.json").write_text(
         json.dumps({"projects": {str(spaced_git.resolve()): {}}}), encoding="utf-8"
