@@ -22,7 +22,7 @@ ENV = LifecycleEnv()
 class Probe:
     tool = "opencode"
 
-    def __init__(self, caller: str, parents: dict[str, str]) -> None:
+    def __init__(self, caller: str, parents: dict[str, str | None]) -> None:
         self.caller, self.parents = caller, parents
 
     def env_native_id(self) -> str:
@@ -34,7 +34,7 @@ class Probe:
     def running_state(self, record: dict[str, object], caller_native_id: str = "") -> str:
         return "unknown"
 
-    def parent_native_id(self, native_id: str) -> str:
+    def parent_native_id(self, native_id: str) -> str | None:
         return self.parents.get(native_id, "")
 
 
@@ -54,7 +54,7 @@ def start(ws: Path, native_id: str, *, linked: bool) -> str:
     return str(record.record["id"])
 
 
-def calling(ws: Path, native_id: str, parents: dict[str, str]) -> dict[str, object]:
+def calling(ws: Path, native_id: str, parents: dict[str, str | None]) -> dict[str, object]:
     return session_lc.resolve_calling(cwd=str(ws), probe=Probe(native_id, parents), env=ENV).record
 
 
@@ -84,14 +84,70 @@ def test_a_child_of_an_unlinked_session_stays_unlinked_and_leaves_a_pending_laun
     assert calling(ws, "ses_launched", {})["workstream_id"] == "ws-0123456789ab"
 
 
+def test_a_failed_parent_lookup_keeps_the_pending_launch_for_the_next_session(ws: Path) -> None:
+    start(ws, "ses_talk", linked=False)
+    session_lc.prepare_launch(ws, tool="opencode", workstream_id="ws-0123456789ab", role="lead", env=ENV)
+
+    child = calling(ws, "ses_child", {"ses_child": None})
+
+    assert "workstream_id" not in child and child.get("parent_unresolved") is True
+    launched = calling(ws, "ses_launched", {})
+    assert (launched["workstream_id"], launched["role"]) == ("ws-0123456789ab", "lead")
+
+
+def test_parent_discovery_retries_after_a_failed_lookup(ws: Path) -> None:
+    ws_id = start(ws, "ses_lead", linked=True)
+    failed = calling(ws, "ses_child", {"ses_child": None})
+    assert "workstream_id" not in failed and failed.get("parent_unresolved") is True
+
+    child = calling(ws, "ses_child", {"ses_child": "ses_lead"})
+
+    assert (child["workstream_id"], child["role"], child["parent_id"]) == (ws_id, "helper", "opencode-ses_lead")
+    assert "parent_unresolved" not in child
+
+
+def test_a_confirmed_top_level_session_clears_its_unresolved_marker(ws: Path) -> None:
+    calling(ws, "ses_top", {"ses_top": None})
+
+    top = calling(ws, "ses_top", {})
+
+    assert "parent_id" not in top and "parent_unresolved" not in top
+
+
 def test_the_adapter_reads_the_parent_from_the_server() -> None:
     def run(argv: list[str], **_: object) -> CommandResult:
-        if argv == ["opencode", "api", "session.get", "--param", "sessionID=ses_child"]:
-            return CommandResult(0, json.dumps({"data": {"id": "ses_child", "parentID": "ses_lead"}}), "")
-        return CommandResult(1, json.dumps({"_tag": "SessionNotFoundError"}), "HTTP 404 Not Found")
+        cases = {
+            "ses_child": CommandResult(
+                0, json.dumps({"data": {"id": "ses_child", "parentID": "ses_lead"}}), ""
+            ),
+            "ses_top": CommandResult(0, json.dumps({"data": {"id": "ses_top"}}), ""),
+            "ses_down": CommandResult(1, "", "connection refused"),
+        }
+        return cases.get(argv[-1].partition("=")[2], CommandResult(
+            1, json.dumps({"_tag": "SessionNotFoundError"}), "HTTP 404 Not Found"
+        ))
 
     assert opencode.parent_native_id("ses_child", run) == "ses_lead"
-    assert opencode.parent_native_id("ses_gone", run) == ""
+    assert opencode.parent_native_id("ses_top", run) == ""
+    assert opencode.parent_native_id("ses_gone", run) is None
+    assert opencode.parent_native_id("ses_down", run) is None
+
+    def timeout(argv: list[str], **_: object) -> CommandResult:
+        raise TimeoutError
+
+    assert opencode.parent_native_id("ses_child", timeout) is None
+
+
+def test_session_exists_recognizes_the_structured_not_found_response() -> None:
+    def run(argv: list[str], **_: object) -> CommandResult:
+        return CommandResult(1, json.dumps({"_tag": "SessionNotFoundError"}), "HTTP 404 Not Found")
+
+    assert opencode.session_exists("ses_gone", run) is False
+
+    def down(argv: list[str], **_: object) -> CommandResult:
+        return CommandResult(1, "", "connection refused")
+
+    assert opencode.session_exists("ses_gone", down) is None
 
 
 def test_a_live_child_missing_from_the_top_level_list_is_not_removed(tmp_path: Path) -> None:

@@ -359,3 +359,60 @@ def test_a_legacy_record_in_a_reused_folder_does_not_take_the_finished_id(
 
     assert new is not None and new["id"] != old
     assert {e["id"] for e in query.list_index()} == {old, new["id"]}
+
+
+def test_drop_of_a_finished_workstream_leaves_a_reused_legacy_folder_alone(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    real = probes.delete_branch_at
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", lambda cwd, branch, tip: "ref is locked")
+    assert finish(ws) == 3
+    old = pending()[0]["id"]
+    git(repo, "worktree", "add", "-q", "-b", "Is8-next", str(ws))
+    paths.workstream_path(ws).write_text(
+        '{"ticket": 8, "branch": "Is8-next", "phase": "PLAN"}', encoding="utf-8"
+    )
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", real)
+    monkeypatch.setattr("fovea.adapters.worktree.git.remote_branch_present", lambda *_, **__: False)
+    capsys.readouterr()
+
+    assert cli.main(["drop", old, "--unattended", "--dir", str(repo)]) != 0
+    shown = capsys.readouterr()
+    digest = re.search(r"--confirm (\w+)", shown.out + shown.err)
+    assert digest and BRANCH in shown.out and "Is8-next" not in shown.out
+    assert cli.main(["drop", old, "--confirm", digest[1], "--dir", str(repo)]) == 0
+
+    assert ws.is_dir() and git_adapter.branch_exists(repo, "Is8-next")
+    assert not git_adapter.branch_exists(repo, BRANCH)
+    assert paths.workstream_path(ws).is_file() and query.list_index() == []
+
+
+def test_a_cleanup_retry_releases_sessions_linked_after_the_failed_finish(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    allow = refuse_removal(monkeypatch)
+    assert finish(ws) == 3
+    record = query.read_workstream(ws)
+    assert record is not None
+    ws_id = record.record["id"]
+    for native, role in (("ses_caller", "lead"), ("ses_child", "helper")):
+        sid = f"opencode-{native}"
+        session_lc.start(AgentSessionFacts(tool="opencode", native_id=native, cwd=str(ws)), env=ENV)
+        session_lc.link(sid, ws_id, role, reason="takeover", env=ENV)
+    allow()
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller="": lambda rec: session_lc.UNKNOWN)
+    capsys.readouterr()
+
+    rc = cli.main(
+        ["finish", "--tool", "opencode", "--session", "opencode-ses_caller", "--dir", str(ws)]
+    )
+
+    assert rc == 0 and not ws.exists() and not git_adapter.branch_exists(repo, BRANCH)
+    caller = query.read_session("opencode-ses_caller")
+    assert caller is not None and "workstream_id" not in caller
+    assert caller.get("finished_cwd") == str(ws)
+    assert query.read_session("opencode-ses_child") is None
+    out = capsys.readouterr().out
+    assert "unlinked: opencode-ses_caller" in out and "destroyed: opencode-ses_child" in out

@@ -142,6 +142,8 @@ def _apply_declaration(rec: Record, declaration: Record) -> bool:
         rec["launch_id"] = declaration["launch_id"]
     if declaration.get("parent_id"):
         rec["parent_id"] = declaration["parent_id"]
+    if declaration.get("parent_unresolved"):
+        rec["parent_unresolved"] = True
     return linked
 
 
@@ -208,6 +210,7 @@ def start(
     env: LifecycleEnv,
     declaration: Record | None = None,
     link_reason: str = "declared",
+    apply_existing: bool = False,
 ) -> StartResult:
     """Create (or refresh) the record for a session, applying a launcher declaration on creation."""
     now = env.now()
@@ -218,6 +221,10 @@ def start(
         if rec is None:
             rec = _new_record(facts, now)
             outcome["created"] = True
+            if declaration is not None:
+                outcome["linked"] = _apply_declaration(rec, declaration)
+        elif apply_existing and rec.get("parent_unresolved"):
+            rec.pop("parent_unresolved", None)
             if declaration is not None:
                 outcome["linked"] = _apply_declaration(rec, declaration)
         _refresh_facts(rec, facts)
@@ -590,15 +597,28 @@ def resolve_calling(
         return AgentSessionFacts(tool=tool, native_id=native_id, cwd=cwd, pid=pid, process_started_at=started)
 
     def ensure(native_id: str, via: str) -> Resolution:
-        child = None
-        if query.read_session(session_id_of(tool, native_id), env.state_root) is None:
-            child = subagent.declaration_for(probe, tool, native_id, env.state_root)
-        # A child never consumes a pending launch: that one is waiting for a launched session.
-        result = (
-            start(facts_for(native_id), env=env, declaration=child, link_reason="subagent")
-            if child is not None
-            else start_from_pending(facts_for(native_id), env=env)
-        )
+        existing = query.read_session(session_id_of(tool, native_id), env.state_root)
+        if existing is None or existing.get("parent_unresolved"):
+            lookup = subagent.declaration_for(probe, tool, native_id, env.state_root)
+            if lookup.unresolved:
+                declaration: Record = {"parent_unresolved": True}
+            else:
+                declaration = lookup.declaration or {}
+            if lookup.unresolved or lookup.declaration is not None:
+                # A child never consumes a pending launch: that one is waiting for a launched session.
+                result = start(
+                    facts_for(native_id), env=env, declaration=declaration,
+                    link_reason="subagent", apply_existing=True,
+                )
+            elif existing is not None:
+                result = start(
+                    facts_for(native_id), env=env, declaration=declaration,
+                    link_reason="subagent", apply_existing=True,
+                )
+            else:
+                result = start_from_pending(facts_for(native_id), env=env)
+        else:
+            result = start_from_pending(facts_for(native_id), env=env)
         return Resolution(result.record, result.created, via, result.messages)
 
     if explicit_id:

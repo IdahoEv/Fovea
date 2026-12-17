@@ -222,6 +222,16 @@ def cleanup_of(index: dict[str, Any]) -> dict[str, Any] | None:
     return found if all(found.get(k) for k in ("base_worktree", "branch", "head")) else None
 
 
+def _cleanup_checkout_elsewhere(loaded: WorkstreamEntry, cleanup: dict[str, Any], ws_id: str) -> bool:
+    if loaded.status == "ok":
+        branch = str((loaded.record or {}).get("branch") or "")
+        return bool(branch) and branch != str(cleanup["branch"])
+    if loaded.status == "unreadable" and loaded.record is not None:
+        other_id = str(loaded.record.get("id") or "")
+        return bool(other_id) and other_id != ws_id
+    return False
+
+
 def read_cache_pr(owner: str, repo: str, number: int, root: Path | None = None) -> dict[str, Any] | None:
     return _read_optional(paths.cache_pr_path(owner, repo, number, root))
 
@@ -257,10 +267,18 @@ def _read_workstream_retrying(path: str) -> WorkstreamRead | None:
 
 def load_workstream_entry(entry: dict[str, Any]) -> WorkstreamEntry:
     """A pending cleanup falls back to the record saved with it once the worktree's own is gone."""
+    ws_id = str(entry.get("id", ""))
     loaded = _load_from_worktree(entry)
     cleanup = cleanup_of(entry)
     if cleanup is None:
         return loaded
+    if _cleanup_checkout_elsewhere(loaded, cleanup, ws_id):
+        loaded = replace(
+            loaded,
+            path=f"{loaded.path}.replaced-{ws_id}",
+            status="gone",
+            reason="worktree belongs to another workstream",
+        )
     record = loaded.record if loaded.status == "ok" else cleanup["record"]
     return replace(loaded, record=record, cleanup=cleanup)
 

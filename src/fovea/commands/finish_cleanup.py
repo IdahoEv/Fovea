@@ -11,9 +11,11 @@ from fovea.adapters.worktree import git
 from fovea.adapters.worktree import landing as probes
 from fovea.commands import finish_shared as shared
 from fovea.commands import runtime
-from fovea.commands.session import caller_id
+from fovea.commands.session import caller_id, print_release
 from fovea.lifecycle import cleanup as cleanup_lc
 from fovea.lifecycle import finish as finish_lc
+from fovea.lifecycle import session as session_lc
+from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.telemetry.events import TelemetryError
@@ -76,6 +78,25 @@ def _complete(workstream_id: str, cleanup: dict[str, Any], env: LifecycleEnv) ->
         raise shared.Handoff("remove-failed", f"checkout removed; record not closed: {exc}") from exc
 
 
+def _release_new_links(
+    workstream_id: str, cleanup: dict[str, Any], caller: str, env: LifecycleEnv
+) -> list[str]:
+    """Release sessions linked after the first finish failed, preserving the caller and open-alert records."""
+    if not any(r.get("workstream_id") == workstream_id for r in query.list_sessions(env.state_root)):
+        return []
+    record = cleanup.get("record")
+    report = session_lc.release_for_close(
+        workstream_id,
+        outcome="finished",
+        running_check=runtime.running_check(caller),
+        env=env,
+        tickets=workstream_lc.ticket_refs(record) if isinstance(record, dict) else None,
+        caller_id=caller,
+    )
+    print_release(report)
+    return report.unlinked + report.kept
+
+
 def find(args: argparse.Namespace, worktree: Path | None, has_record: bool, env: LifecycleEnv) -> list[Entry]:
     """Pending cleanups for this folder; from a base checkout with no record of its own, the ones it owns."""
     here = (worktree or Path(args.dir)).resolve()
@@ -98,6 +119,8 @@ def resume(args: argparse.Namespace, found: list[Entry], env: LifecycleEnv) -> i
     if args.branch and args.branch != branch:
         return runtime.fail(f"the pending cleanup is for '{branch}', not '{args.branch}'", code=shared.EXIT_USAGE)
     done: list[str] = []
+    caller: Record | None = None
+    new_notices: list[str] = []
     try:
         worktree = Path(entry.path)
         blocker = _check_checkout(entry.id, worktree, cleanup, env)
@@ -112,13 +135,16 @@ def resume(args: argparse.Namespace, found: list[Entry], env: LifecycleEnv) -> i
         running = shared.sessions_not_stopped(caller_session, worktree, entry.id, caller, env, released=kept)
         if running:
             raise shared.Handoff("sessions-running", shared.stranded_detail(running))
+        new_notices = _release_new_links(entry.id, cleanup, caller_session, env)
         shutdown = remove_checkout(entry.id, cleanup, worktree, caller, locked, done, env)
     except shared.Handoff as exc:
-        return shared.hand_off(exc.reason, exc.detail, done)
+        code = shared.hand_off(exc.reason, exc.detail, done)
+        shared.print_closing_notices(new_notices)
+        return code
     print(f"Finished {branch} (cleanup resumed): {', '.join(done)}")
     print(f"{'pending' if locked else 'closed'}: {entry.id}")
     print(shutdown)
-    shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []))
+    shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []) + new_notices)
     return shared.EXIT_OK
 
 
@@ -130,14 +156,19 @@ def run_scheduled(args: argparse.Namespace, env: LifecycleEnv) -> int:
         return shared.EXIT_OK
     cleanup = entry.cleanup or {}
     done: list[str] = []
+    new_notices: list[str] = []
     try:
         worktree = Path(entry.path)
         blocker = _check_checkout(entry.id, worktree, cleanup, env)
         if blocker:
             return shared.blocked(blocker)
+        new_notices = _release_new_links(entry.id, cleanup, "", env)
         remove_checkout(entry.id, cleanup, worktree, None, False, done, env)
     except shared.Handoff as exc:
-        return shared.hand_off(exc.reason, exc.detail, done)
+        code = shared.hand_off(exc.reason, exc.detail, done)
+        shared.print_closing_notices(new_notices)
+        return code
+    shared.print_closing_notices(new_notices)
     print(f"closed: {entry.id}")
     return shared.EXIT_OK
 

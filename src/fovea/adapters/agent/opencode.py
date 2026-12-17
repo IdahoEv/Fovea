@@ -78,6 +78,16 @@ def _session_get(native_id: str, run: Runner, timeout: float) -> ex.CommandResul
     return run(argv, cwd=str(Path.home()), timeout=timeout)
 
 
+def _not_found(res: ex.CommandResult) -> bool:
+    if "session not found" in f"{res.stderr}{res.stdout}".lower():
+        return True
+    try:
+        data = json.loads(res.stdout or "{}")
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("_tag") == "SessionNotFoundError"
+
+
 def session_exists(native_id: str, run: Runner = ex.run) -> bool | None:
     """Whether OpenCode still has the session, from any directory; None if that can't be told."""
     try:
@@ -86,18 +96,25 @@ def session_exists(native_id: str, run: Runner = ex.run) -> bool | None:
         return None
     if res.returncode == 0:
         return True
-    return False if "session not found" in f"{res.stderr}{res.stdout}".lower() else None
+    return False if _not_found(res) else None
 
 
-def parent_native_id(native_id: str, run: Runner = ex.run) -> str:
-    """The session that spawned this one as a subagent; "" for a top-level session or when that can't be told."""
+def parent_native_id(native_id: str, run: Runner = ex.run) -> str | None:
+    """The session that spawned this one as a subagent; "" for a top-level session, None when that can't be told."""
     try:
         res = _session_get(native_id, run, timeout=10)
-        data = json.loads(res.stdout or "{}") if res.returncode == 0 else {}
-    except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
-        return ""
+    except (OSError, TimeoutError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None
+    try:
+        data = json.loads(res.stdout or "{}")
+    except ValueError:
+        return None
     found = data.get("data", data) if isinstance(data, dict) else None
-    return str(found.get("parentID") or "") if isinstance(found, dict) else ""
+    if not isinstance(found, dict):
+        return None
+    return str(found.get("parentID") or "")
 
 
 def running_state(
