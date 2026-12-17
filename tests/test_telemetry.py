@@ -99,6 +99,27 @@ def test_every_type_persists_with_common_fields_host_id_and_monotonic_seq(state_
     assert stored is not None and stored["seq"] == 11 and stored["host_id"] == host["host_id"]
 
 
+def test_jsonl_append_refuses_symlinked_log_and_telemetry_dir(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    telemetry = tmp_path / "telemetry"
+    log_dir = telemetry / "log"
+    log_dir.mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n", encoding="utf-8")
+    month = datetime.now(UTC).strftime("%Y-%m")
+    (log_dir / f"{month}.jsonl").symlink_to(victim)
+    sink = JsonlSink(telemetry)
+    with pytest.raises(OSError):
+        sink.append({"type": "x"})
+    assert victim.read_text(encoding="utf-8") == "keep\n"
+
+    linked_telemetry = tmp_path / "linked-telemetry"
+    linked_telemetry.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(OSError):
+        JsonlSink(linked_telemetry).append({"type": "x"})
+
+
 def test_concurrent_writers_never_duplicate_seq(state_root: Path) -> None:
     code = (
         "import sys\n"

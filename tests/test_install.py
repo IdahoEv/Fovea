@@ -940,6 +940,39 @@ def test_agy_cli_dir_defaults_to_antigravity_cli_with_an_override(tmp_path: Path
     assert agy.cli_dir("") == default
 
 
+def test_install_reconciles_unrepeated_repo_flag_and_says_so(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import tomllib
+
+    repo = (tmp_path / "flagged").resolve()
+    _seed_git_common_dir(repo / ".git")
+    rc, out = install(capsys, dirs, "--yes", "--repo", str(repo))
+    assert rc == 0, out
+    assert "--repo entries apply only to the run" in out
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    roots = tomllib.loads((dirs["codex"] / "config.toml").read_text(encoding="utf-8"))[
+        "sandbox_workspace_write"
+    ]["writable_roots"]
+    assert str((repo / ".git").resolve()) not in roots
+
+
+def test_allowlist_pending_names_removed_roots(
+    dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = (tmp_path / "first").resolve()
+    second = (tmp_path / "second").resolve()
+    _seed_git_common_dir(first / ".git")
+    _seed_git_common_dir(second / ".git")
+    _write_install_repos(dirs, [first, second])
+    assert install(capsys, dirs, "--yes")[0] == 0
+    _write_install_repos(dirs, [second])
+    rc, out = install(capsys, dirs)
+    assert rc == 0, out
+    assert "-= " in out and str((first / ".git").resolve()) in out
+
+
 def test_allowlist_waits_for_approval(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     rc, out = install(capsys, dirs)
     assert rc == 0, out

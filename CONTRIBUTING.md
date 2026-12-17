@@ -55,7 +55,7 @@ The real tool no longer behaves the way Fovea assumes.
 
 ## Compatibility before 1.0.0
 
-Fovea is unreleased and has no version number yet. Before 1.0.0, carry zero machinery for compatibility with sessions or state from older Fovea versions: no legacy read fallbacks, cross-version locks, cleanup of old paths, or dual-path support for previous releases. Move a file or format outright and update its code and tests; keep only migrations an active milestone explicitly requires for a non-Fovea writer, such as dotfiles records.
+Fovea is unreleased (before 1.0.0). Carry zero machinery for compatibility with sessions or state from older Fovea versions: no legacy read fallbacks, cross-version locks, cleanup of old paths, or dual-path support for previous releases. Move a file or format outright and update its code and tests; keep only migrations an active milestone explicitly requires for a non-Fovea writer, such as dotfiles records.
 
 ## Releasing
 

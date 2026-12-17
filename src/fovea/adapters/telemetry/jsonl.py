@@ -14,6 +14,14 @@ from typing import Any
 LOCK_FILENAME = ".writer.lock"
 
 
+def _prepare_dir(path: Path) -> None:
+    if path.is_symlink():
+        raise OSError(f"{path} is a symlink")
+    path.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise OSError(f"{path} is a symlink")
+
+
 class JsonlSink:
     def __init__(self, telemetry_dir: Path, log_dir: Path | None = None) -> None:
         self.telemetry_dir = telemetry_dir
@@ -32,7 +40,7 @@ class JsonlSink:
         return data
 
     def _write_host(self, data: dict[str, Any]) -> None:
-        self.host_path.parent.mkdir(parents=True, exist_ok=True)
+        _prepare_dir(self.host_path.parent)
         fd, tmp = tempfile.mkstemp(dir=self.host_path.parent, prefix=".host.", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -67,9 +75,11 @@ class JsonlSink:
             stored = {**event, "host_id": host["host_id"], "seq": host["seq"]}
             when = datetime.now(UTC)
             log_path = self.log_dir / f"{when:%Y-%m}.jsonl"
-            log_path.parent.mkdir(parents=True, exist_ok=True)
+            _prepare_dir(log_path.parent)
             line = json.dumps(stored, ensure_ascii=False, separators=(",", ":")) + "\n"
-            with log_path.open("a", encoding="utf-8") as fh:
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+            fd = os.open(log_path, flags, 0o644)
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
                 fh.write(line)
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -82,8 +92,8 @@ class _Lock:
         self.fd = -1
 
     def __enter__(self) -> _Lock:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        _prepare_dir(self.path.parent)
+        self.fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         fcntl.flock(self.fd, fcntl.LOCK_EX)
         return self
 

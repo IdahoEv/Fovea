@@ -419,6 +419,17 @@ def _allowlist_pending_key(action: Action) -> str:
     return f"{action.path} [{action.key}] += {json.dumps(action.value)}"
 
 
+def _allowlist_change_key(action: Action, added: list[str], stale: list[str], rejected: list[str]) -> str:
+    parts: list[str] = []
+    if added:
+        parts.append(f"+= {json.dumps(added)}")
+    if stale:
+        parts.append(f"-= {json.dumps(stale)}")
+    if rejected and not parts:
+        parts.append(f"+= {json.dumps(action.value)}")
+    return f"{action.path} [{action.key}] " + ", ".join(parts)
+
+
 def allowlist_pending(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     """Allowlist actions that would write, including removals of stale manifest-owned grants."""
     owned = _owned(manifest)
@@ -433,14 +444,15 @@ def allowlist_pending(actions: list[Action], manifest: dict[str, Any]) -> list[s
         desired, addable, rejected = _allowlist_values(text, action)
         entry = owned.get(_allowlist_entry_key(action))
         try:
-            new_text, _added, _parents, _section = _allowlist_transform(text, action, entry, desired, addable)
+            new_text, added, _parents, _section = _allowlist_transform(text, action, entry, desired, addable)
         except sandbox.UnusableAllowlistFile:
             pending.append(_allowlist_pending_key(action))
             continue
         desired_set = set(desired)
-        stale = entry is not None and any(str(v) not in desired_set for v in entry.get("added", []))
+        old_added = [str(v) for v in (entry or {}).get("added", [])]
+        stale = [v for v in old_added if v not in desired_set]
         if new_text != text or stale or rejected:
-            pending.append(_allowlist_pending_key(action))
+            pending.append(_allowlist_change_key(action, added, stale, rejected))
     return pending
 
 
@@ -472,6 +484,9 @@ def _apply_allowlist(
             outcome.allowlist_unusable.append(f"{action.path} [{action.key}]: {exc}; edit by hand")
             continue
         changed_text = new_text != text
+        old_added = [str(v) for v in (entry or {}).get("added", [])]
+        desired_set = set(desired)
+        stale = [v for v in old_added if v not in desired_set]
         if changed_text:
             link = _symlink_ancestor(path)
             if link is not None or path.is_symlink():
@@ -486,9 +501,7 @@ def _apply_allowlist(
                     f"{action.path} [{action.key}]: could not write ({exc}); rerun install"
                 )
                 continue
-            outcome.written.append(f"{action.path} [{action.key}]")
-        old_added = [str(v) for v in (entry or {}).get("added", [])]
-        desired_set = set(desired)
+            outcome.written.append(_allowlist_change_key(action, added, stale, []).strip())
         owned_added = [v for v in old_added if v in desired_set]
         for value in added:
             if value not in owned_added:

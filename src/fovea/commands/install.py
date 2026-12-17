@@ -26,7 +26,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     inst.add_argument("--agy-dir", default=None, help="agy config dir (default ~/.gemini/config)")
     inst.add_argument(
         "--repo", action="append", default=[], metavar="PATH",
-        help="Repo checkout whose git dir joins the sandbox allowlist (repeatable; also config install.repos)",
+        help=(
+            "Repo checkout whose git dir joins the sandbox allowlist for this install run (repeatable; "
+            "put persistent repos in config install.repos)"
+        ),
     )
     inst.add_argument("--dry-run", action="store_true", help="Show what would be written")
     inst.add_argument("--check", action="store_true", help="Only check that entry points avoid version-manager shims")
@@ -194,7 +197,8 @@ def _guidance(clone: Path) -> None:
     print(f"Sandbox allowlist: Codex writable_roots and agy permission grants cover state root {state}")
     print(f"  and the git dirs of this clone and repos in install.repos ({config_root() / 'config.yaml'}) or --repo.")
     print("  agy launches also need `--add-dir` for those paths (terminal sandbox).")
-    print("  Rerun `fovea install` after changing install.repos.")
+    print("  Rerun `fovea install` after changing install.repos; it reconciles grants to that list,")
+    print("  and --repo entries apply only to the run that passes them.")
 
 
 def _warn(warnings: list[str]) -> None:

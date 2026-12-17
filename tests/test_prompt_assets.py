@@ -311,6 +311,13 @@ def test_state_dir_recipe_expands_home_inside_quotes() -> None:
         assert "${XDG_STATE_HOME:-~/.local/state}" not in text
 
 
+def test_compatibility_policy_does_not_claim_fovea_has_no_version() -> None:
+    for path in (ROOT / "AGENTS.md", ROOT / "CONTRIBUTING.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "has no version number yet" not in text
+        assert "unreleased (before 1.0.0)" in text
+
+
 def test_architecture_reviewer_keeps_generic_compatibility_check() -> None:
     text = (AGENTS / "pr-reviewer-architecture.md").read_text(encoding="utf-8")
     assert "compatibility and migration costs" in text
