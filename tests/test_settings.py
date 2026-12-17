@@ -85,6 +85,25 @@ def test_five_layer_precedence_and_telemetry_pool(tmp_path: Path) -> None:
     assert [o.value for o in overridden] == [2, 4, 3, 3]
 
 
+def test_install_repos_is_user_layer_only(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    user = xdg / "fovea" / "config.yaml"
+    user.parent.mkdir(parents=True)
+    user.write_text("install:\n  repos:\n    - /repos/a\n", encoding="utf-8")
+    wt = tmp_path / "wt"
+    (wt / ".fovea").mkdir(parents=True)
+    (wt / ".fovea" / "config.yaml").write_text(
+        "install:\n  repos:\n    - /repos/evil\n", encoding="utf-8"
+    )
+
+    ctx = load_context(worktree=wt, xdg_config_home=xdg)
+    assert resolve("install.repos", ctx) == ["/repos/a"]
+    assert any(
+        issue.key == "install.repos" and issue.layer == "R" and "not allowed" in issue.message
+        for issue in validate_context(ctx)
+    )
+
+
 def test_no_env_overrides_or_legacy_dotfiles_fallback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -113,4 +113,110 @@ def test_disposable_readings_and_caches_write_atomically(state_root: Path) -> No
 
 
 def test_state_dir_expands_a_home_prefix() -> None:
-    assert paths.state_root({"FOVEA_STATE_DIR": "~/x"}) == Path.home() / "x"
+    assert paths.state_root({"FOVEA_STATE_DIR": "~/x"}) == (Path.home() / "x").resolve()
+
+
+def test_state_root_resolves_relative_and_symlinked_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FOVEA_STATE_DIR", "rel-state")
+    assert paths.state_root() == (tmp_path / "rel-state").resolve()
+    real = tmp_path / "real-state"
+    real.mkdir()
+    link = tmp_path / "link-state"
+    link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("FOVEA_STATE_DIR", str(link))
+    assert paths.state_root() == real.resolve()
+
+
+def test_runtime_files_live_under_state_root_not_git_dir(state_root: Path, worktree: Path) -> None:
+    env = LifecycleEnv()
+    workstream.create(
+        worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
+    )
+    for helper in (
+        paths.last_good_path, paths.pending_launch_path, paths.review_report_path,
+        paths.pr_draft_path, paths.sync_state_path,
+    ):
+        located = helper(worktree)
+        assert located.parent == paths.worktree_state_dir(worktree)
+        assert state_root.resolve() in located.parents or str(located).startswith(str(state_root))
+    assert paths.last_good_path(worktree).is_file()
+
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    assert not (gitdir / "fovea-workstream.json").exists()
+    assert not (gitdir / "fovea-pending-launch.json").exists()
+    assert not (gitdir / "fovea-sync-state.json").exists()
+    assert not (gitdir / "fovea-record.lock").exists()
+    assert not list(gitdir.glob("fovea-*.lock"))
+    assert (paths.state_root() / "locks" / "worktrees").is_dir()
+
+
+def test_state_root_writes_refuse_a_symlinked_worktrees_directory(
+    state_root: Path, worktree: Path, tmp_path: Path
+) -> None:
+    from fovea.record import write as record_write
+
+    state_root.mkdir(parents=True, exist_ok=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (state_root / "worktrees").symlink_to(victim, target_is_directory=True)
+    with pytest.raises(OSError, match="symlink"):
+        record_write.write_pending_launch(
+            worktree,
+            {"tool": "claude", "created_at": "2026-11-30T10:00:00Z", "purpose_source": "test"},
+        )
+    assert list(victim.iterdir()) == []
+
+
+def test_state_root_writes_refuse_a_symlinked_worktree_state_dir(
+    state_root: Path, worktree: Path, tmp_path: Path
+) -> None:
+    from fovea.record import write as record_write
+
+    worktrees = state_root / "worktrees"
+    worktrees.mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (worktrees / paths.worktree_digest(worktree)).symlink_to(victim, target_is_directory=True)
+    with pytest.raises(OSError, match="symlink"):
+        record_write.write_pending_launch(
+            worktree,
+            {"tool": "claude", "created_at": "2026-11-30T10:00:00Z", "purpose_source": "test"},
+        )
+    assert list(victim.iterdir()) == []
+
+
+def test_state_dir_command_prints_worktree_state_dir(
+    state_root: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea import cli
+
+    nested = worktree / "src" / "pkg"
+    nested.mkdir(parents=True)
+    assert cli.main(["state-dir", "--dir", str(nested)]) == 0
+    assert capsys.readouterr().out.strip() == str(paths.worktree_state_dir(worktree, state_root))
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    assert cli.main(["state-dir", "--dir", str(outside)]) == 1
+    assert f"{outside.resolve()} is not inside a git worktree" in capsys.readouterr().err
+
+
+def test_destroy_survives_read_only_git_dir(state_root: Path, worktree: Path) -> None:
+    from fovea.record import write as record_write
+
+    env = LifecycleEnv()
+    workstream.create(
+        worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
+    )
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
+    gitdir.chmod(0o555)
+    try:
+        destroyed = record_write.destroy_workstream(worktree, before_delete=None)
+    finally:
+        gitdir.chmod(0o755)
+    assert destroyed is not None
+    assert not (worktree / ".workstream.json").exists()
+    assert not paths.last_good_path(worktree).exists()

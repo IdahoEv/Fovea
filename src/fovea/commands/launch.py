@@ -99,8 +99,8 @@ def launch_session(
     purpose: str = "",
     permission_mode: str = "plan",
 ) -> LaunchOutcome:
-    """Write `<git-dir>/fovea-pending-launch.json` before spawning, so whichever of the session's own
-    start hook / first `fovea prompt` or this function sees the native ID first links the session."""
+    """Write the pending-launch declaration under `<state-root>` before spawning, so whichever of the
+    session's own start hook / first `fovea prompt` or this function sees the native ID first links it."""
     tool = tool_for_launcher(launcher)
     if not tool and launcher not in ("", "none"):
         unknown = LaunchResult(
@@ -122,8 +122,9 @@ def launch_session(
     session_lc.prepare_launch(
         worktree, tool=tool, env=env, workstream_id=workstream_id, role=role, purpose=purpose, launch_id=launch_id
     )
-    gitdir = paths.git_dir(worktree)
-    log_path = str((gitdir or worktree) / f"fovea-launch-{launch_id}.log")
+    log_dir = paths.worktree_state_dir(worktree, env.state_root)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = str(log_dir / f"fovea-launch-{launch_id}.log")
     native_id = opencode_launcher.assign_native_id() if tool == opencode_launcher.TOOL else ""
     spec = LaunchSpec(
         tool=tool,

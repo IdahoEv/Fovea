@@ -4,6 +4,8 @@
 
 This page records when things get built. The linked docs define what they are. **Owner** in a source column means a decision made on 2026-11-29 while scoping [#289](https://github.com/IdahoEv/dotfiles/issues/289).
 
+**Canonical copy:** this file. The dotfiles repo's `docs/fovea-roadmap.md` is a pointer here — edit this copy.
+
 ## Overview
 
 ### Milestone Summary

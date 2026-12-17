@@ -14,8 +14,7 @@ from typing import Any
 
 from fovea.adapters.agent import opencode
 from fovea.adapters.host import memory as host_memory
-from fovea.adapters.tracker import TrackerError
-from fovea.adapters.tracker import github as gh_tracker
+from fovea.adapters.tracker import TrackerError, for_provider
 from fovea.adapters.worktree import git
 from fovea.commands import launch, review_unattended, runtime
 from fovea.commands import worktree as worktree_cmd
@@ -24,6 +23,7 @@ from fovea.install import assets
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
+from fovea.record.files import atomic_write_text
 from fovea.record.schema import RecordError
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve
@@ -132,19 +132,18 @@ def handle_start(args: argparse.Namespace) -> int:
     except git.GitError as exc:
         return runtime.fail(str(exc))
     provider = str(resolve("tracker.provider", ctx) or "github")
-    if provider != "github":
-        return runtime.fail(f"`fovea start` fetches GitHub issues only in M1a; tracker.provider is {provider!r}")
     repo = git.repo_slug(main)
     try:
-        tickets = [gh_tracker.fetch(repo, i, cwd=str(main)) for i in ids]
+        tracker = for_provider(provider)
+        tickets = [tracker.fetch(repo, i, cwd=str(main)) for i in ids]
     except TrackerError as exc:
-        return runtime.fail(str(exc))
+        return runtime.fail(f"tracker.provider={provider}: {exc}")
 
     slug = (
         args.slug
         or documents.slug_from_body(tickets[0].body)
         or documents.slug_from_title(tickets[0].title)
-        or f"ticket {ids[0]}"
+        or f"ticket {tickets[0].id}"
     )
     naming = NamingContext(tickets=tuple(tickets), slug=slug, provider=provider, tags="[PLAN]")
     branch = surface_name("branch", naming, ctx)
@@ -164,14 +163,17 @@ def handle_start(args: argparse.Namespace) -> int:
 
     env = runtime.lifecycle_env(worktree)
     record = _ensure_workstream(worktree, branch, slug, tickets, env)
+    in_progress = str(resolve(f"tracker.{provider}.in_progress_state", ctx) or "")
     for ticket in tickets:
-        if not gh_tracker.mark_in_progress(repo, ticket.id, branch, cwd=str(main)):
-            print(f"warning: could not mark {ticket.id} in progress")
+        try:
+            tracker.mark_in_progress(repo, ticket.id, branch, state=in_progress, cwd=str(main))
+        except TrackerError as exc:
+            print(f"warning: could not mark {ticket.id} in progress: {exc}")
 
-    gitdir = paths.git_dir(worktree) or worktree
-    kickoff = gitdir / "fovea-kickoff.md"
-    ref = f"GitHub issue{'s' if len(tickets) > 1 else ''} {', '.join('#' + t.id for t in tickets)}"
-    kickoff.write_text(
+    kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff.md"
+    ref = tracker.describe_refs([t.id for t in tickets])
+    atomic_write_text(
+        kickoff,
         documents.render_kickoff(
             kickoff_templates(),
             ref=ref,
@@ -180,7 +182,7 @@ def handle_start(args: argparse.Namespace) -> int:
             design_gate=str(resolve("workflow.design_gate", runtime.settings_for(worktree)) or ""),
             unattended=review_unattended.is_active(runtime.settings_for(worktree)),
         ),
-        encoding="utf-8",
+        root=env.state_root,
     )
     print(f"worktree={worktree}")
     print(f"branch={branch}")
@@ -249,11 +251,14 @@ def handle_discuss(args: argparse.Namespace) -> int:
     blocked = memory_guard("fovea discuss", force=args.force, launcher=launcher)
     if blocked:
         return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
-    gitdir = paths.git_dir(main) or main
-    kickoff = gitdir / f"fovea-kickoff-discuss-{surface_name('branch', naming, ctx)}.md"
-    about = f"\n{args.about}\n" if args.about else ""
-    kickoff.write_text(assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about), encoding="utf-8")
     env = runtime.lifecycle_env(main)
+    kickoff = paths.worktree_state_dir(main, env.state_root) / f"fovea-kickoff-discuss-{surface_name('branch', naming, ctx)}.md"
+    about = f"\n{args.about}\n" if args.about else ""
+    atomic_write_text(
+        kickoff,
+        assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about),
+        root=env.state_root,
+    )
     with _without_guard_override():
         outcome = launch.launch_session(
             launcher=launcher, worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk",

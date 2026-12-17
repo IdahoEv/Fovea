@@ -48,13 +48,13 @@ def register_project(location: str | Path, root: Path | None = None, now: str | 
     projects_file = paths.projects_path(root)
     if common in read_projects(root).get("projects", {}):
         return common
-    with file_lock(projects_file.with_name(projects_file.name + ".lock")):
+    with file_lock(projects_file.with_name(projects_file.name + ".lock"), root=root):
         data = _read_projects_strict(projects_file)
         projects = data.setdefault("projects", {})
         if common not in projects:
             projects[common] = {"registered_at": now or utc_now()}
             data["schema_version"] = 0
-            atomic_write_json(projects_file, data)
+            atomic_write_json(projects_file, data, root=root)
     return common
 
 
@@ -70,7 +70,7 @@ def write_session(record: Record, *, root: Path | None = None, now: str | None =
     stamp = now or utc_now()
     rec = {**record, "updated_at": stamp}
     validate("session", rec)
-    atomic_write_json(paths.session_path(rec["id"], root), rec)
+    atomic_write_json(paths.session_path(rec["id"], root), rec, root=root)
     if isinstance(rec.get("cwd"), str) and rec["cwd"]:
         _register_quietly(rec["cwd"], root, stamp)
     return rec
@@ -119,7 +119,7 @@ def write_index(workstream_id: str, worktree: str | Path, *, root: Path | None =
         "updated_at": now or utc_now(),
     }
     validate("index", entry)
-    atomic_write_json(paths.index_path(workstream_id, root), entry)
+    atomic_write_json(paths.index_path(workstream_id, root), entry, root=root)
     return entry
 
 
@@ -153,7 +153,7 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | N
         return None, False
     check_schema_version(data, "workstream")
     if is_legacy(data):
-        last_good = read_last_good(gitdir, branch) if gitdir is not None and path.is_file() else None
+        last_good = read_last_good(worktree, branch, root) if path.is_file() else None
         if last_good is not None:
             converted = convert_legacy(data, branch=branch, now=now, new_id=last_good["id"])
             return recover_clobbered(converted, last_good), True
@@ -162,23 +162,20 @@ def _load_for_write(worktree: Path, now: str, new_id: str | None, root: Path | N
     return data, False
 
 
-def _write_record_and_last_good(worktree: Path, rec: Record) -> None:
+def _write_record_and_last_good(worktree: Path, rec: Record, root: Path | None = None) -> None:
     """Write the last-good copy first: a copy older than the record would undo it on the next recovery.
 
     If the record write then fails, the copy is dropped so a write the caller saw fail is never recovered.
     """
-    gitdir = paths.git_dir(worktree)
-    last_good = paths.last_good_path(gitdir) if gitdir is not None else None
-    if last_good is not None:
-        atomic_write_json(last_good, rec)
+    last_good = paths.last_good_path(worktree, root)
+    atomic_write_json(last_good, rec, root=root)
     try:
         atomic_write_json(paths.workstream_path(worktree), rec)
     except OSError:
-        if last_good is not None:
-            try:
-                last_good.unlink(missing_ok=True)
-            except OSError:
-                pass
+        try:
+            last_good.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
 
 
@@ -186,7 +183,7 @@ def _write_workstream_locked(worktree: Path, record: Record, *, root: Path | Non
     rec = {**record, "updated_at": now}
     validate("workstream", rec)
     ensure_excluded(worktree)
-    _write_record_and_last_good(worktree, rec)
+    _write_record_and_last_good(worktree, rec, root)
     path = str(worktree.resolve())
     entry = read_index(rec["id"], root)
     if entry is None or entry.get("path") != path:
@@ -273,14 +270,12 @@ def destroy_workstream(
         current, _ = _load_for_write(wt, utc_now(), None, root)
         if current is None:
             return None
-        gitdir = paths.git_dir(wt)
 
         def gate() -> None:
             if before_delete is not None:
                 before_delete(current)
             # Drop the copy while the record still exists, so a failure here leaves close retryable.
-            if gitdir is not None:
-                paths.last_good_path(gitdir).unlink(missing_ok=True)
+            paths.last_good_path(wt, root).unlink(missing_ok=True)
 
         destroy(paths.workstream_path(wt), before_delete=gate)
         if current.get("id"):
@@ -292,16 +287,13 @@ PENDING_LAUNCH_TTL_SECONDS = 60
 
 
 def write_pending_launch(worktree: str | Path, declaration: Record, *, root: Path | None = None) -> Path:
-    """Write `<git-dir>/fovea-pending-launch.json` under the worktree lock (before the launcher spawns)."""
-    gitdir = paths.git_dir(worktree)
-    if gitdir is None:
-        raise RecordError(f"{worktree} is not a git worktree; cannot declare a pending launch")
+    """Write `<state-root>/worktrees/<hash>/fovea-pending-launch.json` under the worktree lock."""
     for key in ("tool", "created_at", "purpose_source"):
         if not isinstance(declaration.get(key), str) or not declaration[key]:
             raise RecordError(f"pending launch needs {key!r}")
-    target = paths.pending_launch_path(gitdir)
+    target = paths.pending_launch_path(worktree, root)
     with with_record_lock(worktree, root):
-        atomic_write_json(target, declaration)
+        atomic_write_json(target, declaration, root=root)
     return target
 
 
@@ -332,10 +324,7 @@ def take_pending_launch(
 def _pending_launch(
     worktree: str | Path, tool: str, *, now: str, root: Path | None, consume: bool
 ) -> Record | None:
-    gitdir = paths.git_dir(worktree)
-    if gitdir is None:
-        return None
-    target = paths.pending_launch_path(gitdir)
+    target = paths.pending_launch_path(worktree, root)
     if not target.exists():
         return None
     with with_record_lock(worktree, root):

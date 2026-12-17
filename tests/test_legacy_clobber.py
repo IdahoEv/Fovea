@@ -104,21 +104,21 @@ def test_close_after_a_clobber_logs_the_title_and_removes_the_last_good_copy(
 ) -> None:
     open_pr_sh(worktree)
     gitdir = paths.git_dir(worktree)
-    assert gitdir is not None and paths.last_good_path(gitdir).is_file()
+    assert gitdir is not None and paths.last_good_path(worktree).is_file()
 
     closed = workstream_lc.close(worktree, outcome="finished", env=ENV)
 
     assert closed is not None and closed["title"] == reviewed["title"]
-    assert not paths.last_good_path(gitdir).exists()
+    assert not paths.last_good_path(worktree).exists()
 
 
 def fail_writes_to(monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
     real_write = write.atomic_write_json
 
-    def failing(path: Path, data: Any) -> None:
+    def failing(path: Path, data: Any, **kwargs: Any) -> None:
         if path == target:
             raise OSError(f"{path.parent} is read-only")
-        real_write(path, data)
+        real_write(path, data, **kwargs)
 
     monkeypatch.setattr(write, "atomic_write_json", failing)
 
@@ -128,7 +128,7 @@ def test_a_failed_last_good_write_leaves_the_record_and_its_copy_unchanged(
 ) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
-    last_good = paths.last_good_path(gitdir)
+    last_good = paths.last_good_path(worktree)
     ws_file = worktree / ".workstream.json"
     before = ws_file.read_text(encoding="utf-8")
     fail_writes_to(monkeypatch, last_good)
@@ -150,7 +150,7 @@ def test_a_failed_record_write_leaves_no_copy_ahead_of_the_record(
     with pytest.raises(OSError):
         reviews.transition(worktree, "github", "start", round_number=1, env=ENV)
 
-    assert not paths.last_good_path(gitdir).exists()
+    assert not paths.last_good_path(worktree).exists()
 
 
 def test_a_create_whose_last_good_write_fails_can_be_retried(
@@ -158,7 +158,7 @@ def test_a_create_whose_last_good_write_fails_can_be_retried(
 ) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
-    fail_writes_to(monkeypatch, paths.last_good_path(gitdir))
+    fail_writes_to(monkeypatch, paths.last_good_path(worktree))
 
     def create() -> dict[str, Any]:
         return workstream_lc.create(
@@ -179,7 +179,7 @@ def test_a_close_that_cannot_remove_the_last_good_copy_keeps_the_record(
 ) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
-    last_good = paths.last_good_path(gitdir)
+    last_good = paths.last_good_path(worktree)
     real_unlink = Path.unlink
 
     def unlink(self: Path, missing_ok: bool = False) -> None:
@@ -261,10 +261,32 @@ def test_a_record_caught_mid_write_is_retried_before_it_is_unreadable(
     assert entry.status == "ok" and len(calls) == 2
 
 
+def test_recovery_reads_last_good_from_the_writes_state_root(
+    state_root: Path, worktree: Path, tmp_path: Path
+) -> None:
+    custom = tmp_path / "custom-state"
+    env = LifecycleEnv(state_root=custom)
+    rec = workstream_lc.create(
+        worktree, slug="custom root", title="Custom root title", tickets=[],
+        branch="Is7-add-widget", origin="ticket", env=env,
+    )
+    open_pr_sh(worktree)
+
+    read = query.read_workstream(worktree, root=custom)
+    assert read is not None and read.record["id"] == rec["id"] and read.record["title"] == "Custom root title"
+    [entry] = query.load_host(custom).workstreams
+    assert entry.status == "ok" and entry.id == rec["id"] and entry.record is not None
+    assert entry.record["title"] == "Custom root title"
+    default_read = query.read_workstream(worktree)
+    assert default_read is not None and default_read.record["id"] == ""
+    ensured = workstream_lc.ensure_v0(worktree, env=env)
+    assert ensured is not None and ensured["id"] == rec["id"]
+
+
 def test_a_last_good_copy_from_another_branch_is_ignored(reviewed: dict[str, Any], worktree: Path) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
-    last_good = paths.last_good_path(gitdir)
+    last_good = paths.last_good_path(worktree)
     last_good.write_text(json.dumps({**json.loads(last_good.read_text(encoding="utf-8")), "branch": "Is1-old"}),
                          encoding="utf-8")
     open_pr_sh(worktree)
@@ -288,7 +310,7 @@ def test_a_clobbered_record_with_no_last_good_copy_lists_under_its_index_id(
 ) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
-    paths.last_good_path(gitdir).unlink()
+    paths.last_good_path(worktree).unlink()
     open_pr_sh(worktree)
 
     assert cli.main(["list", "--json"]) == 0
@@ -331,7 +353,7 @@ def test_a_last_good_copy_written_on_a_detached_head_is_ignored_on_another(
 ) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
-    last_good = paths.last_good_path(gitdir)
+    last_good = paths.last_good_path(worktree)
     last_good.write_text(json.dumps({**json.loads(last_good.read_text(encoding="utf-8")), "branch": ""}),
                          encoding="utf-8")
     open_pr_sh(worktree)

@@ -71,7 +71,7 @@ def record_pushed_head(
     """Point the current recorded PR at `head` after a push; False when no record or current PR is recorded."""
     env = env or LifecycleEnv()
     try:
-        read = record_query.read_workstream(worktree)
+        read = record_query.read_workstream(worktree, root=env.state_root)
     except record_query.UnreadableRecord:
         return False
     if read is None:

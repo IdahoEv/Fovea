@@ -40,6 +40,7 @@ ISOLATED = (
 )
 BIN = "bin"
 AGY_CONFIG = "gemini/config"
+AGY_CLI = "gemini/antigravity-cli"
 WATCH_LOG = "watch.log"
 INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
 CANARY_MAX = 120
@@ -150,7 +151,7 @@ def wipe_targets(cfg: Config) -> list[Path]:
         raise SmokeError(f"refusing smoke root {root}: pick a dedicated directory")
     if cfg.checkout.resolve().is_relative_to(root):
         raise SmokeError(f"refusing smoke root {root}: it contains the checkout")
-    targets = [root / sub for _, sub in ISOLATED] + [root / BIN, root / AGY_CONFIG]
+    targets = [root / sub for _, sub in ISOLATED] + [root / BIN, root / AGY_CONFIG, root / AGY_CLI]
     for target in targets:
         if not target.resolve().is_relative_to(root) or target.resolve() == root:
             raise SmokeError(f"refusing to wipe {target}: outside the smoke root")
@@ -428,6 +429,10 @@ def reset(cfg: Config) -> None:
             str(cfg.root / BIN),
             "--agy-dir",
             str(cfg.root / AGY_CONFIG),
+            "--agy-cli-dir",
+            str(cfg.root / AGY_CLI),
+            "--repo",
+            str(layout.main),
         ],
         env=env,
     )

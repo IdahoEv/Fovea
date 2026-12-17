@@ -4,6 +4,13 @@
   <img src="img/logo.png" alt="Fovea logo">
 </p>
 
+<p align="center">
+  <a href="https://github.com/IdahoEv/Fovea/actions/workflows/ci.yml"><img src="https://github.com/IdahoEv/Fovea/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/IdahoEv/Fovea" alt="License"></a>
+  <img src="https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2FIdahoEv%2FFovea%2Fmain%2Fpyproject.toml" alt="Python">
+  <!-- <a href="https://github.com/IdahoEv/Fovea/releases"><img src="https://img.shields.io/github/v/release/IdahoEv/Fovea" alt="Release"></a> -->
+</p>
+
 ## Human Attention Is Your Bottleneck
 
 Fovea is an an agentic development workflow for maximizing your most limited resource:  human attention. When coding with a fleet, keeping your agents unblocked and applying your judgment efficiently is your bottleneck.

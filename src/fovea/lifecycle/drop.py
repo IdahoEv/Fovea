@@ -28,6 +28,7 @@ def save(
         path,
         {"saved_at": env.now(), "index": index, "record": record, "record_text": record_text,
          "context": context, "sessions": sessions},
+        root=env.state_root,
     )
     return path
 

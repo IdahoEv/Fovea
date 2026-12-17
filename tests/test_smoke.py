@@ -337,6 +337,10 @@ def test_reset_installs_into_the_smoke_root(
         str(c.root / "bin"),
         "--agy-dir",
         str(c.root / smoke.AGY_CONFIG),
+        "--agy-cli-dir",
+        str(c.root / smoke.AGY_CLI),
+        "--repo",
+        str(c.repo.resolve()),
         str(c.root / "config"),
         str(c.root / "config" / "opencode"),
     ]

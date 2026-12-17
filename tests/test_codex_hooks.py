@@ -32,7 +32,10 @@ def codex_home(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 @pytest.fixture
 def install(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     def run() -> str:
-        rc = cli.main(["install", "--yes", "--bin-dir", str(tmp_path / "bin"), "--agy-dir", str(tmp_path / "agy")])
+        rc = cli.main([
+            "install", "--yes", "--bin-dir", str(tmp_path / "bin"),
+            "--agy-dir", str(tmp_path / "agy"), "--agy-cli-dir", str(tmp_path / "agy"),
+        ])
         out = capsys.readouterr()
         assert rc == 0, out
         return out.out + out.err

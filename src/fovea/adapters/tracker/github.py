@@ -38,16 +38,27 @@ def fetch(repo: str, number: str, *, run: Runner = ex.run, cwd: str | None = Non
     )
 
 
-def mark_in_progress(repo: str, number: str, branch: str, *, run: Runner = ex.run, cwd: str | None = None) -> bool:
-    """Comment with the branch and add the `in progress` label when the repo has one (best effort)."""
+def mark_in_progress(
+    repo: str, number: str, branch: str, *, state: str = "", run: Runner = ex.run, cwd: str | None = None
+) -> None:
+    """Comment with the branch and add the `in progress` label when the repo has one; either one is enough."""
     repo_args = ["--repo", repo] if repo else []
-    label = run(["gh", "issue", "edit", number, *repo_args, "--add-label", IN_PROGRESS_LABEL], cwd=cwd, timeout=60)
-    comment = run(
-        ["gh", "issue", "comment", number, *repo_args, "--body", f"Work started on branch `{branch}`."],
-        cwd=cwd,
-        timeout=60,
-    )
-    return label.returncode == 0 or comment.returncode == 0
+    failures: list[str] = []
+    for args in (
+        ["issue", "edit", number, *repo_args, "--add-label", IN_PROGRESS_LABEL],
+        ["issue", "comment", number, *repo_args, "--body", f"Work started on branch `{branch}`."],
+    ):
+        try:
+            _gh(args, run=run, cwd=cwd)
+        except TrackerError as exc:
+            failures.append(str(exc))
+    if len(failures) == 2:
+        raise TrackerError("; ".join(failures))
+
+
+def describe_refs(ids: Sequence[str]) -> str:
+    noun = "issues" if len(ids) > 1 else "issue"
+    return f"GitHub {noun} {', '.join('#' + i for i in ids)}"
 
 
 def close_issue(repo: str, number: str, comment: str, *, run: Runner = ex.run, cwd: str | None = None) -> None:

@@ -7,10 +7,11 @@ from pathlib import Path
 import pytest
 
 from fovea import cli
+from fovea.adapters.tracker import github
 from fovea.commands import open_pr as cmd_open_pr
 from fovea.commands import start as cmd_start
 from fovea.contracts import PrFacts, TicketFact
-from fovea.record import query
+from fovea.record import paths, query
 
 
 def run_start(
@@ -21,8 +22,8 @@ def run_start(
     *extra: str,
 ) -> tuple[dict[str, object], str, Path]:
     by_id = {ticket.id: ticket for ticket in tickets}
-    monkeypatch.setattr(cmd_start.gh_tracker, "fetch", lambda repo, number, cwd=None: by_id[number])
-    monkeypatch.setattr(cmd_start.gh_tracker, "mark_in_progress", lambda *a, **k: True)
+    monkeypatch.setattr(github, "fetch", lambda repo, number, cwd=None: by_id[number])
+    monkeypatch.setattr(github, "mark_in_progress", lambda *a, **k: None)
     labels: list[str] = []
     real_launch = cmd_start.launch.launch_session
 
@@ -81,6 +82,24 @@ def test_start_uses_ticket_slug_line_for_slug_branch_worktree_session_and_pr(
     assert worktree.name == "Is1-widget-export"
     assert record["_label"] == "[PLAN] Is1 widget export"
     assert open_pr_title(worktree, monkeypatch, capsys) == "Is1: widget export"
+
+
+def test_open_pr_replaces_a_symlinked_body_file_without_following_it(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, _, worktree = run_start(
+        repo, monkeypatch, capsys,
+        [ticket("3", "Build the widget export feature", "Fovea Workstream Slug: widget export\n")],
+    )
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me\n", encoding="utf-8")
+    body = paths.worktree_state_dir(worktree, state_root) / "fovea-pr-body.md"
+    body.parent.mkdir(parents=True, exist_ok=True)
+    body.symlink_to(victim)
+    open_pr_title(worktree, monkeypatch, capsys)
+    assert victim.read_text(encoding="utf-8") == "keep me\n"
+    assert body.is_file() and not body.is_symlink()
 
 
 def test_start_explicit_slug_flag_overrides_ticket_line(
