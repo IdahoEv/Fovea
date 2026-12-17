@@ -6,15 +6,15 @@ Provenance: drafted from the owner-local `fovea-m1-decision-map.md`, [`fovea-roa
 
 ## ADR Index (M1a Slice Batch)
 
-| ADR | Title | Settled Blockers | Core Sources (`dotfiles@a736ee7`) |
+| ADR | Title | Settled Blockers | Core Sources (`dotfiles@a736ee7`, except the local roadmap) |
 |---|---|---|---|
-| [ADR-0001](0001-m1-scope-and-decision-sources.md) | M1 scope split and decision sources | `B7` | `fovea-roadmap.md`, `workstream-ui.md#milestones`, `#289` |
+| [ADR-0001](0001-m1-scope-and-decision-sources.md) | M1 scope split and decision sources | `B7` | [`fovea-roadmap.md`](../fovea-roadmap.md), `workstream-ui.md#milestones`, `#289` |
 | [ADR-0002](0002-code-layout-and-boundaries.md) | Code layout and layer boundaries | `B1`, `B2`, `B3`, `B8` | `#280`/PR `#286` (`workstream-code-layout.md`), `#289` |
 | [ADR-0003](0003-records-and-state-ownership.md) | Records and state ownership | `B8` | `#272`–`#275`/PR `#278` (`workstream-concept.md`, `workstream-schema.md`) |
 | [ADR-0004](0004-session-identity-launch-and-linking.md) | Session identity, launch, linking, and takeover | `B1`, `B2`, `B4` | `#274`/PR `#278` (`workstream-lifecycle.md`), `#281`/PR `#287` |
 | [ADR-0005](0005-running-check-exit-resume-and-attention.md) | Running check, exit, resume, and attention lifecycle | `B4`, `B8` | `#274`, `#275`, `#279`/PR `#285`, `#281`/PR `#287` |
 | [ADR-0006](0006-settings-layers-and-required-checks.md) | Layered settings, validation, and required checks | `B7`, `B8` | `#282`/PR `#292` (`workstream-config.md`), `#289` |
-| [ADR-0007](0007-prompt-ownership.md) | Prompt classification and artifact ownership | `B6`, `B7` | `#288`/PR `#291` (`workstream-prompts.md`), `#289`, `fovea-roadmap.md` |
+| [ADR-0007](0007-prompt-ownership.md) | Prompt classification and artifact ownership | `B6`, `B7` | `#288`/PR `#291` (`workstream-prompts.md`), `#289`, [`fovea-roadmap.md`](../fovea-roadmap.md) |
 | [ADR-0008](0008-prompt-delivery-and-composition.md) | Prompt delivery, runtime composition, and reviewer discovery | `B3`, `B4`, `B5`, `B6` | `#289`/PR `#293` (`workstream-agents.md`), `#280`, `#282`, `#288` |
 | [ADR-0009](0009-agent-capability-contract.md) | Agent capability contract, fallbacks, and subagent question routing | `B1`–`B5`, `B7` | `#289`/PR `#293`, `workflow/adapters/opencode-local.md` |
 | [ADR-0010](0010-telemetry-recording-subset.md) | M1 telemetry recording subset and record-destruction gate | `B8` | `#279`/PR `#285` (`docs/fovea/telemetry-design.md`), `#274` |
