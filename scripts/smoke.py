@@ -37,6 +37,8 @@ ISOLATED = (
     ("CODEX_HOME", "codex"),
     # OpenCode finds ~/.agents and ~/.claude skills under its home; keep that empty while HOME stays real.
     ("OPENCODE_TEST_HOME", "home"),
+    # `fovea install` writes herdr-app mods under this path, defaulting to the owner's ~/.config/herdr-app.
+    ("HERDR_APP_HOME", "herdr-app"),
 )
 BIN = "bin"
 AGY_CONFIG = "gemini/config"

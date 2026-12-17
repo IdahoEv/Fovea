@@ -60,6 +60,7 @@ def test_env_isolates_state_config_and_claude_under_root(cfg: Any) -> None:
     assert env["CLAUDE_CONFIG_DIR"] == str(cfg.root / "claude")
     assert env["CODEX_HOME"] == str(cfg.root / "codex")
     assert env["OPENCODE_TEST_HOME"] == str(cfg.root / "home")
+    assert env["HERDR_APP_HOME"] == str(cfg.root / "herdr-app")
     assert env["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
     assert env["DISABLE_AUTOUPDATER"] == "1"
     assert env["FOVEA_CHECKOUT"] == str(ROOT)
