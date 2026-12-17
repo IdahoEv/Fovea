@@ -166,7 +166,55 @@ def test_a_retry_stops_when_the_branch_has_moved(
 
     assert finish(ws) == 3
 
-    assert "handoff=branch-moved" in capsys.readouterr().out and ws.is_dir() and pending()
+    assert "handoff=branch-moved" in capsys.readouterr().out and ws.is_dir() and not pending()
+
+
+def test_a_moved_checkout_returns_to_active_and_finishes_once_its_new_head_lands(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_landing(monkeypatch)
+    allow = refuse_removal(monkeypatch)
+    assert finish(ws) == 3
+    allow()
+    git(ws, "commit", "-q", "--allow-empty", "-m", "after the failed finish")
+    assert finish(ws) == 3
+    assert not pending() and ws.is_dir()
+
+    assert finish(ws) == 0
+
+    assert not ws.exists() and not git_adapter.branch_exists(repo, BRANCH) and query.list_index() == []
+
+
+def test_a_retry_keeps_a_branch_checked_out_elsewhere(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    real = probes.delete_branch_at
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", lambda cwd, branch, tip: "ref is locked")
+    assert finish(ws) == 3
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", real)
+    git(repo, "switch", "-q", BRANCH)
+    capsys.readouterr()
+
+    assert finish(repo, "--branch", BRANCH) == 3
+
+    assert "checked out at" in capsys.readouterr().out
+    assert git_adapter.branch_exists(repo, BRANCH) and pending()
+
+
+def test_prune_leaves_a_pending_cleanup_to_finish(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    allow = refuse_removal(monkeypatch)
+    assert finish(ws) == 3
+    allow()
+    capsys.readouterr()
+
+    assert cli.main(["worktree", "prune", "--yes", "--dir", str(repo)]) == 0
+
+    assert "cleanup pending" in capsys.readouterr().out
+    assert ws.is_dir() and git_adapter.branch_exists(repo, BRANCH) and pending()
 
 
 def test_a_retry_leaves_a_folder_git_no_longer_knows(

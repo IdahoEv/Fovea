@@ -26,6 +26,7 @@ SKIP_REASONS = {
     "squash-merged": "unproven: landing could not be verified",
     "unknown": "unproven: GitHub or the base could not be read",
 }
+PENDING_SKIP = "cleanup pending: run `fovea finish`"
 
 
 @dataclass(frozen=True)
@@ -68,8 +69,15 @@ def _active_session(path: str, check: session_lc.RunningCheck) -> bool:
     )
 
 
+def _pending_branches(trees: tuple[WorktreeFacts, ...]) -> set[str]:
+    """Branches of this repository that `fovea finish` still has to remove and log as closed."""
+    here = {Path(tree.path).resolve() for tree in trees}
+    found = [query.cleanup_of(entry) for entry in query.list_index()]
+    return {str(c["branch"]) for c in found if c and Path(str(c["base_worktree"])).resolve() in here}
+
+
 def classify(
-    tree: WorktreeFacts, base: str, locked: set[str], check: session_lc.RunningCheck
+    tree: WorktreeFacts, base: str, locked: set[str], check: session_lc.RunningCheck, pending: set[str]
 ) -> Candidate:
     name = tree.branch or "(detached)"
     if tree.is_main:
@@ -78,6 +86,8 @@ def classify(
         return Candidate(name, tree.path, skip="detached HEAD")
     if tree.branch == base:
         return Candidate(name, tree.path, skip="base branch worktree")
+    if tree.branch in pending:
+        return Candidate(name, tree.path, skip=PENDING_SKIP)
     if tree.path in locked:
         return Candidate(name, tree.path, skip="locked")
     if _active_session(tree.path, check):
@@ -105,11 +115,13 @@ def plan(directory: Path) -> list[Candidate]:
     main = git.main_worktree(directory)
     locked = probes.locked_paths(main or directory)
     check = runtime.running_check()
-    found = [classify(tree, base, locked, check) for tree in trees]
+    pending = _pending_branches(trees)
+    found = [classify(tree, base, locked, check, pending) for tree in trees]
     held = {tree.branch for tree in trees}
     for branch in git.local_branches(directory):
         if branch != base and branch not in held:
-            found.append(_proof(Path(main or directory), branch, ""))
+            proof = Candidate(branch, skip=PENDING_SKIP) if branch in pending else _proof(Path(main or directory), branch, "")
+            found.append(proof)
     return found
 
 

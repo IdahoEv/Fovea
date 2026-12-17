@@ -15,6 +15,11 @@ def mark(workstream_id: str, cleanup: dict[str, Any], *, env: LifecycleEnv) -> N
     record_write.mark_cleanup(workstream_id, cleanup, root=env.state_root, now=env.now())
 
 
+def reopen(workstream_id: str, *, env: LifecycleEnv) -> None:
+    """The checkout holds work the finish never proved, so the workstream is active again."""
+    record_write.clear_cleanup(workstream_id, root=env.state_root, now=env.now())
+
+
 def pending(env: LifecycleEnv) -> list[query.WorkstreamEntry]:
     return [query.load_workstream_entry(e) for e in query.list_index(env.state_root) if query.cleanup_of(e)]
 

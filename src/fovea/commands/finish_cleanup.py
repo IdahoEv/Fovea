@@ -42,6 +42,9 @@ def remove_checkout(
         return f"shutdown: {caller['id']} scheduled"
     _remove_folder(base, worktree)
     done.append("worktree removed")
+    held = next((w.path for w in git.list_worktrees(base, git_dirs=False) if w.branch == branch), "")
+    if held:
+        raise shared.Handoff("remove-failed", f"worktree removed; branch not deleted: checked out at {held}")
     failure = probes.delete_branch_at(base, branch, head)
     if failure:
         raise shared.Handoff("remove-failed", f"worktree removed; branch not deleted: {failure}")
@@ -99,7 +102,7 @@ def resume(args: argparse.Namespace, found: list[Entry], env: LifecycleEnv) -> i
     done: list[str] = []
     try:
         worktree = Path(entry.path)
-        blocker = _check_checkout(worktree, cleanup, env)
+        blocker = _check_checkout(entry.id, worktree, cleanup, env)
         if blocker:
             return shared.blocked(blocker)
         caller_session = caller_id(args, env)
@@ -131,7 +134,7 @@ def run_scheduled(args: argparse.Namespace, env: LifecycleEnv) -> int:
     done: list[str] = []
     try:
         worktree = Path(entry.path)
-        blocker = _check_checkout(worktree, cleanup, env)
+        blocker = _check_checkout(entry.id, worktree, cleanup, env)
         if blocker:
             return shared.blocked(blocker)
         remove_checkout(entry.id, cleanup, worktree, None, False, done, env)
@@ -141,14 +144,18 @@ def run_scheduled(args: argparse.Namespace, env: LifecycleEnv) -> int:
     return shared.EXIT_OK
 
 
-def _check_checkout(worktree: Path, cleanup: dict[str, Any], env: LifecycleEnv) -> str:
+def _check_checkout(workstream_id: str, worktree: Path, cleanup: dict[str, Any], env: LifecycleEnv) -> str:
     """Recheck a checkout that is still there before removing it; returns what blocks removal."""
     if not worktree.is_dir() or not shared.is_registered(str(cleanup["base_worktree"]), worktree):
         return ""
     branch = str(cleanup["branch"])
-    if git.current_branch(worktree) != branch or git.head_sha(worktree, f"refs/heads/{branch}") != cleanup["head"]:
-        raise shared.Handoff("branch-moved", f"{worktree} has changed since it was finished; check its commits")
     has_record = paths.workstream_path(worktree).is_file()
+    if git.current_branch(worktree) != branch or git.head_sha(worktree, f"refs/heads/{branch}") != cleanup["head"]:
+        detail = f"{worktree} has changed since it was finished; check its commits"
+        if has_record:
+            cleanup_lc.reopen(workstream_id, env=env)
+            detail += ", then `fovea finish` from the worktree proves the merge again"
+        raise shared.Handoff("branch-moved", detail)
     blocker = shared.cleanup_blocker(worktree)
     if has_record:
         if blocker:

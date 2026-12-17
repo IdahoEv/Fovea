@@ -133,6 +133,16 @@ def mark_cleanup(workstream_id: str, cleanup: Record, *, root: Path | None = Non
     atomic_write_json(paths.index_path(workstream_id, root), updated)
 
 
+def clear_cleanup(workstream_id: str, *, root: Path | None = None, now: str | None = None) -> None:
+    entry = read_index(workstream_id, root)
+    if entry is None or "cleanup" not in entry:
+        return
+    updated = {k: v for k, v in entry.items() if k != "cleanup"}
+    updated["updated_at"] = now or utc_now()
+    validate("index", updated)
+    atomic_write_json(paths.index_path(workstream_id, root), updated)
+
+
 def remove_index(workstream_id: str, *, root: Path | None = None) -> None:
     paths.index_path(workstream_id, root).unlink(missing_ok=True)
 

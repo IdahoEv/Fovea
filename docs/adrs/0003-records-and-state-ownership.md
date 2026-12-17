@@ -36,7 +36,7 @@
 | Workstream + index entry | `/start` kickoff, talk promotion, your request for an existing worktree | `/finalize` (so `/land`) or drop. A merge only marks the PR merged |
 | Session | [0004](0004-session-identity-launch-and-linking.md) | Per the [end and destroy rules][lifecycle-end] ([0005](0005-running-check-exit-resume-and-attention.md)) |
 
-Finish and drop destroy linked session records first, then the workstream record and index entry, each after its required telemetry write ([0010](0010-telemetry-recording-subset.md)). Drop saves a temporary copy of the records outside the worktree until the whole drop succeeds. Finish logs `workstream.closed` and deletes the index entry only after the worktree and branch are removed; a rerun on a `cleanup-pending` workstream repeats no close step.
+Finish and drop destroy linked session records first, then the workstream record and index entry, each after its required telemetry write ([0010](0010-telemetry-recording-subset.md)). Drop saves a temporary copy of the records outside the worktree until the whole drop succeeds. Finish logs `workstream.closed` and deletes the index entry only after the worktree and branch are removed; a rerun on a `cleanup-pending` workstream repeats no close step. A checkout that has changed branch or gained commits returns the workstream to active.
 
 ### Legacy records
 
