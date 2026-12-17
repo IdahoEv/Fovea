@@ -53,6 +53,10 @@ The real tool no longer behaves the way Fovea assumes.
 3. Fix the adapter in `src/fovea/adapters/` that relied on the old behavior, with a unit test for the new behavior.
 4. Update the live test's expectation only after steps 2 and 3.
 
+## Compatibility before 1.0.0
+
+Fovea is unreleased and has no version number yet. Before 1.0.0, carry zero machinery for compatibility with sessions or state from older Fovea versions: no legacy read fallbacks, cross-version locks, cleanup of old paths, or dual-path support for previous releases. Move a file or format outright and update its code and tests; keep only migrations an active milestone explicitly requires for a non-Fovea writer, such as dotfiles records.
+
 ## Releasing
 
 One release per milestone. Versions are `0.N.0` for milestone N until Fovea is used on a work machine or by a second person, which makes it 1.0.0. From then on, versions follow [SemVer](https://semver.org), so a breaking change bumps the major number.

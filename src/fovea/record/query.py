@@ -67,13 +67,8 @@ def read_last_good(worktree: str | Path, branch: str, root: Path | None = None) 
 
     An empty `branch` is a detached HEAD; mid-rebase, the branch being rebased stands in for it. Outside a
     rebase a detached HEAD matches nothing, since two unrelated detached checkouts share the empty branch.
-    A copy left in `<git-dir>` by an older Fovea is read when the state-root copy is absent.
     """
     data = _read_optional(paths.last_good_path(worktree, root))
-    if data is None:
-        gitdir = paths.git_dir(worktree)
-        if gitdir is not None:
-            data = _read_optional(paths.legacy_last_good_path(gitdir))
     if data is None or data.get("schema_version") != SCHEMA_VERSION or not data.get("id"):
         return None
     gitdir = paths.git_dir(worktree)

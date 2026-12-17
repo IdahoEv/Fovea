@@ -7,14 +7,16 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 from fovea.commands import runtime
 from fovea.install import agy, assets, codex, herdr, shims
 from fovea.install import opencode as oc
 from fovea.install import plan as install_plan
-from fovea.record import paths, query
+from fovea.record import paths
+from fovea.settings.layers import config_root, load_context
+from fovea.settings.resolve import resolve
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -22,6 +24,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     inst.add_argument("--yes", action="store_true", help="Apply OpenCode delegation config changes without asking")
     inst.add_argument("--bin-dir", default=str(Path.home() / ".local" / "bin"), help="Where to write the wm shim")
     inst.add_argument("--agy-dir", default=None, help="agy config dir (default ~/.gemini/config)")
+    inst.add_argument(
+        "--repo", action="append", default=[], metavar="PATH",
+        help="Repo checkout whose git dir joins the sandbox allowlist (repeatable; also config install.repos)",
+    )
     inst.add_argument("--dry-run", action="store_true", help="Show what would be written")
     inst.add_argument("--check", action="store_true", help="Only check that entry points avoid version-manager shims")
     uninst = subparsers.add_parser("uninstall", help="Remove exactly what fovea install wrote")
@@ -96,7 +102,7 @@ def _real_git_common_dir(resolved: Path) -> bool:
 def _valid_common_dir(candidate: Path) -> Path | None:
     """A canonical git common dir outside home/root, never a symlink redirect.
 
-    Registered paths and `.git`/`commondir` files are agent-writable, so they must never
+    A repo's `.git`/`commondir` files are writable by a sandboxed agent, so they must never
     flow unvalidated into sandbox writable roots."""
     try:
         resolved = candidate.resolve()
@@ -110,15 +116,16 @@ def _valid_common_dir(candidate: Path) -> Path | None:
 
 
 def _worktree_common_dir(place: str | Path) -> Path | None:
-    """The common dir a registered worktree owns, rejecting redirects to unrelated repos.
+    """The common dir a registered repo checkout owns, rejecting redirects to unrelated repos.
 
     A `.git` directory is its own common dir. A `.git` file must name a gitdir under
     `<common>/worktrees/` whose `gitdir` file points back at this worktree's `.git`."""
-    worktree = Path(place)
+    worktree = Path(place).expanduser()
     try:
-        if worktree.resolve() != worktree:
-            return None
+        worktree = worktree.resolve()
     except (OSError, RuntimeError):
+        return None
+    if not worktree.is_dir():
         return None
     dot_git = worktree / ".git"
     if dot_git.is_symlink():
@@ -147,30 +154,20 @@ def _worktree_common_dir(place: str | Path) -> Path | None:
     return common
 
 
-def _trusted_worktree_common_dir(entry: dict[str, Any], state: Path) -> Path | None:
-    """A worktree's common dir, only when its open-workstream record backs the index entry.
-
-    State-root registries are agent-writable, so a path alone never earns a sandbox grant."""
-    place = entry.get("path")
-    if not isinstance(place, str) or not place:
-        return None
-    common = _worktree_common_dir(place)
-    if common is None:
-        return None
-    return common if query.load_workstream_entry(entry, root=state).status == "ok" else None
+def _configured_repos() -> list[str]:
+    """Repos the owner listed in `install.repos` (user layer only)."""
+    value = resolve("install.repos", load_context(), [])
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
 
 
-def _repo_git_dirs(state: Path, clone: Path) -> list[str]:
+def _repo_git_dirs(clone: Path, repos: Sequence[str | Path]) -> list[str]:
     dirs: set[str] = set()
-
-    def add(common: Path | None) -> None:
+    for place in (clone, *repos):
+        common = _worktree_common_dir(place)
         if common is not None:
             dirs.add(str(common))
-
-    # The open-workstream index is the only repo-path source; project keys alone are ignored.
-    for entry in query.list_index(state):
-        add(_trusted_worktree_common_dir(entry, state))
-    add(_worktree_common_dir(clone))
     return sorted(dirs)
 
 
@@ -192,8 +189,9 @@ def _guidance(clone: Path) -> None:
     print('Claude Code statusline: add to ~/.claude/settings.json:')
     print('  "statusLine": {"type": "command", "command": "fovea statusline", "refreshInterval": 5}')
     print(f"Sandbox allowlist: Codex writable_roots and agy permission grants cover state root {state}")
-    print("  and each open workstream's repo git dir. agy launches also need `--add-dir` for those paths (terminal sandbox).")
-    print("  Rerun `fovea install` after starting a workstream so its repo's git dir joins the allowlist.")
+    print(f"  and the git dirs of this clone and repos in install.repos ({config_root() / 'config.yaml'}) or --repo.")
+    print("  agy launches also need `--add-dir` for those paths (terminal sandbox).")
+    print("  Rerun `fovea install` after changing install.repos.")
 
 
 def _warn(warnings: list[str]) -> None:
@@ -220,7 +218,7 @@ def handle_install(args: argparse.Namespace) -> int:
         interpreter=interpreter,
         herdr_dir=herdr.config_dir(),
         state_root=paths.state_root(),
-        repo_git_dirs=_repo_git_dirs(paths.state_root(), clone),
+        repo_git_dirs=_repo_git_dirs(clone, [*_configured_repos(), *args.repo]),
     )
     if args.dry_run:
         for action in actions:

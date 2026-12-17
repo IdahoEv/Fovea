@@ -232,23 +232,6 @@ def test_sync_state_lives_under_state_root_not_git_dir(sync_world: SimpleNamespa
     assert not (gitdir / paths.SYNC_STATE_FILENAME).exists()
 
 
-def test_sync_state_reads_and_retires_legacy_git_dir_copy(sync_world: SimpleNamespace) -> None:
-    wt = conflicting_branch(sync_world)
-    result, out = sync(wt)
-    assert result.returncode == 3, result.stdout + result.stderr
-    assert out["handoff"] == "conflict"
-    state_path = sync_state_path(wt)
-    legacy = Path(git(wt, "rev-parse", "--absolute-git-dir")) / paths.SYNC_STATE_FILENAME
-    legacy.write_text(state_path.read_text(encoding="utf-8"), encoding="utf-8")
-    state_path.unlink()
-    (wt / "shared.txt").write_text("resolved\n", encoding="utf-8")
-    git(wt, "add", "shared.txt")
-    result, _ = sync(wt, "--finish")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert not state_path.exists()
-    assert not legacy.exists()
-
-
 def test_finish_commits_the_resolution_and_pushes(sync_world: SimpleNamespace) -> None:
     wt = conflicting_branch(sync_world)
     sync(wt)

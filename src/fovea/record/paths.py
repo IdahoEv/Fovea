@@ -16,7 +16,6 @@ LAST_GOOD_FILENAME = "fovea-workstream.json"
 REVIEW_REPORT_FILENAME = "review-report.json"
 PR_DRAFT_FILENAME = "pr-draft.json"
 SYNC_STATE_FILENAME = "fovea-sync-state.json"
-RECORD_LOCK_FILENAME = "fovea-record.lock"
 
 
 def _resolved(path: Path) -> Path:
@@ -184,10 +183,6 @@ def last_good_path(worktree: str | Path, root: Path | None = None) -> Path:
     return worktree_state_dir(worktree, root) / LAST_GOOD_FILENAME
 
 
-def legacy_last_good_path(gitdir: Path) -> Path:
-    return gitdir / LAST_GOOD_FILENAME
-
-
 def review_report_path(worktree: str | Path, root: Path | None = None) -> Path:
     return worktree_state_dir(worktree, root) / REVIEW_REPORT_FILENAME
 
@@ -198,10 +193,6 @@ def pr_draft_path(worktree: str | Path, root: Path | None = None) -> Path:
 
 def sync_state_path(worktree: str | Path, root: Path | None = None) -> Path:
     return worktree_state_dir(worktree, root) / SYNC_STATE_FILENAME
-
-
-def legacy_sync_state_path(gitdir: Path) -> Path:
-    return gitdir / SYNC_STATE_FILENAME
 
 
 def info_exclude_path(gitdir: Path) -> Path:

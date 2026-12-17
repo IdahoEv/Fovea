@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,30 +20,9 @@ def session_lock_path(session_id: str, root: Path | None = None) -> Path:
 
 
 @contextmanager
-def _legacy_git_lock(worktree: str | Path) -> Iterator[None]:
-    """Join an existing pre-relocation git-dir lock read-only, without creating one."""
-    gitdir = paths.git_dir(worktree)
-    legacy = gitdir / paths.RECORD_LOCK_FILENAME if gitdir is not None else None
-    if legacy is None or legacy.is_symlink() or not legacy.is_file():
-        yield
-        return
-    try:
-        fd = os.open(legacy, os.O_RDONLY)
-    except OSError:
-        yield
-        return
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
-
-
-@contextmanager
 def with_record_lock(worktree: str | Path, root: Path | None = None) -> Iterator[Path]:
     """Hold the per-worktree lock guarding `.workstream.json` and the pending-launch file."""
-    with file_lock(worktree_lock_path(worktree, root)), _legacy_git_lock(worktree):
+    with file_lock(worktree_lock_path(worktree, root)):
         yield Path(worktree)
 
 

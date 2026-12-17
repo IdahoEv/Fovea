@@ -17,4 +17,4 @@ Fovea's commands are written for Claude Code. On Codex, your wrapper skill (`${C
 
 ## Sandbox writes
 
-Fovea writes records under `${FOVEA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/fovea}/`; `fovea install` allowlists that root and each known repo's git dir in Codex `writable_roots`. If a `fovea` command still fails with `EPERM`, `EROFS`, "Operation not permitted" or "Read-only file system", rerun that exact command with the sandbox bypass your harness offers (escalated permissions), once, and report it. Never skip the record write.
+Fovea writes records under `${FOVEA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/fovea}/`; `fovea install` allowlists that root and the git dirs of the Fovea clone and the owner's configured repos in Codex `writable_roots`. If a `fovea` command still fails with `EPERM`, `EROFS`, "Operation not permitted" or "Read-only file system", rerun that exact command with the sandbox bypass your harness offers (escalated permissions), once, and report it. Never skip the record write.

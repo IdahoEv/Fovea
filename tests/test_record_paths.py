@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
-import os
-import threading
 from pathlib import Path
 
 import pytest
@@ -12,7 +9,7 @@ import pytest
 from conftest import git
 from fovea.lifecycle import workstream
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import locks, paths, query
+from fovea.record import paths, query
 
 
 def test_state_root_honors_xdg_state_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -149,72 +146,10 @@ def test_runtime_files_live_under_state_root_not_git_dir(state_root: Path, workt
     assert gitdir is not None
     assert not (gitdir / "fovea-workstream.json").exists()
     assert not (gitdir / "fovea-pending-launch.json").exists()
-    assert not paths.legacy_sync_state_path(gitdir).exists()
+    assert not (gitdir / "fovea-sync-state.json").exists()
     assert not (gitdir / "fovea-record.lock").exists()
     assert not list(gitdir.glob("fovea-*.lock"))
     assert (paths.state_root() / "locks" / "worktrees").is_dir()
-
-
-def test_record_lock_waits_on_existing_legacy_git_dir_lock(state_root: Path, worktree: Path) -> None:
-    gitdir = paths.git_dir(worktree)
-    assert gitdir is not None
-    legacy = gitdir / paths.RECORD_LOCK_FILENAME
-    legacy.touch()
-    fd = os.open(legacy, os.O_RDWR)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    acquired = threading.Event()
-
-    def contend() -> None:
-        with locks.with_record_lock(worktree):
-            acquired.set()
-
-    thread = threading.Thread(target=contend, daemon=True)
-    try:
-        thread.start()
-        assert not acquired.wait(0.2)
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
-    thread.join(timeout=2)
-    assert acquired.is_set()
-
-
-def test_last_good_falls_back_to_legacy_git_dir_copy(worktree: Path) -> None:
-    import json
-
-    from fovea.record import write as record_write
-
-    env = LifecycleEnv()
-    rec = workstream.create(
-        worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
-    )
-    # Simulate a pre-relocation install: copy lives only in <git-dir>.
-    gitdir = paths.git_dir(worktree)
-    assert gitdir is not None
-    legacy = paths.legacy_last_good_path(gitdir)
-    legacy.write_text(paths.last_good_path(worktree).read_text(encoding="utf-8"), encoding="utf-8")
-    paths.last_good_path(worktree).unlink()
-    assert query.read_last_good(worktree, "Is7-add-widget") is not None
-    # A clobbered legacy rewrite still recovers over the legacy copy.
-    on_disk = json.loads((worktree / ".workstream.json").read_text(encoding="utf-8"))
-    on_disk.pop("id", None)
-    on_disk.pop("title", None)
-    (worktree / ".workstream.json").write_text(json.dumps(on_disk), encoding="utf-8")
-    read = record_write.read_last_good(worktree, "Is7-add-widget")
-    assert read is not None and read["id"] == rec["id"]
-
-
-def test_successful_write_retires_legacy_git_dir_copy(state_root: Path, worktree: Path) -> None:
-    env = LifecycleEnv()
-    workstream.create(
-        worktree, slug="add widget", tickets=[], branch="Is7-add-widget", origin="ticket", env=env
-    )
-    gitdir = paths.git_dir(worktree)
-    assert gitdir is not None
-    legacy = paths.legacy_last_good_path(gitdir)
-    legacy.write_text("{}", encoding="utf-8")
-    workstream.update(worktree, lambda r: {**r, "title": "New title"}, env=env)
-    assert not legacy.exists()
 
 
 def test_destroy_survives_read_only_git_dir(state_root: Path, worktree: Path) -> None:
@@ -226,7 +161,6 @@ def test_destroy_survives_read_only_git_dir(state_root: Path, worktree: Path) ->
     )
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
-    paths.legacy_last_good_path(gitdir).write_text("{}", encoding="utf-8")
     gitdir.chmod(0o555)
     try:
         destroyed = record_write.destroy_workstream(worktree, before_delete=None)
@@ -234,3 +168,4 @@ def test_destroy_survives_read_only_git_dir(state_root: Path, worktree: Path) ->
         gitdir.chmod(0o755)
     assert destroyed is not None
     assert not (worktree / ".workstream.json").exists()
+    assert not paths.last_good_path(worktree).exists()

@@ -42,7 +42,7 @@ Finish and drop destroy linked session records first, then the workstream record
 
 Convert on write, per the [migration table][schema-migrate]: new code reads both formats, and the first write rewrites as v0, assigns `id` and adds the index entry. `<git-dir>/chain` files load read-only. A companion dotfiles PR teaches the five readers (`workstream.py`, `repo_facts.py`, `repo-facts.sh`, `open-pr.sh`, `github-review-state.sh`) to read v0, and ships with Fovea's first real conversion.
 
-The dotfiles writer (`workstream.py`, behind `agent-phase.sh` and `open-pr.sh`) still saves a v0 record back in legacy shape, dropping `id`, `title` and `reviews[]`. Every Fovea write also saves the record to a last-good backup at `<state-root>/worktrees/<hash>/fovea-workstream.json` (per B9 because Codex and `agy` sandboxes mount `.git/` read-only; a copy left in `<git-dir>` by an older Fovea is still read when the state-root copy is absent); reads and writes lay a legacy rewrite over that copy, taking only review progress, PRs and a later stage. Destroy removes it (and any legacy copy).
+The dotfiles writer (`workstream.py`, behind `agent-phase.sh` and `open-pr.sh`) still saves a v0 record back in legacy shape, dropping `id`, `title` and `reviews[]`. Every Fovea write also saves the record to a last-good backup at `<state-root>/worktrees/<hash>/fovea-workstream.json` (per B9 because Codex and `agy` sandboxes mount `.git/` read-only); reads and writes lay a legacy rewrite over that copy, taking only review progress, PRs and a later stage. Destroy removes it.
 
 ### Generated tags
 
@@ -54,7 +54,7 @@ Tags follow [generated displays][schema-tags]: `PLAN`/`WIP`, review group (`L2âœ
 - A push after acceptance leaves a review `accepted`; the record stores no reviewed SHA. Post-merge acceptances count as `planned`.
 - No command records rounds per GitHub bot.
 - Hand-deleted worktrees take their record with them, log no outcome, and leave a stale index entry. Nothing repairs this automatically ([tolerated cleanup][lifecycle-cleanup]).
-- `review-report.json`, `pr-draft.json`, `fovea-pending-launch.json` and `fovea-workstream.json` live under `<state-root>/worktrees/<hash>/` (B9; `pr-draft.json`/`review-report.json` read by `ui/documents.py` via `fovea open-pr`), so sandboxed Codex and `agy` sessions never write `.git/` for them. The per-worktree record lock, kickoff files, launch logs, the PR body file and `fovea sync` state (`fovea-sync-state.json`) likewise live under `<state-root>`; an existing pre-relocation `<git-dir>/fovea-record.lock` is also flocked read-only so old and new versions serialize during upgrade, and a pre-relocation `<git-dir>/fovea-sync-state.json` is read as a fallback and removed on the next write or clear. The only steady-state `<git-dir>` write is `.git/info/exclude` (git's own file, covered by the sandbox allowlist in [0002](0002-code-layout-and-boundaries.md)).
+- `review-report.json`, `pr-draft.json`, `fovea-pending-launch.json` and `fovea-workstream.json` live under `<state-root>/worktrees/<hash>/` (B9; `pr-draft.json`/`review-report.json` read by `ui/documents.py` via `fovea open-pr`), so sandboxed Codex and `agy` sessions never write `.git/` for them. The per-worktree record lock, kickoff files, launch logs, the PR body file and `fovea sync` state (`fovea-sync-state.json`) likewise live under `<state-root>`. The only steady-state `<git-dir>` write is `.git/info/exclude` (git's own file, covered by the sandbox allowlist in [0002](0002-code-layout-and-boundaries.md)).
 
 ## Deferred
 
