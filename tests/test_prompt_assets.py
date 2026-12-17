@@ -302,15 +302,15 @@ def test_sandboxed_backends_retry_on_eperm(backend: str) -> None:
         assert ".bare" in text
 
 
-def test_state_dir_recipe_expands_home_inside_quotes() -> None:
+def test_skills_print_state_dir_with_fovea_command() -> None:
     for path in (
         PROC_SKILLS / "local-review-cycle-procedure" / "SKILL.md",
         SKILLS / "open-pr" / "SKILL.md",
     ):
         text = path.read_text(encoding="utf-8")
-        assert "${XDG_STATE_HOME:-$HOME/.local/state}" in text
-        assert "${XDG_STATE_HOME:-~/.local/state}" not in text
-        assert "python3 -I -c" in text
+        assert "fovea state-dir" in text
+        assert "python3 -I -c" not in text
+        assert "XDG_STATE_HOME" not in text
 
 
 def test_compatibility_policy_does_not_claim_fovea_has_no_version() -> None:

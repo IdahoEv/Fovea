@@ -187,6 +187,22 @@ def test_state_root_writes_refuse_a_symlinked_worktree_state_dir(
     assert list(victim.iterdir()) == []
 
 
+def test_state_dir_command_prints_worktree_state_dir(
+    state_root: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea import cli
+
+    nested = worktree / "src" / "pkg"
+    nested.mkdir(parents=True)
+    assert cli.main(["state-dir", "--dir", str(nested)]) == 0
+    assert capsys.readouterr().out.strip() == str(paths.worktree_state_dir(worktree, state_root))
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    assert cli.main(["state-dir", "--dir", str(outside)]) == 1
+    assert f"{outside.resolve()} is not inside a git worktree" in capsys.readouterr().err
+
+
 def test_destroy_survives_read_only_git_dir(state_root: Path, worktree: Path) -> None:
     from fovea.record import write as record_write
 
