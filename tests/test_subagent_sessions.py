@@ -146,6 +146,42 @@ def test_recovering_a_launch_keeps_an_explicit_link_and_purpose(ws: Path) -> Non
     assert "workstream_id" not in calling(ws, "ses_launched", {})
 
 
+def test_parent_recovery_keeps_an_explicit_link_and_role(ws: Path) -> None:
+    start(ws, "ses_lead", linked=True)
+    failed = calling(ws, "ses_child", {"ses_child": None})
+    assert failed.get("parent_unresolved") is True
+    session_lc.link("opencode-ses_child", "ws-0123456789ab", "lead", reason="takeover", env=ENV)
+
+    child = calling(ws, "ses_child", {"ses_child": "ses_lead"})
+
+    assert (child["workstream_id"], child["role"]) == ("ws-0123456789ab", "lead")
+    assert "parent_unresolved" not in child
+
+
+def test_parent_recovery_keeps_a_talk_purpose_unlinked(ws: Path) -> None:
+    start(ws, "ses_lead", linked=True)
+    calling(ws, "ses_child", {"ses_child": None})
+    session_lc.set_purpose("opencode-ses_child", "talk", source="user", env=ENV)
+
+    child = calling(ws, "ses_child", {"ses_child": "ses_lead"})
+
+    assert (child["purpose"], child["purpose_source"]) == ("talk", "user")
+    assert "workstream_id" not in child and "role" not in child
+    assert "parent_unresolved" not in child
+
+
+def test_recovering_a_launch_keeps_an_unlinked_purpose(ws: Path) -> None:
+    session_lc.prepare_launch(ws, tool="opencode", workstream_id="ws-0123456789ab", role="lead", env=ENV)
+    calling(ws, "ses_top", {"ses_top": None})
+    session_lc.set_purpose("opencode-ses_top", "talk", source="user", env=ENV)
+
+    top = calling(ws, "ses_top", {})
+
+    assert (top["purpose"], top["purpose_source"]) == ("talk", "user")
+    assert "workstream_id" not in top and "role" not in top
+    assert "parent_unresolved" not in top
+
+
 def test_a_child_of_an_unresolved_parent_stays_unresolved_until_the_parent_links(ws: Path) -> None:
     ws_id = start(ws, "ses_lead", linked=True)
     parent = calling(ws, "ses_mid", {"ses_mid": None})

@@ -226,7 +226,7 @@ def start(
         elif apply_existing and rec.get("parent_unresolved"):
             rec.pop("parent_unresolved", None)
             if declaration is not None:
-                outcome["linked"] = _apply_declaration(rec, declaration)
+                outcome["linked"] = _apply_declaration(rec, _preserving_existing_link(declaration, rec))
         _refresh_facts(rec, facts)
         return rec
 
@@ -248,17 +248,21 @@ def _take_pending_launch(cwd: str, tool: str, env: LifecycleEnv) -> Record | Non
     return record_write.take_pending_launch(worktree, tool, now=env.now(), root=env.state_root)
 
 
+def _preserving_existing_link(declaration: Record, existing: Record) -> Record:
+    preserved = dict(declaration)
+    if existing.get("workstream_id") or existing.get("purpose") in UNLINKING_PURPOSES:
+        preserved.pop("workstream_id", None)
+        preserved.pop("role", None)
+    if existing.get("purpose"):
+        preserved.pop("purpose", None)
+        preserved.pop("purpose_source", None)
+    return preserved
+
+
 def _recovered_declaration(existing: Record, pending: Record | None) -> Record | None:
     if pending is None:
         return None
-    declaration = dict(pending)
-    if existing.get("workstream_id"):
-        declaration.pop("workstream_id", None)
-        declaration.pop("role", None)
-    if existing.get("purpose"):
-        declaration.pop("purpose", None)
-        declaration.pop("purpose_source", None)
-    return declaration
+    return _preserving_existing_link(pending, existing)
 
 
 def start_from_pending(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
