@@ -5,13 +5,20 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
 from fovea.adapters.worktree import git
+from fovea.adapters.worktree import landing as probes
 from fovea.commands import prune, runtime
-from fovea.record import paths
+from fovea.commands import worktree_cleanup as cleanup
+from fovea.commands import worktree_guard as guard
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.record import paths, query
+from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
+from fovea.telemetry.events import TelemetryError
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -27,9 +34,13 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     path = sub.add_parser("path", help="Print the path of the worktree holding a branch")
     path.add_argument("branch")
     path.add_argument("--dir", default=".")
-    rm = sub.add_parser("remove", help="Remove a worktree (refuses dirty trees unless --force)")
+    rm = sub.add_parser(
+        "remove", help="Remove a worktree (refuses Fovea-owned or dirty trees unless --cleanup or --force)"
+    )
     rm.add_argument("target", help="Branch name or worktree path")
-    rm.add_argument("--force", action="store_true")
+    mode = rm.add_mutually_exclusive_group()
+    mode.add_argument("--force", action="store_true", help="Remove despite Fovea state or dirty files; leaves records stale")
+    mode.add_argument("--cleanup", action="store_true", help="Remove and close the worktree's Fovea records and sessions")
     rm.add_argument("--dir", default=".")
     prune.register(sub)
 
@@ -120,9 +131,87 @@ def handle(args: argparse.Namespace) -> int:
             return runtime.fail(f"no worktree for {args.target}")
         if target.is_main:
             return runtime.fail("refusing to remove the main checkout")
-        git.remove_worktree(directory, target.path, force=args.force)
-        paths.clear_worktree_state(target.path)
-        print(f"removed: {target.path}")
-        return 0
-    except git.GitError as exc:
+        return _remove(directory, Path(target.path), force=args.force, cleanup_mode=args.cleanup)
+    except (git.GitError, RecordError, TelemetryError, OSError, ValueError) as exc:
         return runtime.fail(str(exc))
+
+
+def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> int:
+    env = runtime.lifecycle_env(directory)
+    host = query.load_host(env.state_root)
+    attached = guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root)
+    main = git.main_worktree(directory) or str(directory)
+    locked = {Path(item).resolve() for item in probes.locked_paths(main)}
+    changed = git.changed_paths(path)
+    guards = guard.collect_guards(attached, changed=changed, locked=path.resolve() in locked)
+    if force:
+        if guards:
+            print(f"warning: --force removes {path} without closing Fovea state:", file=sys.stderr)
+            for item in guards:
+                print(f"  {item.detail}", file=sys.stderr)
+        git.remove_worktree(directory, path, force=True)
+        paths.clear_worktree_state(path, env.state_root)
+        print(f"removed: {path}")
+        return 0
+    if cleanup_mode:
+        blockers = guard.cleanup_blockers(guards)
+        if blockers:
+            return _fail_guards(
+                f"cannot clean up {path}", blockers,
+                hint="fix these first, or use --force to remove it anyway and leave Fovea state stale",
+            )
+        caller_id = runtime.env_caller_session_id()
+        caller = query.read_session(caller_id, env.state_root) if caller_id else None
+        if caller is not None and guard.inside_folder(caller, path.resolve()):
+            return runtime.fail(
+                f"the calling session {caller_id} is inside the worktree being removed; run from outside it",
+                code=3,
+            )
+        if not attached.has_workstream and not attached.sessions:
+            git.remove_worktree(directory, path)
+            paths.clear_worktree_state(path, env.state_root)
+            print(f"removed: {path}")
+            return 0
+        stopped = cleanup.stop_sessions(attached.sessions, caller_id=caller_id)
+        if stopped:
+            return runtime.fail(f"cannot clean up {path}: session {stopped} could not be stopped; nothing removed", code=3)
+        outcome = cleanup.outcome_for(path, attached.record) if attached.has_workstream else "dropped"
+        repo = workstream_lc.repo_of(path)
+        record = attached.record
+        if attached.has_workstream and not attached.workstream_ids:
+            record = workstream_lc.ensure_v0(path, env=env) or record
+        ids = list(attached.workstream_ids)
+        if record is not None and isinstance(record.get("id"), str) and record["id"]:
+            ids = list(dict.fromkeys([*ids, record["id"]]))
+        git.remove_worktree(directory, path)
+        paths.clear_worktree_state(path, env.state_root)
+        cleanup.destroy_sessions(attached.sessions, reason=outcome, env=env)
+        for workstream_id in ids:
+            rid = record.get("id") if isinstance(record, dict) else None
+            cleanup.close_removed(
+                workstream_id,
+                record if rid in (None, "", workstream_id) else None,
+                repo=repo,
+                outcome=outcome,
+                env=env,
+            )
+        print(f"removed: {path}")
+        if ids:
+            print(f"closed: {', '.join(ids)}")
+        return 0
+    if guards:
+        return _fail_guards(
+            f"refusing to remove {path}", guards,
+            hint="stop sessions or run `fovea finish`/`fovea drop`, or use --cleanup to close Fovea state or --force to remove it anyway",
+        )
+    git.remove_worktree(directory, path)
+    paths.clear_worktree_state(path, env.state_root)
+    print(f"removed: {path}")
+    return 0
+
+
+def _fail_guards(headline: str, guards: list[guard.Guard], *, hint: str) -> int:
+    lines = [f"{headline}:"]
+    lines.extend(f"  {item.detail}" for item in guards)
+    lines.append(f"  {hint}")
+    return runtime.fail("\n".join(lines))

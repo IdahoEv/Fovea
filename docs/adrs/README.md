@@ -20,6 +20,7 @@ Provenance: drafted from the owner-local `fovea-m1-decision-map.md`, [`fovea-roa
 | [ADR-0010](0010-telemetry-recording-subset.md) | M1 telemetry recording subset and record-destruction gate | `B8` | `#279`/PR `#285` (`docs/fovea/telemetry-design.md`), `#274` |
 | [ADR-0011](0011-dotfiles-helper-script-dispositions.md) | Dotfiles helper script dispositions | `B9`, `B14` | `Fovea#41`, M1a exit audit |
 | [ADR-0012](0012-herdr-surfaces.md) | herdr panel, footer and jump | `B9`, `B14` | `Fovea#132` |
+| [ADR-0013](0013-worktree-removal-keeps-fovea-state-consistent.md) | Worktree removal keeps Fovea state consistent | — | Fovea smoke run |
 
 ## Shared Terminology
 

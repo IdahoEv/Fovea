@@ -78,7 +78,8 @@ Act on the exit code:
   prune --yes` removes it once landed.
 
 To sweep every merged worktree and branch in the repo, run `fovea worktree prune` (dry run) and
-`fovea worktree prune --yes` to remove.
+`fovea worktree prune --yes` to remove unrecorded leftovers. Recorded workstreams stay for
+`fovea finish`; `fovea worktree prune --cleanup --yes` finishes the merge-proven ones.
 
 ### 3. Report (handoff or failure only)
 

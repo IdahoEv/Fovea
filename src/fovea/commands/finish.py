@@ -51,6 +51,18 @@ def handle(args: argparse.Namespace) -> int:
     env = runtime.lifecycle_env(args.dir)
     if args.cleanup:
         return finish_cleanup.run_scheduled(args, env)
+    return _finish(args, env)
+
+
+def finish_directory(worktree: Path, *, branch: str = "", ticket_closed: bool = False) -> int:
+    """Finish one worktree with no calling session, for batch cleanup paths."""
+    args = argparse.Namespace(
+        dir=str(worktree), branch=branch, ticket_closed=ticket_closed, cleanup="", session="", tool="none"
+    )
+    return _finish(args, runtime.lifecycle_env(worktree))
+
+
+def _finish(args: argparse.Namespace, env: LifecycleEnv) -> int:
     worktree = runtime.worktree_of(args.dir)
     record = workstream_lc.ensure_v0(worktree, env=env) if worktree is not None else None
     pending = finish_cleanup.find(args, worktree, record is not None, env)
