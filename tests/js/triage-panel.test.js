@@ -47,7 +47,7 @@ test("project and host filters combine, and nothing left is no section", () => {
 test("changing a filter runs no command and cycles back to everything", async () => {
   let runs = 0;
   const panel = new TriagePanel(async () => (runs++, ok(payload(entry("a"), entry("b", { project: "acme/b" })))));
-  await panel.refresh();
+  await panel.read();
   const seen = [];
   for (let i = 0; i < 3; i++) {
     panel.cycle("project");
@@ -62,28 +62,91 @@ test("changing a filter runs no command and cycles back to everything", async ()
 test("a failed or unreadable refresh keeps the last good list beside its error", async () => {
   const replies = [ok(payload(entry("a"))), failed("hc is down\n"), ok("not json"), ok(payload(entry("b")))];
   const panel = new TriagePanel(async () => replies.shift());
-  await panel.refresh();
-  await panel.refresh();
+  await panel.read();
+  await panel.read();
   assert.equal(panel.error, "hc is down");
   assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
-  await panel.refresh();
+  await panel.read();
   assert.notEqual(panel.error, "");
   assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
-  await panel.refresh();
+  await panel.read();
   assert.equal(panel.error, "");
   assert.deepEqual(titles(panel.sections()), [["", ["b"]]]);
 });
 
-test("a tick during a refresh is skipped, and a runner that throws does not block the next one", async () => {
+// Lets every promise that can settle without a reply do so.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const commands = (calls) => calls.map((c) => c.args.join(" "));
+const READ = "panel --no-refresh";
+const REFRESH = "refresh --due";
+
+test("a slow refresh does not hold up reads, and each loop skips ticks while it is active", async () => {
   const { calls, run } = held();
   const panel = new TriagePanel(run);
-  const first = panel.refresh();
+  const refresh = panel.refresh();
+  const read = panel.read();
   assert.equal(await panel.refresh(), false);
+  assert.equal(await panel.read(), false);
+  assert.deepEqual(commands(calls), [REFRESH, READ]);
+  calls[1].resolve(ok(payload(entry("local"))));
+  assert.equal(await read, true);
+  assert.deepEqual(titles(panel.sections()), [["", ["local"]]]);
+
+  calls[0].resolve(ok(""));
+  await settle();
+  assert.deepEqual(commands(calls), [REFRESH, READ, READ]);
+  assert.equal(await panel.refresh(), false);
+  calls[2].resolve(ok(payload(entry("local"), entry("remote"))));
+  assert.equal(await refresh, true);
+  assert.deepEqual(titles(panel.sections()), [["", ["local", "remote"]]]);
+  assert.equal(calls.length, 3);
+});
+
+test("a refresh that ends during a read is followed by one more", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const refresh = panel.refresh();
+  const read = panel.read();
+  calls[0].resolve(ok(""));
+  await settle();
+  assert.equal(calls.length, 2);
+  calls[1].resolve(ok(payload(entry("before"))));
+  await read;
+  await settle();
+  assert.deepEqual(commands(calls), [REFRESH, READ, READ]);
+  calls[2].resolve(ok(payload(entry("after"))));
+  await refresh;
+  assert.deepEqual(titles(panel.sections()), [["", ["after"]]]);
+});
+
+test("an unread host is no error, a refresh that breaks is, and both still read the list", async () => {
+  const replies = [{ code: 1, stdout: "tower: not read", stderr: "" }, failed("bad settings\n"), new Error("timed out"), ok("")];
+  const run = async (args) => {
+    if (args[0] === "panel") return ok(payload(entry("a")));
+    const reply = replies.shift();
+    if (reply instanceof Error) throw reply;
+    return reply;
+  };
+  const panel = new TriagePanel(run);
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    panel.data = null;
+    await panel.refresh();
+    seen.push([panel.refreshError, panel.error, panel.sections().length]);
+  }
+  assert.deepEqual(seen, [["", "", 1], ["bad settings", "", 1], ["timed out", "", 1], ["", "", 1]]);
+});
+
+test("a tick during a read is skipped, and a runner that throws does not block the next one", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const first = panel.read();
+  assert.equal(await panel.read(), false);
   assert.equal(calls.length, 1);
   calls[0].reject(new Error("timed out"));
   assert.equal(await first, true);
   assert.equal(panel.error, "timed out");
-  const second = panel.refresh();
+  const second = panel.read();
   assert.equal(calls.length, 2);
   calls[1].resolve(ok(payload()));
   await second;

@@ -5,7 +5,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, panes, run, theme, window as appWindow } from "herdr";
 import { TriagePanel } from "./triage-panel.js";
 
-const REFRESH_MS = 10000;
+const READ_MS = 10000;
+const REFRESH_MS = 60000;
 
 // A terminal without a pane, such as a sub-agent, can only be peeked at.
 function open(terminal) {
@@ -19,16 +20,20 @@ export default class Triage extends View {
     this.panel = new TriagePanel((args) => exec("fovea", args, { timeout: 60000 }));
     this.expanded = new Set();
     if (checking()) return;
-    cx.timer.every(REFRESH_MS, (cx) => {
-      if (appWindow()?.visible !== false) this.refresh(cx);
-    });
-    this.refresh(cx);
+    this.keep(cx, READ_MS, () => this.panel.read());
+    this.keep(cx, REFRESH_MS, () => this.panel.refresh());
   }
 
-  refresh(cx) {
-    cx.spawn(async (cx) => {
-      if (await this.panel.refresh()) cx.notify();
+  // Runs `update` now and on every tick while the window can be seen.
+  keep(cx, ms, update) {
+    const tick = (cx) =>
+      cx.spawn(async (cx) => {
+        if (await update()) cx.notify();
+      });
+    cx.timer.every(ms, (cx) => {
+      if (appWindow()?.visible !== false) tick(cx);
     });
+    tick(cx);
   }
 
   jump(entry, cx) {
@@ -133,7 +138,8 @@ export default class Triage extends View {
   render() {
     const t = theme();
     const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground);
-    const { detail, error, notice } = this.panel;
+    const { detail, notice } = this.panel;
+    const error = this.panel.error || this.panel.refreshError;
     if (detail !== null) {
       return root
         .child(

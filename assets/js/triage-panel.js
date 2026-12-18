@@ -1,4 +1,5 @@
 // State of a Triage List panel, for any UI: the last good read, the filter, and which request is current.
+// `read` is the fast local loop and `refresh` the slow network one; the UI only decides when each ticks.
 // The UI supplies `run(args)`, resolving to { code, stdout, stderr } of one `fovea` command.
 
 export const GROUPS = ["", "project", "host"];
@@ -28,9 +29,11 @@ export class TriagePanel {
     this.run = run;
     this.data = null;
     this.error = "";
+    this.refreshError = "";
     this.notice = null;
     this.detail = null;
     this.filter = { group: "", project: "", host: "" };
+    this.reading = null;
     this.refreshing = false;
     this.jumps = 0;
     this.shows = 0;
@@ -42,19 +45,44 @@ export class TriagePanel {
     return result.stdout;
   }
 
-  // False when another refresh is still running; that one's result stands.
-  async refresh() {
-    if (this.refreshing) return false;
-    this.refreshing = true;
+  // False when another read is still running; that one's result stands.
+  async read() {
+    if (this.reading) return false;
+    this.reading = this.load();
+    await this.reading;
+    this.reading = null;
+    return true;
+  }
+
+  async load() {
     try {
-      this.data = JSON.parse(await this.fovea(["panel"]));
+      this.data = JSON.parse(await this.fovea(["panel", "--no-refresh"]));
       this.error = "";
     } catch (e) {
       this.error = String(e.message ?? e);
-    } finally {
-      this.refreshing = false;
     }
+  }
+
+  // False when another refresh is still running.
+  async refresh() {
+    if (this.refreshing) return false;
+    this.refreshing = true;
+    this.refreshError = await this.refreshDue();
+    // A read that started before the refresh ended may have missed its results.
+    await this.reading;
+    await this.read();
+    this.refreshing = false;
     return true;
+  }
+
+  // A PR or host that could not be read fails the command, but the list marks those rows itself.
+  async refreshDue() {
+    try {
+      const result = await this.run(["refresh", "--due"]);
+      return result.code === 0 ? "" : result.stderr.trim();
+    } catch (e) {
+      return String(e.message ?? e);
+    }
   }
 
   sections() {

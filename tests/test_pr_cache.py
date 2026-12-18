@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -106,15 +107,47 @@ def test_success_after_failure_clears_the_error(state_root: Path, gh: FakeGitHub
 
 
 def test_rate_limit_ends_the_refresh_and_keeps_cached_values(state_root: Path, gh: FakeGitHub) -> None:
-    targets = [target(11), target(12, "ws-000000000002"), target(13, "ws-000000000003")]
+    targets = [target(number, f"ws-0000000000{number}") for number in range(11, 17)]
     pr_cache.refresh(targets, now=T0, fetch=gh)
     gh.results[12] = forge.RateLimited("gh pr view failed: API rate limit exceeded")
     gh.calls.clear()
     report = pr_cache.refresh(targets, now=at(600), fetch=gh)
-    assert gh.calls == [("acme/widget", 11), ("acme/widget", 12)]
-    assert report.rate_limited and report.deferred == [targets[2]]
+    assert sorted(number for _, number in gh.calls) == [11, 12, 13, 14]
+    assert report.rate_limited and report.deferred == targets[4:]
+    assert report.read == [targets[0], targets[2], targets[3]]
     assert cached(12)["read_at"] == T0 and cached(12)["rate_limited"] is True
-    assert cached(13)["attempted_at"] == T0
+    assert cached(13)["read_at"] == at(600) and cached(15)["attempted_at"] == T0
+
+
+def test_due_prs_are_read_four_at_a_time(state_root: Path) -> None:
+    together = threading.Barrier(pr_cache.BATCH, timeout=5)
+    lock, active, most = threading.Lock(), 0, 0
+
+    def fetch(repo: str, number: int) -> PrStatus:
+        nonlocal active, most
+        with lock:
+            active += 1
+            most = max(most, active)
+        together.wait()
+        with lock:
+            active -= 1
+        return PrStatus(number=number, state="open")
+
+    targets = [target(number, f"ws-0000000000{number}") for number in range(11, 19)]
+    assert pr_cache.refresh(targets, now=T0, fetch=fetch).read == targets
+    assert most == 4
+
+
+def test_a_forced_refresh_still_reads_the_prs_before_one_that_is_backing_off(
+    state_root: Path, gh: FakeGitHub
+) -> None:
+    targets = [target(number, f"ws-0000000000{number}") for number in (11, 12, 13)]
+    gh.results[12] = forge.RateLimited("rate limit")
+    pr_cache.refresh([targets[1]], now=T0, fetch=gh)
+    gh.calls.clear()
+    report = pr_cache.refresh(targets, now=at(10), fetch=gh, force=True)
+    assert gh.calls == [("acme/widget", 11)]
+    assert report.read == targets[:1] and report.deferred == targets[1:] and report.rate_limited
 
 
 def test_rate_limited_pr_waits_out_the_backoff_even_when_forced(state_root: Path, gh: FakeGitHub) -> None:
@@ -180,6 +213,17 @@ def test_refresh_command_forces_a_read_and_reports_failures(
     assert "acme/widget#12: refresh failed (gh pr view failed: offline); no values yet" in out.out
     assert cli.main(["refresh"]) == 1
     assert len(gh.calls) == 4
+
+
+def test_refresh_due_skips_prs_read_a_moment_ago(
+    state_root: Path, repo: Path, tmp_path: Path, gh: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_ws_with_pr(repo, tmp_path, "a", 11)
+    monkeypatch.setattr(pr_cache, "fetch_status", gh)
+    for seconds, reads in ((0, 1), (pr_cache.FRESH_FOR - 1, 1), (pr_cache.FRESH_FOR, 2)):
+        monkeypatch.setattr(pr_cache, "utc_now", lambda seconds=seconds: at(seconds))
+        assert cli.main(["refresh", "--due"]) == 0
+        assert len(gh.calls) == reads
 
 
 def test_list_refreshes_due_prs(

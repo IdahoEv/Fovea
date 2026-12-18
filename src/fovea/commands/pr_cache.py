@@ -7,6 +7,7 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,8 @@ from fovea.settings.layers import load_context
 
 FRESH_FOR = 60
 RATE_LIMIT_BACKOFF = 300
+# A rate limit stops the next batch, so this is also how many calls can still hit one.
+BATCH = 4
 
 Fetch = Callable[[str, int], PrStatus]
 SETTLED = ("merged", "closed")
@@ -120,6 +123,24 @@ def _failed_into(
     return entry
 
 
+def _select(
+    found: list[Target], now: str, report: RefreshReport, *, force: bool, root: Path | None
+) -> list[tuple[Target, dict[str, Any] | None]]:
+    """The PRs to read, with their cached entries. One that is backing off defers itself and all after it."""
+    chosen: list[tuple[Target, dict[str, Any] | None]] = []
+    for target in found:
+        previous = target.read(root)
+        if not report.rate_limited and force and _backing_off(previous, now):
+            report.deferred.append(target)
+            report.rate_limited = True
+        elif _due(previous, now, force=force):
+            if report.rate_limited:
+                report.deferred.append(target)
+            else:
+                chosen.append((target, previous))
+    return chosen
+
+
 def refresh(
     found: list[Target],
     *,
@@ -128,33 +149,36 @@ def refresh(
     force: bool = False,
     root: Path | None = None,
 ) -> RefreshReport:
-    """Read each due PR. A failure keeps the last values; a rate limit ends the refresh."""
+    """Read each due PR, a batch at a time. A failure keeps the last values; a rate limit stops later batches."""
+    from concurrent.futures import ThreadPoolExecutor
+
     read = fetch or fetch_status
     report = RefreshReport()
-    for target in found:
-        previous = target.read(root)
-        if report.rate_limited:
-            if _due(previous, now, force=force):
-                report.deferred.append(target)
-            continue
-        if force and _backing_off(previous, now):
-            report.deferred.append(target)
-            report.rate_limited = True
-            continue
-        if not _due(previous, now, force=force):
-            continue
+
+    def attempt(chosen: tuple[Target, dict[str, Any] | None]) -> PrStatus | forge.ForgeError:
         try:
-            status = read(target.repo, target.number)
+            return read(chosen[0].repo, chosen[0].number)
         except forge.ForgeError as exc:
-            limited = isinstance(exc, forge.RateLimited)
-            target.write(_failed_into(previous, target, str(exc), now, limited=limited), root)
-            report.failed.append((target, str(exc)))
-            report.rate_limited = limited
-            continue
-        target.write(_read_into(target, status, now), root)
-        report.read.append(target)
-        if status.state in SETTLED and _record_outcome(target, status, root):
-            report.settled.append(target)
+            return exc
+
+    limited = False
+    with ThreadPoolExecutor(max_workers=BATCH) as pool:
+        for batch in batched(_select(found, now, report, force=force, root=root), BATCH, strict=False):
+            if limited:
+                report.deferred.extend(target for target, _ in batch)
+                continue
+            for (target, previous), result in zip(batch, list(pool.map(attempt, batch)), strict=True):
+                if isinstance(result, forge.ForgeError):
+                    over = isinstance(result, forge.RateLimited)
+                    target.write(_failed_into(previous, target, str(result), now, limited=over), root)
+                    report.failed.append((target, str(result)))
+                    limited = limited or over
+                    continue
+                target.write(_read_into(target, result, now), root)
+                report.read.append(target)
+                if result.state in SETTLED and _record_outcome(target, result, root):
+                    report.settled.append(target)
+    report.rate_limited = report.rate_limited or limited
     return report
 
 
@@ -213,16 +237,17 @@ def describe(target: Target, entry: dict[str, Any] | None, now: str) -> str:
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     cmd = subparsers.add_parser("refresh", help="Read open PRs from GitHub and configured hosts' snapshots now")
     cmd.add_argument("--json", action="store_true")
+    cmd.add_argument("--due", action="store_true", help=f"Skip what was read in the last {FRESH_FOR} seconds")
 
 
 def handle(args: argparse.Namespace) -> int:
     now = utc_now()
     found = targets(query.load_host())
-    report = refresh(found, now=now, force=True)
+    report = refresh(found, now=now, force=not args.due)
     cache = entries(found)
     hosts = collect.collect(
         collect.configured_hosts(load_context()), now=now,
-        local_host_id=JsonlSink(paths.telemetry_dir()).host_id(), force=True,
+        local_host_id=JsonlSink(paths.telemetry_dir()).host_id(), force=not args.due,
     )
     if args.json:
         print(json.dumps({"read_at": now, "rate_limited": report.rate_limited, "prs": [
