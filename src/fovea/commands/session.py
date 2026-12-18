@@ -99,7 +99,7 @@ def _lead_check(args: argparse.Namespace) -> int:
     return 0 if result.outcome in ("is_lead", "took", "running") else 3
 
 
-def caller_id(args: argparse.Namespace, env: LifecycleEnv) -> str:
+def caller_id(args: runtime.SessionArgs, env: LifecycleEnv) -> str:
     try:
         return str(runtime.resolve_session(args, env).record["id"])
     except session_lc.CallingSessionError:

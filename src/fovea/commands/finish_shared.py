@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 
 from fovea.adapters.worktree import git
@@ -17,22 +18,42 @@ EXIT_OK, EXIT_USAGE, EXIT_STOP, EXIT_HANDOFF, EXIT_BLOCKED = 0, 1, 2, 3, 4
 BLOCKER_PATHS_SHOWN = 3
 
 
+@dataclass(frozen=True)
+class FinishRequest:
+    dir: str = "."
+    branch: str = ""
+    ticket_closed: bool = False
+    cleanup: str = ""
+    session: str = ""
+    tool: str = ""
+
+
+@dataclass(frozen=True)
+class FinishResult:
+    code: int
+    reason: str = ""
+    out: str = ""
+    err: str = ""
+
+
 class Handoff(Exception):
     def __init__(self, reason: str, detail: str = "") -> None:
         super().__init__(reason)
         self.reason, self.detail = reason, detail
 
 
-def hand_off(reason: str, detail: str, done: list[str]) -> int:
+def hand_off(reason: str, detail: str, done: list[str]) -> FinishResult:
+    safe_detail = detail.replace(chr(10), "; ")
     print(f"handoff={reason}")
-    print(f"detail={detail.replace(chr(10), '; ')}")
+    print(f"detail={safe_detail}")
     print(f"done={','.join(done)}")
-    return EXIT_HANDOFF
+    summary = f"handoff={reason}" + (f" detail={safe_detail}" if safe_detail else "")
+    return FinishResult(EXIT_HANDOFF, reason=summary)
 
 
-def blocked(blocker: str) -> int:
+def blocked(blocker: str) -> FinishResult:
     print(f"blocked: {blocker}; the workstream stays listed with [!] until a retry finds the worktree clean")
-    return EXIT_BLOCKED
+    return FinishResult(EXIT_BLOCKED, reason=f"blocked: {blocker}")
 
 
 def cleanup_blocker(worktree: Path) -> str:

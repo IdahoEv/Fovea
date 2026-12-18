@@ -62,6 +62,15 @@ def list_sessions(root: Path | None = None) -> list[dict[str, Any]]:
     return sessions
 
 
+def read_last_good_record(
+    worktree: str | Path, workstream_id: str, root: Path | None = None
+) -> dict[str, Any] | None:
+    data = _read_optional(paths.last_good_path(worktree, root))
+    if data is None or data.get("schema_version") != SCHEMA_VERSION or data.get("id") != workstream_id:
+        return None
+    return data
+
+
 def read_last_good(worktree: str | Path, branch: str, root: Path | None = None) -> dict[str, Any] | None:
     """Fovea's own last write of this worktree's record for `branch`, or None when absent, unreadable or stale.
 

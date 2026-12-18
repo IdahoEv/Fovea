@@ -187,6 +187,18 @@ def test_list_table_header_aligns_and_widens_columns() -> None:
     assert table.lines[1].index("longer") == table.header.index("goal")
 
 
+def test_list_table_header_is_suppressed_when_rows_have_different_shapes() -> None:
+    narrow = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}"]\n')
+    wide = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}", "{status}"]\n')
+    rows = [
+        helper_row(ticket="Is1", goal="one"),
+        helper_row(ticket="Is100", goal="two", status="working"),
+    ]
+    table = screens.render_list_table(rows, narrow, row_contexts=[narrow, wide], header=True)
+    assert table.header == ""
+    assert len(table.lines) == 2
+
+
 def test_list_table_header_omits_columns_empty_on_every_row() -> None:
     ctx = settings('ui:\n  templates:\n    list_row: ["{id}", "{ticket}"]\n')
     table = screens.render_list_table([helper_row(kind="standalone", session_id="opencode-ses_1")], ctx, header=True)

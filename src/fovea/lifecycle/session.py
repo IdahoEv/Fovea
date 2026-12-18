@@ -572,7 +572,7 @@ def destroy(session_id: str, *, env: LifecycleEnv, tickets: list[dict[str, str]]
         else:
             fields["transcript_gap"] = "unsupported"
         context = session_context(record)
-        if tickets and record.get("workstream_id"):
+        if tickets:
             context["tickets"] = tickets
         return env.emitter.emit("session.destroyed", fields, context=context)
 
@@ -680,6 +680,25 @@ def resolve_calling(
 
 
 RunningCheck = Callable[[Record], str]
+
+
+def destroy_for_close(
+    session_id: str,
+    *,
+    reason: str,
+    env: LifecycleEnv,
+    tickets: list[dict[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Clear alerts, unlink from a workstream, and destroy a session record during close."""
+    current = query.read_session(session_id, env.state_root)
+    if current is None:
+        return []
+    cleared = attention.clear_session(session_id, cleared_by="destroyed", resolution="cancelled", env=env)
+    linked = bool(current.get("workstream_id"))
+    if linked:
+        unlink(session_id, reason=reason, env=env)
+    destroy(session_id, env=env, tickets=tickets if linked else None)
+    return cleared
 
 
 def release_for_close(

@@ -233,7 +233,7 @@ def render_list_table(
         line = separator.join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True) if width).rstrip()
         lines.append(line)
     header_line = ""
-    if header:
+    if header and len(widths_by_shape) == 1:
         cells, separator, _labels = specs[0]
         shape = (len(cells), separator)
         widths = widths_by_shape[shape]

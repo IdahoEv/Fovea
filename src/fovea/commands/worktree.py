@@ -175,7 +175,7 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
         stopped = cleanup.stop_sessions(attached.sessions, caller_id=caller_id)
         if stopped:
             return runtime.fail(f"cannot clean up {path}: session {stopped} could not be stopped; nothing removed", code=3)
-        outcome = cleanup.outcome_for(path, attached.record) if attached.has_workstream else "dropped"
+        decision = cleanup.outcome_for(path, attached.record) if attached.has_workstream else cleanup.Outcome("dropped")
         repo = workstream_lc.repo_of(path)
         record = attached.record
         if attached.has_workstream and not attached.workstream_ids:
@@ -183,16 +183,26 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
         ids = list(attached.workstream_ids)
         if record is not None and isinstance(record.get("id"), str) and record["id"]:
             ids = list(dict.fromkeys([*ids, record["id"]]))
+        tickets = workstream_lc.ticket_refs(record) if isinstance(record, dict) else None
         git.remove_worktree(directory, path)
         paths.clear_worktree_state(path, env.state_root)
-        cleanup.destroy_sessions(attached.sessions, reason=outcome, env=env)
+        cleanup.close_sessions(
+            attached.sessions,
+            workstream_ids=ids,
+            outcome=decision.outcome,
+            tickets=tickets,
+            caller_id=caller_id,
+            env=env,
+        )
         for workstream_id in ids:
             rid = record.get("id") if isinstance(record, dict) else None
-            cleanup.close_removed(
+            workstream_lc.close_removed(
                 workstream_id,
                 record if rid in (None, "", workstream_id) else None,
                 repo=repo,
-                outcome=outcome,
+                outcome=decision.outcome,
+                drop_reason="removed" if decision.outcome == "dropped" else "",
+                pr_state=decision.pr_state,
                 env=env,
             )
         print(f"removed: {path}")

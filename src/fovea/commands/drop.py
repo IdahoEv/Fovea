@@ -19,7 +19,6 @@ from fovea.adapters.worktree import git
 from fovea.commands import runtime, targets
 from fovea.commands.session import ensure_stopped
 from fovea.contracts import PrFacts
-from fovea.lifecycle import attention
 from fovea.lifecycle import drop as drop_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
@@ -385,19 +384,14 @@ class Step:
 
 
 def _destroy_session(record: dict[str, Any], env: LifecycleEnv) -> str:
-    sid = str(record["id"])
-    if query.read_session(sid, env.state_root) is None:
-        return ""
-    attention.clear_session(sid, cleared_by="destroyed", resolution="cancelled", env=env)
-    if record.get("workstream_id"):
-        session_lc.unlink(sid, reason="dropped", env=env)
-    session_lc.destroy(sid, env=env)
+    session_lc.destroy_for_close(str(record["id"]), reason="dropped", env=env)
     return ""
 
 
 def _destroy_sessions(facts: Facts, env: LifecycleEnv) -> str:
+    tickets = workstream_lc.ticket_refs(facts.record) if facts.record else None
     for record, _ in facts.sessions:
-        _destroy_session(record, env)
+        session_lc.destroy_for_close(str(record["id"]), reason="dropped", env=env, tickets=tickets)
     return ""
 
 

@@ -7,8 +7,6 @@ and leaves Fovea state stale."""
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -23,6 +21,7 @@ from fovea.commands import worktree_guard as guard
 from fovea.contracts import WorktreeFacts
 from fovea.lifecycle import landing as landing_lc
 from fovea.lifecycle import session as session_lc
+from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.record.schema import RecordError
@@ -48,6 +47,8 @@ class Candidate:
     detail: str = ""
     action: str = "remove"
     workstream_id: str = ""
+    record: dict[str, Any] | None = None
+    repo: str = ""
     guard_items: tuple[guard.Guard, ...] = ()
     sessions: tuple[tuple[dict[str, Any], str], ...] = ()
 
@@ -205,9 +206,15 @@ def plan(
             if blockers:
                 found.append(Candidate(entry.id, entry.path, skip=guard.guard_summary(blockers)))
             else:
+                record = attached.record or query.read_last_good_record(entry.path, entry.id, root=root)
+                repo = next(
+                    (str(session.get("repo")) for session, _ in attached.sessions if session.get("repo")),
+                    "",
+                )
                 found.append(Candidate(
                     entry.id, entry.path, detail=f"close stale record {entry.id}", action="close-record",
-                    workstream_id=entry.id, guard_items=tuple(guards), sessions=attached.sessions,
+                    workstream_id=entry.id, record=record, repo=repo, guard_items=tuple(guards),
+                    sessions=attached.sessions,
                 ))
         else:
             found.append(Candidate(
@@ -252,64 +259,85 @@ def _remove(directory: Path, candidate: Candidate, delete_remote: bool, *, force
     return ""
 
 
-def _finish_failure(output: str, rc: int) -> str:
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
-    for prefix in ("handoff=", "stopped=", "blocked:", "error:"):
-        found = next((line for line in lines if line.startswith(prefix)), "")
-        if found:
-            detail = next((line for line in lines if line.startswith("detail=")), "")
-            reason = f"{found} {detail}".strip() if detail else found
-            return reason
-    return f"finish exited {rc}"
-
-
-def _finish_candidate(candidate: Candidate, env: LifecycleEnv) -> str:
-    stopped = cleanup.stop_sessions(candidate.sessions)
+def _finish_candidate(
+    directory: Path, candidate: Candidate, delete_remote: bool, env: LifecycleEnv, caller_id: str
+) -> str:
+    stopped = cleanup.stop_sessions(candidate.sessions, caller_id=caller_id)
     if stopped:
         return f"session {stopped} could not be stopped"
-    buffer = io.StringIO()
-    with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
-        rc = finish.finish_directory(Path(candidate.path), branch=candidate.branch)
-    if rc != 0:
-        return _finish_failure(buffer.getvalue(), rc)
+    result = finish.finish_worktree(Path(candidate.path), branch=candidate.branch, env=env)
+    if result.code != 0:
+        return result.reason or f"finish exited {result.code}"
     remaining = tuple(
         (record, state)
         for record, state in candidate.sessions
         if query.read_session(str(record.get("id", "")), env.state_root) is not None
     )
-    cleanup.destroy_sessions(remaining, reason="finished", env=env)
+    cleanup.close_sessions(remaining, outcome="finished", caller_id=caller_id, env=env)
+    if delete_remote:
+        remote = git.delete_remote_branch(
+            git.main_worktree(directory), candidate.branch, only_at=candidate.head
+        )
+        if remote:
+            return f"branch deleted locally; remote kept: {remote}"
     return ""
 
 
-def _remove_clean(directory: Path, candidate: Candidate, delete_remote: bool, env: LifecycleEnv) -> str:
-    stopped = cleanup.stop_sessions(candidate.sessions)
+def _remove_clean(
+    directory: Path, candidate: Candidate, delete_remote: bool, env: LifecycleEnv, caller_id: str
+) -> str:
+    stopped = cleanup.stop_sessions(candidate.sessions, caller_id=caller_id)
     if stopped:
         return f"session {stopped} could not be stopped"
     left = _remove(directory, candidate, delete_remote)
     if candidate.path and not Path(candidate.path).exists():
-        cleanup.destroy_sessions(candidate.sessions, reason="dropped", env=env)
+        cleanup.close_sessions(candidate.sessions, outcome="dropped", caller_id=caller_id, env=env)
     return left
 
 
-def _close_record_candidate(candidate: Candidate, env: LifecycleEnv) -> str:
-    stopped = cleanup.stop_sessions(candidate.sessions)
+def _close_record_candidate(candidate: Candidate, env: LifecycleEnv, caller_id: str) -> str:
+    stopped = cleanup.stop_sessions(candidate.sessions, caller_id=caller_id)
     if stopped:
         return f"session {stopped} could not be stopped"
-    cleanup.destroy_sessions(candidate.sessions, reason="dropped", env=env)
-    cleanup.close_removed(
-        candidate.workstream_id, None, repo="", outcome="dropped", env=env,
+    tickets = workstream_lc.ticket_refs(candidate.record) if candidate.record else None
+    cleanup.close_sessions(
+        candidate.sessions,
+        workstream_ids=[candidate.workstream_id],
+        outcome="dropped",
+        tickets=tickets,
+        caller_id=caller_id,
+        env=env,
+    )
+    workstream_lc.close_removed(
+        candidate.workstream_id,
+        candidate.record,
+        repo=candidate.repo,
+        outcome="dropped",
+        drop_reason="removed",
+        pr_state="stale",
+        env=env,
     )
     return ""
 
 
-def _run_candidate(directory: Path, candidate: Candidate, args: argparse.Namespace, env: LifecycleEnv) -> str:
+def _run_candidate(
+    directory: Path, candidate: Candidate, args: argparse.Namespace, env: LifecycleEnv,
+    caller_id: str, caller: dict[str, Any] | None,
+) -> str:
+    if (
+        candidate.path
+        and candidate.action != "force"
+        and caller is not None
+        and guard.inside_folder(caller, Path(candidate.path).resolve())
+    ):
+        return f"the calling session {caller_id} is inside the worktree being removed; run from outside it"
     try:
         if candidate.action == "finish":
-            return _finish_candidate(candidate, env)
+            return _finish_candidate(directory, candidate, args.delete_remote, env, caller_id)
         if candidate.action == "close-record":
-            return _close_record_candidate(candidate, env)
+            return _close_record_candidate(candidate, env, caller_id)
         if candidate.action == "remove-clean":
-            return _remove_clean(directory, candidate, args.delete_remote, env)
+            return _remove_clean(directory, candidate, args.delete_remote, env, caller_id)
         if candidate.action == "force":
             return _remove(directory, candidate, args.delete_remote, force=True)
         return _remove(directory, candidate, args.delete_remote)
@@ -324,6 +352,8 @@ def handle(args: argparse.Namespace) -> int:
         candidates = plan(directory, cleanup_mode=args.cleanup, force=args.force, env=env)
     except git.GitError as exc:
         return runtime.fail(str(exc))
+    caller_id = runtime.env_caller_session_id()
+    caller = query.read_session(caller_id, env.state_root) if caller_id else None
     removable = [c for c in candidates if not c.skip]
     for c in candidates:
         where = c.path or "(no worktree)"
@@ -338,7 +368,7 @@ def handle(args: argparse.Namespace) -> int:
         return 0
     failed = 0
     for c in removable:
-        left = _run_candidate(directory, c, args, env)
+        left = _run_candidate(directory, c, args, env, caller_id, caller)
         label = _label(c)
         where = c.path or "(no worktree)"
         if left:

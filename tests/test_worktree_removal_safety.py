@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,16 @@ def spy_closes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     return closes
 
 
+def telemetry_events(state_root: Path, event_type: str) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for file in sorted(paths.telemetry_log_dir(state_root).glob("*.jsonl")):
+        events.extend(
+            line for line in map(json.loads, file.read_text(encoding="utf-8").splitlines())
+            if line.get("type") == event_type
+        )
+    return events
+
+
 def test_remove_refuses_a_recorded_workstream_and_names_the_consequences(
     state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -154,6 +165,36 @@ def test_remove_cleanup_closes_a_merge_proven_workstream_and_keeps_its_branch(
     assert query.read_index(ws["id"]) is None
     assert query.read_session(sid) is None
     assert closes == [(ws["id"], "finished")]
+
+
+def test_remove_cleanup_records_a_refreshed_pr_state_after_merge_proof(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 0
+
+    [closed] = telemetry_events(state_root, "workstream.closed")
+    assert closed["workstream_id"] == ws["id"] and closed["pr_state"] == "refreshed"
+
+
+def test_remove_cleanup_refuses_the_calling_session_inside_the_worktree(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "caller", workstream_id=ws["id"], role="lead")
+    calls = stub_sessions(monkeypatch, {sid: session_lc.RUNNING})
+    monkeypatch.setattr("fovea.commands.runtime.env_caller_session_id", lambda: sid)
+
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 3
+
+    assert f"the calling session {sid} is inside the worktree" in capsys.readouterr().err
+    assert wt.is_dir() and query.read_index(ws["id"]) is not None
+    assert query.read_session(sid) is not None and calls == []
 
 
 def test_remove_cleanup_closes_an_unmerged_workstream_as_dropped(
@@ -284,6 +325,110 @@ def test_prune_cleanup_keeps_a_candidate_when_finish_hands_off(
     out = capsys.readouterr().out
     assert f"KEPT    {BRANCH}" in out and "handoff=shortcut" in out
     assert wt.is_dir() and query.read_index(ws["id"]) is not None
+
+
+def test_prune_cleanup_refuses_the_calling_session_inside_a_candidate(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "caller", workstream_id=ws["id"], role="lead")
+    calls = stub_sessions(monkeypatch, {sid: session_lc.RUNNING})
+    monkeypatch.setattr("fovea.commands.runtime.env_caller_session_id", lambda: sid)
+
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+
+    out = capsys.readouterr().out
+    assert f"KEPT    {BRANCH}" in out and f"the calling session {sid} is inside" in out
+    assert wt.is_dir() and query.read_index(ws["id"]) is not None
+    assert query.read_session(sid) is not None and calls == []
+
+
+def test_prune_cleanup_delete_remote_deletes_a_finished_branch_on_origin(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    make_workstream(wt)
+    head = git_adapter.head_sha(wt, f"refs/heads/{BRANCH}")
+    calls: list[tuple[str, str, str]] = []
+
+    def delete(cwd: str | Path, branch: str, remote: str = "origin", *, only_at: str = "") -> str:
+        calls.append((str(cwd), branch, only_at))
+        return ""
+
+    monkeypatch.setattr("fovea.commands.prune.git.delete_remote_branch", delete)
+
+    assert cli.main([
+        "worktree", "prune", "--cleanup", "--delete-remote", "--yes", "--dir", str(repo),
+    ]) == 0
+
+    assert not wt.exists() and calls == [(str(repo), BRANCH, head)]
+
+
+def test_prune_cleanup_delete_remote_failure_keeps_the_candidate_reported(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    make_workstream(wt)
+    monkeypatch.setattr(
+        "fovea.commands.prune.git.delete_remote_branch", lambda *a, **kw: "remote rejected"
+    )
+
+    assert cli.main([
+        "worktree", "prune", "--cleanup", "--delete-remote", "--yes", "--dir", str(repo),
+    ]) == 1
+
+    out = capsys.readouterr().out
+    assert f"KEPT    {BRANCH}" in out and "remote kept: remote rejected" in out
+
+
+def test_prune_cleanup_reports_a_stopped_finish_verdict_with_its_reason(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    from dataclasses import replace
+
+    from fovea.commands import landing as landing_commands
+
+    real_collect = landing_commands.collect
+    calls: list[str] = []
+
+    def collect(worktree: Path, branch: str) -> Any:
+        calls.append(branch)
+        facts = real_collect(worktree, branch)
+        return facts if len(calls) == 1 else replace(facts, head_matches="ahead")
+
+    monkeypatch.setattr("fovea.commands.landing.collect", collect)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    make_workstream(wt)
+
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+
+    out = capsys.readouterr().out
+    assert f"KEPT    {BRANCH}" in out
+    assert "stopped=local-commits" in out and "unpushed local commits" in out
+
+
+def test_prune_cleanup_logs_a_stale_records_close_with_its_tickets(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt, tickets=[{"provider": "github", "id": "7"}])
+    shutil.rmtree(wt)
+    git(repo, "worktree", "prune")
+    stub_sessions(monkeypatch, {})
+
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+
+    [closed] = telemetry_events(state_root, "workstream.closed")
+    assert closed["workstream_id"] == ws["id"] and closed["outcome"] == "dropped"
+    assert closed["tickets"] == [{"provider": "github", "id": "7"}]
 
 
 def test_prune_cleanup_stops_and_destroys_a_recorded_workstreams_alerting_session(

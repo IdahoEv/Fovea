@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 from typing import Any
@@ -103,7 +102,7 @@ def _release_new_links(
     return released
 
 
-def find(args: argparse.Namespace, worktree: Path | None, has_record: bool, env: LifecycleEnv) -> list[Entry]:
+def find(args: shared.FinishRequest, worktree: Path | None, has_record: bool, env: LifecycleEnv) -> list[Entry]:
     """Pending cleanups for this folder; from a base checkout with no record of its own, the ones it owns."""
     here = (worktree or Path(args.dir)).resolve()
     entries = cleanup_lc.pending(env)
@@ -115,15 +114,22 @@ def find(args: argparse.Namespace, worktree: Path | None, has_record: bool, env:
     return found
 
 
-def resume(args: argparse.Namespace, found: list[Entry], env: LifecycleEnv) -> int:
+def _fail(message: str, code: int) -> shared.FinishResult:
+    runtime.fail(message, code=code)
+    return shared.FinishResult(code, reason=f"error: {message}")
+
+
+def resume(args: shared.FinishRequest, found: list[Entry], env: LifecycleEnv) -> shared.FinishResult:
     if len(found) > 1:
         branches = ", ".join(str((e.cleanup or {})["branch"]) for e in found)
-        return runtime.fail(f"several cleanups are pending; pass --branch with one of: {branches}", code=shared.EXIT_USAGE)
+        return _fail(
+            f"several cleanups are pending; pass --branch with one of: {branches}", shared.EXIT_USAGE
+        )
     [entry] = found
     cleanup = entry.cleanup or {}
     branch, base = str(cleanup["branch"]), str(cleanup["base_worktree"])
     if args.branch and args.branch != branch:
-        return runtime.fail(f"the pending cleanup is for '{branch}', not '{args.branch}'", code=shared.EXIT_USAGE)
+        return _fail(f"the pending cleanup is for '{branch}', not '{args.branch}'", shared.EXIT_USAGE)
     done: list[str] = []
     caller: Record | None = None
     new_notices: list[str] = []
@@ -144,22 +150,22 @@ def resume(args: argparse.Namespace, found: list[Entry], env: LifecycleEnv) -> i
         new_notices = _release_new_links(entry.id, cleanup, caller_session, env)
         shutdown = remove_checkout(entry.id, cleanup, worktree, caller, locked, done, env)
     except shared.Handoff as exc:
-        code = shared.hand_off(exc.reason, exc.detail, done)
+        result = shared.hand_off(exc.reason, exc.detail, done)
         shared.print_closing_notices(new_notices)
-        return code
+        return result
     print(f"Finished {branch} (cleanup resumed): {', '.join(done)}")
     print(f"{'pending' if locked else 'closed'}: {entry.id}")
     print(shutdown)
     shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []) + new_notices)
-    return shared.EXIT_OK
+    return shared.FinishResult(shared.EXIT_OK)
 
 
-def run_scheduled(args: argparse.Namespace, env: LifecycleEnv) -> int:
+def run_scheduled(args: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishResult:
     """The command a session's shutdown runs once its locked checkout is gone: no caller to check or stop."""
     entry = next((e for e in cleanup_lc.pending(env) if e.id == args.cleanup), None)
     if entry is None:
         print("no pending cleanup; nothing to close")
-        return shared.EXIT_OK
+        return shared.FinishResult(shared.EXIT_OK)
     cleanup = entry.cleanup or {}
     done: list[str] = []
     new_notices: list[str] = []
@@ -175,12 +181,12 @@ def run_scheduled(args: argparse.Namespace, env: LifecycleEnv) -> int:
         new_notices = _release_new_links(entry.id, cleanup, "", env)
         remove_checkout(entry.id, cleanup, worktree, None, False, done, env)
     except shared.Handoff as exc:
-        code = shared.hand_off(exc.reason, exc.detail, done)
+        result = shared.hand_off(exc.reason, exc.detail, done)
         shared.print_closing_notices(new_notices)
-        return code
+        return result
     shared.print_closing_notices(new_notices)
     print(f"closed: {entry.id}")
-    return shared.EXIT_OK
+    return shared.FinishResult(shared.EXIT_OK)
 
 
 def _check_checkout(workstream_id: str, worktree: Path, cleanup: dict[str, Any], env: LifecycleEnv) -> str:
