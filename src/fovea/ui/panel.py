@@ -51,6 +51,7 @@ def _entry(
         "detail_id": _detail_id(row, local_host),
         "session_id": row.session_id,
         "host": row.host,
+        "project": row.project,
         "kind": row.kind,
         "glyph": row.glyph,
         "agent": row.agent,

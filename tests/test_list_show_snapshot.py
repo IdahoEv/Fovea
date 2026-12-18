@@ -12,7 +12,8 @@ import pytest
 from conftest import git
 from fovea import cli
 from fovea.adapters.forge import github as forge
-from fovea.commands import discovery, pr_cache, snapshot
+from fovea.commands import discovery, pr_cache, show_scope
+from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import AgentSessionFacts, PrStatus
 from fovea.lifecycle import attention, reviews
 from fovea.lifecycle import pr as pr_lc
@@ -29,7 +30,7 @@ def running(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """Controls the local running check: session id -> state (default unknown)."""
     states: dict[str, str] = {}
 
-    def fake_running_check(caller_session_id: str = "") -> Any:
+    def fake_running_check(caller_session_id: str = "", *_: Any) -> Any:
         return lambda rec: states.get(str(rec.get("id")), "unknown")
 
     monkeypatch.setattr("fovea.commands.runtime.running_check", fake_running_check)
@@ -478,7 +479,7 @@ def test_ended_sessions_are_not_probed(
     session_lc.end(two_agents["sid_b"], reason="exit", env=ENV, destroy_unlinked=False)
     probed: list[str] = []
 
-    def check_factory(caller: str = "") -> Any:
+    def check_factory(caller: str = "", *_: Any) -> Any:
         def check(rec: dict[str, Any]) -> str:
             probed.append(str(rec.get("id")))
             return "running"
@@ -488,6 +489,34 @@ def test_ended_sessions_are_not_probed(
     monkeypatch.setattr("fovea.commands.runtime.running_check", check_factory)
     list_json(capsys)
     assert probed == [two_agents["sid_a"]]
+
+
+@pytest.mark.parametrize("command", [("list", "--json"), ("panel", "--no-refresh")])
+def test_lists_do_not_check_opencode_sessions_they_would_hide(
+    state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    command: tuple[str, ...],
+) -> None:
+    folder = tmp_path / "removed-worktree"
+    folder.mkdir()
+    hidden, flagged, read = (standalone("opencode", n, folder, "implement") for n in ("ses_h", "ses_f", "ses_r"))
+    other = standalone("codex", "thread", folder, "implement")
+    folder.rmdir()
+    attention.raise_session(flagged, cause="question", request="still there?", env=ENV)
+    (state_root / "readings").mkdir(parents=True, exist_ok=True)
+    (state_root / "readings" / f"{read}.json").write_text(json.dumps({"tool": "opencode"}), encoding="utf-8")
+    probed: list[str] = []
+    monkeypatch.setattr(
+        "fovea.commands.runtime.running_check",
+        lambda *_: lambda rec: probed.append(str(rec["id"])) or "unknown",
+    )
+
+    rc, out = run_cli(capsys, *command)
+    assert rc == 0 and flagged in out and hidden not in out
+    assert sorted(probed) == sorted([flagged, read, other])
+
+    probed.clear()
+    assert run_cli(capsys, "snapshot", "--host-json")[0] == 0
+    assert hidden in probed
 
 
 def test_show_session_json_includes_transcript_path(
@@ -579,7 +608,7 @@ def test_list_and_show_use_one_memory_sample_per_command(
     calls.clear()
     rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"])
     assert rc == 0 and out.splitlines()[0].endswith("NA")
-    assert len(calls) == 1
+    assert calls == []
 
     calls.clear()
     rc, out = run_cli(capsys, "show", sid, "--json")
@@ -589,7 +618,7 @@ def test_list_and_show_use_one_memory_sample_per_command(
     calls.clear()
     rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"], "--json")
     assert rc == 0 and json.loads(out)["memory"] == "NA"
-    assert len(calls) == 1
+    assert calls == []
 
     entries = {entry["session_id"]: entry for entry in list_json(capsys) if entry.get("session_id")}
     assert entries[sid]["memory"] == "~630 MB"
@@ -664,9 +693,9 @@ def test_sessions_without_a_recorded_pid_are_na_without_sampling(
 
 def test_an_unlinked_worktree_is_found_by_path_when_branches_collide(monkeypatch: pytest.MonkeyPatch) -> None:
     found = [{"path": "/a/chore", "branch": "chore"}, {"path": "/b/chore", "branch": "chore"}]
-    monkeypatch.setattr(discovery, "unlinked_worktrees", lambda host: found)
+    monkeypatch.setattr(discovery, "unlinked_worktrees", lambda host, **_: found)
 
-    assert snapshot._unlinked_worktree(HostState((), ()), "/b/chore", ".") == found[1]
+    assert show_scope.unlinked_worktree(HostState((), ()), "/b/chore", ".", SettingsResolver()) == found[1]
 
 
 def test_show_resolves_a_remote_unlinked_worktree_path(

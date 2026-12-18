@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import make_repo
+from conftest import git, make_repo
 from fovea.adapters.agent import opencode
 from live_env import Runner, opencode_env, require_binary, runner
 
@@ -64,6 +64,16 @@ def test_session_list_is_scoped_to_the_working_directory(oc: OpenCode, dirs: tup
 
     assert sid in (opencode.listed_native_ids(str(a), oc.run) or [])
     assert sid not in (opencode.listed_native_ids(str(b), oc.run) or [])
+
+
+def test_session_list_covers_every_worktree_of_the_repository(oc: OpenCode, dirs: tuple[Path, Path]) -> None:
+    a, _ = dirs
+    worktree = a.parent / "a-worktree"
+    git(a, "worktree", "add", "-q", "-b", "other", str(worktree))
+    here, there = oc.import_session(a), oc.import_session(worktree.resolve())
+
+    for folder in (a, worktree):
+        assert {here, there} <= (opencode.project_native_ids(str(folder), oc.run) or frozenset())
 
 
 def test_session_list_item_shape(oc: OpenCode, dirs: tuple[Path, Path]) -> None:

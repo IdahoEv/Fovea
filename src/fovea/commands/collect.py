@@ -161,18 +161,21 @@ def _keep(machine: str, host_id: str, data: dict[str, Any], now: str, root: Path
     store.write_cache_host(host_id, {**kept, "machine": machine, "read_at": now, "attempted_at": now}, root)
 
 
-def _collect_one(
-    host: HostConfig, known: dict[str, HerdrMachine], now: str, seen: str, local_host_id: str, root: Path | None
-) -> str:
-    """Returns why the host could not be read, or "" once its snapshot is cached."""
-    failure, data = "", None
-    machine = known.get(host.machine)
+def _probe(host: HostConfig, machine: HerdrMachine | None) -> tuple[dict[str, Any] | None, str]:
+    """The host's snapshot, or None and why it could not be read."""
     try:
         if machine is None:
             raise CollectError(f"no hc machine named {host.machine}")
-        data = _fetch(host, machine)
+        return _fetch(host, machine), ""
     except (herdr.HerdrError, CollectError) as exc:
-        failure = str(exc)
+        return None, str(exc)
+
+
+def _store(
+    host: HostConfig, machine: HerdrMachine | None, data: dict[str, Any] | None, failure: str,
+    now: str, seen: str, local_host_id: str, root: Path | None,
+) -> str:
+    """Returns why the host counts as not read, or "" once its snapshot is cached."""
     with store.host_cache_lock(root):
         if _superseded(host.machine, now, root):
             return failure
@@ -196,20 +199,20 @@ def collect(
     if not due:
         return report
     known: dict[str, HerdrMachine] = {}
-    unavailable = ""
+    probed: list[tuple[dict[str, Any] | None, str]]
     seen = {h.machine: _last_read(h.machine, root) for h in due}
     try:
         known = herdr.machines()
     except herdr.HerdrError as exc:
-        unavailable = str(exc)
-    for host in due:
-        if unavailable:
-            with store.host_cache_lock(root):
-                if not _superseded(host.machine, now, root):
-                    _mark_failed(host.machine, unavailable, now, seen[host.machine], root)
-            failure = unavailable
-        else:
-            failure = _collect_one(host, known, now, seen[host.machine], local_host_id, root)
+        probed = [(None, str(exc))] * len(due)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        # An unreachable host takes its whole timeout, so none waits for another.
+        with ThreadPoolExecutor(max_workers=len(due)) as pool:
+            probed = list(pool.map(lambda h: _probe(h, known.get(h.machine)), due))
+    for host, (data, why) in zip(due, probed, strict=True):
+        failure = _store(host, known.get(host.machine), data, why, now, seen[host.machine], local_host_id, root)
         if failure:
             report.failed.append((host.machine, failure))
         else:

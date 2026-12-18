@@ -11,11 +11,11 @@ from fovea.contracts import WorktreeFacts
 from fovea.record import paths, query
 from fovea.record.query import HostState
 
-ListWorktrees = Callable[[str], tuple[WorktreeFacts, ...]]
+ListWorktrees = Callable[[str, str], tuple[WorktreeFacts, ...]]
 
 
-def _list(repo: str) -> tuple[WorktreeFacts, ...]:
-    return git.list_worktrees(repo, git_dirs=False)
+def _list(repo: str, default: str) -> tuple[WorktreeFacts, ...]:
+    return git.list_worktrees(repo, git_dirs=False, default=default)
 
 
 def _real(path: str) -> str:
@@ -43,8 +43,8 @@ def unlinked_worktrees(
     for repo in query.known_repos(host, root):
         if not Path(repo).is_dir():
             continue
-        checkouts = list_worktrees(repo)
-        base = default_branch(repo) if checkouts else ""
+        base = default_branch(repo)
+        checkouts = list_worktrees(repo, base)
         project = paths.repo_slug(Path(repo))
         for wt in checkouts:
             where = Path(wt.path)

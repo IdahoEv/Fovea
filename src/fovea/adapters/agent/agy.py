@@ -110,6 +110,11 @@ def lock_state(native_id: str, root: Path | None = None) -> str:
         os.close(fd)
 
 
+def held_lock(native_id: str, root: Path | None = None) -> Path | None:
+    """The conversation's lock file while a live process owns it."""
+    return presence_lock(native_id, root) if lock_state(native_id, root) == HELD else None
+
+
 @dataclass(frozen=True)
 class Summary:
     id: str

@@ -12,7 +12,7 @@ from typing import Any
 from fovea import __version__
 from fovea.record import paths, query
 from fovea.record.schema import utc_now
-from fovea.settings.layers import SettingsContext, load_context
+from fovea.settings.layers import LoadLayer, SettingsContext, load_context, load_file_layer
 from fovea.settings.resolve import resolve
 from fovea.telemetry.emitter import DISABLED, Emitter, TelemetrySink
 
@@ -60,10 +60,9 @@ def settings_for(
     *,
     calling_tool: str = "",
     repo_slug: str = "",
-    base_repo_yaml: str | None = None,
-    base_repo_file: str = ".fovea/config.yaml (base branch)",
     xdg_config_home: str | Path | None = None,
     worktree: Path | None = None,
+    load_layer: LoadLayer = load_file_layer,
 ) -> SettingsContext:
     """Settings layers for `cwd` resolved without spawning git (safe on the hook hot path)."""
     wt = worktree if worktree is not None else paths.find_worktree_root(cwd)
@@ -71,10 +70,9 @@ def settings_for(
         return load_context(
             worktree=None,
             repo_slug=repo_slug,
-            base_repo_yaml=base_repo_yaml,
-            base_repo_file=base_repo_file,
             xdg_config_home=xdg_config_home,
             calling_tool=calling_tool,
+            load_layer=load_layer,
         )
     gitdir = paths.git_dir(wt)
     repo = repo_slug or (paths.repo_slug(gitdir) if gitdir is not None else "")
@@ -85,10 +83,9 @@ def settings_for(
         workstream_settings=ws_settings,
         workstream_file=ws_file,
         workstream_error=ws_error,
-        base_repo_yaml=base_repo_yaml,
-        base_repo_file=base_repo_file,
         xdg_config_home=xdg_config_home,
         calling_tool=calling_tool,
+        load_layer=load_layer,
     )
 
 

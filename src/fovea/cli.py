@@ -1,132 +1,81 @@
 """Fovea CLI entry point.
 
-Command modules are imported on demand: `statusline` has a latency budget the full set would spend."""
+Command modules are imported on demand: loading all of them takes longer than most commands run."""
 
 from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from importlib import import_module
 
 Handler = Callable[[argparse.Namespace], int]
 
+# Subcommand to its module in `fovea.commands` and the handler there, in the order the help lists them.
+COMMANDS: dict[str, tuple[str, str]] = {
+    "config": ("config", "handle"),
+    "phase": ("phase", "handle"),
+    "session": ("session", "handle"),
+    "dismiss": ("session", "handle_dismiss"),
+    "takeover": ("takeover", "handle"),
+    "rename": ("describe", "handle"),
+    "summary": ("describe", "handle"),
+    "template": ("template", "handle"),
+    "clear-alert": ("clear", "handle"),
+    "clear-stale": ("clear", "handle"),
+    "list": ("snapshot", "handle"),
+    "show": ("snapshot", "handle"),
+    "snapshot": ("snapshot", "handle"),
+    "refresh": ("pr_cache", "handle"),
+    "project-config": ("project_config", "handle"),
+    "prompt": ("prompt", "handle"),
+    "drop": ("drop", "handle"),
+    "finish": ("finish", "handle"),
+    "install": ("install", "handle_install"),
+    "uninstall": ("install", "handle_uninstall"),
+    "start": ("start", "handle_start"),
+    "discuss": ("start", "handle_discuss"),
+    "state-dir": ("state_dir", "handle"),
+    "open-pr": ("open_pr", "handle"),
+    "request-review": ("request_review", "handle"),
+    "review-unattended": ("review_unattended", "handle"),
+    "merge": ("merge", "handle"),
+    "worktree": ("worktree", "handle"),
+    "statusline": ("statusline", "handle"),
+    "sync": ("sync", "handle"),
+    "tracker": ("tracker", "handle"),
+    "repo-facts": ("repo_facts", "handle"),
+    "pending-actions": ("project_review", "handle_pending"),
+    "project-review-config": ("project_review", "handle_config"),
+    "project-review-apply": ("project_review", "handle_apply"),
+    "panel": ("panel", "handle"),
+    "jump": ("panel", "handle"),
+    "footer": ("panel", "handle"),
+}
 
-def build_parser() -> argparse.ArgumentParser:
-    from fovea.commands import (
-        clear,
-        config,
-        describe,
-        drop,
-        finish,
-        install,
-        merge,
-        open_pr,
-        panel,
-        phase,
-        pr_cache,
-        project_config,
-        project_review,
-        prompt,
-        repo_facts,
-        request_review,
-        review_unattended,
-        session,
-        snapshot,
-        start,
-        state_dir,
-        statusline,
-        sync,
-        takeover,
-        template,
-        tracker,
-        worktree,
-    )
 
+def _parser_of(modules: Iterable[str]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fovea",
         description="Fovea: attention-first agentic software development workflow",
     )
     subparsers = parser.add_subparsers(dest="command")
-    for module in (
-        config, phase, session, takeover, describe, template, clear, snapshot, pr_cache, project_config, prompt,
-        drop, finish, install, start, state_dir, open_pr, request_review, review_unattended, merge, worktree,
-        statusline, sync, tracker, repo_facts, project_review, panel,
-    ):
-        module.register_parser(subparsers)
+    for name in modules:
+        import_module(f"fovea.commands.{name}").register_parser(subparsers)
     return parser
 
 
-def handlers() -> dict[str, Handler]:
-    from fovea.commands import (
-        clear,
-        config,
-        describe,
-        drop,
-        finish,
-        install,
-        merge,
-        open_pr,
-        panel,
-        phase,
-        pr_cache,
-        project_config,
-        project_review,
-        prompt,
-        repo_facts,
-        request_review,
-        review_unattended,
-        session,
-        snapshot,
-        start,
-        state_dir,
-        statusline,
-        sync,
-        takeover,
-        template,
-        tracker,
-        worktree,
-    )
+def build_parser() -> argparse.ArgumentParser:
+    return _parser_of(dict.fromkeys(module for module, _ in COMMANDS.values()))
 
-    return {
-        "config": config.handle,
-        "phase": phase.handle,
-        "session": session.handle,
-        "dismiss": session.handle_dismiss,
-        "finish": finish.handle,
-        "takeover": takeover.handle,
-        "rename": describe.handle,
-        "summary": describe.handle,
-        "template": template.handle,
-        "clear-alert": clear.handle,
-        "clear-stale": clear.handle,
-        "list": snapshot.handle,
-        "show": snapshot.handle,
-        "snapshot": snapshot.handle,
-        "panel": panel.handle,
-        "jump": panel.handle,
-        "footer": panel.handle,
-        "refresh": pr_cache.handle,
-        "prompt": prompt.handle,
-        "install": install.handle_install,
-        "uninstall": install.handle_uninstall,
-        "start": start.handle_start,
-        "discuss": start.handle_discuss,
-        "state-dir": state_dir.handle,
-        "open-pr": open_pr.handle,
-        "request-review": request_review.handle,
-        "review-unattended": review_unattended.handle,
-        "project-config": project_config.handle,
-        "merge": merge.handle,
-        "sync": sync.handle,
-        "drop": drop.handle,
-        "worktree": worktree.handle,
-        "statusline": statusline.handle,
-        "tracker": tracker.handle,
-        "repo-facts": repo_facts.handle,
-        "pending-actions": project_review.handle_pending,
-        "project-review-config": project_review.handle_config,
-        "project-review-apply": project_review.handle_apply,
-    }
+
+def _parse(arguments: list[str]) -> argparse.Namespace:
+    if arguments and arguments[0] in COMMANDS:
+        args, unknown = _parser_of([COMMANDS[arguments[0]][0]]).parse_known_args(arguments)
+        if not unknown:
+            return args
+    # Only the full parser's usage line names every subcommand.
+    return build_parser().parse_args(arguments)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -138,12 +87,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return statusline.run()
     from fovea.commands import runtime
 
-    parser = build_parser()
-    args = parser.parse_args(arguments)
-    handler = handlers().get(args.command or "")
-    if handler is None:
-        parser.print_help()
+    args = _parse(arguments)
+    if not args.command:
+        build_parser().print_help()
         return 0
+    module, name = COMMANDS[args.command]
+    handler: Handler = getattr(import_module(f"fovea.commands.{module}"), name)
     runtime.register_project_here(getattr(args, "dir", None))
     try:
         return handler(args)

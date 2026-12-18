@@ -608,6 +608,7 @@ def test_unresolvable_base_ref_fails_c3_commands(
     assert cli.main(["config", "explain", "--checks", "--dir", str(repo), "--json"]) == 2
     assert "cannot resolve base branch" in capsys.readouterr().err
 
+    from fovea.lifecycle import pr as pr_lc
     from fovea.lifecycle import workstream as workstream_lc
     from fovea.lifecycle.context import LifecycleEnv
 
@@ -619,6 +620,10 @@ def test_unresolvable_base_ref_fails_c3_commands(
         origin="ticket",
         env=LifecycleEnv(),
     )
+    # Nothing can be ready to merge without a PR, so the list doesn't need the base branch yet.
+    assert cli.main(["list", "--json"]) == 0
+    capsys.readouterr()
+    pr_lc.record_pr(repo, number=5, state="open", env=LifecycleEnv())
     assert cli.main(["list", "--json"]) == 2
     assert "cannot resolve base branch" in capsys.readouterr().err
 

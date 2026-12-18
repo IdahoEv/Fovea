@@ -5,17 +5,19 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
 from fovea.adapters.agent import agy, claude, codex, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
+from fovea.commands.agent_locks import AgentLocks
+from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import StopResult
 from fovea.lifecycle import projects
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
-from fovea.lifecycle.context import settings_for as _hook_settings_for
 from fovea.record import paths, query
 from fovea.settings.layers import SettingsContext
 
@@ -59,29 +61,12 @@ def settings_for(
     worktree: Path | None = None,
     base_ref: str = "",
 ) -> SettingsContext:
-    wt = worktree if worktree is not None else paths.find_worktree_root(cwd)
-    gitdir = paths.git_dir(wt) if wt is not None else None
-    base_yaml: str | None = None
-    base_file = ".fovea/config.yaml (base branch)"
-    if base_config_path:
-        bp = Path(base_config_path)
-        if not bp.is_file():
-            raise FileNotFoundError(f"--base-config file not found: {bp}")
-        base_yaml = bp.read_text(encoding="utf-8")
-        base_file = f"{bp} (base branch)"
-    elif wt is not None and gitdir is not None and (paths.common_dir(gitdir) / "objects").is_dir():
-        ref = base_ref or git.base_ref(wt)
-        base_yaml = git.show_file(wt, ref, ".fovea/config.yaml")
-        base_file = f"{ref}:.fovea/config.yaml (base branch)"
-    return _hook_settings_for(
-        cwd,
-        calling_tool=calling_tool,
-        repo_slug=repo_slug,
-        base_repo_yaml=base_yaml,
-        base_repo_file=base_file,
-        xdg_config_home=xdg_config_home,
-        worktree=wt,
+    """One folder's settings. A command that needs several shares a `SettingsResolver`."""
+    resolver = SettingsResolver(
+        calling_tool=calling_tool, repo_slug=repo_slug, xdg_config_home=xdg_config_home, base_ref=base_ref,
+        base_config_path=base_config_path,
     )
+    return resolver.settings_for(cwd, worktree=worktree)
 
 
 class ClaudeProbe:
@@ -138,13 +123,29 @@ class OpenCodeProbe:
     tool = "opencode"
     can_schedule_shutdown = False
 
-    def __init__(self) -> None:
-        self._lists: dict[str, list[str] | None] = {}
+    def __init__(self, expected: Iterable[Record] = ()) -> None:
+        """`expected` are the sessions the command will check, so the first lookup by ID can start them all."""
+        self._expected = [r for r in expected if r.get("tool") == self.tool]
+        self._lists: dict[str, frozenset[str] | None] = {}
+        self._found: dict[str, bool | None] = {}
 
-    def _listed(self, cwd: str) -> list[str] | None:
-        if cwd not in self._lists:
-            self._lists[cwd] = opencode.listed_native_ids(cwd)
-        return self._lists[cwd]
+    def _listed(self, cwd: str) -> frozenset[str] | None:
+        worktree = paths.find_worktree_root(cwd)
+        gitdir = paths.git_dir(worktree) if worktree is not None else None
+        project = str(paths.common_dir(gitdir)) if gitdir is not None else cwd
+        if project not in self._lists:
+            self._lists[project] = opencode.project_native_ids(cwd)
+        return self._lists[project]
+
+    def _exists(self, native_id: str) -> bool | None:
+        if native_id not in self._found:
+            wanted = {native_id}
+            for record in self._expected:
+                native, cwd = str(record.get("native_id", "")), str(record.get("cwd", ""))
+                if native and cwd and opencode.unlisted(native, cwd, self._listed):
+                    wanted.add(native)
+            self._found.update(opencode.sessions_exist(sorted(wanted - self._found.keys())))
+        return self._found[native_id]
 
     def env_native_id(self) -> str:
         return opencode.env_native_id()
@@ -161,6 +162,7 @@ class OpenCodeProbe:
             str(record.get("cwd", "")),
             caller_native_id=caller_native_id,
             listed=self._listed,
+            exists=self._exists,
         )
 
     def stop_session(self, record: Record) -> StopResult:
@@ -176,8 +178,8 @@ class CodexProbe:
     tool = "codex"
     can_schedule_shutdown = False
 
-    def __init__(self) -> None:
-        self._states: dict[str, codex.Liveness] | None = None
+    def __init__(self, locks: AgentLocks | None = None) -> None:
+        self._locks = locks or AgentLocks()
 
     def env_native_id(self) -> str:
         return codex.env_native_id()
@@ -190,9 +192,7 @@ class CodexProbe:
         native = str(record.get("native_id", ""))
         if caller_native_id and native == caller_native_id:
             return session_lc.RUNNING
-        if self._states is None:
-            self._states = codex.liveness_map(codex.config_dir())
-        return self._states.get(native, codex.Liveness(codex.UNKNOWN)).state
+        return self._locks.codex().get(native, codex.Liveness(codex.UNKNOWN)).state
 
     def stop_session(self, record: Record) -> StopResult:
         return codex.stop_session(str(record.get("native_id", "")))
@@ -248,7 +248,11 @@ PROBES: dict[str, type[Probe]] = {
 }
 
 
-def probe_for(tool: str) -> Probe | None:
+def probe_for(tool: str, locks: AgentLocks | None = None, expected: Iterable[Record] = ()) -> Probe | None:
+    if tool == CodexProbe.tool:
+        return CodexProbe(locks)
+    if tool == OpenCodeProbe.tool:
+        return OpenCodeProbe(expected)
     cls = PROBES.get(tool)
     return cls() if cls is not None else None
 
@@ -260,14 +264,18 @@ def env_caller_session_id() -> str:
     return session_lc.session_id_of(tool, native) if native else ""
 
 
-def running_check(caller_session_id: str = "") -> session_lc.RunningCheck:
+def running_check(
+    caller_session_id: str = "", locks: AgentLocks | None = None, expected: Sequence[Record] = ()
+) -> session_lc.RunningCheck:
+    """`locks` is shared by a command that also joins terminals, so both ask for lock holders once.
+    `expected` are the sessions it will check, which lets slow checks run together."""
     caller_native = caller_session_id.partition("-")[2]
     probes: dict[str, Probe | None] = {}
 
     def check(record: Record) -> str:
         tool = str(record.get("tool", ""))
         if tool not in probes:
-            probes[tool] = probe_for(tool)
+            probes[tool] = probe_for(tool, locks, [r for r in expected if r.get("id") != caller_session_id])
         probe = probes[tool]
         if probe is None:
             return session_lc.UNKNOWN
@@ -289,7 +297,9 @@ def calling_tool(args: SessionArgs) -> str:
     return str(args.tool or detect.calling_tool(os.environ))
 
 
-def resolve_session(args: SessionArgs, env: LifecycleEnv) -> session_lc.Resolution:
+def resolve_session(
+    args: SessionArgs, env: LifecycleEnv, locks: AgentLocks | None = None
+) -> session_lc.Resolution:
     tool = calling_tool(args)
     probe = probe_for(tool)
     if probe is None:
@@ -303,7 +313,7 @@ def resolve_session(args: SessionArgs, env: LifecycleEnv) -> session_lc.Resoluti
         process = claude.process_for_session(native) if native else None
     elif tool == "codex":
         native = str(args.session).partition("-")[2] if args.session else codex.env_native_id()
-        live = codex.liveness(native, codex.config_dir()) if native else None
+        live = (locks or AgentLocks()).codex().get(native) if native else None
         started = claude.process_start(live.pid) if live and live.pid else ""
         process = (live.pid, started) if live and live.pid else None
     resolution = session_lc.resolve_calling(

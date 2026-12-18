@@ -128,6 +128,11 @@ def _terminal(data: Any) -> TerminalFacts | None:
     )
 
 
+def terminal(address: str, *, timeout: float = LOCAL_TIMEOUT) -> TerminalFacts | None:
+    """One of this core's terminals, or None once its program has ended."""
+    return _terminal(_call_json(["get", address], timeout=timeout))
+
+
 def terminals(*, timeout: float = LOCAL_TIMEOUT) -> list[TerminalFacts]:
     """This core's own live terminals. One that ends while being read is left out."""
     data = _call_json(["ls"], timeout=timeout)
@@ -140,7 +145,7 @@ def terminals(*, timeout: float = LOCAL_TIMEOUT) -> list[TerminalFacts]:
         if not address or "/" in address:
             continue
         try:
-            facts = _terminal(_call_json(["get", address], timeout=timeout))
+            facts = terminal(address, timeout=timeout)
         except HerdrError:
             continue
         if facts is not None:

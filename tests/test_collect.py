@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ import pytest
 from fovea import cli
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
-from fovea.commands import collect
+from fovea.commands import collect, pr_cache
 from fovea.record import paths, query, store
 from fovea.settings.layers import load_context
 from fovea.ui import triage
@@ -357,6 +358,60 @@ def test_refresh_forces_collection_and_fails_when_a_host_does(
     assert cli.main(["refresh", "--json"]) == 1
     hosts = json.loads(capsys.readouterr().out)["hosts"]
     assert [(h["machine"], "timed out" in h["error"]) for h in hosts] == [("tower", True)]
+
+
+def test_hosts_are_probed_together_and_written_one_at_a_time(hc: FakeHc, monkeypatch: pytest.MonkeyPatch) -> None:
+    cores = {"attic": ("a" * 32, "1" * 32), "cellar": ("c" * 32, "2" * 32), "tower": (CORE, REMOTE)}
+    hc.machines = {name: core for name, (core, _) in cores.items()}
+    together = threading.Barrier(3, timeout=5)
+
+    def answer(argv: list[str], **kwargs: Any) -> CommandResult:
+        if argv[1] != "exec":
+            return hc(argv, **kwargs)
+        together.wait()
+        name = argv[argv.index("--on") + 1]
+        if name == "cellar":
+            return CommandResult(5, "", "unreachable")
+        return CommandResult(0, json.dumps(payload(herdr_core_id=cores[name][0], host_id=cores[name][1])), "")
+
+    monkeypatch.setattr(herdr, "_run", answer)
+    unlocked: list[str] = []
+    write = store.write_cache_host
+
+    def write_locked(host_id: str, *args: Any) -> None:
+        with (paths.state_root() / "cache" / "hosts.lock").open() as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                unlocked.append(host_id)
+            except BlockingIOError:
+                pass
+        write(host_id, *args)
+
+    monkeypatch.setattr(store, "write_cache_host", write_locked)
+
+    report = run(hosts=[collect.HostConfig(name) for name in ("tower", "cellar", "attic")])
+
+    assert report.collected == ["tower", "attic"] and [name for name, _ in report.failed] == ["cellar"]
+    assert {h["machine"] for h in query.list_cache_hosts()} == set(cores) and unlocked == []
+    assert query.read_host_bindings() == {CORE: REMOTE, "a" * 32: "1" * 32}
+
+
+def test_refresh_due_skips_a_host_read_a_moment_ago(
+    hc: FakeHc, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(tmp_path)
+    monkeypatch.setattr(pr_cache, "utc_now", lambda: T0)
+    assert cli.main(["refresh", "--due"]) == 0
+    calls = len(hc.calls)
+    assert calls > 0
+
+    monkeypatch.setattr(pr_cache, "utc_now", lambda: T1)
+    assert cli.main(["refresh", "--due"]) == 0
+    assert len(hc.calls) == calls
+
+    monkeypatch.setattr(pr_cache, "utc_now", lambda: T2)
+    assert cli.main(["refresh", "--due"]) == 0
+    assert len(hc.calls) == 2 * calls
 
 
 def test_the_external_deadline_ends_a_hung_hc(

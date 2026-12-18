@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from conftest import git, make_repo
 from fakes import install_fakes
 from fovea import cli
 from fovea.adapters import exec as ex
+from fovea.adapters.host import footprint
 from fovea.adapters.host import memory as mg
 from fovea.commands import start as cmd_start
 from fovea.contracts import AgentSessionFacts
@@ -147,6 +150,95 @@ def test_parse_top_mem_and_sample_footprint_darwin_only() -> None:
     assert calls == [mg.TOP_CMD]
     assert fp == {300: 6800 * 1024, 301: int(1.5 * 1024 * 1024)}
     assert 500 not in fp
+
+
+# ---- footprint from libproc -------------------------------------------------
+
+
+def live_ps(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Stands in for the real runner, so the code under test believes it is reading this host."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: Any) -> ex.CommandResult:
+        calls.append(argv)
+        return ok_res({"ps": PS, "top": TOP_OUT}.get(argv[0], "1\n"))
+
+    monkeypatch.setattr(mg, "_LIVE_RUN", run)
+    return calls
+
+
+def test_footprint_comes_from_libproc_without_running_top(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = live_ps(monkeypatch)
+
+    found = mg.sample_footprint(
+        {300, 301, 302}, run=mg._LIVE_RUN, platform="darwin", env={},
+        load_reader=lambda: {300: 700, 302: 5}.get,
+    )
+
+    # 301 has exited or belongs to another user.
+    assert found == {300: 700, 302: 5} and calls == []
+
+
+def test_a_pid_libproc_cannot_read_counts_its_resident_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = live_ps(monkeypatch)
+    monkeypatch.setattr(footprint, "libproc_reader", lambda: {300: 1024, 301: 1024, 303: 1024}.get)
+    session = AgentSessionFacts(tool="claude", native_id="c1", pid=300, running_state="running")
+
+    sample = mg.sample_memory([session], run=mg._LIVE_RUN, platform="darwin", env={}, sessions_only=True)
+
+    assert sample.per_session_rss_mb == {"claude-c1": (3 * 1024 + 50000) // 1024}
+    assert [c[0] for c in calls] == ["ps"]
+
+
+def test_top_is_the_fallback_when_libproc_cannot_load(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = live_ps(monkeypatch)
+
+    found = mg.sample_footprint({300}, run=mg._LIVE_RUN, platform="darwin", env={}, load_reader=lambda: None)
+
+    assert found == {300: 6800 * 1024} and calls == [mg.TOP_CMD]
+
+
+def test_fixture_and_injected_processes_never_read_this_hosts_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse() -> Any:
+        raise AssertionError("read the real host")
+
+    def injected(argv: list[str], **_: Any) -> ex.CommandResult:
+        return ok_res(TOP_OUT)
+
+    live_ps(monkeypatch)
+    for run, env in ((injected, {}), (mg._LIVE_RUN, {"MEM_GUARD_PS_FIXTURE": "/fixture"})):
+        assert mg.sample_footprint({300}, run=run, platform="darwin", env=env, load_reader=refuse) == {300: 6800 * 1024}
+
+
+def test_libproc_that_cannot_load_gives_no_reader() -> None:
+    assert footprint.libproc_reader("/nonexistent/libproc.dylib") is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="libproc is macOS only")
+def test_libproc_reads_this_process_and_not_a_missing_one() -> None:
+    read = footprint.libproc_reader()
+    assert read is not None
+    own = read(os.getpid())
+    # More than a bare interpreter's minimum and less than any plausible test process.
+    assert own is not None and 1024 < own < 8 * 1024 * 1024
+    assert read(2**30) is None
+
+
+def test_a_session_only_sample_reads_neither_the_host_nor_other_agents() -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str], **_: Any) -> ex.CommandResult:
+        calls.append(argv)
+        return ok_res(PS) if argv[0] == "ps" else ok_res("", returncode=1)
+
+    session = AgentSessionFacts(tool="agy", native_id="a1", pid=400, running_state="running")
+    full = mg.sample_memory([session], run=runner, platform="linux", env={})
+    calls.clear()
+    only = mg.sample_memory([session], run=runner, platform="linux", env={}, sessions_only=True)
+
+    assert only.per_session_rss_mb == full.per_session_rss_mb == {"agy-a1": 120000 // 1024}
+    assert only.total_agent_rss_mb == 120000 // 1024 < full.total_agent_rss_mb
+    assert [c[0] for c in calls] == ["ps"]
 
 
 # ---- AC3: process-tree attribution & shared-server NA -----------------------

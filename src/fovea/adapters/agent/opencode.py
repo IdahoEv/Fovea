@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,9 @@ TOOL = "opencode"
 RUNNING = "running"
 REMOVED = "removed"
 UNKNOWN = "unknown"
+
+# Each lookup by ID is its own process and most of its time is startup.
+LOOKUP_WORKERS = 4
 
 Runner = Callable[..., ex.CommandResult]
 
@@ -38,10 +41,8 @@ def _time_of(item: dict[str, Any]) -> float:
     return 0.0
 
 
-def list_sessions(
-    cwd: str, run: Runner = ex.run, *, timeout: float = 30.0
-) -> list[dict[str, Any]] | None:
-    """Sessions OpenCode lists for `cwd`, newest first; None if the list can't be read."""
+def _project_sessions(cwd: str, run: Runner, timeout: float) -> list[dict[str, Any]] | None:
+    """Top-level sessions of `cwd`'s project, which is every worktree of its repository."""
     try:
         res = run(["opencode", "session", "list", "--format", "json"], cwd=cwd, timeout=timeout)
     except (OSError, TimeoutError, subprocess.TimeoutExpired):
@@ -54,13 +55,25 @@ def list_sessions(
         return None
     if not isinstance(data, list):
         return None
+    return [item for item in data if isinstance(item, dict) and isinstance(item.get("id"), str)]
+
+
+def project_native_ids(cwd: str, run: Runner = ex.run, *, timeout: float = 30.0) -> frozenset[str] | None:
+    items = _project_sessions(cwd, run, timeout)
+    return None if items is None else frozenset(str(item["id"]) for item in items)
+
+
+def list_sessions(
+    cwd: str, run: Runner = ex.run, *, timeout: float = 30.0
+) -> list[dict[str, Any]] | None:
+    """Sessions OpenCode lists for `cwd` itself, newest first; None if the list can't be read."""
+    found = _project_sessions(cwd, run, timeout)
+    if found is None:
+        return None
     target = str(Path(cwd).resolve())
     items = [
-        item
-        for item in data
-        if isinstance(item, dict)
-        and isinstance(item.get("id"), str)
-        and (not item.get("directory") or str(Path(str(item["directory"])).resolve()) == target)
+        item for item in found
+        if not item.get("directory") or str(Path(str(item["directory"])).resolve()) == target
     ]
     items.sort(key=_time_of, reverse=True)
     return items
@@ -99,6 +112,15 @@ def session_exists(native_id: str, run: Runner = ex.run) -> bool | None:
     return False if _not_found(res) else None
 
 
+def sessions_exist(native_ids: Iterable[str], run: Runner = ex.run) -> dict[str, bool | None]:
+    # Imported here because it slows the start of every command that never looks a session up.
+    from concurrent.futures import ThreadPoolExecutor
+
+    ids = list(native_ids)
+    with ThreadPoolExecutor(max_workers=LOOKUP_WORKERS) as pool:
+        return dict(zip(ids, pool.map(lambda native_id: session_exists(native_id, run), ids), strict=True))
+
+
 def parent_native_id(native_id: str, run: Runner = ex.run) -> str | None:
     """The session that spawned this one as a subagent; "" for a top-level session, None when that can't be told."""
     try:
@@ -117,28 +139,34 @@ def parent_native_id(native_id: str, run: Runner = ex.run) -> str | None:
     return str(found.get("parentID") or "")
 
 
+def unlisted(native_id: str, cwd: str, listed: Callable[[str], Collection[str] | None]) -> bool:
+    """Whether only a lookup by ID can tell that the session is gone: its directory can't be listed from, or
+    the list, which holds top-level sessions only, lacks it. A list that can't be read tells nothing."""
+    if not Path(cwd).is_dir():
+        return True
+    ids = listed(cwd)
+    return ids is not None and native_id not in ids
+
+
 def running_state(
     native_id: str,
     cwd: str,
     *,
     caller_native_id: str = "",
     run: Runner = ex.run,
-    listed: Callable[[str], list[str] | None] | None = None,
+    listed: Callable[[str], Collection[str] | None] | None = None,
+    exists: Callable[[str], bool | None] | None = None,
 ) -> str:
-    """Absent from the list is `removed`; the calling session is `running`; anything else listed is
-    `unknown` ("can't tell") until M1b joins herdr's live terminal state. The list is per directory,
-    so a session whose directory is gone is looked up by ID instead."""
+    """A session OpenCode no longer has is `removed`; the calling session is `running`; anything else is
+    `unknown` ("can't tell") until herdr's live terminal state is joined."""
     if not cwd:
         return UNKNOWN
     if caller_native_id and native_id == caller_native_id:
         return RUNNING
-    if not Path(cwd).is_dir():
-        return REMOVED if session_exists(native_id, run) is False else UNKNOWN
-    ids = listed(cwd) if listed is not None else listed_native_ids(cwd, run)
-    if ids is None:
+    if not unlisted(native_id, cwd, listed or (lambda folder: project_native_ids(folder, run))):
         return UNKNOWN
-    # The list holds top-level sessions only, so a subagent's child session is looked up by ID.
-    return REMOVED if native_id not in ids and session_exists(native_id, run) is False else UNKNOWN
+    found = exists(native_id) if exists is not None else session_exists(native_id, run)
+    return REMOVED if found is False else UNKNOWN
 
 
 def stop_session(native_id: str) -> StopResult:

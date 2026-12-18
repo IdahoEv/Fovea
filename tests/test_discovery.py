@@ -13,9 +13,19 @@ import pytest
 
 from conftest import git, make_repo
 from fovea import cli, hook
+from fovea.adapters.worktree import git as git_adapter
 from fovea.commands import discovery
+from fovea.commands.settings_resolver import SettingsResolver
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
+
+
+def _bare_project(tmp_path: Path) -> Path:
+    source = make_repo(tmp_path / "source")
+    project = tmp_path / "project"
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(project / ".git"))
+    git(project / ".git", "worktree", "add", "-q", str(project / "main"), "main")
+    return project
 
 
 def registered(state_root: Path) -> set[str]:
@@ -86,10 +96,7 @@ def test_plain_layout_lists_only_unrecorded_worktrees(
 def test_bare_layout_excludes_the_main_checkout(
     state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source = make_repo(tmp_path / "source")
-    project = tmp_path / "project"
-    git(tmp_path, "clone", "-q", "--bare", str(source), str(project / ".git"))
-    git(project / ".git", "worktree", "add", "-q", str(project / "main"), "main")
+    project = _bare_project(tmp_path)
     git(project / ".git", "worktree", "add", "-q", "-b", "Is3-thing", str(project / "Is3-thing"))
     monkeypatch.chdir(project / "main")
 
@@ -98,6 +105,22 @@ def test_bare_layout_excludes_the_main_checkout(
     assert [(w["path"], w["branch"], w["repo"]) for w in found] == [
         (str(project / "Is3-thing"), "Is3-thing", str((project / ".git").resolve()))
     ]
+
+
+def test_a_bare_repositorys_default_branch_is_read_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _bare_project(tmp_path)
+    git(project / ".git", "worktree", "add", "-q", "-b", "Is3-thing", str(project / "Is3-thing"))
+    asked: list[str] = []
+    real = git_adapter.default_branch
+    monkeypatch.setattr(git_adapter, "default_branch", lambda cwd, *a: asked.append(str(cwd)) or real(cwd, *a))
+    host = HostState(sessions=({"id": "claude-1", "cwd": str(project / "main")},), workstreams=())
+    resolver = SettingsResolver()
+
+    for _ in range(2):
+        found = discovery.unlinked_worktrees(host, root=tmp_path, default_branch=resolver.default_branch)
+
+    assert [w["branch"] for w in found] == ["Is3-thing"]
+    assert asked == [str((project / ".git").resolve())]
 
 
 def test_repos_named_by_records_are_scanned_and_vanished_repos_skipped(state_root: Path, tmp_path: Path) -> None:

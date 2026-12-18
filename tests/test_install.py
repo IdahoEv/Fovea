@@ -809,6 +809,8 @@ def test_herdr_mods_are_installed_only_where_herdr_app_has_run(
     assert rc == 0 and (app / "mods" / "fovea" / "main.js").is_file()
     assert (app / "mods" / "fovea" / "glyph-workstream.svg").is_file()
     assert (app / "mods" / "fovea-footer" / "mod.json").is_file()
+    shared = (ROOT / "assets" / "js" / "triage-panel.js").read_text(encoding="utf-8")
+    assert (app / "mods" / "fovea" / "triage-panel.js").read_text(encoding="utf-8") == shared
     run(capsys, "uninstall")
     assert not (app / "mods").exists()
 

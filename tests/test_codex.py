@@ -59,7 +59,7 @@ def writer(home: Path, native_id: str) -> Iterator[None]:
 
 
 def holders(table: dict[str, list[int]]) -> Any:
-    return lambda path: table.get(path.stem, [])
+    return lambda paths: {path: table.get(path.stem, []) for path in paths}
 
 
 def test_threads_reads_unarchived_newest_first_from_the_highest_state_db(tmp_path: Path) -> None:
@@ -93,7 +93,7 @@ def test_live_no_daemon_thread_is_running_with_its_exact_pid(tmp_path: Path) -> 
 def test_shared_daemon_pid_is_running_but_never_attributed(tmp_path: Path) -> None:
     home = make_home(tmp_path, [("t1", "/w", 2, 0), ("t2", "/w", 1, 0)])
     daemon = holders({"t1": [37846], "t2": [37846]})
-    finder = lambda path: daemon(path)  # noqa: E731
+    finder = lambda paths: daemon(paths)  # noqa: E731
     with writer(home, "t1"), writer(home, "t2"):
         live = codex.liveness("t1", home, finder=finder)
         found = {t.id: state for t, state in codex.discover(home, finder=finder)}
@@ -125,37 +125,65 @@ def test_missing_lock_file_and_unreadable_lock_stay_unknown(tmp_path: Path) -> N
 def test_held_lock_with_unknown_holder_is_running_without_a_pid(tmp_path: Path) -> None:
     home = make_home(tmp_path, [("t1", "/w", 1, 0)])
     with writer(home, "t1"):
-        assert codex.liveness("t1", home, finder=lambda p: None) == codex.Liveness(codex.RUNNING)
+        assert codex.liveness("t1", home, finder=lambda paths: None) == codex.Liveness(codex.RUNNING)
 
 
-def test_holder_pids_parses_lsof_and_treats_exit_1_as_no_holder(tmp_path: Path) -> None:
+def lsof(stdout: str, returncode: int = 0) -> Any:
+    return lambda argv, **_: CommandResult(returncode, stdout, "")
+
+
+def test_one_lsof_finds_the_holders_of_every_path(tmp_path: Path) -> None:
+    no_proc, real = tmp_path / "no-proc", tmp_path.resolve() / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    a, b, gone = tmp_path / "link" / "a.lock", real / "b.lock", real / "gone.lock"
+    a.touch()
+    b.touch()
     seen: list[list[str]] = []
 
     def run(argv: list[str], **_: Any) -> CommandResult:
         seen.append(argv)
-        return CommandResult(0, "31\n7\n31\n", "")
+        # What the real one prints: the resolved name, and exit 1 because one path is missing.
+        text = f"p31\nf3\nn{real}/a.lock\nf4\nn{real}/b.lock\np7\nf9\nn{real}/a.lock\n"
+        return CommandResult(1, text, f"lsof: status error on {gone}: No such file or directory\n")
 
-    assert codex.holder_pids(tmp_path / "x.lock", run) == [7, 31]
-    assert seen[0][:3] == ["lsof", "-t", "--"]
-    assert codex.holder_pids(tmp_path / "x.lock", lambda argv, **_: CommandResult(1, "", "")) == []
-    assert codex.holder_pids(tmp_path / "x.lock", lambda argv, **_: CommandResult(2, "", "boom")) is None
+    assert codex.holder_pids_many([a, b, gone], run, no_proc) == {a: [7, 31], b: [31], gone: []}
+    assert seen == [["lsof", "-Fpn", "--", f"{real}/a.lock", f"{real}/b.lock", f"{real}/gone.lock"]]
 
 
-def test_holder_pids_falls_back_to_proc_without_lsof(tmp_path: Path) -> None:
-    lock = tmp_path / "t1.lock"
-    lock.touch()
-    proc = tmp_path / "proc"
-    for pid, target in (("501", lock), ("502", tmp_path / "other")):
-        fd_dir = proc / pid / "fd"
-        fd_dir.mkdir(parents=True)
-        (fd_dir / "3").symlink_to(target)
-    (proc / "self").mkdir()
+def test_no_holder_is_told_apart_from_no_answer(tmp_path: Path) -> None:
+    lock, no_proc = tmp_path / "x.lock", tmp_path / "no-proc"
 
-    def no_lsof(argv: list[str], **_: Any) -> CommandResult:
+    def missing(argv: list[str], **_: Any) -> CommandResult:
         raise FileNotFoundError("lsof")
 
-    assert codex.holder_pids(lock, no_lsof, proc) == [501]
-    assert codex.holder_pids(lock, no_lsof, tmp_path / "missing") is None
+    assert codex.holder_pids_many([lock], lsof("", 1), no_proc) == {lock: []}
+    assert codex.holder_pids_many([lock], lsof("", 2), no_proc) is None
+    assert codex.holder_pids_many([lock], missing, no_proc) is None
+    assert codex.holder_pids_many([], missing, no_proc) == {}
+
+
+def test_names_lsof_escapes_in_the_c_locale_still_match(tmp_path: Path) -> None:
+    lock = tmp_path.resolve() / "é" / "x.lock"
+    name = str(lock).replace("é", r"\xc3\xa9")
+    assert codex.holder_pids_many([lock], lsof(f"p5\nf3\nn{name}\n"), tmp_path / "no-proc") == {lock: [5]}
+
+
+def test_one_proc_pass_finds_the_holders_of_every_path(tmp_path: Path) -> None:
+    a, b, free = (tmp_path.resolve() / name for name in ("a.lock", "b.lock", "free.lock"))
+    proc = tmp_path / "proc"
+    for pid, targets in (("501", (a, b)), ("502", (tmp_path / "other",)), ("503", (a,))):
+        fd_dir = proc / pid / "fd"
+        fd_dir.mkdir(parents=True)
+        for number, target in enumerate(targets):
+            (fd_dir / str(number)).symlink_to(target)
+    (proc / "self").mkdir()
+    (proc / "504").mkdir()
+
+    def no_lsof(argv: list[str], **_: Any) -> CommandResult:
+        raise AssertionError(argv)
+
+    assert codex.holder_pids_many([a, b, free], no_lsof, proc) == {a: [501, 503], b: [501], free: []}
 
 
 def test_facts_from_session_start_capture_native_id_transcript_and_exact_pid(tmp_path: Path) -> None:
@@ -304,7 +332,7 @@ def test_codex_probe_builds_the_liveness_map_once_per_check(monkeypatch: pytest.
 
     calls: list[Path] = []
 
-    def fake_map(config: Path) -> dict[str, codex.Liveness]:
+    def fake_map(config: Path, **_: Any) -> dict[str, codex.Liveness]:
         calls.append(config)
         return {"a": codex.Liveness(codex.RUNNING), "b": codex.Liveness(codex.NOT_RUNNING)}
 
