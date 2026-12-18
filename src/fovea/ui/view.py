@@ -58,6 +58,7 @@ class Row:
     tags: tuple[str, ...]
     status: str
     group: int
+    tool: str = ""
     since: str = ""
     last_activity: str = ""
     alerts: tuple[Alert, ...] = ()
@@ -445,6 +446,7 @@ def helper_row(
         kind="helper",
         glyph=GLYPHS["helper"],
         agent=_agent(session, running),
+        tool=str(session.get("tool", "")),
         name=session_name(session),
         tags=tuple(tag_rules.session_tags(dict(session), attention=bool(alerts))),
         status=status,
@@ -532,6 +534,7 @@ def workstream_row(
         kind="workstream",
         glyph=GLYPHS["workstream"],
         agent=_agent(lead, lead_running) if lead else "",
+        tool=str(lead.get("tool", "")) if lead else "",
         name=workstream_name(record, ctx) if record else entry.id,
         tags=tuple(row_tags),
         status=status,
@@ -584,6 +587,7 @@ def standalone_row(
         kind="standalone",
         glyph=GLYPHS["standalone"],
         agent=_agent(session, running),
+        tool=str(session.get("tool", "")),
         name=session_name(session),
         tags=tuple(tag_rules.session_tags(dict(session), attention=bool(alerts))),
         status=status,
@@ -622,6 +626,7 @@ def worktree_row(worktree: Mapping[str, Any], unlinked_sessions: Sequence[Mappin
         kind="worktree",
         glyph=GLYPHS["worktree"],
         agent="",
+        tool="",
         name=str(worktree.get("branch") or Path(path).name),
         tags=(),
         status="none",

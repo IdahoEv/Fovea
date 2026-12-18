@@ -26,16 +26,19 @@ def _detail_id(row: Row, local_host: str) -> str:
 
 
 def _entry(row: Row, now: str, titles: Mapping[str, str], local_host: str) -> dict[str, Any]:
-    default = f"{row.name} {tag_rules.format_tags(list(row.tags))}".strip()
     title = titles.get(key_of(row), "").strip()
     return {
         "key": key_of(row),
         "detail_id": _detail_id(row, local_host),
         "session_id": row.session_id,
         "host": row.host,
+        "kind": row.kind,
         "glyph": row.glyph,
         "agent": row.agent,
-        "title": title or default,
+        "tool": row.tool,
+        "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
+        "tags": tag_rules.format_tags([t for t in row.tags if t != "!"]),
+        "title": title or row.name,
         # A `list_row` template shows the status itself, so only what it leaves out follows it.
         "status": status_note(row, now) if title else status_text(row, now),
         "summary": row.summary,

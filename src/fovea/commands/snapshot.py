@@ -478,7 +478,7 @@ def panel_titles(listing: Listing) -> dict[str, str]:
     flat = [r for row in listing.rows for r in (row, *row.helpers)]
     titles = triage.lead_titles(
         flat, listing.data.settings, listing.default_settings, settings_for=_safe_settings,
-        local_host=listing.host_id,
+        local_host=listing.host_id, omit=("attention", "tags"),
     )
     return {panel.key_of(r): title for r, title in zip(flat, titles, strict=False)}
 

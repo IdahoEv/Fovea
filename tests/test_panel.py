@@ -48,6 +48,14 @@ def test_needs_you_entries_come_first_and_are_marked() -> None:
     assert section["entries"][0]["outcome"].startswith('· question "Which DB?"')
 
 
+def test_entries_carry_attention_and_non_alert_tags_separately() -> None:
+    snap = snapshot(LOCAL, [session("a", purpose="talk", attention=alert())])
+
+    [entry] = model(snap)["sections"][0]["entries"]
+
+    assert (entry["attention"], entry["tags"], entry["tool"], entry["kind"]) == ("[!]", "[TALK]", "claude", "standalone")
+
+
 def test_grouping_gives_one_titled_section_per_host() -> None:
     found = model(snapshot(LOCAL, [session("a")]), snapshot(REMOTE, [session("b")]), group_by="host")
 

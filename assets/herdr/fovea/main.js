@@ -1,11 +1,32 @@
 // The Fovea Triage List. `fovea panel` decides rows, order and text; this draws them and asks
 // `fovea jump` and `fovea show` when you pick one. It changes no work and no records.
-import { View, div } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, panes, run, theme, window as appWindow } from "herdr";
 
 const GROUPS = ["", "project", "host"];
 const REFRESH_MS = 10000;
+const AGENT_ICONS = {
+  claude: { icon: "icons/claude.svg", tint: false },
+  codex: { icon: "icons/codex.svg", tint: false },
+  opencode: { icon: "icons/opencode.svg", tint: true },
+  agy: { icon: "icons/antigravity.svg", tint: false },
+};
+const GLYPH_ICONS = {
+  workstream: "mods/fovea/glyph-workstream.svg",
+  standalone: "mods/fovea/glyph-standalone.svg",
+  helper: "mods/fovea/glyph-helper.svg",
+  worktree: "mods/fovea/glyph-worktree.svg",
+};
+
+function agentIcon(entry, size, color) {
+  const name = String(entry.tool || entry.agent || "").replace(/\?$/, "");
+  const program = AGENT_ICONS[name];
+  if (!program?.icon) return null;
+  return program.tint
+    ? svg(program.icon).size(size).flex_none().text_color(color)
+    : image(program.icon).w(size).h(size).flex_none();
+}
 
 async function fovea(args) {
   const result = await exec("fovea", args, { timeout: 60000 });
@@ -137,10 +158,32 @@ export default class Triage extends View {
     const shown = helpers.filter((h) => open || h.always_shown);
     const color = entry.needs_you ? t.blocked : entry.stale || entry.done ? t.dim : t.foreground;
     const id = `${path}:${entry.key}`;
+    const pic = agentIcon(entry, 16, t.foreground);
+    const glyphIcon = GLYPH_ICONS[entry.kind];
     const head = h_flex()
       .gap(6)
       .items_center()
-      .child(div().flex_none().text_color(color).child(`${entry.glyph} ${entry.agent}`))
+      .child(
+        div()
+          .size(16)
+          .flex_none()
+          .flex()
+          .items_center()
+          .justify_center()
+          .when(Boolean(glyphIcon), (el) => el.child(svg(glyphIcon).size(16).flex_none().text_color(color)))
+          .when(!glyphIcon, (el) => el.child(div().text_color(color).text_center().child(entry.glyph))),
+      )
+      .child(
+        div()
+          .size(16)
+          .flex_none()
+          .flex()
+          .items_center()
+          .justify_center()
+          .when(Boolean(pic), (el) => el.child(pic)),
+      )
+      .child(div().w(20).flex_none().text_color(color).child(entry.attention ?? ""))
+      .child(div().w(110).flex_none().truncate().text_color(color).child(entry.tags ?? ""))
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(color).child(entry.title))
       .children(
         helpers.length
