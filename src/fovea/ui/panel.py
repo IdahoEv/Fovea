@@ -41,8 +41,11 @@ def _last_seen(row: Row, now: str) -> str:
     return ""
 
 
-def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dict[str, Any]:
-    name = names.get(key_of(row), "").strip()
+def _entry(
+    row: Row, now: str, names: Mapping[str, str], details: Mapping[str, str], local_host: str
+) -> dict[str, Any]:
+    key = key_of(row)
+    name = names.get(key, "").strip()
     return {
         "key": key_of(row),
         "detail_id": _detail_id(row, local_host),
@@ -58,6 +61,7 @@ def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dic
         "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
         "tags": tag_rules.format_tags([t for t in row.tags if t != "!"]),
         "name": name or row.name,
+        "detail": details.get(key, "").strip(),
         "state": row.status,
         "status": status_text(row, now),
         "last_seen": _last_seen(row, now),
@@ -68,7 +72,7 @@ def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dic
         "stale": row.stale,
         "terminal": row.terminal,
         "helpers": [
-            {**_entry(h, now, names, local_host), "always_shown": bool(h.alerts)} for h in row.helpers
+            {**_entry(h, now, names, details, local_host), "always_shown": bool(h.alerts)} for h in row.helpers
         ],
     }
 
@@ -81,6 +85,7 @@ def model(
     project: str = "",
     host: str = "",
     names: Mapping[str, str] | None = None,
+    details: Mapping[str, str] | None = None,
     local_host: str = "",
 ) -> dict[str, Any]:
     """Filter choices come from every row, so a filter can always be changed back."""
@@ -98,7 +103,10 @@ def model(
         "projects": sorted({r.project for r in rows if r.project}),
         "hosts": sorted({r.host for r in rows if r.host}),
         "sections": [
-            {"title": title, "stale": old, "entries": [_entry(r, now, names or {}, local_host) for r in members]}
+            {
+                "title": title, "stale": old,
+                "entries": [_entry(r, now, names or {}, details or {}, local_host) for r in members],
+            }
             for title, old, members in sections
         ],
     }

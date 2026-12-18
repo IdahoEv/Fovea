@@ -16,7 +16,7 @@ from fovea.contracts import TreeState
 from fovea.record.query import WorkstreamEntry
 from fovea.settings.layers import SettingsContext, load_yaml_with_lines
 from fovea.ui import screens, triage
-from fovea.ui.view import Row, current_pr_number, workstream_row
+from fovea.ui.view import Alert, Row, current_pr_number, workstream_row
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -196,8 +196,24 @@ def test_list_table_header_omits_columns_empty_on_every_row() -> None:
 
 def test_default_panel_row_name() -> None:
     ctx = settings()
-    assert screens.render_title("panel_row_name", helper_row(memory="~90 MB"), ctx) == "check redirects ~90 MB"
-    assert screens.render_title("panel_row_name", helper_row(), ctx) == "check redirects NA"
+    assert screens.render_title("panel_row_name", helper_row(memory="~90 MB"), ctx) == "check redirects · ~90 MB"
+    assert screens.render_title("panel_row_name", helper_row(), ctx) == "check redirects"
+    assert screens.render_title(
+        "panel_row_name", helper_row(goal="", name="", memory="~90 MB"), ctx
+    ) == "~90 MB"
+
+
+def test_default_panel_row_detail_joins_populated_fields() -> None:
+    ctx = settings()
+    row = helper_row(
+        path="/w/repo", summary="Add widget", status="ended", last_activity="waiting 1d ago",
+        alerts=(Alert(wait_id="w1", cause="question", request="Which DB?", since="2026-12-11T11:50:00Z",
+                      scope="session"),),
+    )
+    assert screens.render_title("panel_row_detail", row, ctx, now=NOW) == (
+        '/w/repo · Add widget · question "Which DB?" 10m · ended (waiting 1d ago)'
+    )
+    assert screens.render_title("panel_row_detail", helper_row(path="/w/repo"), ctx, now=NOW) == "/w/repo"
 
 
 def test_list_row_id_is_the_actionable_identifier() -> None:

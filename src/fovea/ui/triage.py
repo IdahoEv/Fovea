@@ -23,17 +23,16 @@ from fovea.ui.templates import TemplateSyntaxError
 from fovea.ui.view import (
     GLYPHS,
     LATE_GROUP,
-    Alert,
     DirExists,
     Row,
     age,
+    alert_text,
     build_rows,
     is_dir,
     seconds_old,
     urgency_group,
 )
 
-LIST_REQUEST_CHARS = 80
 HOST_LABEL_CHARS = 8
 MIN_SUMMARY_CHARS = 12
 LIVE_STATUSES = ("working", "waiting", "idle")
@@ -212,12 +211,6 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
 
 
-def _alert_text(alert: Alert, now: str) -> str:
-    request = f' "{_clip(alert.request, LIST_REQUEST_CHARS)}"' if alert.request else ""
-    waited = age(alert.since, now)
-    return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
-
-
 def _read_note(row: Row, now: str) -> str:
     return f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
 
@@ -233,7 +226,7 @@ def status_text(row: Row, now: str, *, brief: bool = False) -> str:
 
 def outcome_text(row: Row, now: str) -> str:
     if row.alerts:
-        return "· " + "; ".join(_alert_text(a, now) for a in row.alerts)
+        return "· " + "; ".join(alert_text(a, now) for a in row.alerts)
     if row.ready_to_merge:
         return "· ready to merge"
     if row.waiting_on_teammate:
@@ -351,6 +344,8 @@ def row_texts(
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
+    *,
+    now: str = "",
 ) -> list[str]:
     """Each row rendered through the named screen template, or empty where the template can't be used."""
     if not rows:
@@ -360,7 +355,7 @@ def row_texts(
     out: list[str] = []
     for row, ctx in zip(rows, ctxs, strict=True):
         try:
-            out.append(render_title(screen, row, ctx or fallback))
+            out.append(render_title(screen, row, ctx or fallback, now=now))
         except (ScreenTemplateError, TemplateSyntaxError) as exc:
             _report(template_errors, exc)
             out.append("")

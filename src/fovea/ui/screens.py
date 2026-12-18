@@ -18,7 +18,7 @@ from fovea.ui.templates import (
     template_fields,
     visible_width,
 )
-from fovea.ui.view import Row, sync_glyphs
+from fovea.ui.view import Row, age, alert_text, sync_glyphs
 
 COLUMN_GAP = "  "
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -83,13 +83,27 @@ def _row_id(row: Row) -> str:
     return row.workstream_id or row.session_id
 
 
+def _disposition(row: Row, now: str) -> str:
+    if row.status in ("working", "waiting", "idle"):
+        return ""
+    text = row.status
+    if row.last_activity:
+        text += f" ({row.last_activity})"
+    if row.stale:
+        read = f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
+        text += f" [{read}]"
+    return text
+
+
 def entry_values(
-    row: Row, tree: TreeState | None = None, *, rich: bool = False
+    row: Row, tree: TreeState | None = None, *, rich: bool = False, now: str = ""
 ) -> dict[str, TemplateValue]:
     """Items an entry can supply; any other item hides. `rich` adds the color and links a supporting screen can show."""
     texts = {
         "agent": row.agent,
+        "alerts": "; ".join(alert_text(a, now) for a in row.alerts),
         "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
+        "disposition": _disposition(row, now),
         "git.sync": sync_glyphs(tree) if tree else "",
         "goal": row.goal or row.name,
         "host": row.host,
@@ -97,6 +111,7 @@ def entry_values(
         "kind": row.glyph,
         "kind.helper": row.glyph if row.kind == "helper" else "",
         "kind.long": row.kind,
+        "path": row.path,
         "pr": f"PR #{row.pr}" if row.pr else "",
         "project": row.project.rsplit("/", 1)[-1],
         "role": row.role,
@@ -106,13 +121,16 @@ def entry_values(
         "ticket": row.ticket,
     }
     values = {key: TemplateValue(text) for key, text in texts.items()}
+    memory = row.memory if row.memory and row.memory != "NA" else None
+    goal = texts["goal"]
+    dotted_memory = f"· {memory}" if memory and goal else (memory or "")
     values.update(
         {
             "model": TemplateValue(row.model or None, unavailable="NA"),
             "effort": TemplateValue(row.effort or None, unavailable="NA"),
-            "memory": TemplateValue(
-                row.memory if row.memory and row.memory != "NA" else None, unavailable="NA"
-            ),
+            "memory": TemplateValue(memory, unavailable="NA"),
+            "memory.blank": TemplateValue(memory or ""),
+            "memory.dot": TemplateValue(dotted_memory),
             "context": _usage_value(row.context_percent, row.quota_stale, "NA"),
             "context.bar": TemplateValue(None, unavailable="NA"),
             "cost": _usage_value(row.cost_usd, row.quota_stale, "$NA", money=True),
@@ -145,10 +163,11 @@ def render_title(
     tree: TreeState | None = None,
     rich: bool = False,
     width: int | None = None,
+    now: str = "",
 ) -> str:
     template, separator = _line_template(screen, settings_ctx, " ")
     line = render_line(
-        template, entry_values(row, tree, rich=rich), separator=separator, width=width or None,
+        template, entry_values(row, tree, rich=rich, now=now), separator=separator, width=width or None,
         measure=visible_width if rich else len, measure_is_monotonic=rich,
     )
     return closed_line(line) if rich and width else line

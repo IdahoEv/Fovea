@@ -149,6 +149,15 @@ def test_the_entry_name_uses_the_panel_row_name_given() -> None:
     assert found["sections"][0]["entries"][0]["name"] == "Is7  custom"
 
 
+def test_the_entry_detail_uses_the_panel_row_detail_given() -> None:
+    found = model(
+        snapshot(LOCAL, [session("a")]),
+        details={f"{LOCAL[:8]}:claude-a": "/w/repo · custom detail"},
+    )
+
+    assert found["sections"][0]["entries"][0]["detail"] == "/w/repo · custom detail"
+
+
 def test_entries_carry_state_last_seen_and_status_text() -> None:
     snap = snapshot(LOCAL, [session("a", activity={"value": "working", "updated_at": "2026-12-16T09:40:00Z"})])
 

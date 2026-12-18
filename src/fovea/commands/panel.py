@@ -41,7 +41,8 @@ def _panel(args: argparse.Namespace) -> int:
     listing = snapshot.build_listing(refresh=not args.no_refresh)
     found = panel.model(
         listing.rows, listing.data.now, group_by=args.group_by, project=args.project, host=args.host,
-        names=snapshot.panel_names(listing), local_host=triage.host_label(listing.host_id),
+        names=snapshot.panel_names(listing), details=snapshot.panel_details(listing),
+        local_host=triage.host_label(listing.host_id),
     )
     print(json.dumps(found))
     return 0

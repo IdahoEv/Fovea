@@ -23,6 +23,7 @@ LATE_GROUP = 8
 RUNNING = "running"
 UNKNOWN = "unknown"
 STOPPED = ("not_running", "removed")
+LIST_REQUEST_CHARS = 80
 
 ResumeCommand = Callable[[str, str], str]
 DirExists = Callable[[str], bool]
@@ -119,6 +120,17 @@ def age(since: str, now: str) -> str:
     if seconds < 86400:
         return f"{seconds // 3600}h"
     return f"{seconds // 86400}d"
+
+
+def alert_text(alert: Alert, now: str) -> str:
+    request = ""
+    if alert.request:
+        shown = alert.request
+        if len(shown) > LIST_REQUEST_CHARS:
+            shown = shown[: LIST_REQUEST_CHARS - 1].rstrip() + "…"
+        request = f' "{shown}"'
+    waited = age(alert.since, now)
+    return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
 
 
 def session_status(session: Mapping[str, Any], running: str, now: str) -> tuple[str, str]:

@@ -6,6 +6,8 @@ import { checking, exec, panes, run, theme, window as appWindow } from "herdr";
 
 const GROUPS = ["", "project", "host"];
 const REFRESH_MS = 10000;
+const COLUMN_GAP = 6;
+const NAME_OFFSET = 12 + 16 + 16 + 72 + 110 + COLUMN_GAP * 5;
 const AGENT_ICONS = {
   claude: { icon: "icons/claude.svg", tint: false },
   codex: { icon: "icons/codex.svg", tint: false },
@@ -170,7 +172,7 @@ export default class Triage extends View {
     const pic = agentIcon(entry, 16, t.foreground);
     const glyphIcon = GLYPH_ICONS[entry.kind];
     const head = h_flex()
-      .gap(6)
+      .gap(COLUMN_GAP)
       .items_center()
       .child(div().w(12).flex_none().text_center().font_semibold().text_color(t.blocked).child(entry.attention ? "!" : ""))
       .child(
@@ -218,7 +220,7 @@ export default class Triage extends View {
           .child(this.statusGlyph(t, entry.state)),
       )
       .children(entry.detail_id ? [this.button(t, `d-${id}`, "ⓘ", (cx) => this.show(entry, cx))] : []);
-    const rest = [entry.status, entry.summary, entry.outcome].filter(Boolean).join("  ");
+    const detail = entry.detail ?? "";
     const row = v_flex()
       .id(`e-${id}`)
       .pl(8 + depth * 16)
@@ -229,8 +231,8 @@ export default class Triage extends View {
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.jump(entry, cx))
       .child(head)
-      .when(this.showDetail && Boolean(rest), (el) =>
-        el.child(div().truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(rest)),
+      .when(this.showDetail && Boolean(detail), (el) =>
+        el.child(div().pl(NAME_OFFSET).truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(detail)),
       );
     return [row, ...shown.flatMap((h) => this.entry(t, h, depth + 1, id))];
   }

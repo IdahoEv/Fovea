@@ -71,7 +71,7 @@ def test_the_panel_holds_the_same_rows_as_list(tower: Tower, capsys: pytest.Capt
 
     assert set(found) == {r["session_id"] for r in listed}
     assert found["agy-r1"]["terminal"] == "t3" and found["agy-r1"]["host"] == REMOTE[:8]
-    assert found["agy-r1"]["name"] == "repo NA"
+    assert found["agy-r1"]["name"] == "repo"
 
 
 def test_jump_goes_to_the_terminal_on_the_owning_machine(tower: Tower, capsys: pytest.CaptureFixture[str]) -> None:
