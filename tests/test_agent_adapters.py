@@ -8,6 +8,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -115,6 +116,73 @@ def test_opencode_running_state_from_session_list(tmp_path: Path) -> None:
     assert opencode.running_state("ses_old", str(tmp_path), caller_native_id="ses_new", run=run) == "unknown"
     failing = runner({"opencode session list": CommandResult(1, "", "no server")})
     assert opencode.running_state("ses_new", str(tmp_path), run=failing) == "unknown"
+
+
+def opencode_world(
+    monkeypatch: pytest.MonkeyPatch, listed: list[str], known: set[str]
+) -> tuple[list[str], list[str]]:
+    """A fake OpenCode: where `session list` ran, and the IDs `session.get` was asked for."""
+    lists: list[str] = []
+    gets: list[str] = []
+
+    def project_ids(cwd: str, *_: Any, **__: Any) -> frozenset[str]:
+        lists.append(cwd)
+        return frozenset(listed)
+
+    def exists(native_id: str, *_: Any) -> bool:
+        gets.append(native_id)
+        return native_id in known
+
+    monkeypatch.setattr(opencode, "project_native_ids", project_ids)
+    monkeypatch.setattr(opencode, "session_exists", exists)
+    return lists, gets
+
+
+def oc_record(native_id: str, cwd: Path) -> dict[str, Any]:
+    return {"id": f"opencode-{native_id}", "tool": "opencode", "native_id": native_id, "cwd": str(cwd)}
+
+
+def test_one_opencode_list_serves_every_worktree_of_a_repo(
+    repo: Path, worktree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lists, gets = opencode_world(monkeypatch, ["ses_a", "ses_b"], set())
+    plain = tmp_path / "not-a-repo"
+    plain.mkdir()
+    check = runtime.running_check()
+
+    assert [check(oc_record(n, d)) for n, d in (("ses_a", repo), ("ses_b", worktree), ("ses_a", plain))] == ["unknown"] * 3
+    assert lists == [str(repo), str(plain)] and gets == []
+
+
+def test_opencode_sessions_the_list_lacks_are_looked_up_once_each(
+    repo: Path, worktree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lists, gets = opencode_world(monkeypatch, ["ses_a"], {"ses_child"})
+    records = [oc_record("ses_a", repo), oc_record("ses_child", worktree), oc_record("ses_gone", repo),
+               oc_record("ses_left", tmp_path / "removed")]
+    check = runtime.running_check("", None, records)
+
+    assert [check(r) for r in records] == ["unknown", "unknown", "removed", "removed"]
+    assert lists == [str(repo)] and sorted(gets) == ["ses_child", "ses_gone", "ses_left"]
+
+
+def test_opencode_lookups_run_four_at_a_time() -> None:
+    together = threading.Barrier(opencode.LOOKUP_WORKERS, timeout=5)
+    lock, active, most = threading.Lock(), 0, 0
+
+    def run(argv: list[str], **_: Any) -> CommandResult:
+        nonlocal active, most
+        with lock:
+            active += 1
+            most = max(most, active)
+        together.wait()
+        with lock:
+            active -= 1
+        return ok("{}")
+
+    ids = [f"ses_{n}" for n in range(8)]
+    assert opencode.sessions_exist(ids, run) == dict.fromkeys(ids, True)
+    assert most == 4
 
 
 def test_launcher_argv(tmp_path: Path) -> None:
@@ -775,7 +843,7 @@ def test_takeover_here_makes_caller_lead_and_demotes_old(
         declaration={"workstream_id": ws["id"], "role": "lead", "purpose_source": "launcher"},
     )
     session_lc.start(AgentSessionFacts(tool="claude", native_id="new", cwd=str(worktree)), env=env)
-    monkeypatch.setattr("fovea.adapters.agent.opencode.listed_native_ids", lambda cwd, run=None: ["ses_old"])
+    monkeypatch.setattr("fovea.adapters.agent.opencode.project_native_ids", lambda cwd, run=None: {"ses_old"})
 
     rc = cli.main(["takeover", "--here", "--session", "claude-new", "--dir", str(worktree)])
     out = capsys.readouterr()

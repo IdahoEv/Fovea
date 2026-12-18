@@ -516,7 +516,7 @@ def test_dismiss_never_kills_opencode_shared_server(
         ),
         env=env,
     )
-    monkeypatch.setattr("fovea.adapters.agent.opencode.listed_native_ids", lambda cwd, run=None: ["ses_shared"])
+    monkeypatch.setattr("fovea.adapters.agent.opencode.project_native_ids", lambda cwd, run=None: {"ses_shared"})
     monkeypatch.setattr("os.kill", lambda *_: (_ for _ in ()).throw(AssertionError("os.kill must not be called")))
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
 

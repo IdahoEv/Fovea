@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -111,13 +112,29 @@ class OpenCodeProbe:
     tool = "opencode"
     can_schedule_shutdown = False
 
-    def __init__(self) -> None:
-        self._lists: dict[str, list[str] | None] = {}
+    def __init__(self, expected: Iterable[Record] = ()) -> None:
+        """`expected` are the sessions the command will check, so the first lookup by ID can start them all."""
+        self._expected = [r for r in expected if r.get("tool") == self.tool]
+        self._lists: dict[str, frozenset[str] | None] = {}
+        self._found: dict[str, bool | None] = {}
 
-    def _listed(self, cwd: str) -> list[str] | None:
-        if cwd not in self._lists:
-            self._lists[cwd] = opencode.listed_native_ids(cwd)
-        return self._lists[cwd]
+    def _listed(self, cwd: str) -> frozenset[str] | None:
+        worktree = paths.find_worktree_root(cwd)
+        gitdir = paths.git_dir(worktree) if worktree is not None else None
+        project = str(paths.common_dir(gitdir)) if gitdir is not None else cwd
+        if project not in self._lists:
+            self._lists[project] = opencode.project_native_ids(cwd)
+        return self._lists[project]
+
+    def _exists(self, native_id: str) -> bool | None:
+        if native_id not in self._found:
+            wanted = {native_id}
+            for record in self._expected:
+                native, cwd = str(record.get("native_id", "")), str(record.get("cwd", ""))
+                if native and cwd and opencode.unlisted(native, cwd, self._listed):
+                    wanted.add(native)
+            self._found.update(opencode.sessions_exist(sorted(wanted - self._found.keys())))
+        return self._found[native_id]
 
     def env_native_id(self) -> str:
         return opencode.env_native_id()
@@ -134,6 +151,7 @@ class OpenCodeProbe:
             str(record.get("cwd", "")),
             caller_native_id=caller_native_id,
             listed=self._listed,
+            exists=self._exists,
         )
 
     def stop_session(self, record: Record) -> StopResult:
@@ -219,9 +237,11 @@ PROBES: dict[str, type[Probe]] = {
 }
 
 
-def probe_for(tool: str, locks: AgentLocks | None = None) -> Probe | None:
+def probe_for(tool: str, locks: AgentLocks | None = None, expected: Iterable[Record] = ()) -> Probe | None:
     if tool == CodexProbe.tool:
         return CodexProbe(locks)
+    if tool == OpenCodeProbe.tool:
+        return OpenCodeProbe(expected)
     cls = PROBES.get(tool)
     return cls() if cls is not None else None
 
@@ -233,15 +253,18 @@ def env_caller_session_id() -> str:
     return session_lc.session_id_of(tool, native) if native else ""
 
 
-def running_check(caller_session_id: str = "", locks: AgentLocks | None = None) -> session_lc.RunningCheck:
-    """`locks` is shared by a command that also joins terminals, so both ask for lock holders once."""
+def running_check(
+    caller_session_id: str = "", locks: AgentLocks | None = None, expected: Sequence[Record] = ()
+) -> session_lc.RunningCheck:
+    """`locks` is shared by a command that also joins terminals, so both ask for lock holders once.
+    `expected` are the sessions it will check, which lets slow checks run together."""
     caller_native = caller_session_id.partition("-")[2]
     probes: dict[str, Probe | None] = {}
 
     def check(record: Record) -> str:
         tool = str(record.get("tool", ""))
         if tool not in probes:
-            probes[tool] = probe_for(tool, locks)
+            probes[tool] = probe_for(tool, locks, expected)
         probe = probes[tool]
         if probe is None:
             return session_lc.UNKNOWN

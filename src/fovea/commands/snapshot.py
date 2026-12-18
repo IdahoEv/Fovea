@@ -144,15 +144,26 @@ def session_state(check: session_lc.RunningCheck, session: dict[str, Any]) -> st
     return "unknown" if session.get("state") == "ended" or query.newer_schema(session) else check(session)
 
 
+def _left_behind(host: HostState) -> set[str]:
+    return {
+        str(s.get("id")) for s in view.unlinked_sessions(host)
+        if s.get("tool") == opencode.TOOL and view.is_left_behind(s, host.readings.get(str(s.get("id"))))
+    }
+
+
 def gather(
     caller_session_id: str = "", resolver: SettingsResolver | None = None, *,
-    host: HostState | None = None, locks: AgentLocks | None = None,
+    host: HostState | None = None, locks: AgentLocks | None = None, listing: bool = False,
 ) -> Gathered:
+    """`listing` leaves out of `running` the sessions that no list shows, because checking them is slow."""
     resolver = resolver or SettingsResolver()
     host = host or query.load_host()
     locks = locks or AgentLocks(host.sessions)
-    check = runtime.running_check(caller_session_id, locks)
-    running = {str(s.get("id")): session_state(check, s) for s in host.sessions}
+    skipped = _left_behind(host) if listing else set()
+    checked = [s for s in host.sessions if str(s.get("id")) not in skipped]
+    live = [s for s in checked if s.get("state") != "ended" and not query.newer_schema(s)]
+    check = runtime.running_check(caller_session_id, locks, live)
+    running = {str(s.get("id")): session_state(check, s) for s in checked}
     settings = targets.settings_by_workstream(host, resolver)
     return Gathered(host, running, settings, utc_now(), resolver, locks, check)
 
@@ -417,10 +428,10 @@ class Listing:
 
 
 def build_listing(*, refresh: bool) -> Listing:
-    data = gather()
+    data = gather(listing=True)
     prs = pr_cache.targets(data.host)
     if refresh and pr_cache.refresh(prs, now=data.now).settled:
-        data = gather(resolver=data.resolver)
+        data = gather(resolver=data.resolver, listing=True)
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
     hosts = collect.configured_hosts(load_context())
     if refresh:
@@ -428,7 +439,10 @@ def build_listing(*, refresh: bool) -> Listing:
     for machine, why in collect.errors(hosts):
         print(f"warning: {machine}: {why}", file=sys.stderr)
     projects = _projects(data.host)
-    local = terminal_join.local_join(data.host.sessions, data.running, locks=data.locks)
+    # A skipped session that claims a terminal is still checked, so it can't take one from a live session.
+    local = terminal_join.local_join(
+        data.host.sessions, data.running, lambda s: session_state(data.check, dict(s)), locks=data.locks
+    )
     terminal_join.write_labels(local)
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,

@@ -568,6 +568,14 @@ def workstream_row(
     )
 
 
+def is_left_behind(
+    session: Mapping[str, Any], reading: Mapping[str, Any] | None = None, dir_exists: DirExists = is_dir
+) -> bool:
+    """Whether `standalone_row` leaves the session out whether or not it runs."""
+    cwd = str(session.get("cwd", ""))
+    return bool(cwd) and not reading and not tag_rules.open_attention(dict(session)) and not dir_exists(cwd)
+
+
 def standalone_row(
     session: Mapping[str, Any],
     running: str,
