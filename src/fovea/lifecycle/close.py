@@ -1,9 +1,8 @@
-"""Shared lifecycle close path: session teardown, stale-record recovery, and pending cleanup."""
+"""Shared lifecycle close path: session teardown, stale-record recovery, and pending index cleanup."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +10,8 @@ from fovea.lifecycle import attention
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import files, paths, query
+from fovea.record import query
+from fovea.record import write as record_write
 
 Record = dict[str, Any]
 
@@ -65,13 +65,12 @@ def close_sessions(
     for record in rows:
         sid = str(record.get("id", ""))
         linked = str(record.get("workstream_id") or links.get(sid, ""))
-        override = linked if not record.get("workstream_id") else ""
         session_lc.destroy_for_close(
             sid,
             reason=outcome,
             env=env,
             tickets=tickets if linked else None,
-            workstream_id=override,
+            workstream_id=linked,
         )
 
 
@@ -109,200 +108,98 @@ def stale_record(
     return record, repo
 
 
-@dataclass(frozen=True)
-class PendingClose:
-    target: str
-    branch: str
-    repo: str
-    outcome: str
-    pr_state: str
-    drop_reason: str
-    records: tuple[tuple[str, Record | None], ...]
-    session_links: tuple[tuple[str, str], ...]
-    session_ids: tuple[str, ...]
-
-    @property
-    def workstream_ids(self) -> tuple[str, ...]:
-        return tuple(workstream_id for workstream_id, _ in self.records)
-
-    def tickets(self) -> list[dict[str, str]] | None:
-        for _, record in self.records:
-            if record:
-                return workstream_lc.ticket_refs(record)
-        return None
-
-
-def _pending_data(pending: PendingClose) -> Record:
-    return {
-        "schema_version": 0,
-        "target": pending.target,
-        "branch": pending.branch,
-        "repo": pending.repo,
-        "outcome": pending.outcome,
-        "pr_state": pending.pr_state,
-        "drop_reason": pending.drop_reason,
-        "records": [{"id": workstream_id, "record": record} for workstream_id, record in pending.records],
-        "session_links": [
-            {"session_id": session_id, "workstream_id": workstream_id}
-            for session_id, workstream_id in pending.session_links
-        ],
-        "session_ids": list(pending.session_ids),
-    }
-
-
-def _pending_from_data(data: Any) -> PendingClose | None:
-    if not isinstance(data, dict) or data.get("schema_version") != 0:
-        return None
-    if not isinstance(data.get("target"), str) or not isinstance(data.get("outcome"), str):
-        return None
-    raw_records = data.get("records")
-    raw_links = data.get("session_links")
-    raw_sessions = data.get("session_ids")
-    if not isinstance(raw_records, list) or not isinstance(raw_links, list) or not isinstance(raw_sessions, list):
-        return None
-    records: list[tuple[str, Record | None]] = []
-    for item in raw_records:
-        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
-            return None
-        record = item.get("record")
-        if record is not None and not isinstance(record, dict):
-            return None
-        records.append((item["id"], record))
-    links: list[tuple[str, str]] = []
-    for item in raw_links:
-        if not isinstance(item, dict) or not isinstance(item.get("session_id"), str) or not isinstance(item.get("workstream_id"), str):
-            return None
-        links.append((item["session_id"], item["workstream_id"]))
-    if not all(isinstance(value, str) for value in raw_sessions):
-        return None
-    return PendingClose(
-        target=data["target"],
-        branch=str(data.get("branch", "")),
-        repo=str(data.get("repo", "")),
-        outcome=data["outcome"],
-        pr_state=str(data.get("pr_state", "stale")),
-        drop_reason=str(data.get("drop_reason", "")),
-        records=tuple(records),
-        session_links=tuple(links),
-        session_ids=tuple(raw_sessions),
-    )
-
-
-def prepare_pending(
-    target: str | Path,
+def mark_pending(
+    workstream_id: str,
+    cleanup: Record,
     *,
-    branch: str,
     repo: str,
-    workstreams: Iterable[tuple[str, Record | None]] = (),
-    sessions: Iterable[Record] = (),
-    outcome: str,
-    pr_state: str = "stale",
-    drop_reason: str = "",
     env: LifecycleEnv,
-) -> PendingClose:
-    """Persist what closing needs before the checkout is removed."""
-    rows = list(sessions)
-    links = tuple(
-        (str(record.get("id", "")), str(record["workstream_id"]))
-        for record in rows
-        if record.get("workstream_id")
-    )
-    pending = PendingClose(
-        target=str(Path(target).resolve()),
-        branch=branch,
-        repo=repo,
-        outcome=outcome,
-        pr_state=pr_state,
-        drop_reason=drop_reason,
-        records=tuple(workstreams),
-        session_links=links,
-        session_ids=tuple(str(record.get("id", "")) for record in rows),
-    )
-    save_pending(pending, env=env)
-    return pending
+    target: str | Path | None = None,
+    create_index: bool = False,
+) -> Record:
+    """Persist close state on the workstream's index entry before a checkout is removed."""
+    if create_index:
+        if target is None:
+            raise ValueError("creating a pending index entry needs a target path")
+        record_write.write_index(
+            workstream_id, target, root=env.state_root, now=env.now(), repo=repo
+        )
+    record_write.mark_cleanup(workstream_id, cleanup, root=env.state_root, now=env.now())
+    return cleanup
 
 
-def save_pending(pending: PendingClose, *, env: LifecycleEnv) -> Path:
-    path = paths.pending_close_path(pending.target, env.state_root)
-    files.atomic_write_json(path, _pending_data(pending), root=env.state_root)
-    return path
+def discard_pending(workstream_id: str, *, env: LifecycleEnv) -> None:
+    record_write.clear_cleanup(workstream_id, root=env.state_root, now=env.now())
 
 
-def load_pending(target: str | Path, *, env: LifecycleEnv) -> PendingClose | None:
-    path = paths.pending_close_path(target, env.state_root)
-    if not path.is_file():
-        return None
-    try:
-        data = files.read_json(path)
-    except (OSError, ValueError):
-        return None
-    return _pending_from_data(data)
-
-
-def list_pending(*, env: LifecycleEnv) -> list[PendingClose]:
-    directory = paths.pending_close_dir(env.state_root)
-    if not directory.is_dir():
-        return []
-    pending: list[PendingClose] = []
-    for path in sorted(directory.glob("*.json")):
-        try:
-            parsed = _pending_from_data(files.read_json(path))
-        except (OSError, ValueError):
-            continue
-        if parsed is not None:
-            pending.append(parsed)
-    return pending
-
-
-def discard_pending(target: str | Path, *, env: LifecycleEnv) -> None:
-    paths.pending_close_path(target, env.state_root).unlink(missing_ok=True)
-
-
-def complete_pending(
-    pending: PendingClose,
+def close_pending_entry(
+    workstream_id: str,
+    cleanup: Record,
     *,
-    running_check: session_lc.RunningCheck,
+    running_check: session_lc.RunningCheck | None = None,
     caller_id: str = "",
     env: LifecycleEnv,
 ) -> None:
-    """Finish closing a removed checkout, persisting progress so a retry can resume."""
-    if pending.session_ids:
-        records = [
-            record for sid in pending.session_ids
-            if (record := query.read_session(sid, env.state_root)) is not None
-        ]
+    """Complete a pending close stored on the index entry, preserving its outcome and session links."""
+    record = cleanup.get("record") if isinstance(cleanup.get("record"), dict) else None
+    outcome = str(cleanup.get("outcome", "finished"))
+    pr_state = str(cleanup.get("pr_state", "stale"))
+    drop_reason = str(cleanup.get("drop_reason", ""))
+    raw_sessions = cleanup.get("session_ids") or []
+    raw_links = cleanup.get("session_links")
+    links = {
+        str(key): str(value)
+        for key, value in (raw_links.items() if isinstance(raw_links, dict) else ())
+    }
+    records = [
+        current for sid in raw_sessions if isinstance(sid, str)
+        for current in (query.read_session(sid, env.state_root),)
+        if current is not None
+    ]
+    check = running_check or (lambda _record: session_lc.NOT_RUNNING)
+    if records:
         close_sessions(
             records,
-            workstream_ids=pending.workstream_ids,
-            outcome=pending.outcome,
-            tickets=pending.tickets(),
-            running_check=running_check,
+            workstream_ids=[workstream_id],
+            outcome=outcome,
+            tickets=workstream_lc.ticket_refs(record) if record else None,
+            running_check=check,
             caller_id=caller_id,
-            links=dict(pending.session_links),
+            links=links,
             env=env,
         )
-        pending = replace(pending, session_ids=())
-        if not pending.records:
-            discard_pending(pending.target, env=env)
-            return
-        save_pending(pending, env=env)
-    if not pending.records:
-        discard_pending(pending.target, env=env)
+    if cleanup.get("handler") == "sessions":
+        record_write.remove_index(workstream_id, root=env.state_root)
         return
-    remaining = list(pending.records)
-    while remaining:
-        workstream_id, record = remaining.pop(0)
-        close_workstream(
-            workstream_id,
-            record,
-            repo=pending.repo,
-            env=env,
-            outcome=pending.outcome,
-            pr_state=pending.pr_state,
-            drop_reason=pending.drop_reason,
-        )
-        if remaining:
-            pending = replace(pending, records=tuple(remaining))
-            save_pending(pending, env=env)
-        else:
-            discard_pending(pending.target, env=env)
+    close_workstream(
+        workstream_id,
+        record,
+        repo=str(cleanup.get("repo", "")),
+        env=env,
+        outcome=outcome,
+        pr_state=pr_state,
+        drop_reason=drop_reason,
+    )
+
+
+def remove_then_complete[T](
+    target: Path,
+    remove: Callable[[], T],
+    *,
+    prepare: Callable[[], None],
+    complete: Callable[[], None],
+    discard: Callable[[], None],
+) -> T:
+    """Run removal after preparing retryable close state, keeping it if the checkout is already gone."""
+    prepare()
+    try:
+        result = remove()
+    except BaseException:
+        if target.exists():
+            discard()
+        raise
+    if target.exists():
+        discard()
+    else:
+        complete()
+    return result

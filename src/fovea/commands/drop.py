@@ -391,9 +391,17 @@ class Step:
 
 
 def _destroy_session(record: dict[str, Any], env: LifecycleEnv, caller_id: str) -> str:
+    tickets = None
+    workstream_id = record.get("workstream_id")
+    cwd = record.get("cwd")
+    if isinstance(workstream_id, str) and workstream_id and isinstance(cwd, str) and cwd:
+        top, _ = close_lc.stale_record(cwd, workstream_id, [record], root=env.state_root)
+        if isinstance(top, dict):
+            tickets = workstream_lc.ticket_refs(top)
     close_lc.close_sessions(
         [record],
         outcome="dropped",
+        tickets=tickets,
         running_check=runtime.running_check(caller_id),
         caller_id=caller_id,
         env=env,

@@ -133,14 +133,6 @@ def drop_copy_path(workstream_id: str, root: Path | None = None) -> Path:
     return (root or state_root()) / "drops" / f"{_component(workstream_id, 'workstream id')}.json"
 
 
-def pending_close_dir(root: Path | None = None) -> Path:
-    return (root or state_root()) / "pending-close"
-
-
-def pending_close_path(worktree: str | Path, root: Path | None = None) -> Path:
-    return pending_close_dir(root) / f"{worktree_digest(worktree)}.json"
-
-
 def host_bindings_path(root: Path | None = None) -> Path:
     return (root or state_root()) / "host-bindings.json"
 

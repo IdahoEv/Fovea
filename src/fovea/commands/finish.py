@@ -8,11 +8,8 @@ Exit 0 finished, 2 stopped before anything changed, 3 handed back (`handoff=<rea
 from __future__ import annotations
 
 import argparse
-import contextlib
 import io
 import subprocess
-import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -52,7 +49,8 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def handle(args: argparse.Namespace) -> int:
-    result = finish_worktree(
+    reporter = shared.default_reporter()
+    return finish_worktree(
         Path(args.dir),
         branch=args.branch,
         ticket_closed=args.ticket_closed,
@@ -60,10 +58,8 @@ def handle(args: argparse.Namespace) -> int:
         cleanup=args.cleanup,
         session=args.session,
         tool=args.tool,
-    )
-    sys.stdout.write(result.out)
-    sys.stderr.write(result.err)
-    return result.code
+        reporter=reporter,
+    ).code
 
 
 def finish_worktree(
@@ -75,25 +71,25 @@ def finish_worktree(
     cleanup: str = "",
     session: str = "",
     tool: str = "none",
+    reporter: shared.Reporter | None = None,
 ) -> shared.FinishResult:
     """Finish one worktree with a typed result, for CLI and batch cleanup callers."""
     env = env or runtime.lifecycle_env(worktree)
     request = shared.FinishRequest(
         dir=str(worktree), branch=branch, ticket_closed=ticket_closed, cleanup=cleanup,
         session=session, tool=tool,
+        reporter=reporter or shared.Reporter(io.StringIO(), io.StringIO()),
     )
-    out_buf, err_buf = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-        result = finish_cleanup.run_scheduled(request, env) if cleanup else _finish(request, env)
-    return replace(result, out=out_buf.getvalue(), err=err_buf.getvalue())
+    return finish_cleanup.run_scheduled(request, env) if cleanup else _finish(request, env)
 
 
-def _fail(message: str, code: int) -> shared.FinishResult:
-    runtime.fail(message, code=code)
+def _fail(reporter: shared.Reporter, message: str, code: int) -> shared.FinishResult:
+    print(f"error: {message}", file=reporter.err)
     return shared.FinishResult(code, reason=f"error: {message}")
 
 
 def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishResult:
+    reporter = request.reporter
     worktree = runtime.worktree_of(request.dir)
     record = workstream_lc.ensure_v0(worktree, env=env) if worktree is not None else None
     pending = finish_cleanup.find(request, worktree, record is not None, env)
@@ -102,48 +98,52 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
     if worktree is None or record is None:
         if worktree is not None and _is_leftover(worktree):
             detail = f"no workstream record, but {worktree} is still checked out; `fovea worktree prune --yes` removes it once landed"
-            return shared.hand_off("no-record", detail, [])
-        print("no workstream record here; nothing to close")
+            return shared.hand_off("no-record", detail, [], reporter)
+        print("no workstream record here; nothing to close", file=reporter.out)
         return shared.FinishResult(EXIT_OK, removed=False)
     branch = git.current_branch(worktree)
     if not branch:
-        return _fail("detached HEAD; check out the branch to finish", code=EXIT_USAGE)
+        return _fail(reporter, "detached HEAD; check out the branch to finish", code=EXIT_USAGE)
     if request.branch and request.branch != branch:
-        return _fail(f"{worktree} is on '{branch}', not '{request.branch}'", code=EXIT_USAGE)
+        return _fail(reporter, f"{worktree} is on '{branch}', not '{request.branch}'", code=EXIT_USAGE)
     recorded = str(record.get("branch") or "")
     if recorded and recorded != branch:
-        return _fail(f"the workstream records branch '{recorded}' but {worktree} is on '{branch}'", code=EXIT_USAGE)
+        return _fail(
+            reporter,
+            f"the workstream records branch '{recorded}' but {worktree} is on '{branch}'",
+            code=EXIT_USAGE,
+        )
 
     facts = collect_landing.collect(worktree, branch)
     verdict = landing_lc.verdict(facts)
     if verdict in landing_lc.STOP_VERDICTS:
         text = _reason(verdict, worktree)
-        print(f"stopped={verdict}")
-        print(f"reason={text}")
+        print(f"stopped={verdict}", file=reporter.out)
+        print(f"reason={text}", file=reporter.out)
         return shared.FinishResult(EXIT_STOP, reason=f"stopped={verdict} reason={text}")
     if verdict != landing_lc.READY:
-        return shared.hand_off(verdict, landing_lc.REASONS[verdict], [])
+        return shared.hand_off(verdict, landing_lc.REASONS[verdict], [], reporter)
 
     base_worktree = next((w.path for w in git.list_worktrees(worktree, git_dirs=False) if w.branch == facts.base), "")
     if not base_worktree:
-        return shared.hand_off("no-base-worktree", f"base branch {facts.base} has no worktree", [])
+        return shared.hand_off("no-base-worktree", f"base branch {facts.base} has no worktree", [], reporter)
 
     blocker = shared.cleanup_blocker(worktree)
     if blocker:
-        _refresh_pr(worktree, record, env)
+        _refresh_pr(worktree, record, env, reporter)
         reviews_lc.finish_stage(worktree, env=env)
         finish_lc.hold(worktree, blocker, env=env)
-        return shared.blocked(blocker)
+        return shared.blocked(blocker, reporter)
 
     session = caller_id(request, env)
     caller = shared.calling_record(session, worktree, record["id"], env)
     locked = str(worktree) in probes.locked_paths(base_worktree)
     if locked and (caller is None or not shared.can_shut_down(caller)):
-        return shared.hand_off("locked", shared.locked_detail(worktree), [])
+        return shared.hand_off("locked", shared.locked_detail(worktree), [], reporter)
 
     running = shared.sessions_not_stopped(session, worktree, record["id"], caller, env)
     if running:
-        return shared.hand_off("sessions-running", shared.stranded_detail(running), [])
+        return shared.hand_off("sessions-running", shared.stranded_detail(running), [], reporter)
 
     done: list[str] = []
     kept: list[str] = []
@@ -156,18 +156,20 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
         cleanup = _close_record(request, worktree, record, base_worktree, facts, env)
         kept = cleanup["kept"]
         done.append("record")
-        shutdown = finish_cleanup.remove_checkout(record["id"], cleanup, worktree, caller, locked, done, env)
+        shutdown = finish_cleanup.remove_checkout(
+            record["id"], cleanup, worktree, caller, locked, done, env, reporter
+        )
     except shared.Handoff as exc:
-        result = shared.hand_off(exc.reason, exc.detail, done)
+        result = shared.hand_off(exc.reason, exc.detail, done, reporter)
         # A later run may come from elsewhere, so name now what outlives the workstream.
-        shared.print_closing_notices(kept)
+        shared.print_closing_notices(kept, reporter)
         return result
 
     landed = f"PR #{facts.pr.number}, merged as {facts.pr.merge_commit[:7]}" if facts.pr else facts.branch
-    print(f"Finished {branch} ({landed}): {', '.join(done)}")
-    print(f"{'pending' if locked else 'closed'}: {record['id']}")
-    print(shutdown)
-    shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []))
+    print(f"Finished {branch} ({landed}): {', '.join(done)}", file=reporter.out)
+    print(f"{'pending' if locked else 'closed'}: {record['id']}", file=reporter.out)
+    print(shutdown, file=reporter.out)
+    shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []), reporter)
     return shared.FinishResult(EXIT_OK, removed=not worktree.exists())
 
 
@@ -234,8 +236,8 @@ def _close_record(
         tickets=workstream_lc.ticket_refs(record),
         caller_id=caller,
     )
-    print_release(report)
-    pr_state = _refresh_pr(worktree, record, env)
+    print_release(report, out=request.reporter.out)
+    pr_state = _refresh_pr(worktree, record, env, request.reporter)
     reviews_lc.finish_stage(worktree, env=env)
     cleanup = {
         "record": workstream_lc.ensure_v0(worktree, env=env),
@@ -250,14 +252,19 @@ def _close_record(
     return cleanup
 
 
-def _refresh_pr(worktree: Path, record: Record, env: LifecycleEnv) -> str:
+def _refresh_pr(
+    worktree: Path, record: Record, env: LifecycleEnv, reporter: shared.Reporter | None = None
+) -> str:
     branch = str(record.get("branch") or "")
     if not branch:
         return "stale"
     try:
         found = forge.find_pr(git.repo_slug(worktree), branch, cwd=str(worktree))
     except (git.GitError, forge.ForgeError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        print(f"warning: PR lookup failed; closing with cached PR state ({exc})")
+        print(
+            f"warning: PR lookup failed; closing with cached PR state ({exc})",
+            file=(reporter or shared.default_reporter()).out,
+        )
         return "stale"
     if found is None:
         return "stale" if record.get("prs") else "refreshed"

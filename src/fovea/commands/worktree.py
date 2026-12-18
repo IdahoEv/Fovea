@@ -151,7 +151,8 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
             for item in guards:
                 print(f"  {item.detail}", file=sys.stderr)
         git.remove_worktree(directory, path, force=True)
-        paths.clear_worktree_state(path, env.state_root)
+        if not attached.has_workstream:
+            paths.clear_worktree_state(path, env.state_root)
         print(f"removed: {path}")
         return 0
     if cleanup_mode:
@@ -184,36 +185,79 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
         ids = list(attached.workstream_ids)
         if record is not None and isinstance(record.get("id"), str) and record["id"]:
             ids = list(dict.fromkeys([*ids, record["id"]]))
-        rid = record.get("id") if isinstance(record, dict) else None
-        workstreams = [
-            (workstream_id, record if rid in (None, "", workstream_id) else None)
-            for workstream_id in ids
-        ]
-        pending = close_lc.prepare_pending(
-            path,
-            branch=git.current_branch(path) or "",
-            repo=repo,
-            workstreams=workstreams,
-            sessions=[session for session, _ in attached.sessions],
-            outcome=decision.outcome,
-            pr_state=decision.pr_state,
-            drop_reason="removed" if decision.outcome == "dropped" else "",
-            env=env,
-        )
-        try:
+        branch = git.current_branch(path) or ""
+        session_records = [session for session, _ in attached.sessions]
+
+        def remove_checkout() -> str:
             git.remove_worktree(directory, path)
-        except Exception:
-            close_lc.discard_pending(path, env=env)
-            raise
-        paths.clear_worktree_state(path, env.state_root)
-        close_lc.complete_pending(
-            pending,
-            running_check=runtime.running_check(caller_id),
-            caller_id=caller_id,
-            env=env,
-        )
+            paths.clear_worktree_state(path, env.state_root)
+            return ""
+
+        if attached.has_workstream and ids:
+            cleanup_state = {
+                "handler": "close",
+                "record": record if isinstance(record, dict) else {},
+                "repo": repo,
+                "base_worktree": git.main_worktree(directory) or str(directory),
+                "branch": branch,
+                "head": git.head_sha(path, f"refs/heads/{branch}") if branch else "",
+                "pr_state": decision.pr_state,
+                "kept": [],
+                "outcome": decision.outcome,
+                "drop_reason": "removed" if decision.outcome == "dropped" else "",
+                "session_ids": [str(record.get("id", "")) for record in session_records],
+                "session_links": {
+                    str(record.get("id", "")): str(record["workstream_id"])
+                    for record in session_records if record.get("workstream_id")
+                },
+            }
+            marked: list[str] = []
+
+            def prepare() -> None:
+                for workstream_id in ids:
+                    close_lc.mark_pending(
+                        workstream_id,
+                        dict(cleanup_state),
+                        repo=repo,
+                        target=path,
+                        create_index=query.read_index(workstream_id, env.state_root) is None,
+                        env=env,
+                    )
+                    marked.append(workstream_id)
+
+            def complete() -> None:
+                for workstream_id in ids:
+                    close_lc.close_pending_entry(
+                        workstream_id,
+                        cleanup_state,
+                        running_check=runtime.running_check(caller_id),
+                        caller_id=caller_id,
+                        env=env,
+                    )
+
+            def discard() -> None:
+                for workstream_id in marked:
+                    close_lc.discard_pending(workstream_id, env=env)
+
+            close_lc.remove_then_complete(
+                path, remove_checkout, prepare=prepare, complete=complete, discard=discard
+            )
+        else:
+            close_lc.remove_then_complete(
+                path,
+                remove_checkout,
+                prepare=lambda: close_lc.close_sessions(
+                    session_records,
+                    outcome="dropped",
+                    running_check=runtime.running_check(caller_id),
+                    caller_id=caller_id,
+                    env=env,
+                ),
+                complete=lambda: None,
+                discard=lambda: None,
+            )
         print(f"removed: {path}")
-        if ids:
+        if attached.has_workstream and ids:
             print(f"closed: {', '.join(ids)}")
         return 0
     if guards:

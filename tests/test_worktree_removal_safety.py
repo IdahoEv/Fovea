@@ -13,8 +13,10 @@ import pytest
 from conftest import git, make_repo, stub_landing
 from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
+from fovea.adapters.worktree import landing as probes
 from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import attention
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -39,6 +41,13 @@ def make_workstream(wt: Path, branch: str = BRANCH, *, tickets: list[dict[str, s
         origin="ticket",
         env=ENV,
     )
+
+
+@pytest.fixture
+def wt_with_ticket(repo: Path, tmp_path: Path) -> tuple[Path, dict[str, Any]]:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt, tickets=[{"provider": "github", "id": "7"}])
+    return wt, ws
 
 
 def start_session(wt: Path, native: str, **declaration: str) -> str:
@@ -203,15 +212,42 @@ def test_remove_cleanup_failure_after_removal_leaves_a_resumable_pending_close(
 
     assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 1
     assert not wt.exists() and query.read_index(ws["id"]) is not None
-    assert paths.pending_close_path(wt).is_file()
+    pending_entry = query.read_index(ws["id"])
+    assert pending_entry is not None and pending_entry["cleanup"]["handler"] == "close"
     capsys.readouterr()
 
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
     assert query.read_index(ws["id"]) is None
-    assert not paths.pending_close_path(wt).exists()
     [closed] = telemetry_events(state_root, "workstream.closed")
     assert closed["workstream_id"] == ws["id"]
     assert closed["tickets"] == [{"provider": "github", "id": "7"}]
+
+
+def test_finish_resumes_a_pending_remove_cleanup_from_the_base_checkout(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt, tickets=[{"provider": "github", "id": "7"}])
+    real = workstream_lc.close_removed
+    attempts = 0
+
+    def fail_once(*args: Any, **kwargs: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TelemetryError("sink unavailable")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.workstream.close_removed", fail_once)
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 1
+    capsys.readouterr()
+
+    assert cli.main(["finish", "--dir", str(repo), "--branch", BRANCH]) == 0
+    assert query.read_index(ws["id"]) is None
+    [closed] = telemetry_events(state_root, "workstream.closed")
+    assert closed["workstream_id"] == ws["id"]
 
 
 def test_remove_cleanup_refuses_the_calling_session_inside_the_worktree(
@@ -499,6 +535,97 @@ def test_prune_cleanup_ignores_a_stale_record_from_another_repo(
     assert query.read_session(other_sid) is not None
 
 
+def test_drop_of_a_linked_session_keeps_workstream_context(
+    state_root: Path, wt_with_ticket: tuple[Path, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt, ws = wt_with_ticket
+    sid = start_session(wt, "helper", workstream_id=ws["id"], role="helper")
+    stub_sessions(monkeypatch, {sid: session_lc.NOT_RUNNING})
+
+    assert cli.main(["drop", sid, "--unattended", "--dir", str(wt)]) != 0
+    shown = capsys.readouterr()
+    match = re.search(r"--confirm ([0-9a-f]{12})", shown.out + shown.err)
+    assert match
+    assert cli.main(["drop", sid, "--confirm", match[1], "--dir", str(wt)]) == 0
+
+    [destroyed] = telemetry_events(state_root, "session.destroyed")
+    assert destroyed["session_id"] == sid and destroyed["workstream_id"] == ws["id"]
+    assert destroyed["tickets"] == [{"provider": "github", "id": "7"}]
+
+
+def test_prune_cleanup_retries_finish_kept_session_cleanup_after_failure(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt, tickets=[{"provider": "github", "id": "7"}])
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    attention.raise_session(sid, cause="question", request="Stale?", env=ENV)
+    stub_sessions(monkeypatch, {sid: session_lc.RUNNING})
+    real = close_lc.close_sessions
+    attempts = 0
+
+    def fail_once(*args: Any, **kwargs: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TelemetryError("sink unavailable")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.close.close_sessions", fail_once)
+
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+    pending = query.read_index(ws["id"])
+    assert pending is not None and pending["cleanup"]["handler"] == "sessions"
+    assert query.read_session(sid) is not None
+
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+    assert query.read_index(ws["id"]) is None and query.read_session(sid) is None
+    [destroyed] = [e for e in telemetry_events(state_root, "session.destroyed") if e["session_id"] == sid]
+    assert destroyed["tickets"] == [{"provider": "github", "id": "7"}]
+
+
+def test_prune_force_preserves_last_good_for_later_cleanup_close(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt, tickets=[{"provider": "github", "id": "7"}])
+
+    assert cli.main(["worktree", "prune", "--force", "--yes", "--dir", str(repo)]) == 0
+    assert not wt.exists() and query.read_index(ws["id"]) is not None
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+
+    assert query.read_index(ws["id"]) is None
+    [closed] = telemetry_events(state_root, "workstream.closed")
+    assert closed["tickets"] == [{"provider": "github", "id": "7"}]
+    assert closed["repo"] == "acme/widget"
+
+
+def test_prune_cleanup_resume_deletes_a_branch_left_by_a_failed_remove(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    sid = start_session(wt, "stray")
+    stub_sessions(monkeypatch, {sid: session_lc.NOT_RUNNING})
+    real = probes.delete_branch_at
+    attempts = 0
+
+    def fail_once(cwd: str | Path, branch: str, tip: str) -> str:
+        nonlocal attempts
+        attempts += 1
+        return "branch busy" if attempts == 1 else real(cwd, branch, tip)
+
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", fail_once)
+
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+    assert not wt.exists() and git_adapter.branch_exists(repo, BRANCH)
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+    assert not git_adapter.branch_exists(repo, BRANCH)
+
+
 def test_drop_of_a_gone_record_logs_the_same_close_metadata_as_prune(
     state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -528,15 +655,19 @@ def test_prune_cleanup_logs_a_stale_records_close_with_its_tickets(
 ) -> None:
     wt = add_worktree(repo, tmp_path / BRANCH)
     ws = make_workstream(wt, tickets=[{"provider": "github", "id": "7"}])
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
     shutil.rmtree(wt)
     git(repo, "worktree", "prune")
-    stub_sessions(monkeypatch, {})
+    stub_sessions(monkeypatch, {sid: session_lc.NOT_RUNNING})
 
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
 
     [closed] = telemetry_events(state_root, "workstream.closed")
     assert closed["workstream_id"] == ws["id"] and closed["outcome"] == "dropped"
     assert closed["tickets"] == [{"provider": "github", "id": "7"}]
+    [destroyed] = [e for e in telemetry_events(state_root, "session.destroyed") if e["session_id"] == sid]
+    assert destroyed["workstream_id"] == ws["id"]
+    assert destroyed["tickets"] == [{"provider": "github", "id": "7"}]
 
 
 def test_prune_cleanup_stops_and_destroys_a_recorded_workstreams_alerting_session(

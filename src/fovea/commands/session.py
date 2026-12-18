@@ -7,7 +7,7 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from fovea.adapters.agent import codex as codex_agent
 from fovea.commands import runtime
@@ -125,14 +125,15 @@ def _release(args: argparse.Namespace) -> int:
     return 0
 
 
-def print_release(report: session_lc.ReleaseReport) -> None:
+def print_release(report: session_lc.ReleaseReport, *, out: TextIO | None = None) -> None:
+    stream = out or sys.stdout
     for sid in report.destroyed:
-        print(f"destroyed: {sid}")
+        print(f"destroyed: {sid}", file=stream)
     for sid in report.unlinked + report.kept:
-        print(f"unlinked: {sid}")
+        print(f"unlinked: {sid}", file=stream)
 
 
-def print_closing_notice(session_id: str) -> None:
+def print_closing_notice(session_id: str, *, out: TextIO | None = None) -> None:
     """For a record that outlives its workstream: how to remove it if it lingers."""
     record = query.read_session(session_id)
     if record is None:
@@ -142,7 +143,8 @@ def print_closing_notice(session_id: str) -> None:
     delete = f" (or `opencode session delete {record.get('native_id', '')}`)" if opencode else ""
     print(
         f"{session_id}: The workstream is finalized. This session is safe to close.{cannot} "
-        f"If it still appears in `fovea list`, run `fovea dismiss {session_id}`{delete}."
+        f"If it still appears in `fovea list`, run `fovea dismiss {session_id}`{delete}.",
+        file=out or sys.stdout,
     )
 
 

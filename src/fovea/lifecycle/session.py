@@ -704,15 +704,10 @@ def destroy_for_close(
         return []
     cleared = attention.clear_session(session_id, cleared_by="destroyed", resolution="cancelled", env=env)
     linked = bool(current.get("workstream_id"))
+    effective = workstream_id or (str(current.get("workstream_id") or "") if linked else "")
     if linked:
         unlink(session_id, reason=reason, env=env)
-    override = workstream_id if not linked else ""
-    destroy(
-        session_id,
-        env=env,
-        tickets=tickets if (linked or override) else None,
-        workstream_id=override,
-    )
+    destroy(session_id, env=env, tickets=tickets, workstream_id=effective)
     return cleared
 
 
