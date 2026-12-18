@@ -154,15 +154,17 @@ def _left_behind(host: HostState) -> set[str]:
 def gather(
     caller_session_id: str = "", resolver: SettingsResolver | None = None, *,
     host: HostState | None = None, locks: AgentLocks | None = None, listing: bool = False,
+    check: session_lc.RunningCheck | None = None,
 ) -> Gathered:
-    """`listing` leaves out of `running` the sessions that no list shows, because checking them is slow."""
+    """`listing` leaves out of `running` the sessions that no list shows, because checking them is slow.
+    `check` is a previous gather's, so a second gather doesn't ask OpenCode again."""
     resolver = resolver or SettingsResolver()
     host = host or query.load_host()
     locks = locks or AgentLocks(host.sessions)
     skipped = _left_behind(host) if listing else set()
     checked = [s for s in host.sessions if str(s.get("id")) not in skipped]
     live = [s for s in checked if s.get("state") != "ended" and not query.newer_schema(s)]
-    check = runtime.running_check(caller_session_id, locks, live)
+    check = check or runtime.running_check(caller_session_id, locks, live)
     running = {str(s.get("id")): session_state(check, s) for s in checked}
     settings = targets.settings_by_workstream(host, resolver)
     return Gathered(host, running, settings, utc_now(), resolver, locks, check)
@@ -431,7 +433,7 @@ def build_listing(*, refresh: bool) -> Listing:
     data = gather(listing=True)
     prs = pr_cache.targets(data.host)
     if refresh and pr_cache.refresh(prs, now=data.now).settled:
-        data = gather(resolver=data.resolver, listing=True)
+        data = gather(resolver=data.resolver, listing=True, check=data.check)
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
     hosts = collect.configured_hosts(load_context())
     if refresh:

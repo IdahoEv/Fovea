@@ -264,7 +264,7 @@ def running_check(
     def check(record: Record) -> str:
         tool = str(record.get("tool", ""))
         if tool not in probes:
-            probes[tool] = probe_for(tool, locks, expected)
+            probes[tool] = probe_for(tool, locks, [r for r in expected if r.get("id") != caller_session_id])
         probe = probes[tool]
         if probe is None:
             return session_lc.UNKNOWN

@@ -166,6 +166,17 @@ def test_opencode_sessions_the_list_lacks_are_looked_up_once_each(
     assert lists == [str(repo)] and sorted(gets) == ["ses_child", "ses_gone", "ses_left"]
 
 
+def test_calling_opencode_session_is_never_looked_up(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lists, gets = opencode_world(monkeypatch, ["ses_a"], set())
+    caller, other = oc_record("ses_child", repo), oc_record("ses_gone", repo)
+    check = runtime.running_check(caller["id"], None, [caller, other])
+
+    assert check(caller) == "running" and check(other) == "removed"
+    assert gets == ["ses_gone"]
+
+
 def test_opencode_lookups_run_four_at_a_time() -> None:
     together = threading.Barrier(opencode.LOOKUP_WORKERS, timeout=5)
     lock, active, most = threading.Lock(), 0, 0
