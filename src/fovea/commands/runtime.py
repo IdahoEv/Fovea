@@ -47,14 +47,13 @@ def settings_for(
     xdg_config_home: str | Path | None = None,
     worktree: Path | None = None,
     base_ref: str = "",
-    include_base: bool = True,
 ) -> SettingsContext:
     """One folder's settings. A command that needs several shares a `SettingsResolver`."""
     resolver = SettingsResolver(
         calling_tool=calling_tool, repo_slug=repo_slug, xdg_config_home=xdg_config_home, base_ref=base_ref,
         base_config_path=base_config_path,
     )
-    return resolver.settings_for(cwd, worktree=worktree, include_base=include_base)
+    return resolver.settings_for(cwd, worktree=worktree)
 
 
 class ClaudeProbe:
