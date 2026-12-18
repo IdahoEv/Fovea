@@ -562,7 +562,13 @@ def set_summary(session_id: str, text: str, *, source: str, env: LifecycleEnv) -
     return record_write.update_session(session_id, mutate, root=env.state_root, now=env.now())
 
 
-def destroy(session_id: str, *, env: LifecycleEnv, tickets: list[dict[str, str]] | None = None) -> Record | None:
+def destroy(
+    session_id: str,
+    *,
+    env: LifecycleEnv,
+    tickets: list[dict[str, str]] | None = None,
+    workstream_id: str = "",
+) -> Record | None:
     """Delete a session record after `session.destroyed` is logged (kept on disk if logging fails)."""
 
     def log_destroyed(record: Record) -> object:
@@ -572,6 +578,8 @@ def destroy(session_id: str, *, env: LifecycleEnv, tickets: list[dict[str, str]]
         else:
             fields["transcript_gap"] = "unsupported"
         context = session_context(record)
+        if workstream_id and not context.get("workstream_id"):
+            context["workstream_id"] = workstream_id
         if tickets:
             context["tickets"] = tickets
         return env.emitter.emit("session.destroyed", fields, context=context)
@@ -688,6 +696,7 @@ def destroy_for_close(
     reason: str,
     env: LifecycleEnv,
     tickets: list[dict[str, str]] | None = None,
+    workstream_id: str = "",
 ) -> list[dict[str, Any]]:
     """Clear alerts, unlink from a workstream, and destroy a session record during close."""
     current = query.read_session(session_id, env.state_root)
@@ -697,7 +706,13 @@ def destroy_for_close(
     linked = bool(current.get("workstream_id"))
     if linked:
         unlink(session_id, reason=reason, env=env)
-    destroy(session_id, env=env, tickets=tickets if linked else None)
+    override = workstream_id if not linked else ""
+    destroy(
+        session_id,
+        env=env,
+        tickets=tickets if (linked or override) else None,
+        workstream_id=override,
+    )
     return cleared
 
 

@@ -50,7 +50,7 @@ def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
     workstreams = tuple(
         readable_entry(WorkstreamEntry(
             str(w.get("id", "")), str(w.get("path", "")), str(w.get("status", "")), w.get("record"),
-            str(w.get("reason", "")), w.get("cleanup"),
+            str(w.get("reason", "")), w.get("cleanup"), str(w.get("repo", "")),
         ))
         for w in snapshot.get("workstreams", [])
         if isinstance(w, dict)
@@ -322,6 +322,7 @@ def lead_table(
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
     *,
+    now: str,
     header: bool = False,
 ) -> ListTable:
     """Each row's `list_row` template output, or nothing when the template can't be used."""
@@ -330,7 +331,7 @@ def lead_table(
     ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row in rows]
     fallback = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
     try:
-        return render_list_table(rows, fallback, row_contexts=ctxs, header=header)
+        return render_list_table(rows, fallback, now=now, row_contexts=ctxs, header=header)
     except (ScreenTemplateError, TemplateSyntaxError) as exc:
         _report(template_errors, exc)
         return ListTable("", [])
@@ -394,7 +395,7 @@ def _lines(
         return []
     table = lead_table(
         [row for row, _ in flat], settings, default_settings, template_errors, settings_for, local_host,
-        header=header,
+        now=now, header=header,
     )
     if not table.lines:
         return _lines(rows, now, show_helpers, width, color, header=header)

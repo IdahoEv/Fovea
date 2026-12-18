@@ -19,6 +19,7 @@ from fovea.adapters.worktree import git
 from fovea.commands import runtime, targets
 from fovea.commands.session import ensure_stopped
 from fovea.contracts import PrFacts
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import drop as drop_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
@@ -237,16 +238,22 @@ def _gather_for(kind: str, obj: Any, env: LifecycleEnv, check: session_lc.Runnin
             saved = drop_lc.load(obj.id, env) or _finished_copy(obj, env)
             if saved is not None:
                 return _resumed_facts(obj, saved, check, env)
+            sessions = _folder_sessions(None, obj.id, check, env)
+            record, session_repo = close_lc.stale_record(
+                obj.path, obj.id, [session for session, _ in sessions], root=env.state_root
+            )
             return Facts(
                 kind="workstream",
                 key=obj.id,
                 name=obj.id,
                 path=obj.path,
+                repo=obj.repo or session_repo,
+                record=record,
                 problem=obj.reason,
                 index=query.read_index(obj.id, env.state_root),
                 changed=[],
                 unpushed=[],
-                sessions=_folder_sessions(None, obj.id, check, env),
+                sessions=sessions,
                 remote_branch=None,
                 pr_known=False,
             )
@@ -383,15 +390,28 @@ class Step:
     run: Callable[[], str]
 
 
-def _destroy_session(record: dict[str, Any], env: LifecycleEnv) -> str:
-    session_lc.destroy_for_close(str(record["id"]), reason="dropped", env=env)
+def _destroy_session(record: dict[str, Any], env: LifecycleEnv, caller_id: str) -> str:
+    close_lc.close_sessions(
+        [record],
+        outcome="dropped",
+        running_check=runtime.running_check(caller_id),
+        caller_id=caller_id,
+        env=env,
+    )
     return ""
 
 
-def _destroy_sessions(facts: Facts, env: LifecycleEnv) -> str:
+def _destroy_sessions(facts: Facts, env: LifecycleEnv, caller_id: str) -> str:
     tickets = workstream_lc.ticket_refs(facts.record) if facts.record else None
-    for record, _ in facts.sessions:
-        session_lc.destroy_for_close(str(record["id"]), reason="dropped", env=env, tickets=tickets)
+    close_lc.close_sessions(
+        [record for record, _ in facts.sessions],
+        workstream_ids=[facts.key] if facts.kind == "workstream" else [],
+        outcome="dropped",
+        tickets=tickets,
+        running_check=runtime.running_check(caller_id),
+        caller_id=caller_id,
+        env=env,
+    )
     return ""
 
 
@@ -427,9 +447,7 @@ def _finish_records(facts: Facts, env: LifecycleEnv) -> str:
         return ""
     pr_state = "refreshed" if facts.pr_known else "stale"
     try:
-        workstream_lc.close_removed(
-            facts.key, facts.record, repo=facts.repo, env=env, pr_state=pr_state
-        )
+        close_lc.close_workstream(facts.key, facts.record, repo=facts.repo, env=env, pr_state=pr_state)
     except (RecordError, OSError, TelemetryError) as exc:
         return str(exc)
     return ""
@@ -470,7 +488,7 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
             Step(
                 "destroy its record",
                 f"record of {facts.key}",
-                lambda: _destroy_session(record, env),
+                lambda: _destroy_session(record, env, caller_id),
             ),
         ]
     steps = [Step("save the records", "", lambda: _save(facts, env))]
@@ -488,7 +506,7 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
             Step(
                 "destroy session records",
                 "session records in this folder",
-                lambda: _destroy_sessions(facts, env),
+                lambda: _destroy_sessions(facts, env, caller_id),
             ),
             Step(
                 "close the PR",

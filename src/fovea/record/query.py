@@ -224,7 +224,9 @@ def readable_session(session: dict[str, Any]) -> dict[str, Any]:
 def readable_entry(entry: WorkstreamEntry) -> WorkstreamEntry:
     if not newer_schema(entry.record):
         return entry
-    return WorkstreamEntry(entry.id, entry.path, "unreadable", None, UNSUPPORTED_SCHEMA)
+    return WorkstreamEntry(
+        entry.id, entry.path, "unreadable", None, UNSUPPORTED_SCHEMA, entry.cleanup, entry.repo
+    )
 
 
 def cleanup_of(index: dict[str, Any]) -> dict[str, Any] | None:
@@ -256,6 +258,7 @@ class WorkstreamEntry:
     record: dict[str, Any] | None
     reason: str = ""
     cleanup: dict[str, Any] | None = None  # set once finished, while the checkout is still to be removed
+    repo: str = ""
 
 
 @dataclass(frozen=True)
@@ -280,7 +283,7 @@ def _read_workstream_retrying(path: str, root: Path | None = None) -> Workstream
 def load_workstream_entry(entry: dict[str, Any], root: Path | None = None) -> WorkstreamEntry:
     """A pending cleanup falls back to the record saved with it once the worktree's own is gone."""
     ws_id = str(entry.get("id", ""))
-    loaded = _load_from_worktree(entry, root)
+    loaded = replace(_load_from_worktree(entry, root), repo=str(entry.get("repo", "")))
     cleanup = cleanup_of(entry)
     if cleanup is None:
         return loaded

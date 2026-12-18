@@ -13,6 +13,7 @@ from fovea.adapters.agent import codex as codex_agent
 from fovea.commands import runtime
 from fovea.contracts import StopResult
 from fovea.lifecycle import attention, lead
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -112,7 +113,7 @@ def _release(args: argparse.Namespace) -> int:
     read = query.read_workstream(worktree) if worktree is not None else None
     tickets = workstream_lc.ticket_refs(read.record) if read is not None else None
     caller = caller_id(args, env)
-    report = session_lc.release_for_close(
+    report = close_lc.release_for_close(
         args.workstream,
         outcome=args.outcome,
         running_check=runtime.running_check(caller),

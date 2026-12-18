@@ -12,8 +12,8 @@ from fovea.commands import finish_shared as shared
 from fovea.commands import runtime
 from fovea.commands.session import caller_id, print_release
 from fovea.lifecycle import cleanup as cleanup_lc
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import finish as finish_lc
-from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
@@ -85,7 +85,7 @@ def _release_new_links(
     if not any(r.get("workstream_id") == workstream_id for r in query.list_sessions(env.state_root)):
         return []
     record = cleanup.get("record")
-    report = session_lc.release_for_close(
+    report = close_lc.release_for_close(
         workstream_id,
         outcome="finished",
         running_check=runtime.running_check(caller),
@@ -157,7 +157,7 @@ def resume(args: shared.FinishRequest, found: list[Entry], env: LifecycleEnv) ->
     print(f"{'pending' if locked else 'closed'}: {entry.id}")
     print(shutdown)
     shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []) + new_notices)
-    return shared.FinishResult(shared.EXIT_OK)
+    return shared.FinishResult(shared.EXIT_OK, removed=not worktree.exists())
 
 
 def run_scheduled(args: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishResult:
@@ -186,7 +186,7 @@ def run_scheduled(args: shared.FinishRequest, env: LifecycleEnv) -> shared.Finis
         return result
     shared.print_closing_notices(new_notices)
     print(f"closed: {entry.id}")
-    return shared.FinishResult(shared.EXIT_OK)
+    return shared.FinishResult(shared.EXIT_OK, removed=not worktree.exists())
 
 
 def _check_checkout(workstream_id: str, worktree: Path, cleanup: dict[str, Any], env: LifecycleEnv) -> str:

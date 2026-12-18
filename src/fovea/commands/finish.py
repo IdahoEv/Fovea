@@ -26,11 +26,11 @@ from fovea.commands import finish_shared as shared
 from fovea.commands import landing as collect_landing
 from fovea.commands.session import caller_id, print_release
 from fovea.lifecycle import cleanup as cleanup_lc
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import finish as finish_lc
 from fovea.lifecycle import landing as landing_lc
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import reviews as reviews_lc
-from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths
@@ -104,7 +104,7 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
             detail = f"no workstream record, but {worktree} is still checked out; `fovea worktree prune --yes` removes it once landed"
             return shared.hand_off("no-record", detail, [])
         print("no workstream record here; nothing to close")
-        return shared.FinishResult(EXIT_OK)
+        return shared.FinishResult(EXIT_OK, removed=False)
     branch = git.current_branch(worktree)
     if not branch:
         return _fail("detached HEAD; check out the branch to finish", code=EXIT_USAGE)
@@ -168,7 +168,7 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
     print(f"{'pending' if locked else 'closed'}: {record['id']}")
     print(shutdown)
     shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []))
-    return shared.FinishResult(EXIT_OK)
+    return shared.FinishResult(EXIT_OK, removed=not worktree.exists())
 
 
 def _is_leftover(worktree: Path) -> bool:
@@ -226,7 +226,7 @@ def _close_record(
     removal needs, including the session records that outlive the workstream."""
     finish_lc.release(worktree, env=env)
     caller = caller_id(request, env)
-    report = session_lc.release_for_close(
+    report = close_lc.release_for_close(
         str(record["id"]),
         outcome="finished",
         running_check=runtime.running_check(caller),

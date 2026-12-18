@@ -119,12 +119,15 @@ def ensure_excluded(worktree: str | Path) -> None:
 
 
 def write_index(workstream_id: str, worktree: str | Path, *, root: Path | None = None, now: str | None = None) -> Record:
+    gitdir = paths.git_dir(worktree)
     entry: Record = {
         "schema_version": 0,
         "id": workstream_id,
         "path": str(Path(worktree).resolve()),
         "updated_at": now or utc_now(),
     }
+    if gitdir is not None:
+        entry["repo"] = paths.repo_slug(gitdir)
     validate("index", entry)
     atomic_write_json(paths.index_path(workstream_id, root), entry, root=root)
     return entry

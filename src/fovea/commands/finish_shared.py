@@ -34,6 +34,7 @@ class FinishResult:
     reason: str = ""
     out: str = ""
     err: str = ""
+    removed: bool = False
 
 
 class Handoff(Exception):

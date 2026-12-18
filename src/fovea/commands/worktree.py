@@ -14,6 +14,7 @@ from fovea.adapters.worktree import landing as probes
 from fovea.commands import prune, runtime
 from fovea.commands import worktree_cleanup as cleanup
 from fovea.commands import worktree_guard as guard
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.record import paths, query
 from fovea.record.schema import RecordError
@@ -183,28 +184,34 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
         ids = list(attached.workstream_ids)
         if record is not None and isinstance(record.get("id"), str) and record["id"]:
             ids = list(dict.fromkeys([*ids, record["id"]]))
-        tickets = workstream_lc.ticket_refs(record) if isinstance(record, dict) else None
-        git.remove_worktree(directory, path)
-        paths.clear_worktree_state(path, env.state_root)
-        cleanup.close_sessions(
-            attached.sessions,
-            workstream_ids=ids,
+        rid = record.get("id") if isinstance(record, dict) else None
+        workstreams = [
+            (workstream_id, record if rid in (None, "", workstream_id) else None)
+            for workstream_id in ids
+        ]
+        pending = close_lc.prepare_pending(
+            path,
+            branch=git.current_branch(path) or "",
+            repo=repo,
+            workstreams=workstreams,
+            sessions=[session for session, _ in attached.sessions],
             outcome=decision.outcome,
-            tickets=tickets,
+            pr_state=decision.pr_state,
+            drop_reason="removed" if decision.outcome == "dropped" else "",
+            env=env,
+        )
+        try:
+            git.remove_worktree(directory, path)
+        except Exception:
+            close_lc.discard_pending(path, env=env)
+            raise
+        paths.clear_worktree_state(path, env.state_root)
+        close_lc.complete_pending(
+            pending,
+            running_check=runtime.running_check(caller_id),
             caller_id=caller_id,
             env=env,
         )
-        for workstream_id in ids:
-            rid = record.get("id") if isinstance(record, dict) else None
-            workstream_lc.close_removed(
-                workstream_id,
-                record if rid in (None, "", workstream_id) else None,
-                repo=repo,
-                outcome=decision.outcome,
-                drop_reason="removed" if decision.outcome == "dropped" else "",
-                pr_state=decision.pr_state,
-                env=env,
-            )
         print(f"removed: {path}")
         if ids:
             print(f"closed: {', '.join(ids)}")

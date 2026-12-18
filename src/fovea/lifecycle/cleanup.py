@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import query
 from fovea.record import write as record_write
@@ -26,7 +26,7 @@ def pending(env: LifecycleEnv) -> list[query.WorkstreamEntry]:
 
 def complete(workstream_id: str, cleanup: dict[str, Any], *, env: LifecycleEnv) -> None:
     """Log the close and drop the index entry, once the checkout and branch are gone."""
-    workstream_lc.close_removed(
+    close_lc.close_workstream(
         workstream_id,
         cleanup["record"],
         repo=str(cleanup.get("repo", "")),

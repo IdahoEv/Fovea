@@ -180,7 +180,7 @@ def test_rows_with_different_list_templates_keep_their_own_separator_and_widths(
 def test_list_table_header_aligns_and_widens_columns() -> None:
     ctx = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}"]\n')
     rows = [helper_row(ticket="Is7", goal="a"), helper_row(ticket="Is100", goal="longer goal")]
-    table = screens.render_list_table(rows, ctx, header=True)
+    table = screens.render_list_table(rows, ctx, now=NOW, header=True)
     assert table.header == "ticket  goal"
     assert table.lines == ["Is7     a", "Is100   longer goal"]
     assert table.lines[0].index("a") == table.header.index("goal")
@@ -194,14 +194,44 @@ def test_list_table_header_is_suppressed_when_rows_have_different_shapes() -> No
         helper_row(ticket="Is1", goal="one"),
         helper_row(ticket="Is100", goal="two", status="working"),
     ]
-    table = screens.render_list_table(rows, narrow, row_contexts=[narrow, wide], header=True)
+    table = screens.render_list_table(rows, narrow, now=NOW, row_contexts=[narrow, wide], header=True)
+    plain = screens.render_list_table(rows, narrow, now=NOW, row_contexts=[narrow, wide], header=False)
     assert table.header == ""
-    assert len(table.lines) == 2
+    assert table.lines == plain.lines
+
+
+def test_list_table_header_is_suppressed_when_same_shape_templates_differ() -> None:
+    first = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}"]\n')
+    second = settings('ui:\n  templates:\n    list_row: ["{status}", "{memory}"]\n')
+    rows = [
+        helper_row(ticket="Is1", goal="one"),
+        helper_row(status="idle", memory="~90 MB"),
+    ]
+    table = screens.render_list_table(rows, first, now=NOW, row_contexts=[first, second], header=True)
+    plain = screens.render_list_table(rows, first, now=NOW, row_contexts=[first, second], header=False)
+    assert table.header == ""
+    assert table.lines == plain.lines
+
+
+def test_list_table_uses_now_for_time_dependent_columns() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: ["{disposition}", "{alerts}"]\n')
+    row = helper_row(
+        status="ended",
+        last_activity="waiting",
+        stale=True,
+        read_at="2026-12-11T11:00:00Z",
+        alerts=(Alert(wait_id="w1", cause="question", request="Which DB?", since="2026-12-11T11:50:00Z",
+                      scope="session"),),
+    )
+    table = screens.render_list_table([row], ctx, now=NOW, header=False)
+    assert "read 1h ago" in table.lines[0] and "10m" in table.lines[0]
 
 
 def test_list_table_header_omits_columns_empty_on_every_row() -> None:
     ctx = settings('ui:\n  templates:\n    list_row: ["{id}", "{ticket}"]\n')
-    table = screens.render_list_table([helper_row(kind="standalone", session_id="opencode-ses_1")], ctx, header=True)
+    table = screens.render_list_table(
+        [helper_row(kind="standalone", session_id="opencode-ses_1")], ctx, now=NOW, header=True
+    )
     assert table.header == "id"
     assert table.lines == ["opencode-ses_1"]
 

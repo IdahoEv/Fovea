@@ -96,7 +96,7 @@ def _disposition(row: Row, now: str) -> str:
 
 
 def entry_values(
-    row: Row, tree: TreeState | None = None, *, rich: bool = False, now: str = ""
+    row: Row, tree: TreeState | None = None, *, rich: bool = False, now: str
 ) -> dict[str, TemplateValue]:
     """Items an entry can supply; any other item hides. `rich` adds the color and links a supporting screen can show."""
     texts = {
@@ -194,51 +194,50 @@ def render_list_table(
     rows: Sequence[Row],
     settings_ctx: SettingsContext,
     *,
+    now: str,
     row_contexts: Sequence[SettingsContext | None] | None = None,
     header: bool = False,
 ) -> ListTable:
     """Each entry of the `list_row` template is a column; a column empty on every row is left out."""
-    specs: list[tuple[list[str], str, list[str]]] = []
+    specs: list[tuple[list[str], str, list[str], tuple[str, ...]]] = []
     for number, row in enumerate(rows, start=1):
         ctx = settings_ctx
         if row_contexts is not None and row_contexts[number - 1] is not None:
             ctx = row_contexts[number - 1]  # type: ignore[assignment]
         template, separator = _line_template("list_row", ctx, COLUMN_GAP)
         columns = [template] if isinstance(template, str) else template
-        values = {**entry_values(row), "row": TemplateValue(str(number))}
-        labels = [_column_label(column) for column in columns] if header else []
-        specs.append(([render_line([column], values) for column in columns], separator, labels))
+        values = {**entry_values(row, now=now), "row": TemplateValue(str(number))}
+        cells = [render_line([column], values) for column in columns]
+        labels = [_column_label(column) for column in columns]
+        specs.append((cells, separator, labels, tuple(columns)))
     if not specs:
         return ListTable("", [])
     # Rows with the same column count and separator share widths, so mixed templates in one table
     # do not shift each other's columns or borrow another template's separator.
     widths_by_shape: dict[tuple[int, str], list[int]] = {}
-    labels_by_shape: dict[tuple[int, str], list[str]] = {}
-    for cells, separator, labels in specs:
+    for cells, separator, _labels, _columns in specs:
         shape = (len(cells), separator)
         widths = widths_by_shape.setdefault(shape, [0] * len(cells))
-        if header:
-            labels_by_shape.setdefault(shape, labels)
         for index, cell in enumerate(cells):
             widths[index] = max(widths[index], len(cell))
-    if header:
-        for shape, labels in labels_by_shape.items():
-            widths = widths_by_shape[shape]
-            for index, label in enumerate(labels):
-                if widths[index]:
-                    widths[index] = max(widths[index], len(label))
+    header_keys = {(len(cells), separator, columns) for cells, separator, _labels, columns in specs}
+    emit_header = header and len(header_keys) == 1
+    header_separator = specs[0][1]
+    labels = specs[0][2]
+    if emit_header:
+        header_widths = widths_by_shape[(len(specs[0][0]), header_separator)]
+        for index, label in enumerate(labels):
+            if header_widths[index]:
+                header_widths[index] = max(header_widths[index], len(label))
     lines: list[str] = []
-    for cells, separator, _labels in specs:
+    for cells, separator, _labels, _columns in specs:
         widths = widths_by_shape[(len(cells), separator)]
         line = separator.join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True) if width).rstrip()
         lines.append(line)
     header_line = ""
-    if header and len(widths_by_shape) == 1:
-        cells, separator, _labels = specs[0]
-        shape = (len(cells), separator)
-        widths = widths_by_shape[shape]
-        labels = labels_by_shape[shape]
-        header_line = separator.join(
+    if emit_header:
+        widths = widths_by_shape[(len(specs[0][0]), header_separator)]
+        header_line = header_separator.join(
             label.ljust(width) for label, width in zip(labels, widths, strict=True) if width
         ).rstrip()
     return ListTable(header_line, lines)
@@ -248,6 +247,7 @@ def render_list_rows(
     rows: Sequence[Row],
     settings_ctx: SettingsContext,
     *,
+    now: str = "",
     row_contexts: Sequence[SettingsContext | None] | None = None,
 ) -> list[str]:
-    return render_list_table(rows, settings_ctx, row_contexts=row_contexts).lines
+    return render_list_table(rows, settings_ctx, now=now, row_contexts=row_contexts).lines
