@@ -302,7 +302,7 @@ def test_show_rich_title_fits_with_the_kind_glyph(
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(snapshot.shutil, "get_terminal_size", lambda *a, **k: os.terminal_size((40, 24)))
     found: dict[str, Any] = {"kind": kind, "name": "x", "goal": "a very long goal that needs shortening"}
-    header = snapshot._title_header(found, ctx, None, titled=True)
+    header = snapshot._title_header(found, ctx, None, now=NOW, titled=True)
     assert header is not None
     line = detail._titled(header, kind, "legacy")
     assert line.startswith(prefix) and templates.visible_width(line) == 40

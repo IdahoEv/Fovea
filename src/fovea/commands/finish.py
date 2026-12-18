@@ -238,15 +238,17 @@ def _close_record(
     print_release(report, out=request.reporter.out)
     pr_state = _refresh_pr(worktree, record, env, request.reporter)
     reviews_lc.finish_stage(worktree, env=env)
-    cleanup = {
-        "record": workstream_lc.ensure_v0(worktree, env=env),
-        "repo": workstream_lc.repo_of(worktree),
-        "base_worktree": base_worktree,
-        "branch": facts.branch,
-        "head": facts.head,
-        "pr_state": pr_state,
-        "kept": report.unlinked + report.kept,
-    }
+    pending = close_lc.PendingCleanup(
+        handler="finish",
+        record=workstream_lc.ensure_v0(worktree, env=env) or {},
+        repo=workstream_lc.repo_of(worktree),
+        base_worktree=base_worktree,
+        branch=facts.branch,
+        head=facts.head,
+        pr_state=pr_state,
+        kept=tuple(report.unlinked + report.kept),
+    )
+    cleanup = pending.to_dict()
     cleanup_lc.mark(str(record["id"]), cleanup, env=env)
     return cleanup
 

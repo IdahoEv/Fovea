@@ -190,10 +190,19 @@ def plan(
             found.append(proof)
     tree_paths = {Path(tree.path).resolve() for tree in trees}
     for entry in host.workstreams:
-        if entry.status != "gone" or not entry.path or entry.repo != repo_of_directory:
+        if entry.status != "gone" or not entry.path:
             continue
         entry_path = Path(entry.path).resolve()
         if entry_path in tree_paths:
+            continue
+        attached = guard.inspect_attachments(Path(entry.path), host, check, root=root)
+        session_repo = next(
+            (str(s.get("repo")) for s, _ in attached.sessions if s.get("repo")), ""
+        )
+        if entry.repo:
+            if entry.repo != repo_of_directory:
+                continue
+        elif session_repo and session_repo != repo_of_directory:
             continue
         if entry.cleanup is not None:
             if cleanup_mode:
@@ -202,7 +211,7 @@ def plan(
                     str(entry.cleanup.get("branch", "")), entry.path,
                     detail=f"resume cleanup for {entry.id}", action="resume-close",
                     workstream_id=entry.id, record=record if isinstance(record, dict) else None,
-                    repo=entry.repo, cleanup_state=entry.cleanup,
+                    repo=entry.repo or session_repo, cleanup_state=entry.cleanup,
                 ))
             else:
                 found.append(Candidate(
@@ -211,7 +220,6 @@ def plan(
                     workstream_id=entry.id,
                 ))
             continue
-        attached = guard.inspect_attachments(Path(entry.path), host, check, root=root)
         guards = guard.collect_guards(attached, changed=[], locked=False)
         if cleanup_mode:
             blockers = guard.cleanup_blockers(guards)
@@ -223,7 +231,7 @@ def plan(
                 )
                 if record is None:
                     record = attached.record
-                repo = entry.repo or session_repo
+                repo = entry.repo or session_repo or repo_of_directory
                 found.append(Candidate(
                     entry.id, entry.path, detail=f"close stale record {entry.id}", action="close-record",
                     workstream_id=entry.id, record=record, repo=repo, guard_items=tuple(guards),
@@ -276,14 +284,32 @@ def _remove(directory: Path, candidate: Candidate, delete_remote: bool, *, force
 def _finish_candidate(
     directory: Path, candidate: Candidate, delete_remote: bool, env: LifecycleEnv, caller_id: str
 ) -> str:
-    stopped = cleanup.stop_sessions(candidate.sessions, caller_id=caller_id)
-    if stopped:
-        return f"session {stopped} could not be stopped"
     result = finish.finish_worktree(Path(candidate.path), branch=candidate.branch, env=env)
+    if result.code != 0 and "handoff=sessions-running" in result.reason:
+        tickets = workstream_lc.ticket_refs(candidate.record) if candidate.record else []
+        shortcut = next((ticket for ticket in tickets if ticket["provider"] == "shortcut"), None)
+        if shortcut is not None:
+            return (
+                f"handoff=shortcut detail=close sc-{shortcut['id']} via the Shortcut MCP tools, "
+                "then re-run with --ticket-closed"
+            )
+        stopped = cleanup.stop_sessions(candidate.sessions, caller_id=caller_id)
+        if stopped:
+            return f"session {stopped} could not be stopped"
+        result = finish.finish_worktree(Path(candidate.path), branch=candidate.branch, env=env)
     if result.code != 0:
         return result.reason or f"finish exited {result.code}"
     if not result.removed:
         return "finish did not remove the worktree"
+    remote_failure = ""
+    retry_remote = False
+    if delete_remote:
+        remote = git.delete_remote_branch(
+            git.main_worktree(directory), candidate.branch, only_at=candidate.head
+        )
+        if remote:
+            remote_failure = f"branch deleted locally; remote kept: {remote}"
+            retry_remote = True
     links = {
         str(record.get("id", "")): str(record["workstream_id"])
         for record, _ in candidate.sessions
@@ -311,6 +337,7 @@ def _finish_candidate(
                 outcome="finished",
                 session_ids=tuple(str(current.get("id", "")) for current in remaining),
                 session_links=links,
+                delete_remote=retry_remote,
             )
             cleanup_state = pending.to_dict()
             close_lc.mark_pending(
@@ -337,13 +364,7 @@ def _finish_candidate(
                 links=links,
                 env=env,
             )
-    if delete_remote:
-        remote = git.delete_remote_branch(
-            git.main_worktree(directory), candidate.branch, only_at=candidate.head
-        )
-        if remote:
-            return f"branch deleted locally; remote kept: {remote}"
-    return ""
+    return remote_failure
 
 
 def _remove_clean(
@@ -370,12 +391,17 @@ def _remove_clean(
 
 
 def _close_record_candidate(candidate: Candidate, env: LifecycleEnv, caller_id: str) -> str:
-    stopped = cleanup.stop_sessions(candidate.sessions, caller_id=caller_id)
+    host = query.load_host(env.state_root)
+    attached = guard.inspect_attachments(
+        Path(candidate.path), host, runtime.running_check(), root=env.state_root
+    )
+    sessions = attached.sessions
+    stopped = cleanup.stop_sessions(sessions, caller_id=caller_id)
     if stopped:
         return f"session {stopped} could not be stopped"
     tickets = workstream_lc.ticket_refs(candidate.record) if candidate.record else None
     close_lc.close_sessions(
-        [record for record, _ in candidate.sessions],
+        [record for record, _ in sessions],
         workstream_ids=[candidate.workstream_id],
         outcome="dropped",
         tickets=tickets,
@@ -399,6 +425,59 @@ def _resume_close_candidate(candidate: Candidate, env: LifecycleEnv, caller_id: 
     cleanup_state = candidate.cleanup_state
     if cleanup_state is None:
         return "no pending cleanup to resume"
+    disposition = close_lc.pending_resume(cleanup_state, Path(candidate.path))
+    if disposition.blocked:
+        return disposition.blocked
+    if bool(cleanup_state.get("delete_remote")):
+        remote = git.delete_remote_branch(
+            str(cleanup_state.get("base_worktree", "")),
+            str(cleanup_state.get("branch", "")),
+            only_at=str(cleanup_state.get("head", "")),
+        )
+        if remote:
+            return f"branch deleted locally; remote kept: {remote}"
+    if cleanup_state.get("handler") == "finish":
+        failure = probes.delete_branch_at(
+            str(cleanup_state.get("base_worktree", "")),
+            str(cleanup_state.get("branch", "")),
+            str(cleanup_state.get("head", "")),
+        )
+        if failure:
+            return f"worktree removed; branch not deleted: {failure}"
+        kept_ids = [
+            sid for sid in cleanup_state.get("kept", []) if isinstance(sid, str)
+        ]
+        records = [
+            current for sid in kept_ids
+            if (current := query.read_session(sid, env.state_root)) is not None
+        ]
+        check = runtime.running_check(caller_id)
+        active = [
+            str(record.get("id", "")) for record in records
+            if check(record) not in (session_lc.NOT_RUNNING, session_lc.REMOVED)
+        ]
+        if active:
+            raise close_lc.PendingSessionsError(active)
+        if records:
+            record = cleanup_state.get("record")
+            close_lc.close_sessions(
+                records,
+                workstream_ids=[candidate.workstream_id],
+                outcome=str(cleanup_state.get("outcome", "finished")),
+                tickets=workstream_lc.ticket_refs(record) if isinstance(record, dict) else None,
+                running_check=check,
+                caller_id=caller_id,
+                links={sid: candidate.workstream_id for sid in kept_ids},
+                env=env,
+            )
+        close_lc.close_pending_entry(
+            candidate.workstream_id,
+            cleanup_state,
+            running_check=check,
+            caller_id=caller_id,
+            env=env,
+        )
+        return ""
     result = close_lc.resume_pending(
         candidate.workstream_id,
         cleanup_state,

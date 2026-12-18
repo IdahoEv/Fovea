@@ -16,6 +16,7 @@ from typing import Any
 from fovea.adapters.forge import github as forge
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
+from fovea.adapters.worktree import landing as probes
 from fovea.commands import runtime, targets
 from fovea.commands.session import ensure_stopped
 from fovea.contracts import PrFacts
@@ -498,6 +499,7 @@ def _close_pending(facts: Facts, env: LifecycleEnv, caller_id: str) -> str:
             running_check=runtime.running_check(caller_id),
             caller_id=caller_id,
             env=env,
+            delete_branch=probes.delete_branch_at,
         )
     except (RecordError, OSError, TelemetryError) as exc:
         return str(exc)

@@ -51,9 +51,10 @@ class PendingCleanup:
     drop_reason: str = ""
     session_ids: tuple[str, ...] = ()
     session_links: Mapping[str, str] | None = None
+    delete_remote: bool = False
 
     def __post_init__(self) -> None:
-        if self.handler not in ("close", "sessions"):
+        if self.handler not in ("finish", "close", "sessions"):
             raise ValueError(f"unknown pending handler {self.handler!r}")
         if not isinstance(self.record, dict):
             raise ValueError("pending cleanup needs a workstream record")
@@ -77,6 +78,7 @@ class PendingCleanup:
             "drop_reason": self.drop_reason,
             "session_ids": list(self.session_ids),
             "session_links": dict(self.session_links or {}),
+            "delete_remote": self.delete_remote,
         }
 
     @classmethod
@@ -93,7 +95,9 @@ class PendingCleanup:
         ):
             raise ValueError("pending cleanup session_links must map strings to strings")
         raw_record = data.get("record")
-        record: Record = raw_record if isinstance(raw_record, dict) else {}
+        if not isinstance(raw_record, dict):
+            raise ValueError("pending cleanup needs a workstream record")
+        record: Record = raw_record
         return cls(
             handler=str(data.get("handler", "")),
             record=record,
@@ -107,6 +111,7 @@ class PendingCleanup:
             drop_reason=str(data.get("drop_reason", "")),
             session_ids=tuple(session_ids),
             session_links={str(k): str(v) for k, v in links.items()},
+            delete_remote=bool(data.get("delete_remote", False)),
         )
 
 
@@ -231,38 +236,34 @@ def pending_resume(cleanup: Record, target: Path) -> PendingResume:
     """One dispatcher for what a pending cleanup still owes and whether it may proceed."""
     handler = cleanup.get("handler")
     present = target.exists()
-    if handler in ("close", "sessions"):
-        try:
-            PendingCleanup.from_dict(cleanup)
-        except ValueError as exc:
-            return PendingResume("invalid", f"invalid pending cleanup: {exc}")
-        if handler == "sessions":
-            if present:
-                return PendingResume(
-                    "destroy-sessions",
-                    f"{target} still exists; finish removing the checkout before closing sessions",
-                )
-            return PendingResume("destroy-sessions")
+    if handler not in ("finish", "close", "sessions"):
+        return PendingResume("invalid", f"unknown pending cleanup handler {handler!r}")
+    try:
+        PendingCleanup.from_dict(cleanup)
+    except ValueError as exc:
+        return PendingResume("invalid", f"invalid pending cleanup: {exc}")
+    if handler == "finish":
+        return PendingResume("remove-checkout-and-branch")
+    if handler == "sessions":
         if present:
             return PendingResume(
-                "close-records-only",
-                f"{target} still exists; rerun `fovea worktree remove` before closing its records",
+                "destroy-sessions",
+                f"{target} still exists; finish removing the checkout before closing sessions",
             )
-        return PendingResume("close-records-only")
-    if handler is None:
-        if not isinstance(cleanup.get("record"), dict) or not all(
-            str(cleanup.get(key) or "") for key in ("base_worktree", "branch", "head")
-        ):
-            return PendingResume("invalid", "invalid pending cleanup: missing finish cleanup fields")
-        return PendingResume("remove-checkout-and-branch")
-    return PendingResume("invalid", f"unknown pending cleanup handler {handler!r}")
+        return PendingResume("destroy-sessions")
+    if present:
+        return PendingResume(
+            "close-records-only",
+            f"{target} still exists; rerun `fovea worktree remove` before closing its records",
+        )
+    return PendingResume("close-records-only")
 
 
 def close_pending_entry(
     workstream_id: str,
     cleanup: Record,
     *,
-    running_check: session_lc.RunningCheck | None = None,
+    running_check: session_lc.RunningCheck,
     caller_id: str = "",
     env: LifecycleEnv,
 ) -> None:
@@ -283,11 +284,10 @@ def close_pending_entry(
         for current in (query.read_session(sid, env.state_root),)
         if current is not None
     ]
-    check = running_check or (lambda _record: session_lc.NOT_RUNNING)
     if records:
         active = [
             str(record.get("id", "")) for record in records
-            if check(record) not in (session_lc.NOT_RUNNING, session_lc.REMOVED)
+            if running_check(record) not in (session_lc.NOT_RUNNING, session_lc.REMOVED)
         ]
         if active:
             raise PendingSessionsError(active)
@@ -296,7 +296,7 @@ def close_pending_entry(
             workstream_ids=[workstream_id],
             outcome=outcome,
             tickets=workstream_lc.ticket_refs(record) if record else None,
-            running_check=check,
+            running_check=running_check,
             caller_id=caller_id,
             links=links,
             env=env,
@@ -329,7 +329,9 @@ def resume_pending(
     disposition = pending_resume(cleanup, Path(target))
     if disposition.blocked:
         return ResumeResult(blocked=disposition.blocked)
-    if disposition.obligation == "remove-checkout-and-branch" and delete_branch is not None:
+    if disposition.obligation == "remove-checkout-and-branch":
+        if delete_branch is None:
+            return ResumeResult(blocked="pending cleanup needs branch deletion handling")
         failure = delete_branch(
             str(cleanup.get("base_worktree", "")),
             str(cleanup.get("branch", "")),

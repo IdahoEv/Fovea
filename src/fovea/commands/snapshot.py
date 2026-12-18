@@ -152,8 +152,8 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
         help="Workstreams, worktrees and sessions across hosts, most urgent first",
         epilog=(
             "Default columns: id, ticket, tags, status, memory, goal, last output. "
-            "The id column is the identifier accepted by `fovea show` and `fovea jump` "
-            "(workstream ID, session ID, or worktree path). `--header` prints a column header "
+            "The id column is accepted by `fovea show` (workstream ID, session ID, or worktree path) "
+            "and by `fovea jump` for session and workstream IDs only. `--header` prints a column header "
             "aligned with the rows (blank in the kind-glyph column). `--json` exposes workstream_id and session_id."
         ),
     )
@@ -233,7 +233,7 @@ def _safe_settings(folder: str) -> SettingsContext | None:
 
 
 def _title_header(
-    found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, titled: bool,
+    found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, now: str, titled: bool,
     warned: set[str] | None = None,
 ) -> str | None:
     if not titled or ctx is None:
@@ -245,7 +245,7 @@ def _title_header(
         row = replace(detail.header_row(found), memory=str(found.get("memory") or "NA"))
         return screens.render_title(
             "rich_title" if rich else "simple_list", row, ctx,
-            tree=tree, rich=rich, width=budget,
+            tree=tree, rich=rich, width=budget, now=now,
         )
 
     try:
@@ -277,7 +277,7 @@ def _workstream_output(
         readings=data.host.readings, settings_fallback=ctx,
     )
     _attach_memory_detail(found, data.memory)
-    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
+    header = _title_header(found, ctx, tree, now=data.now, titled=titled, warned=warned)
     return found, detail.render_workstream_detail(found, shown=shown, header=header)
 
 
@@ -299,7 +299,7 @@ def _session_output(
     )
     _attach_memory_detail(found, data.memory)
     warned: set[str] = set()
-    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
+    header = _title_header(found, ctx, tree, now=data.now, titled=titled, warned=warned)
     text = detail.render_session_detail(found, header=header)
     if entry is not None:
         found["workstream"], ws_text = _workstream_output(
@@ -322,7 +322,7 @@ def _worktree_output(
         readings=data.host.readings, ctx=ctx,
     )
     _attach_memory_detail(found, data.memory)
-    header = _title_header(found, ctx, tree, titled=titled)
+    header = _title_header(found, ctx, tree, now=data.now, titled=titled)
     return found, detail.render_worktree_detail(found, header=header)
 
 

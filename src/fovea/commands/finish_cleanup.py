@@ -74,7 +74,7 @@ def _remove_folder(base: str, worktree: Path) -> None:
 
 def _complete(workstream_id: str, cleanup: dict[str, Any], env: LifecycleEnv) -> None:
     try:
-        cleanup_lc.complete(workstream_id, cleanup, env=env)
+        cleanup_lc.complete(workstream_id, cleanup, env=env, running_check=runtime.running_check())
     except (OSError, TelemetryError) as exc:
         raise shared.Handoff("remove-failed", f"checkout removed; record not closed: {exc}") from exc
 

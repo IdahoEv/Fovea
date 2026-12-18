@@ -29,7 +29,7 @@ def complete(
     cleanup: dict[str, Any],
     *,
     env: LifecycleEnv,
-    running_check: Any = None,
+    running_check: Any,
     caller_id: str = "",
 ) -> None:
     """Log the close and drop the index entry, once the checkout and branch are gone."""

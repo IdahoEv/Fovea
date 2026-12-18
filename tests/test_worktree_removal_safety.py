@@ -865,13 +865,16 @@ def test_prune_cleanup_rechecks_worktree_state_at_execution(
     assert wt.is_dir() and (wt / "late.txt").is_file()
 
 
-def test_prune_cleanup_resumes_a_finish_pending_entry_without_a_handler(
+def test_prune_cleanup_resumes_a_finish_pending_entry_and_closes_kept_sessions(
     state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     stub_landing(monkeypatch)
     wt = add_worktree(repo, tmp_path / BRANCH)
     ws = make_workstream(wt)
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    attention.raise_session(sid, cause="question", request="Stale?", env=ENV)
+    stub_sessions(monkeypatch, {sid: session_lc.NOT_RUNNING})
     real = probes.delete_branch_at
 
     def refuse_branch(cwd: str | Path, branch: str, tip: str) -> str:
@@ -879,8 +882,9 @@ def test_prune_cleanup_resumes_a_finish_pending_entry_without_a_handler(
 
     monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", refuse_branch)
     assert cli.main(["finish", "--tool", "claude", "--dir", str(wt)]) == 3
-    assert not wt.exists() and query.read_index(ws["id"]) is not None
-    assert "handler" not in query.read_index(ws["id"])["cleanup"]
+    pending = query.read_index(ws["id"])
+    assert pending is not None and pending["cleanup"]["handler"] == "finish"
+    assert pending["cleanup"]["kept"] == [sid]
     monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", real)
     capsys.readouterr()
 
@@ -888,6 +892,7 @@ def test_prune_cleanup_resumes_a_finish_pending_entry_without_a_handler(
     assert "cleanup pending" in capsys.readouterr().out
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
     assert query.read_index(ws["id"]) is None
+    assert query.read_session(sid) is None
     assert not git_adapter.branch_exists(repo, BRANCH)
 
 
@@ -1199,6 +1204,112 @@ def test_drop_reports_a_telemetry_failure_as_incomplete(
     assert cli.main(["drop", ws["id"], "--confirm", match[1], "--dir", str(repo)]) == 4
     assert "stays listed" in capsys.readouterr().err
     assert query.read_index(ws["id"]) is not None
+
+
+def test_prune_cleanup_does_not_stop_sessions_before_a_finish_handoff(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt, tickets=[{"provider": "shortcut", "id": "1"}])
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    calls = stub_sessions(monkeypatch, {sid: session_lc.RUNNING})
+
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+    out = capsys.readouterr().out
+    assert f"KEPT    {BRANCH}" in out and "handoff=shortcut" in out
+    assert calls == [] and wt.is_dir() and query.read_session(sid) is not None
+
+
+def test_prune_cleanup_delete_remote_survives_a_pending_session_retry(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    attention.raise_session(sid, cause="question", request="Stale?", env=ENV)
+    stub_sessions(monkeypatch, {sid: session_lc.RUNNING})
+    remote_calls: list[str] = []
+    monkeypatch.setattr(
+        "fovea.commands.prune.git.delete_remote_branch",
+        lambda cwd, branch, **kw: remote_calls.append(branch) or "",
+    )
+    real = close_lc.close_sessions
+    attempts = 0
+
+    def fail_once(*args: Any, **kwargs: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TelemetryError("sink unavailable")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.close.close_sessions", fail_once)
+    assert cli.main([
+        "worktree", "prune", "--cleanup", "--delete-remote", "--yes", "--dir", str(repo),
+    ]) == 1
+    assert remote_calls == [BRANCH]
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+    assert query.read_index(ws["id"]) is None and query.read_session(sid) is None
+    assert remote_calls == [BRANCH]
+
+
+def test_prune_cleanup_rechecks_a_stale_records_session_at_execution(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    shutil.rmtree(wt)
+    git(repo, "worktree", "prune")
+    states = {sid: session_lc.NOT_RUNNING}
+    calls = stub_sessions(monkeypatch, states, stoppable=False)
+    from fovea.commands import prune as prune_commands
+
+    real_plan = prune_commands.plan
+
+    def plan(directory: Path, **kwargs: Any) -> list[Any]:
+        candidates = real_plan(directory, **kwargs)
+        states[sid] = session_lc.RUNNING
+        return candidates
+
+    monkeypatch.setattr("fovea.commands.prune.plan", plan)
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+    assert f"KEPT    {ws['id']}" in capsys.readouterr().out
+    assert ("stop", sid) in calls
+    assert query.read_session(sid) is not None and query.read_index(ws["id"]) is not None
+
+
+def test_prune_closes_a_stale_entry_without_a_repo_field(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    index_path = paths.index_path(ws["id"])
+    data = json.loads(index_path.read_text(encoding="utf-8"))
+    data.pop("repo", None)
+    index_path.write_text(json.dumps(data), encoding="utf-8")
+    shutil.rmtree(wt)
+    git(repo, "worktree", "prune")
+    stub_sessions(monkeypatch, {})
+
+    assert cli.main(["worktree", "prune", "--dir", str(repo)]) == 0
+    assert "stale record" in capsys.readouterr().out
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+    assert query.read_index(ws["id"]) is None
+
+
+def test_pending_resume_rejects_a_non_dict_record(tmp_path: Path) -> None:
+    cleanup = {
+        "handler": "close", "record": "corrupt", "repo": "acme/widget",
+        "base_worktree": "/w", "branch": "b", "head": "h",
+    }
+    disposition = close_lc.pending_resume(cleanup, tmp_path / "gone")
+    assert disposition.obligation == "invalid" and "invalid pending cleanup" in disposition.blocked
 
 
 def test_prune_flags_cleanup_and_force_are_mutually_exclusive(
