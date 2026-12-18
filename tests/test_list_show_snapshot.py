@@ -170,6 +170,21 @@ def test_two_agent_workstreams_render_agent_ticket_stage_and_activity(
     assert second.startswith("≋  opencode") and "Is8" in second and "[PLAN]" in second and "idle" in second
 
 
+def test_list_header_aligns_columns_with_rows(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = run_cli(capsys, "list", "--header")
+    assert rc == 0
+    header, *lines = out.splitlines()
+    assert header.startswith("   agent")
+    assert header.split() == ["agent", "id", "ticket", "tags", "status", "memory", "goal"]
+    a_line = next(line for line in lines if two_agents["ws_a"]["id"] in line)
+    assert a_line.index(two_agents["ws_a"]["id"]) == header.index("id")
+    assert a_line.index("working") == header.index("status")
+    assert a_line.index("add widget") == header.index("goal")
+    assert json.loads(run_cli(capsys, "list", "--header", "--json")[1])["entries"]
+
+
 def test_attention_on_one_session_flags_only_its_row_and_sorts_first(
     two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:

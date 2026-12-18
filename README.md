@@ -91,7 +91,7 @@ See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
 
 ### Reading `fovea list`
 
-Each row is a workstream (`≋`), a standalone session with no workstream (`◇`), a helper session under its workstream (`↳`), an unrecorded worktree (`○`), or an unreachable host (`?`). The default `list_row` columns are `id`, `ticket`, `tags`, `status`, `memory`, `goal`, and last output; customize them with `ui.templates.list_row` in your config.
+Each row is a workstream (`≋`), a standalone session with no workstream (`◇`), a helper session under its workstream (`↳`), an unrecorded worktree (`○`), or an unreachable host (`?`). The default `list_row` columns are `id`, `ticket`, `tags`, `status`, `memory`, `goal`, and last output; customize them with `ui.templates.list_row` in your config. `fovea list --header` prints a column header row aligned with the rows; the header's kind-glyph column is blank.
 
 The first column is the identifier to pass to `fovea show` and `fovea jump`:
 

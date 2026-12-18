@@ -177,6 +177,29 @@ def test_rows_with_different_list_templates_keep_their_own_separator_and_widths(
     ]
 
 
+def test_list_table_header_aligns_and_widens_columns() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}"]\n')
+    rows = [helper_row(ticket="Is7", goal="a"), helper_row(ticket="Is100", goal="longer goal")]
+    table = screens.render_list_table(rows, ctx, header=True)
+    assert table.header == "ticket  goal"
+    assert table.lines == ["Is7     a", "Is100   longer goal"]
+    assert table.lines[0].index("a") == table.header.index("goal")
+    assert table.lines[1].index("longer") == table.header.index("goal")
+
+
+def test_list_table_header_omits_columns_empty_on_every_row() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: ["{id}", "{ticket}"]\n')
+    table = screens.render_list_table([helper_row(kind="standalone", session_id="opencode-ses_1")], ctx, header=True)
+    assert table.header == "id"
+    assert table.lines == ["opencode-ses_1"]
+
+
+def test_list_table_can_omit_fields_shown_elsewhere() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: ["{id}", "{attention}{tags}", "{goal}"]\n')
+    table = screens.render_list_table([helper_row()], ctx, omit=("attention", "tags"))
+    assert table.lines == ["check redirects"]
+
+
 def test_list_row_id_is_the_actionable_identifier() -> None:
     rows = [
         helper_row(kind="workstream", workstream_id="ws-aaaaaaaaaaa1", session_id="claude-1"),

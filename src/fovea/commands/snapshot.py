@@ -147,8 +147,18 @@ def gather(caller_session_id: str = "") -> Gathered:
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    lst = subparsers.add_parser("list", help="Workstreams, worktrees and sessions across hosts, most urgent first")
+    lst = subparsers.add_parser(
+        "list",
+        help="Workstreams, worktrees and sessions across hosts, most urgent first",
+        epilog=(
+            "Default columns: id, ticket, tags, status, memory, goal, last output. "
+            "The id column is the identifier accepted by `fovea show` and `fovea jump` "
+            "(workstream ID, session ID, or worktree path). `--header` prints a column header "
+            "aligned with the rows (blank in the kind-glyph column). `--json` exposes workstream_id and session_id."
+        ),
+    )
     lst.add_argument("--json", action="store_true")
+    lst.add_argument("--header", action="store_true", help="Print a column header row above the list")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
     lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR and host state")
     lst.add_argument("--project", default="", help="Only entries of this owner/repo")
@@ -456,7 +466,7 @@ def _list(args: argparse.Namespace) -> int:
     text = triage.render_list(
         rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
         settings=data.settings, default_settings=default_settings, template_errors=errors,
-        settings_for=_safe_settings, local_host=host_id,
+        settings_for=_safe_settings, local_host=host_id, header=args.header,
     )
     for error in errors:
         print(f"warning: {error}; that section uses the default row", file=sys.stderr)
