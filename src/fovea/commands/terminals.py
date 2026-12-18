@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -78,11 +78,13 @@ def local_join(
     check: Callable[[Mapping[str, Any]], str] | None = None,
     *,
     tools: Collection[str] = (),
+    about: Collection[str] = (),
     locks: AgentLocks | None = None,
 ) -> LocalJoin:
     """Nothing when `hc` can't answer: an unjoined session keeps what its own records say. `check` supplies
     running states missing from `running`, only for sessions a terminal could be. With `tools`, other
-    agents' sessions and terminals are left out; only same-agent claims can compete, so ambiguity still shows."""
+    agents' sessions and terminals are left out; only same-agent claims can compete, so ambiguity still shows.
+    With `about`, only those sessions' joins are returned, and a rival is checked only if it changes them."""
     open_sessions = [s for s in sessions if s.get("state") == "open" and (not tools or s.get("tool") in tools)]
     if not open_sessions:
         return LocalJoin()
@@ -107,14 +109,22 @@ def local_join(
     terminals = [replace(t, started_at=_started(t.pid)) if t.tool else t for t in terminals]
     states = dict(running)
     by_id = {str(s.get("id", "")): s for s in open_sessions}
+
+    def joined(without: Collection[str] = ()) -> list[join.Join]:
+        mine = [s for sid, s in by_id.items() if sid not in without]
+        return join.join(mine, states, terminals, core_id=core_id, evidence=evidence)
+
+    def wanted(joins: Iterable[join.Join]) -> list[join.Join]:
+        return [j for j in joins if not about or j.session_id in about]
+
     while True:
-        found = join.join(open_sessions, states, terminals, core_id=core_id, evidence=evidence)
+        found = joined()
         unchecked = [j.session_id for j in found if j.session_id not in states]
-        if check is None or not unchecked:
+        if check is None or not unchecked or (about and wanted(found) == wanted(joined(unchecked))):
             break
         # Dropping a stopped claimant can surface another one, so join again.
         states.update({sid: check(by_id[sid]) for sid in unchecked})
-    return LocalJoin(core_id, _with_jobs(found, evidence), tuple(terminals))
+    return LocalJoin(core_id, tuple(wanted(_with_jobs(found, evidence))), tuple(terminals))
 
 
 def _with_jobs(found: list[join.Join], evidence: Mapping[str, join.Evidence]) -> tuple[join.Join, ...]:

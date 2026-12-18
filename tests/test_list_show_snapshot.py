@@ -12,7 +12,7 @@ import pytest
 from conftest import git
 from fovea import cli
 from fovea.adapters.forge import github as forge
-from fovea.commands import discovery, pr_cache, snapshot
+from fovea.commands import discovery, pr_cache, show_scope
 from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import AgentSessionFacts, PrStatus
 from fovea.lifecycle import attention, reviews
@@ -565,7 +565,7 @@ def test_list_and_show_use_one_memory_sample_per_command(
     calls.clear()
     rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"])
     assert rc == 0 and out.splitlines()[0].endswith("NA")
-    assert len(calls) == 1
+    assert calls == []
 
     calls.clear()
     rc, out = run_cli(capsys, "show", sid, "--json")
@@ -575,7 +575,7 @@ def test_list_and_show_use_one_memory_sample_per_command(
     calls.clear()
     rc, out = run_cli(capsys, "show", two_agents["ws_a"]["id"], "--json")
     assert rc == 0 and json.loads(out)["memory"] == "NA"
-    assert len(calls) == 1
+    assert calls == []
 
     entries = {entry["session_id"]: entry for entry in list_json(capsys) if entry.get("session_id")}
     assert entries[sid]["memory"] == "~630 MB"
@@ -652,4 +652,4 @@ def test_an_unlinked_worktree_is_found_by_path_when_branches_collide(monkeypatch
     found = [{"path": "/a/chore", "branch": "chore"}, {"path": "/b/chore", "branch": "chore"}]
     monkeypatch.setattr(discovery, "unlinked_worktrees", lambda host, **_: found)
 
-    assert snapshot._unlinked_worktree(HostState((), ()), "/b/chore", ".", SettingsResolver()) == found[1]
+    assert show_scope.unlinked_worktree(HostState((), ()), "/b/chore", ".", SettingsResolver()) == found[1]

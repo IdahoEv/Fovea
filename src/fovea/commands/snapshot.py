@@ -18,7 +18,7 @@ from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
-from fovea.commands import collect, discovery, pr_cache, runtime, targets
+from fovea.commands import collect, discovery, pr_cache, runtime, show_scope, targets
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
@@ -42,6 +42,7 @@ class Gathered:
     now: str
     resolver: SettingsResolver
     locks: AgentLocks
+    check: session_lc.RunningCheck
     memory: dict[str, str] = field(default_factory=dict)
 
 
@@ -143,13 +144,17 @@ def session_state(check: session_lc.RunningCheck, session: dict[str, Any]) -> st
     return "unknown" if session.get("state") == "ended" or query.newer_schema(session) else check(session)
 
 
-def gather(caller_session_id: str = "", resolver: SettingsResolver | None = None) -> Gathered:
+def gather(
+    caller_session_id: str = "", resolver: SettingsResolver | None = None, *,
+    host: HostState | None = None, locks: AgentLocks | None = None,
+) -> Gathered:
     resolver = resolver or SettingsResolver()
-    host = query.load_host()
-    locks = AgentLocks(host.sessions)
+    host = host or query.load_host()
+    locks = locks or AgentLocks(host.sessions)
     check = runtime.running_check(caller_session_id, locks)
     running = {str(s.get("id")): session_state(check, s) for s in host.sessions}
-    return Gathered(host, running, targets.settings_by_workstream(host, resolver), utc_now(), resolver, locks)
+    settings = targets.settings_by_workstream(host, resolver)
+    return Gathered(host, running, settings, utc_now(), resolver, locks, check)
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -170,25 +175,6 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
     snap = subparsers.add_parser("snapshot", help="Machine-readable host snapshot")
     snap.add_argument("--host-json", action="store_true", required=True)
-
-
-def _linked(host: HostState, workstream_id: str) -> list[dict[str, Any]]:
-    return [s for s in host.sessions if s.get("workstream_id") == workstream_id]
-
-
-def _unlinked_worktree(
-    host: HostState, ident: str, directory: str, resolver: SettingsResolver
-) -> dict[str, Any] | None:
-    """The unrecorded worktree named `ident` (branch or folder), or else the one `directory` is in."""
-    found = discovery.unlinked_worktrees(host, default_branch=resolver.default_branch)
-    if ident:
-        matches = [w for w in found if ident in (w["branch"], Path(w["path"]).name, w["path"])]
-        if len(matches) > 1:
-            raise ValueError(f"{ident} matches several worktrees: " + ", ".join(w["path"] for w in matches))
-    else:
-        here = paths.find_worktree_root(Path(directory).resolve())
-        matches = [w for w in found if here and Path(w["path"]).resolve() == here.resolve()]
-    return matches[0] if matches else None
 
 
 def _unreadable_session(ident: str) -> dict[str, Any] | None:
@@ -266,7 +252,7 @@ def _workstream_output(
     tree = _tree(entry.path, _pr_head(entry, pr_entry))
     ctx = data.settings.get(entry.id) or _entry_settings(entry, data.resolver)
     found = detail.workstream_detail(
-        entry, _linked(data.host, entry.id), data.running, ctx, data.now, resume_command,
+        entry, targets.linked_sessions(data.host, entry.id), data.running, ctx, data.now, resume_command,
         pr_entry, tree=tree,
         project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
         readings=data.host.readings, settings_fallback=ctx,
@@ -321,13 +307,12 @@ def _worktree_output(
     return found, detail.render_worktree_detail(found, header=header)
 
 
-def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], str] | None:
+def _output(
+    args: argparse.Namespace, data: Gathered, worktree: dict[str, Any] | None
+) -> tuple[dict[str, Any], str] | None:
     host_id = triage.host_label(JsonlSink(paths.telemetry_dir()).host_id())
-    # With no id, an unrecorded folder outranks the calling agent; an explicit --session still names a session.
-    if not args.id and not args.session:
-        worktree = _unlinked_worktree(data.host, "", args.dir, data.resolver)
-        if worktree:
-            return _worktree_output(worktree, data, host_id, titled=not args.json)
+    if worktree:
+        return _worktree_output(worktree, data, host_id, titled=not args.json)
     target = targets.resolve(args.id, data.host, data.settings, args, data.locks)
     if target is not None:
         kind, obj = target
@@ -337,7 +322,7 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
     if unreadable is not None:
         _attach_memory_detail(unreadable, data.memory)
         return unreadable, detail.render_unreadable_session(unreadable)
-    worktree = _unlinked_worktree(data.host, args.id, args.dir, data.resolver) if args.id else None
+    worktree = show_scope.unlinked_worktree(data.host, args.id, args.dir, data.resolver) if args.id else None
     return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None
 
 
@@ -371,7 +356,7 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
         text = detail.render_session_detail(found)
     elif entry is not None:
         found = detail.workstream_detail(
-            entry, _linked(host, entry.id), running, None, now, resume_command, None,
+            entry, targets.linked_sessions(host, entry.id), running, None, now, resume_command, None,
             host=label, readings=host.readings,
         )
         text = detail.render_workstream_detail(found)
@@ -383,17 +368,30 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
     return 0
 
 
+def _with_terminals(data: Gathered, host: HostState) -> Gathered:
+    """`data` with live terminal status. The rest of `host` is read only as rivals for the same terminals."""
+    shown = [s for s in data.host.sessions if s.get("state") == "open"]
+    if not shown:
+        return data
+    local = terminal_join.local_join(
+        host.sessions, data.running, lambda s: session_state(data.check, dict(s)),
+        tools={str(s.get("tool", "")) for s in shown}, about={str(s.get("id", "")) for s in shown}, locks=data.locks,
+    )
+    sessions, running = join.apply(data.host.sessions, data.running, local.to_dicts())
+    return replace(data, host=replace(data.host, sessions=sessions), running=running)
+
+
 def _show(args: argparse.Namespace) -> int:
     if args.host and not JsonlSink(paths.telemetry_dir()).host_id().startswith(args.host):
         snapshot = cached_host(args.host)
         return _remote_show(args, snapshot) if snapshot else runtime.fail(f"no host {args.host} has reported")
-    data = gather(args.session or "")
-    local = terminal_join.local_join(data.host.sessions, data.running, locks=data.locks)
-    sessions, running = join.apply(data.host.sessions, data.running, local.to_dicts())
-    data = replace(data, host=replace(data.host, sessions=sessions), running=running)
+    host, resolver = query.load_host(), SettingsResolver()
+    scope = show_scope.find(args, host, resolver)
+    data = gather(args.session or "", resolver, host=scope.host, locks=AgentLocks(host.sessions))
+    data = _with_terminals(data, host)
     data = replace(data, memory=_memory_values(data))
     try:
-        output = _output(args, data)
+        output = _output(args, data, scope.worktree)
     except (ValueError, session_lc.CallingSessionError) as exc:
         return runtime.fail(str(exc))
     if output is None:

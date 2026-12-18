@@ -45,17 +45,35 @@ def workstream_of(host: HostState, session: dict[str, Any]) -> WorkstreamEntry |
     return next((w for w in host.workstreams if ws_id and w.id == ws_id), None)
 
 
+def linked_sessions(host: HostState, workstream_id: str) -> list[dict[str, Any]]:
+    return [s for s in host.sessions if s.get("workstream_id") == workstream_id]
+
+
+def by_id(ident: str, host: HostState) -> tuple[str, Any] | None:
+    """The workstream or session whose own ID is `ident`."""
+    if WORKSTREAM_ID_RE.match(ident):
+        entry = next((w for w in host.workstreams if w.id == ident), None)
+        return ("workstream", entry) if entry else None
+    session = next((s for s in host.sessions if s.get("id") == ident), None)
+    return ("session", session) if session is not None else None
+
+
+def at_directory(directory: str, host: HostState) -> WorkstreamEntry | None:
+    worktree = paths.find_worktree_root(Path(directory).resolve())
+    if worktree is None:
+        return None
+    here = str(worktree.resolve())
+    return next((w for w in host.workstreams if str(Path(w.path).resolve()) == here), None)
+
+
 def resolve(
     ident: str, host: HostState, settings: Mapping[str, SettingsContext], args: argparse.Namespace,
     locks: AgentLocks | None = None,
 ) -> tuple[str, Any] | None:
     """("workstream", entry) or ("session", record); an empty `ident` means where the caller is."""
-    if WORKSTREAM_ID_RE.match(ident):
-        entry = next((w for w in host.workstreams if w.id == ident), None)
-        return ("workstream", entry) if entry else None
-    session = next((s for s in host.sessions if s.get("id") == ident), None)
-    if session is not None:
-        return "session", session
+    found = by_id(ident, host)
+    if found is not None or WORKSTREAM_ID_RE.match(ident):
+        return found
     if ident:
         matches = [
             w for w in host.workstreams
@@ -66,12 +84,12 @@ def resolve(
         if len(matches) > 1:
             raise ValueError(f"{ident} matches several workstreams: " + ", ".join(w.id for w in matches))
         return None
+    entry = at_directory(args.dir, host)
+    if entry is not None:
+        return "workstream", entry
     worktree = paths.find_worktree_root(Path(args.dir).resolve())
     if worktree is not None:
         here = str(worktree.resolve())
-        entry = next((w for w in host.workstreams if str(Path(w.path).resolve()) == here), None)
-        if entry is not None:
-            return "workstream", entry
         try:
             read = query.read_workstream(worktree)
         except query.UnreadableRecord as exc:
