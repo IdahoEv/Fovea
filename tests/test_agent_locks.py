@@ -113,6 +113,13 @@ def test_the_first_question_looks_up_every_held_lock(lookups: Lookups, tmp_path:
     assert lookups.asked == [{CODEX, AGY}]
 
 
+def test_a_lock_not_announced_at_construction_is_still_looked_up(lookups: Lookups, tmp_path: Path) -> None:
+    locks = AgentLocks()
+
+    assert locks.codex()[CODEX] == codex.Liveness(codex.RUNNING, pid=51)
+    assert locks.agy_pids(AGY) == frozenset({61})
+
+
 def test_a_failed_lookup_leaves_agents_running_without_a_pid(lookups: Lookups, tmp_path: Path) -> None:
     lookups.holders = None
     locks = AgentLocks([session("agy", AGY, tmp_path)])

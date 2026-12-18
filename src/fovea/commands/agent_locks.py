@@ -19,6 +19,7 @@ class AgentLocks:
         ]
         self._codex: dict[str, codex.Liveness] | None = None
         self._holders: dict[Path, list[int]] | None = None
+        self._asked: set[Path] = set()
 
     def codex(self) -> dict[str, codex.Liveness]:
         if self._codex is None:
@@ -36,4 +37,8 @@ class AgentLocks:
             agy_locks = [p for native in self._agy_ids if (p := agy.held_lock(native)) is not None]
             every = {*wanted, *codex.held_locks(codex.config_dir()), *agy_locks}
             self._holders = codex.holder_pids_many(sorted(every)) or {}
+            self._asked = every
+        elif unseen := [p for p in wanted if p not in self._asked]:
+            self._holders.update(codex.holder_pids_many(unseen) or {})
+            self._asked.update(unseen)
         return {path: self._holders.get(path, []) for path in wanted}
