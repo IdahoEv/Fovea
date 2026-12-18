@@ -250,6 +250,117 @@ def test_finish_resumes_a_pending_remove_cleanup_from_the_base_checkout(
     assert closed["workstream_id"] == ws["id"]
 
 
+@pytest.mark.parametrize("resume_command", ["scheduled", "resume"])
+def test_remove_cleanup_failure_resumes_without_deleting_an_unmerged_branch(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], resume_command: str,
+) -> None:
+    stub_landing(monkeypatch, merged="no")
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    real = workstream_lc.close_removed
+    attempts = 0
+
+    def fail_once(*args: Any, **kwargs: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TelemetryError("sink unavailable")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.workstream.close_removed", fail_once)
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 1
+    capsys.readouterr()
+
+    command = (
+        ["finish", "--cleanup", ws["id"], "--dir", str(repo)]
+        if resume_command == "scheduled" else ["finish", "--dir", str(repo)]
+    )
+    assert cli.main(command) == 0
+    assert query.read_index(ws["id"]) is None
+    assert git_adapter.branch_exists(repo, BRANCH)
+
+
+def test_finish_does_not_close_a_pending_cleanup_whose_checkout_still_exists(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    from fovea.lifecycle import close as close_lc
+
+    real = close_lc.remove_then_complete
+    interrupted = True
+
+    def interrupt(*args: Any, **kwargs: Any) -> Any:
+        if interrupted:
+            kwargs["prepare"]()
+            raise ValueError("interrupted before removal")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.close.remove_then_complete", interrupt)
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 1
+    assert wt.is_dir() and query.read_index(ws["id"])["cleanup"]["handler"] == "close"
+    capsys.readouterr()
+
+    assert cli.main(["finish", "--dir", str(repo)]) != 0
+    assert wt.is_dir() and query.read_index(ws["id"]) is not None
+    interrupted = False
+    git(repo, "worktree", "remove", str(wt))
+    capsys.readouterr()
+    assert cli.main(["finish", "--dir", str(repo)]) == 0
+    assert query.read_index(ws["id"]) is None
+    assert git_adapter.branch_exists(repo, BRANCH)
+
+
+def test_remove_cleanup_of_a_detached_worktree_stays_resumable(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = tmp_path / "detached"
+    git(repo, "worktree", "add", "-q", "--detach", str(wt))
+    ws = make_workstream(wt)
+    real = workstream_lc.close_removed
+    attempts = 0
+
+    def fail_once(*args: Any, **kwargs: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TelemetryError("sink unavailable")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.workstream.close_removed", fail_once)
+    assert cli.main(["worktree", "remove", str(wt), "--cleanup", "--dir", str(repo)]) == 1
+    pending = query.read_index(ws["id"])
+    assert pending is not None and pending["cleanup"]["handler"] == "close"
+    assert pending["cleanup"]["branch"] and pending["cleanup"]["head"]
+    capsys.readouterr()
+
+    assert cli.main(["finish", "--dir", str(repo)]) == 0
+    assert query.read_index(ws["id"]) is None
+
+
+def test_remove_cleanup_failed_git_removal_discards_pending_state(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    stub_sessions(monkeypatch, {sid: session_lc.NOT_RUNNING})
+
+    def refuse(cwd: object, path: object, *, force: bool = False) -> None:
+        raise git_adapter.GitError("busy")
+
+    monkeypatch.setattr(git_adapter, "remove_worktree", refuse)
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 1
+
+    index = query.read_index(ws["id"])
+    assert wt.is_dir() and index is not None and "cleanup" not in index
+    assert query.read_session(sid) is not None
+
+
 def test_remove_cleanup_refuses_the_calling_session_inside_the_worktree(
     state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -691,6 +802,166 @@ def test_prune_cleanup_stops_and_destroys_a_recorded_workstreams_alerting_sessio
     [destroyed] = [e for e in telemetry_events(state_root, "session.destroyed") if e["session_id"] == sid]
     assert destroyed["tickets"] == [{"provider": "github", "id": "7"}]
     assert destroyed["workstream_id"] == ws["id"]
+
+
+def test_prune_force_removes_a_worktree_with_pending_finish_cleanup(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    original = git_adapter.remove_worktree
+
+    def refuse(cwd: object, path: object, *, force: bool = False) -> None:
+        raise git_adapter.GitError("busy")
+
+    monkeypatch.setattr(git_adapter, "remove_worktree", refuse)
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(wt)]) == 3
+    capsys.readouterr()
+    monkeypatch.setattr(git_adapter, "remove_worktree", original)
+
+    assert cli.main(["worktree", "prune", "--force", "--yes", "--dir", str(repo)]) == 0
+
+    assert f"REMOVED {BRANCH}" in capsys.readouterr().out
+    assert not wt.exists() and query.read_index(ws["id"]) is not None
+
+
+def test_prune_cleanup_skips_a_corrupt_workstream_record_without_crashing(
+    state_root: Path, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    make_workstream(wt)
+    (wt / ".workstream.json").write_text("{not json", encoding="utf-8")
+
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+
+    out = capsys.readouterr().out
+    assert f"SKIP    {BRANCH}" in out and "unreadable workstream record" in out
+    assert wt.is_dir() and (wt / ".workstream.json").is_file()
+
+
+def test_prune_cleanup_rechecks_worktree_state_at_execution(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    from fovea.commands import prune as prune_commands
+
+    real_plan = prune_commands.plan
+
+    def plan(directory: Path, **kwargs: Any) -> list[Any]:
+        candidates = real_plan(directory, **kwargs)
+        (wt / "late.txt").write_text("x\n", encoding="utf-8")
+        return candidates
+
+    monkeypatch.setattr("fovea.commands.prune.plan", plan)
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+
+    out = capsys.readouterr().out
+    assert f"KEPT    {BRANCH}" in out and "uncommitted or untracked" in out
+    assert wt.is_dir() and (wt / "late.txt").is_file()
+
+
+def test_prune_cleanup_resumes_a_finish_pending_entry_without_a_handler(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    real = probes.delete_branch_at
+
+    def refuse_branch(cwd: str | Path, branch: str, tip: str) -> str:
+        return "branch busy"
+
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", refuse_branch)
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(wt)]) == 3
+    assert not wt.exists() and query.read_index(ws["id"]) is not None
+    assert "handler" not in query.read_index(ws["id"])["cleanup"]
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", real)
+    capsys.readouterr()
+
+    assert cli.main(["worktree", "prune", "--dir", str(repo)]) == 0
+    assert "cleanup pending" in capsys.readouterr().out
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+    assert query.read_index(ws["id"]) is None
+    assert not git_adapter.branch_exists(repo, BRANCH)
+
+
+def test_drop_closes_a_pending_session_cleanup_and_destroys_kept_sessions(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    attention.raise_session(sid, cause="question", request="Stale?", env=ENV)
+    stub_sessions(monkeypatch, {sid: session_lc.RUNNING})
+    from fovea.lifecycle import close as close_lc
+
+    real = close_lc.close_sessions
+    attempts = 0
+
+    def fail_once(*args: Any, **kwargs: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TelemetryError("sink unavailable")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.close.close_sessions", fail_once)
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+    pending = query.read_index(ws["id"])
+    assert pending is not None and pending["cleanup"]["handler"] == "sessions"
+    capsys.readouterr()
+
+    assert cli.main(["drop", ws["id"], "--unattended", "--dir", str(repo)]) != 0
+    shown = capsys.readouterr()
+    match = re.search(r"--confirm ([0-9a-f]{12})", shown.out + shown.err)
+    assert match
+    assert cli.main(["drop", ws["id"], "--confirm", match[1], "--dir", str(repo)]) == 0
+    assert query.read_index(ws["id"]) is None and query.read_session(sid) is None
+    [closed] = telemetry_events(state_root, "workstream.closed")
+    assert closed["outcome"] == "finished"
+
+
+def test_pending_cleanup_refuses_to_destroy_a_running_session(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    attention.raise_session(sid, cause="question", request="Stale?", env=ENV)
+    states = {sid: session_lc.RUNNING}
+    stub_sessions(monkeypatch, states)
+    from fovea.lifecycle import close as close_lc
+
+    real = close_lc.close_sessions
+    attempts = 0
+
+    def fail_once(*args: Any, **kwargs: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TelemetryError("sink unavailable")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.close.close_sessions", fail_once)
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+    pending = query.read_index(ws["id"])
+    assert pending is not None and pending["cleanup"]["handler"] == "sessions"
+
+    states[sid] = session_lc.RUNNING
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
+    assert query.read_index(ws["id"]) is not None and query.read_session(sid) is not None
+
+    states[sid] = session_lc.NOT_RUNNING
+    assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
+    assert query.read_index(ws["id"]) is None and query.read_session(sid) is None
 
 
 def test_prune_cleanup_leaves_pending_cleanup_to_finish(

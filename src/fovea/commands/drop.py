@@ -8,7 +8,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -70,6 +70,7 @@ class Facts:
     pr: PrFacts | None = None
     pr_known: bool = True
     remote_branch: bool | None = False
+    pending_cleanup: dict[str, Any] | None = None
 
 
 def _stopped(record: dict[str, Any], state: str) -> bool:
@@ -237,7 +238,8 @@ def _gather_for(kind: str, obj: Any, env: LifecycleEnv, check: session_lc.Runnin
         if obj.status == "gone":
             saved = drop_lc.load(obj.id, env) or _finished_copy(obj, env)
             if saved is not None:
-                return _resumed_facts(obj, saved, check, env)
+                facts = _resumed_facts(obj, saved, check, env)
+                return replace(facts, pending_cleanup=obj.cleanup) if obj.cleanup is not None else facts
             sessions = _folder_sessions(None, obj.id, check, env)
             record, session_repo = close_lc.stale_record(
                 obj.path, obj.id, [session for session, _ in sessions], root=env.state_root
@@ -484,6 +486,28 @@ def _save(facts: Facts, env: LifecycleEnv) -> str:
     return ""
 
 
+def _close_pending(facts: Facts, env: LifecycleEnv, caller_id: str) -> str:
+    cleanup_state = facts.pending_cleanup
+    if cleanup_state is None:
+        return ""
+    disposition = close_lc.pending_resume(cleanup_state, Path(facts.path))
+    if disposition.obligation == "remove-checkout-and-branch" and facts.branch and facts.main:
+        failure = git.delete_local_branch(facts.main, facts.branch)
+        if failure:
+            return failure
+    try:
+        close_lc.close_pending_entry(
+            facts.key,
+            cleanup_state,
+            running_check=runtime.running_check(caller_id),
+            caller_id=caller_id,
+            env=env,
+        )
+    except (close_lc.PendingSessionsError, RecordError, OSError, TelemetryError) as exc:
+        return str(exc)
+    return ""
+
+
 def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
     if facts.kind == "session":
         record, _ = facts.sessions[0]
@@ -499,6 +523,12 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
                 lambda: _destroy_session(record, env, caller_id),
             ),
         ]
+    if facts.kind == "workstream" and facts.pending_cleanup is not None:
+        return [Step(
+            "close the pending cleanup",
+            f"the pending cleanup entry {facts.key}",
+            lambda: _close_pending(facts, env, caller_id),
+        )]
     steps = [Step("save the records", "", lambda: _save(facts, env))]
     for record, state in facts.sessions:
         if _needs_stop(record, state):

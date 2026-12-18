@@ -134,7 +134,10 @@ def resume(args: shared.FinishRequest, found: list[Entry], env: LifecycleEnv) ->
     branch, base = str(cleanup["branch"]), str(cleanup["base_worktree"])
     if args.branch and args.branch != branch:
         return _fail(reporter, f"the pending cleanup is for '{branch}', not '{args.branch}'", shared.EXIT_USAGE)
-    if cleanup.get("handler") in ("close", "sessions"):
+    disposition = close_lc.pending_resume(cleanup, Path(entry.path))
+    if disposition.obligation != "remove-checkout-and-branch":
+        if disposition.blocked:
+            return shared.hand_off("cleanup-pending", disposition.blocked, [], reporter)
         caller_session = caller_id(args, env)
         try:
             close_lc.close_pending_entry(
@@ -144,6 +147,8 @@ def resume(args: shared.FinishRequest, found: list[Entry], env: LifecycleEnv) ->
                 caller_id=caller_session,
                 env=env,
             )
+        except close_lc.PendingSessionsError as exc:
+            return shared.hand_off("sessions-running", str(exc), [], reporter)
         except (RecordError, OSError, TelemetryError) as exc:
             return shared.hand_off("remove-failed", f"record not closed: {exc}", [], reporter)
         print(f"Finished {branch} (cleanup closed)", file=reporter.out)
@@ -187,10 +192,29 @@ def run_scheduled(args: shared.FinishRequest, env: LifecycleEnv) -> shared.Finis
         print("no pending cleanup; nothing to close", file=reporter.out)
         return shared.FinishResult(shared.EXIT_OK)
     cleanup = entry.cleanup or {}
+    worktree = Path(entry.path)
+    disposition = close_lc.pending_resume(cleanup, worktree)
+    if disposition.obligation != "remove-checkout-and-branch":
+        if disposition.blocked:
+            return shared.hand_off("cleanup-pending", disposition.blocked, [], reporter)
+        caller_session = caller_id(args, env)
+        try:
+            close_lc.close_pending_entry(
+                entry.id,
+                cleanup,
+                running_check=runtime.running_check(caller_session),
+                caller_id=caller_session,
+                env=env,
+            )
+        except close_lc.PendingSessionsError as exc:
+            return shared.hand_off("sessions-running", str(exc), [], reporter)
+        except (RecordError, OSError, TelemetryError) as exc:
+            return shared.hand_off("remove-failed", f"record not closed: {exc}", [], reporter)
+        print(f"closed: {entry.id}", file=reporter.out)
+        return shared.FinishResult(shared.EXIT_OK, removed=True)
     done: list[str] = []
     new_notices: list[str] = []
     try:
-        worktree = Path(entry.path)
         blocker = _check_checkout(entry.id, worktree, cleanup, env)
         if blocker:
             return shared.blocked(blocker, reporter)

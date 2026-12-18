@@ -194,30 +194,33 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
             return ""
 
         if attached.has_workstream and ids:
-            cleanup_state = {
-                "handler": "close",
-                "record": record if isinstance(record, dict) else {},
-                "repo": repo,
-                "base_worktree": git.main_worktree(directory) or str(directory),
-                "branch": branch,
-                "head": git.head_sha(path, f"refs/heads/{branch}") if branch else "",
-                "pr_state": decision.pr_state,
-                "kept": [],
-                "outcome": decision.outcome,
-                "drop_reason": "removed" if decision.outcome == "dropped" else "",
-                "session_ids": [str(record.get("id", "")) for record in session_records],
-                "session_links": {
-                    str(record.get("id", "")): str(record["workstream_id"])
-                    for record in session_records if record.get("workstream_id")
+            head = git.head_sha(path, f"refs/heads/{branch}") if branch else git.head_sha(path, "HEAD")
+            recorded_branch = str(record.get("branch") or "") if isinstance(record, dict) else ""
+            pending_branch = branch or recorded_branch or head[:12] or "detached"
+            pending = close_lc.PendingCleanup(
+                handler="close",
+                record=record if isinstance(record, dict) else {},
+                repo=repo,
+                base_worktree=git.main_worktree(directory) or str(directory),
+                branch=pending_branch,
+                head=head,
+                pr_state=decision.pr_state,
+                outcome=decision.outcome,
+                drop_reason="removed" if decision.outcome == "dropped" else "",
+                session_ids=tuple(str(session.get("id", "")) for session in session_records),
+                session_links={
+                    str(session.get("id", "")): str(session["workstream_id"])
+                    for session in session_records if session.get("workstream_id")
                 },
-            }
+            )
+            cleanup_state = pending.to_dict()
             marked: list[str] = []
 
             def prepare() -> None:
                 for workstream_id in ids:
                     close_lc.mark_pending(
                         workstream_id,
-                        dict(cleanup_state),
+                        pending,
                         repo=repo,
                         target=path,
                         create_index=query.read_index(workstream_id, env.state_root) is None,

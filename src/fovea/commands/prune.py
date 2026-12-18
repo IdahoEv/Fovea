@@ -65,24 +65,6 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p.add_argument("--dir", default=".")
 
 
-def _inside(record: dict[str, object], folder: Path) -> bool:
-    return guard.inside_folder(record, folder.resolve())
-
-
-def _workstream_id(path: str) -> str:
-    found = query.read_workstream(path)
-    return str(found.record.get("id") or "") if found is not None else ""
-
-
-def _active_session(path: str, check: session_lc.RunningCheck) -> bool:
-    workstream_id = _workstream_id(path)
-    return any(
-        check(record) not in (session_lc.NOT_RUNNING, session_lc.REMOVED)
-        for record in query.list_sessions()
-        if _inside(record, Path(path)) or (workstream_id and record.get("workstream_id") == workstream_id)
-    )
-
-
 def _pending_branches(trees: tuple[WorktreeFacts, ...], root: Path | None = None) -> set[str]:
     """Branches of this repository that `fovea finish` still has to remove and log as closed."""
     here = {Path(tree.path).resolve() for tree in trees}
@@ -107,9 +89,15 @@ def _tree_guards(
     attached = guard.inspect_attachments(path, host, check, root=root)
     changed = git.changed_paths(path)
     guards = guard.collect_guards(attached, changed=changed, locked=path.resolve() in locked)
-    if _active_session(tree.path, check) and not any(item.kind == "active_session" for item in guards):
-        guards.insert(0, guard.Guard("active_session", "active session", "an active session uses this worktree"))
     return attached, guards
+
+
+def _has_active_session(path: str) -> bool:
+    host = query.load_host()
+    attached = guard.inspect_attachments(Path(path), host, runtime.running_check())
+    return any(
+        state not in (session_lc.NOT_RUNNING, session_lc.REMOVED) for _, state in attached.sessions
+    )
 
 
 def classify(
@@ -124,11 +112,11 @@ def classify(
         return Candidate(name, tree.path, skip="detached HEAD")
     if tree.branch == base:
         return Candidate(name, tree.path, skip="base branch worktree")
-    if tree.branch in pending:
+    if not force and tree.branch in pending:
         return Candidate(name, tree.path, skip=PENDING_SKIP)
     active_host = host or query.load_host(root)
     attached, guards = _tree_guards(tree, locked, check, active_host, root)
-    if attached.pending:
+    if not force and attached.pending:
         return Candidate(name, tree.path, skip=PENDING_SKIP, guard_items=tuple(guards), sessions=attached.sessions)
     if force:
         proof = _proof(Path(tree.path), tree.branch, tree.path)
@@ -205,13 +193,25 @@ def plan(
         if entry_path in tree_paths:
             continue
         if entry.cleanup is not None:
-            if cleanup_mode and entry.cleanup.get("handler") in ("close", "sessions"):
+            handler = entry.cleanup.get("handler")
+            if cleanup_mode and handler in ("close", "sessions", None):
                 record = entry.cleanup.get("record")
                 found.append(Candidate(
                     str(entry.cleanup.get("branch", "")), entry.path,
                     detail=f"resume cleanup for {entry.id}", action="resume-close",
                     workstream_id=entry.id, record=record if isinstance(record, dict) else None,
                     repo=entry.repo, cleanup_state=entry.cleanup,
+                ))
+            elif cleanup_mode:
+                found.append(Candidate(
+                    entry.id, entry.path, skip=f"unknown pending cleanup handler {handler!r}",
+                    workstream_id=entry.id,
+                ))
+            else:
+                found.append(Candidate(
+                    str(entry.cleanup.get("branch", entry.id)), entry.path,
+                    skip="cleanup pending: run `fovea finish` or `fovea worktree prune --cleanup --yes`",
+                    workstream_id=entry.id,
                 ))
             continue
         attached = guard.inspect_attachments(Path(entry.path), host, check, root=root)
@@ -250,7 +250,7 @@ def _remove(directory: Path, candidate: Candidate, delete_remote: bool, *, force
             return again.skip or "the branch moved since the report"
         if git.current_branch(Path(candidate.path)) != candidate.branch:
             return "the worktree's branch changed since the report"
-        if not force and _active_session(candidate.path, runtime.running_check()):
+        if not force and _has_active_session(candidate.path):
             return "active session"
         if force and candidate.guard_items:
             print(f"warning: --force removes {candidate.path} without closing Fovea state:", file=sys.stderr)
@@ -299,24 +299,25 @@ def _finish_candidate(
     if remaining:
         main = git.main_worktree(directory) or str(directory)
         repo = candidate.repo or workstream_lc.repo_of(main)
-        cleanup_state = {
-            "handler": "sessions",
-            "record": candidate.record if isinstance(candidate.record, dict) else {},
-            "repo": repo,
-            "base_worktree": main,
-            "branch": candidate.branch,
-            "head": candidate.head,
-            "pr_state": "stale",
-            "kept": [],
-            "outcome": "finished",
-            "drop_reason": "",
-            "session_ids": [str(current.get("id", "")) for current in remaining],
-            "session_links": links,
-        }
         workstream_id = candidate.workstream_id or str((candidate.record or {}).get("id", ""))
         if workstream_id:
+            pending = close_lc.PendingCleanup(
+                handler="sessions",
+                record=candidate.record if isinstance(candidate.record, dict) else {},
+                repo=repo,
+                base_worktree=main,
+                branch=candidate.branch,
+                head=candidate.head or (
+                    git.head_sha(main, f"refs/heads/{candidate.branch}") if candidate.branch else ""
+                ),
+                pr_state="stale",
+                outcome="finished",
+                session_ids=tuple(str(current.get("id", "")) for current in remaining),
+                session_links=links,
+            )
+            cleanup_state = pending.to_dict()
             close_lc.mark_pending(
-                workstream_id, cleanup_state, repo=repo, target=candidate.path,
+                workstream_id, pending, repo=repo, target=candidate.path,
                 create_index=True, env=env,
             )
             close_lc.close_pending_entry(
@@ -397,11 +398,22 @@ def _close_record_candidate(candidate: Candidate, env: LifecycleEnv, caller_id: 
 
 
 def _resume_close_candidate(candidate: Candidate, env: LifecycleEnv, caller_id: str) -> str:
-    if candidate.cleanup_state is None:
+    cleanup_state = candidate.cleanup_state
+    if cleanup_state is None:
         return "no pending cleanup to resume"
+    disposition = close_lc.pending_resume(cleanup_state, Path(candidate.path))
+    if disposition.blocked:
+        return disposition.blocked
+    if disposition.obligation == "remove-checkout-and-branch":
+        base = str(cleanup_state.get("base_worktree", ""))
+        branch = str(cleanup_state.get("branch", ""))
+        head = str(cleanup_state.get("head", ""))
+        failure = probes.delete_branch_at(base, branch, head)
+        if failure:
+            return f"worktree removed; branch not deleted: {failure}"
     close_lc.close_pending_entry(
         candidate.workstream_id,
-        candidate.cleanup_state,
+        cleanup_state,
         running_check=runtime.running_check(caller_id),
         caller_id=caller_id,
         env=env,
@@ -464,7 +476,7 @@ def _run_candidate(
         if fresh.action == "force":
             return _remove(directory, fresh, args.delete_remote, force=True)
         return _remove(directory, fresh, args.delete_remote)
-    except (git.GitError, RecordError, TelemetryError, OSError, ValueError) as exc:
+    except (close_lc.PendingSessionsError, git.GitError, RecordError, TelemetryError, OSError, ValueError) as exc:
         return str(exc)
 
 

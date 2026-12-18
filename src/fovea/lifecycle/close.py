@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,63 @@ from fovea.record import query
 from fovea.record import write as record_write
 
 Record = dict[str, Any]
+
+
+class PendingSessionsError(Exception):
+    def __init__(self, session_ids: Sequence[str]) -> None:
+        self.session_ids = tuple(session_ids)
+        super().__init__(
+            "session(s) still active; stop them before resuming cleanup: " + ", ".join(self.session_ids)
+        )
+
+
+@dataclass(frozen=True)
+class PendingResume:
+    obligation: str  # "remove-checkout-and-branch" | "close-records-only" | "destroy-sessions"
+    blocked: str = ""
+
+
+@dataclass(frozen=True)
+class PendingCleanup:
+    handler: str
+    record: Record
+    repo: str
+    base_worktree: str
+    branch: str
+    head: str
+    pr_state: str = "stale"
+    kept: tuple[str, ...] = ()
+    outcome: str = "finished"
+    drop_reason: str = ""
+    session_ids: tuple[str, ...] = ()
+    session_links: Mapping[str, str] | None = None
+
+    def __post_init__(self) -> None:
+        if self.handler not in ("close", "sessions"):
+            raise ValueError(f"unknown pending handler {self.handler!r}")
+        if not isinstance(self.record, dict):
+            raise ValueError("pending cleanup needs a workstream record")
+        for key in ("base_worktree", "branch", "head"):
+            if not str(getattr(self, key) or ""):
+                raise ValueError(f"pending cleanup needs a non-empty {key}")
+        if self.outcome not in ("finished", "dropped"):
+            raise ValueError(f"pending outcome must be finished or dropped, got {self.outcome!r}")
+
+    def to_dict(self) -> Record:
+        return {
+            "handler": self.handler,
+            "record": self.record,
+            "repo": self.repo,
+            "base_worktree": self.base_worktree,
+            "branch": self.branch,
+            "head": self.head,
+            "pr_state": self.pr_state,
+            "kept": list(self.kept),
+            "outcome": self.outcome,
+            "drop_reason": self.drop_reason,
+            "session_ids": list(self.session_ids),
+            "session_links": dict(self.session_links or {}),
+        }
 
 
 def release_for_close(
@@ -110,26 +168,48 @@ def stale_record(
 
 def mark_pending(
     workstream_id: str,
-    cleanup: Record,
+    cleanup: PendingCleanup,
     *,
     repo: str,
     env: LifecycleEnv,
     target: str | Path | None = None,
     create_index: bool = False,
 ) -> Record:
-    """Persist close state on the workstream's index entry before a checkout is removed."""
+    """Persist validated close state on the index entry before a checkout is removed."""
+    payload = cleanup.to_dict()
     if create_index:
         if target is None:
             raise ValueError("creating a pending index entry needs a target path")
         record_write.write_index(
             workstream_id, target, root=env.state_root, now=env.now(), repo=repo
         )
-    record_write.mark_cleanup(workstream_id, cleanup, root=env.state_root, now=env.now())
-    return cleanup
+    record_write.mark_cleanup(workstream_id, payload, root=env.state_root, now=env.now())
+    return payload
 
 
 def discard_pending(workstream_id: str, *, env: LifecycleEnv) -> None:
     record_write.clear_cleanup(workstream_id, root=env.state_root, now=env.now())
+
+
+def pending_resume(cleanup: Record, target: Path) -> PendingResume:
+    """One dispatcher for what a pending cleanup still owes and whether it may proceed."""
+    handler = cleanup.get("handler")
+    present = target.exists()
+    if handler == "sessions":
+        if present:
+            return PendingResume(
+                "destroy-sessions",
+                f"{target} still exists; finish removing the checkout before closing sessions",
+            )
+        return PendingResume("destroy-sessions")
+    if handler == "close":
+        if present:
+            return PendingResume(
+                "close-records-only",
+                f"{target} still exists; rerun `fovea worktree remove` before closing its records",
+            )
+        return PendingResume("close-records-only")
+    return PendingResume("remove-checkout-and-branch")
 
 
 def close_pending_entry(
@@ -158,6 +238,12 @@ def close_pending_entry(
     ]
     check = running_check or (lambda _record: session_lc.NOT_RUNNING)
     if records:
+        active = [
+            str(record.get("id", "")) for record in records
+            if check(record) not in (session_lc.NOT_RUNNING, session_lc.REMOVED)
+        ]
+        if active:
+            raise PendingSessionsError(active)
         close_sessions(
             records,
             workstream_ids=[workstream_id],
