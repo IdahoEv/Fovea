@@ -433,7 +433,7 @@ def build_listing(*, refresh: bool) -> Listing:
     data = gather(listing=True)
     prs = pr_cache.targets(data.host)
     if refresh and pr_cache.refresh(prs, now=data.now).settled:
-        data = gather(resolver=data.resolver, listing=True, check=data.check)
+        data = gather(resolver=data.resolver, locks=data.locks, listing=True, check=data.check)
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
     hosts = collect.configured_hosts(load_context())
     if refresh:
