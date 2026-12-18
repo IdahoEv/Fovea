@@ -7,11 +7,13 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
-
-import yaml
+from typing import TYPE_CHECKING, Any
 
 from fovea.settings.schema import match_key_spec
+
+# Functions import YAML themselves: loading it slows the start of commands that read no settings.
+if TYPE_CHECKING:
+    import yaml
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ def _flatten_yaml_node(
     values: dict[str, Any],
     lines: dict[str, int],
 ) -> None:
+    import yaml
+
     if isinstance(node, yaml.MappingNode):
         # Stop flattening if prefix itself matches a leaf KeySpec that accepts a dict
         # (such as worktree.sync.<path> or ui.templates.<screen>)
@@ -75,6 +79,8 @@ def _flatten_yaml_node(
 
 
 def _parse(file_path: str, code: str, loader: yaml.SafeLoader) -> LayerData:
+    import yaml
+
     root = loader.get_single_node()
     if root is None:
         return LayerData(code=code, file=file_path)
@@ -93,6 +99,8 @@ def _parse(file_path: str, code: str, loader: yaml.SafeLoader) -> LayerData:
 
 def load_yaml_with_lines(text: str, file_path: str, code: str) -> LayerData:
     """Parse YAML text into flattened dotted keys while recording 1-based line numbers."""
+    import yaml
+
     fast = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     if fast is not yaml.SafeLoader:
         try:

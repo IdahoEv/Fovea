@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 from collections.abc import Callable, Collection, Iterable
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +113,9 @@ def session_exists(native_id: str, run: Runner = ex.run) -> bool | None:
 
 
 def sessions_exist(native_ids: Iterable[str], run: Runner = ex.run) -> dict[str, bool | None]:
+    # Imported here because it slows the start of every command that never looks a session up.
+    from concurrent.futures import ThreadPoolExecutor
+
     ids = list(native_ids)
     with ThreadPoolExecutor(max_workers=LOOKUP_WORKERS) as pool:
         return dict(zip(ids, pool.map(lambda native_id: session_exists(native_id, run), ids), strict=True))
