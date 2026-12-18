@@ -368,6 +368,19 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
     label = triage.host_label(str(snapshot.get("host_id", "")))
     session = next((s for s in host.sessions if s.get("id") == args.id), None)
     entry = next((w for w in host.workstreams if w.id == args.id), None)
+    worktrees = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
+    matches = [
+        w for w in worktrees
+        if args.id in (
+            str(w.get("path", "")), str(w.get("branch", "")), Path(str(w.get("path", ""))).name
+        )
+    ]
+    if len(matches) > 1:
+        return runtime.fail(
+            f"{args.id} matches several worktrees: "
+            + ", ".join(str(w.get("path", "")) for w in matches)
+        )
+    worktree = matches[0] if matches else None
     if session is not None:
         found = detail.session_detail(
             session, running.get(args.id, "unknown"), now, resume_command, host=label,
@@ -380,8 +393,14 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
             host=label, readings=host.readings,
         )
         text = detail.render_workstream_detail(found)
+    elif worktree is not None:
+        here = view.open_sessions_in(str(worktree.get("path", "")), view.unlinked_sessions(host))
+        found = detail.worktree_detail(
+            worktree, here, running, now, resume_command, host=label, readings=host.readings,
+        )
+        text = detail.render_worktree_detail(found)
     else:
-        return runtime.fail(f"host {label} reported no workstream or session {args.id}")
+        return runtime.fail(f"host {label} reported no workstream or session {args.id} (nor worktree)")
     read_at = str(snapshot.get("read_at", ""))
     note = f"stale: last read {view.age(read_at, now) or '?'} ago\n" if stale else ""
     print(json.dumps(found, indent=2) if args.json else note + text)

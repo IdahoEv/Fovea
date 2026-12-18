@@ -163,9 +163,12 @@ def test_reads_leave_legacy_untouched_and_first_write_converts(state_root: Path,
     assert on_disk["branch"] == "Is7-add-widget"
     assert "claude_sessions" not in on_disk and "codex_sessions" not in on_disk
     index = query.read_index(written["id"])
+    gitdir = paths.git_dir(worktree)
+    assert gitdir is not None
     assert index == {
         "schema_version": 0, "id": written["id"], "path": str(worktree.resolve()),
-        "repo": "acme/widget", "updated_at": NOW,
+        "repo": "acme/widget", "common_dir": str(paths.common_dir(gitdir)),
+        "updated_at": NOW,
     }
 
     again = workstream.update(worktree, lambda r: {**r, "title": "T"}, env=LifecycleEnv())

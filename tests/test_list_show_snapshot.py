@@ -667,3 +667,21 @@ def test_an_unlinked_worktree_is_found_by_path_when_branches_collide(monkeypatch
     monkeypatch.setattr(discovery, "unlinked_worktrees", lambda host: found)
 
     assert snapshot._unlinked_worktree(HostState((), ()), "/b/chore", ".") == found[1]
+
+
+def test_show_resolves_a_remote_unlinked_worktree_path(
+    state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.record import store
+
+    snapshot = {
+        "schema_version": 0, "host_id": "remote123456", "read_at": "2026-12-11T12:00:00Z",
+        "sessions": [], "running_checks": [], "workstreams": [], "readings": {},
+        "unlinked_worktrees": [
+            {"path": "/w/loose", "branch": "loose", "repo": "/w/.git", "project": "acme/widget"}
+        ],
+        "projects": {}, "joins": [],
+    }
+    store.write_cache_host("remote123456", snapshot, root=state_root)
+    rc, out = run_cli(capsys, "show", "/w/loose", "--host", "remote12")
+    assert rc == 0 and "worktree" in out and "/w/loose" in out and "loose" in out

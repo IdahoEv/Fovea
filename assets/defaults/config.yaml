@@ -128,7 +128,7 @@ ui:
     panel_row_detail:
       separator: " · "
       lines:
-        - ["{path<}", "{summary}", "{alerts}", "{disposition}"]
+        - ["{path<}", "{summary}", "{alerts}", "{outcome}", "{disposition}"]
 
 telemetry:
   enabled: true

@@ -71,6 +71,7 @@ def finish_worktree(
     session: str = "",
     tool: str = "none",
     reporter: shared.Reporter | None = None,
+    delete_remote: bool = False,
 ) -> shared.FinishResult:
     """Finish one worktree with a typed result, for CLI and batch cleanup callers."""
     env = env or runtime.lifecycle_env(worktree)
@@ -78,6 +79,7 @@ def finish_worktree(
         dir=str(worktree), branch=branch, ticket_closed=ticket_closed, cleanup=cleanup,
         session=session, tool=tool,
         reporter=reporter or shared.default_reporter(),
+        delete_remote=delete_remote,
     )
     return finish_cleanup.run_scheduled(request, env) if cleanup else _finish(request, env)
 
@@ -152,7 +154,9 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
         if pulled:
             raise shared.Handoff("needs-pull", f"`git -C {base_worktree} pull --ff-only` failed: {pulled}")
         done.append("pull")
-        cleanup = _close_record(request, worktree, record, base_worktree, facts, env)
+        cleanup = _close_record(
+            request, worktree, record, base_worktree, facts, env, delete_remote=request.delete_remote
+        )
         kept = cleanup["kept"]
         done.append("record")
         shutdown = finish_cleanup.remove_checkout(
@@ -221,7 +225,7 @@ def _close_tickets(
 
 def _close_record(
     request: shared.FinishRequest, worktree: Path, record: Record, base_worktree: str, facts: landing_lc.Facts,
-    env: LifecycleEnv,
+    env: LifecycleEnv, *, delete_remote: bool = False,
 ) -> dict[str, Any]:
     """Release the workstream's sessions, finish its record and mark it `cleanup-pending`. Returns what the
     removal needs, including the session records that outlive the workstream."""
@@ -247,6 +251,7 @@ def _close_record(
         head=facts.head,
         pr_state=pr_state,
         kept=tuple(report.unlinked + report.kept),
+        delete_remote=delete_remote,
     )
     cleanup = pending.to_dict()
     cleanup_lc.mark(str(record["id"]), cleanup, env=env)

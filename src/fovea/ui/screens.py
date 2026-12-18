@@ -95,6 +95,19 @@ def _disposition(row: Row, now: str) -> str:
     return text
 
 
+def _outcome(row: Row) -> str:
+    """Readiness, remaining checks, teammate approval and notes; alerts have their own field."""
+    if row.alerts:
+        return ""
+    if row.ready_to_merge:
+        return "ready to merge"
+    if row.waiting_on_teammate:
+        return "waiting on teammate approval"
+    if row.remaining:
+        return "remains: " + ", ".join(row.remaining)
+    return row.note
+
+
 def entry_values(
     row: Row, tree: TreeState | None = None, *, rich: bool = False, now: str
 ) -> dict[str, TemplateValue]:
@@ -111,6 +124,7 @@ def entry_values(
         "kind": row.glyph,
         "kind.helper": row.glyph if row.kind == "helper" else "",
         "kind.long": row.kind,
+        "outcome": _outcome(row),
         "path": row.path,
         "pr": f"PR #{row.pr}" if row.pr else "",
         "project": row.project.rsplit("/", 1)[-1],

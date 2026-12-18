@@ -39,6 +39,7 @@ class FinishRequest:
     session: str = ""
     tool: str = ""
     reporter: Reporter = field(default_factory=default_reporter)
+    delete_remote: bool = False
 
 
 @dataclass(frozen=True)

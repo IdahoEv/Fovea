@@ -72,6 +72,7 @@ class Facts:
     pr_known: bool = True
     remote_branch: bool | None = False
     pending_cleanup: dict[str, Any] | None = None
+    links: tuple[tuple[str, str], ...] = ()
 
 
 def _stopped(record: dict[str, Any], state: str) -> bool:
@@ -181,6 +182,36 @@ def _resumed_facts(
         if reachable and branch and git.branch_exists(main, branch)
         else []
     )
+    sessions = list(_folder_sessions(None, entry.id, check, env))
+    raw_saved = saved.get("sessions")
+    saved_sessions: list[Any] = raw_saved if isinstance(raw_saved, list) else []
+    kept = context.get("kept")
+    session_ids = context.get("session_ids")
+    persisted = [
+        str(item.get("id", "")) for item in saved_sessions if isinstance(item, dict)
+    ]
+    context_ids: list[str] = []
+    for values in (kept, session_ids):
+        if isinstance(values, (list, tuple)):
+            context_ids.extend(str(sid) for sid in values if isinstance(sid, str))
+    persisted.extend(context_ids)
+    seen = {str(session.get("id", "")) for session, _ in sessions}
+    for sid in dict.fromkeys(persisted):
+        if not sid or sid in seen:
+            continue
+        current = query.read_session(sid, env.state_root)
+        if current is not None:
+            sessions.append((current, check(current)))
+            seen.add(sid)
+    sessions.sort(key=lambda pair: str(pair[0].get("id", "")))
+    raw_links = context.get("session_links")
+    links = {
+        str(key): str(value)
+        for key, value in (raw_links.items() if isinstance(raw_links, dict) else ())
+    }
+    for sid in context_ids:
+        if sid:
+            links.setdefault(sid, entry.id)
     return Facts(
         kind="workstream",
         key=entry.id,
@@ -194,12 +225,13 @@ def _resumed_facts(
         resumed=True,
         changed=[],
         unpushed=unpushed,
-        sessions=_folder_sessions(None, entry.id, check, env),
+        sessions=tuple(sessions),
         pr=pr,
         pr_known=pr_known,
         remote_branch=git.remote_branch_present(main, branch)
         if main and branch and Path(main).is_dir()
         else None,
+        links=tuple(links.items()),
     )
 
 
@@ -207,15 +239,19 @@ def _finished_copy(entry: WorkstreamEntry, env: LifecycleEnv) -> drop_lc.Saved |
     """A finished workstream awaiting cleanup carries what a saved drop copy would."""
     if entry.cleanup is None:
         return None
+    context: dict[str, Any] = {
+        "branch": entry.cleanup["branch"],
+        "main": entry.cleanup["base_worktree"],
+        "repo": entry.cleanup.get("repo", ""),
+        "name": _workstream_name(entry),
+    }
+    for key in ("kept", "session_ids", "session_links"):
+        if entry.cleanup.get(key):
+            context[key] = entry.cleanup[key]
     return {
         "record": entry.cleanup["record"],
         "index": query.read_index(entry.id, env.state_root),
-        "context": {
-            "branch": entry.cleanup["branch"],
-            "main": entry.cleanup["base_worktree"],
-            "repo": entry.cleanup.get("repo", ""),
-            "name": _workstream_name(entry),
-        },
+        "context": context,
     }
 
 
@@ -397,10 +433,15 @@ def _destroy_session(record: dict[str, Any], env: LifecycleEnv, caller_id: str) 
     tickets = None
     workstream_id = record.get("workstream_id")
     cwd = record.get("cwd")
-    if isinstance(workstream_id, str) and workstream_id and isinstance(cwd, str) and cwd:
-        top, _ = close_lc.stale_record(cwd, workstream_id, [record], root=env.state_root)
-        if isinstance(top, dict):
-            tickets = workstream_lc.ticket_refs(top)
+    if isinstance(workstream_id, str) and workstream_id:
+        entry = query.read_index(workstream_id, env.state_root)
+        indexed = str(entry.get("path", "")) if isinstance(entry, dict) else ""
+        candidates = [p for p in (indexed, str(cwd) if isinstance(cwd, str) else "") if p]
+        for path in candidates:
+            top, _ = close_lc.stale_record(path, workstream_id, [record], root=env.state_root)
+            if isinstance(top, dict):
+                tickets = workstream_lc.ticket_refs(top)
+                break
     close_lc.close_sessions(
         [record],
         outcome="dropped",
@@ -421,6 +462,7 @@ def _destroy_sessions(facts: Facts, env: LifecycleEnv, caller_id: str) -> str:
         tickets=tickets,
         running_check=runtime.running_check(caller_id),
         caller_id=caller_id,
+        links=dict(facts.links),
         env=env,
     )
     return ""

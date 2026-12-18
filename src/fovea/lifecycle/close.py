@@ -11,7 +11,7 @@ from fovea.lifecycle import attention
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import query
+from fovea.record import paths, query
 from fovea.record import write as record_write
 
 Record = dict[str, Any]
@@ -221,8 +221,11 @@ def mark_pending(
     if create_index:
         if target is None:
             raise ValueError("creating a pending index entry needs a target path")
+        gitdir = paths.git_dir(target) or paths.git_dir(cleanup.base_worktree)
+        common_dir = str(paths.common_dir(gitdir)) if gitdir is not None else ""
         record_write.write_index(
-            workstream_id, target, root=env.state_root, now=env.now(), repo=repo
+            workstream_id, target, root=env.state_root, now=env.now(), repo=repo,
+            common_dir=common_dir,
         )
     record_write.mark_cleanup(workstream_id, payload, root=env.state_root, now=env.now())
     return payload
@@ -279,8 +282,16 @@ def close_pending_entry(
         str(key): str(value)
         for key, value in (raw_links.items() if isinstance(raw_links, dict) else ())
     }
+    linked_ids = [
+        str(session.get("id", "")) for session in query.list_sessions(env.state_root)
+        if session.get("workstream_id") == workstream_id and session.get("id")
+    ]
+    session_ids = list(dict.fromkeys([
+        *(sid for sid in raw_sessions if isinstance(sid, str)),
+        *linked_ids,
+    ]))
     records = [
-        current for sid in raw_sessions if isinstance(sid, str)
+        current for sid in session_ids
         for current in (query.read_session(sid, env.state_root),)
         if current is not None
     ]

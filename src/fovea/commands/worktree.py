@@ -187,11 +187,18 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
         stopped = cleanup.stop_sessions(attached.sessions, caller_id=caller_id)
         if stopped:
             return runtime.fail(f"cannot clean up {path}: session {stopped} could not be stopped; nothing removed", code=3)
-        decision = (
-            cleanup.Outcome(str(stored_close.get("outcome", "dropped")), str(stored_close.get("pr_state", "stale")))
-            if stored_close is not None
-            else cleanup.outcome_for(path, attached.record) if attached.has_workstream else cleanup.Outcome("dropped")
-        )
+        branch = git.current_branch(path) or ""
+        head = git.head_sha(path, f"refs/heads/{branch}") if branch else git.head_sha(path, "HEAD")
+        saved_branch = str(stored_close.get("branch", "")) if stored_close is not None else ""
+        saved_head = str(stored_close.get("head", "")) if stored_close is not None else ""
+        if stored_close is not None and branch == saved_branch and head == saved_head:
+            decision = cleanup.Outcome(
+                str(stored_close.get("outcome", "dropped")), str(stored_close.get("pr_state", "stale"))
+            )
+        elif attached.has_workstream:
+            decision = cleanup.outcome_for(path, attached.record)
+        else:
+            decision = cleanup.Outcome("dropped")
         repo = workstream_lc.repo_of(path)
         record = attached.record
         if attached.has_workstream and not attached.workstream_ids:
@@ -199,7 +206,6 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
         ids = list(attached.workstream_ids)
         if record is not None and isinstance(record.get("id"), str) and record["id"]:
             ids = list(dict.fromkeys([*ids, record["id"]]))
-        branch = git.current_branch(path) or ""
         session_records = [session for session, _ in attached.sessions]
 
         def remove_checkout() -> str:
@@ -208,7 +214,6 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
             return ""
 
         if attached.has_workstream and ids:
-            head = git.head_sha(path, f"refs/heads/{branch}") if branch else git.head_sha(path, "HEAD")
             recorded_branch = str(record.get("branch") or "") if isinstance(record, dict) else ""
             pending_branch = branch or recorded_branch or head[:12] or "detached"
             pending = close_lc.PendingCleanup(

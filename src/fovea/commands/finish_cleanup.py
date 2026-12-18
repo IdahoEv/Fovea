@@ -52,6 +52,11 @@ def remove_checkout(
     if failure:
         raise shared.Handoff("remove-failed", f"worktree removed; branch not deleted: {failure}")
     done.append("branch deleted")
+    if bool(cleanup.get("delete_remote")):
+        remote = git.delete_remote_branch(base, branch, only_at=head)
+        if remote:
+            raise shared.Handoff("remove-failed", f"branch deleted locally; remote kept: {remote}")
+        done.append("remote branch deleted")
     _complete(workstream_id, cleanup, env)
     if probe is None or caller is None:
         return "shutdown: no calling session"
@@ -116,6 +121,19 @@ def find(args: shared.FinishRequest, worktree: Path | None, has_record: bool, en
     return found
 
 
+def _delete_saved_remote(cleanup: dict[str, Any], reporter: shared.Reporter) -> shared.FinishResult | None:
+    if not bool(cleanup.get("delete_remote")):
+        return None
+    remote = git.delete_remote_branch(
+        str(cleanup.get("base_worktree", "")),
+        str(cleanup.get("branch", "")),
+        only_at=str(cleanup.get("head", "")),
+    )
+    if remote:
+        return shared.hand_off("remove-failed", f"branch deleted locally; remote kept: {remote}", [], reporter)
+    return None
+
+
 def _fail(reporter: shared.Reporter, message: str, code: int) -> shared.FinishResult:
     print(f"error: {message}", file=reporter.err)
     return shared.FinishResult(code, reason=f"error: {message}")
@@ -138,6 +156,9 @@ def resume(args: shared.FinishRequest, found: list[Entry], env: LifecycleEnv) ->
     if disposition.obligation != "remove-checkout-and-branch":
         if disposition.blocked:
             return shared.hand_off("cleanup-pending", disposition.blocked, [], reporter)
+        remote_failure = _delete_saved_remote(cleanup, reporter)
+        if remote_failure is not None:
+            return remote_failure
         caller_session = caller_id(args, env)
         try:
             resume_result = close_lc.resume_pending(
@@ -198,6 +219,9 @@ def run_scheduled(args: shared.FinishRequest, env: LifecycleEnv) -> shared.Finis
     if disposition.obligation != "remove-checkout-and-branch":
         if disposition.blocked:
             return shared.hand_off("cleanup-pending", disposition.blocked, [], reporter)
+        remote_failure = _delete_saved_remote(cleanup, reporter)
+        if remote_failure is not None:
+            return remote_failure
         caller_session = caller_id(args, env)
         try:
             resume_result = close_lc.resume_pending(

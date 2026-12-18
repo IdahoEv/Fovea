@@ -332,3 +332,13 @@ def test_an_unreadable_record_supplies_no_identity_to_screens() -> None:
     row = workstream_row(entry, [], {}, None, NOW)
     assert (row.ticket, row.goal, row.pr, row.summary) == ("", entry.id, 0, "")
     assert (row.name, row.alerts, row.tags) == (entry.id, (), ())
+
+
+def test_default_panel_row_detail_keeps_the_rows_outcome_reason() -> None:
+    ctx = settings()
+    ready = helper_row(kind="workstream", path="/w/repo", ready_to_merge=True)
+    remaining = helper_row(kind="workstream", path="/w/repo", remaining=("checks pending", "conflicts"))
+    assert screens.render_title("panel_row_detail", ready, ctx, now=NOW) == "/w/repo · ready to merge"
+    assert screens.render_title("panel_row_detail", remaining, ctx, now=NOW) == (
+        "/w/repo · remains: checks pending, conflicts"
+    )
