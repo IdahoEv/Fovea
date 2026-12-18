@@ -154,16 +154,25 @@ def test_a_session_that_starts_after_the_report_keeps_the_worktree(
 ) -> None:
     from fovea.commands import prune
 
-    real = prune._active_session
-    seen = {"merged": 0}
+    real_plan = prune.plan
 
-    def starts_late(path: str, check: session_lc.RunningCheck) -> bool:
-        if path == str(trees["merged"]):
-            seen["merged"] += 1
-            return seen["merged"] > 1
-        return real(path, check)
+    def plan(directory: Path, **kwargs: object) -> list[prune.Candidate]:
+        candidates = real_plan(directory, **kwargs)  # type: ignore[arg-type]
+        session_lc.start(
+            AgentSessionFacts(tool="claude", native_id="late", cwd=str(trees["merged"])),
+            env=LifecycleEnv(),
+            declaration={},
+        )
+        return candidates
 
-    monkeypatch.setattr(prune, "_active_session", starts_late)
+    monkeypatch.setattr(prune, "plan", plan)
+    monkeypatch.setattr(
+        "fovea.commands.runtime.running_check",
+        lambda caller="": (
+            lambda rec: session_lc.RUNNING
+            if rec.get("native_id") in ("busy", "late") else session_lc.NOT_RUNNING
+        ),
+    )
 
     assert cli.main(["worktree", "prune", "--yes", "--dir", str(repo)]) == 1
 
