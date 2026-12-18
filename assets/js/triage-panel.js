@@ -99,7 +99,7 @@ export class TriagePanel {
     // A remote check is slow; an earlier click must not take focus from a later one.
     const asked = ++this.jumps;
     const note = (lines) => {
-      this.notice = { title: entry.title, lines };
+      this.notice = { title: entry.name, lines };
       return "";
     };
     if (!entry.session_id) return note(["no session to jump to"]);

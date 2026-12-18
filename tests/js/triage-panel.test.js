@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { TriagePanel, sectionsOf } from "../../assets/js/triage-panel.js";
 
 const entry = (id, extra = {}) => ({
-  key: id, session_id: id, detail_id: id, title: id, host: "h1", project: "acme/a", stale: false, ...extra,
+  key: id, session_id: id, detail_id: id, name: id, host: "h1", project: "acme/a", stale: false, ...extra,
 });
 const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
 const failed = (stderr) => ({ code: 1, stdout: "", stderr });
