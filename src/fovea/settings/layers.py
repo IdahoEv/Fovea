@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -73,14 +74,36 @@ def _flatten_yaml_node(
         lines[prefix] = node.start_mark.line + 1
 
 
+def _parse(file_path: str, code: str, loader: yaml.SafeLoader) -> LayerData:
+    root = loader.get_single_node()
+    if root is None:
+        return LayerData(code=code, file=file_path)
+    if not isinstance(root, yaml.MappingNode):
+        return LayerData(
+            code=code,
+            file=file_path,
+            parse_error="top-level YAML document must be a mapping",
+            parse_error_line=root.start_mark.line + 1,
+        )
+    values: dict[str, Any] = {}
+    lines: dict[str, int] = {}
+    _flatten_yaml_node(root, loader, "", values, lines)
+    return LayerData(code=code, file=file_path, values=values, lines=lines)
+
+
 def load_yaml_with_lines(text: str, file_path: str, code: str) -> LayerData:
     """Parse YAML text into flattened dotted keys while recording 1-based line numbers."""
-    try:
-        loader = yaml.SafeLoader(text)
+    fast = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    if fast is not yaml.SafeLoader:
         try:
-            root = loader.get_single_node()
-        finally:
-            loader.dispose()
+            return _parse(file_path, code, fast(text))
+        except yaml.YAMLError:
+            # libyaml words and places some errors differently, so the Python loader reports them all.
+            pass
+    try:
+        return _parse(file_path, code, yaml.SafeLoader(text))
+    except yaml.constructor.ConstructorError:
+        raise
     except yaml.MarkedYAMLError as exc:
         line_no = (exc.problem_mark.line + 1) if exc.problem_mark is not None else 1
         return LayerData(
@@ -91,25 +114,6 @@ def load_yaml_with_lines(text: str, file_path: str, code: str) -> LayerData:
         )
     except yaml.YAMLError as exc:
         return LayerData(code=code, file=file_path, parse_error=str(exc), parse_error_line=1)
-
-    if root is None:
-        return LayerData(code=code, file=file_path)
-    if not isinstance(root, yaml.MappingNode):
-        return LayerData(
-            code=code,
-            file=file_path,
-            parse_error="top-level YAML document must be a mapping",
-            parse_error_line=root.start_mark.line + 1,
-        )
-
-    values: dict[str, Any] = {}
-    lines: dict[str, int] = {}
-    value_loader = yaml.SafeLoader(text)
-    try:
-        _flatten_yaml_node(root, value_loader, "", values, lines)
-    finally:
-        value_loader.dispose()
-    return LayerData(code=code, file=file_path, values=values, lines=lines)
 
 
 def flatten_dict_layer(
@@ -171,6 +175,9 @@ def load_file_layer(path: Path, code: str) -> LayerData | None:
     return load_yaml_with_lines(text, str(path), code)
 
 
+LoadLayer = Callable[[Path, str], LayerData | None]
+
+
 def load_context(
     *,
     worktree: str | Path | None = None,
@@ -185,27 +192,28 @@ def load_context(
     defaults_path: Path | None = None,
     calling_tool: str = "",
     platform: str = sys.platform,
+    load_layer: LoadLayer = load_file_layer,
 ) -> SettingsContext:
     layers: list[LayerData] = []
     d_path = defaults_path or default_config_path()
-    d_layer = load_file_layer(d_path, "D")
+    d_layer = load_layer(d_path, "D")
     if d_layer is not None:
         layers.append(d_layer)
 
     cfg_root = config_root(xdg_config_home)
-    u_layer = load_file_layer(cfg_root / "config.yaml", "U")
+    u_layer = load_layer(cfg_root / "config.yaml", "U")
     if u_layer is not None:
         layers.append(u_layer)
 
     if worktree is not None:
         r_path = Path(worktree) / ".fovea" / "config.yaml"
-        r_layer = load_file_layer(r_path, "R")
+        r_layer = load_layer(r_path, "R")
         if r_layer is not None:
             layers.append(r_layer)
 
     p_dir = project_dir(repo_slug, xdg_config_home)
     if p_dir is not None:
-        p_layer = load_file_layer(p_dir / "config.yaml", "P")
+        p_layer = load_layer(p_dir / "config.yaml", "P")
         if p_layer is not None:
             layers.append(p_layer)
 

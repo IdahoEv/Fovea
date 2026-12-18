@@ -254,6 +254,14 @@ def session_quota_alert(
     return quota_alert(reading, quota_threshold(ctx, agent), str(session.get("id", "")), now)
 
 
+def _needs_threshold(session: Mapping[str, Any], running: str, reading: Mapping[str, Any] | None) -> bool:
+    """Whether a quota [!] is possible at all, so folder settings are read only when they could matter."""
+    quota = reading.get("quota") if isinstance(reading, Mapping) else None
+    return not _stopped(session, running) and isinstance(quota, Mapping) and any(
+        isinstance(window, Mapping) and _pct(window.get("used_percentage")) is not None for window in quota.values()
+    )
+
+
 def urgency_group(alerts: list[Alert], ready: bool, status: str) -> tuple[int, str]:
     """[!] groups 1 (permission or question) and 2 (other alerts), 3 ready to merge,
     4 quota warnings, then by status."""
@@ -675,10 +683,9 @@ def build_rows(
     for session in standalone:
         sid = str(session.get("id", ""))
         reading = readings_map.get(sid) if isinstance(readings_map, Mapping) else None
-        row = standalone_row(
-            session, running.get(sid, UNKNOWN), now, dir_exists,
-            reading=reading, ctx=ctx_for(str(session.get("cwd", ""))),
-        )
+        state = running.get(sid, UNKNOWN)
+        ctx = ctx_for(str(session.get("cwd", ""))) if _needs_threshold(session, state, reading) else None
+        row = standalone_row(session, state, now, dir_exists, reading=reading, ctx=ctx)
         if row is not None:
             rows.append(row)
     rows.extend(worktree_row(w, standalone) for w in unlinked_worktrees)

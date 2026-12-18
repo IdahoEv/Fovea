@@ -179,26 +179,27 @@ def _worktree_entries(cwd: str | Path) -> list[tuple[str, str, bool]]:
     return entries
 
 
-def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path) -> int | None:
+def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path, default: str = "") -> int | None:
     """Index of the main checkout. A bare repository has none of its own and git lists its worktrees in name
     order, so there the main checkout is the one on the default branch (`<project>/main`)."""
     checkouts = [i for i, (_, _, bare) in enumerate(entries) if not bare]
     if not checkouts:
         return None
     if entries[0][2]:
-        branch = default_branch(cwd)
+        branch = default or default_branch(cwd)
         on_default = [i for i in checkouts if entries[i][1] == branch]
         if on_default:
             return on_default[0]
     return checkouts[0]
 
 
-def list_worktrees(cwd: str | Path, *, git_dirs: bool = True) -> tuple[WorktreeFacts, ...]:
+def list_worktrees(cwd: str | Path, *, git_dirs: bool = True, default: str = "") -> tuple[WorktreeFacts, ...]:
     """Checkouts only: a bare repository's own entry is not a worktree anyone works in. Without `git_dirs`
-    each entry's `git_dir` is left empty, saving one `git` call per worktree."""
+    each entry's `git_dir` is left empty, saving one `git` call per worktree. `default` is the default
+    branch when the caller already knows it."""
     common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     entries = _worktree_entries(cwd)
-    primary = _primary(entries, cwd)
+    primary = _primary(entries, cwd, default)
     facts: list[WorktreeFacts] = []
     for index, (path, branch, bare) in enumerate(entries):
         if bare:

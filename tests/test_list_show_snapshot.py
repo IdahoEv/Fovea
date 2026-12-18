@@ -13,6 +13,7 @@ from conftest import git
 from fovea import cli
 from fovea.adapters.forge import github as forge
 from fovea.commands import discovery, pr_cache, snapshot
+from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import AgentSessionFacts, PrStatus
 from fovea.lifecycle import attention, reviews
 from fovea.lifecycle import pr as pr_lc
@@ -649,6 +650,6 @@ def test_sessions_without_a_recorded_pid_are_na_without_sampling(
 
 def test_an_unlinked_worktree_is_found_by_path_when_branches_collide(monkeypatch: pytest.MonkeyPatch) -> None:
     found = [{"path": "/a/chore", "branch": "chore"}, {"path": "/b/chore", "branch": "chore"}]
-    monkeypatch.setattr(discovery, "unlinked_worktrees", lambda host: found)
+    monkeypatch.setattr(discovery, "unlinked_worktrees", lambda host, **_: found)
 
-    assert snapshot._unlinked_worktree(HostState((), ()), "/b/chore", ".") == found[1]
+    assert snapshot._unlinked_worktree(HostState((), ()), "/b/chore", ".", SettingsResolver()) == found[1]

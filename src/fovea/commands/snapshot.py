@@ -20,6 +20,7 @@ from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
 from fovea.commands import collect, discovery, pr_cache, runtime, targets
 from fovea.commands import terminals as terminal_join
+from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import AgentSessionFacts, TreeState
 from fovea.lifecycle import session as session_lc
 from fovea.record import paths, query
@@ -38,6 +39,7 @@ class Gathered:
     running: dict[str, str]
     settings: dict[str, SettingsContext]
     now: str
+    resolver: SettingsResolver
     memory: dict[str, str] = field(default_factory=dict)
 
 
@@ -139,11 +141,12 @@ def session_state(check: session_lc.RunningCheck, session: dict[str, Any]) -> st
     return "unknown" if session.get("state") == "ended" or query.newer_schema(session) else check(session)
 
 
-def gather(caller_session_id: str = "") -> Gathered:
+def gather(caller_session_id: str = "", resolver: SettingsResolver | None = None) -> Gathered:
+    resolver = resolver or SettingsResolver()
     host = query.load_host()
     check = runtime.running_check(caller_session_id)
     running = {str(s.get("id")): session_state(check, s) for s in host.sessions}
-    return Gathered(host, running, targets.settings_by_workstream(host), utc_now())
+    return Gathered(host, running, targets.settings_by_workstream(host, resolver), utc_now(), resolver)
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -170,9 +173,11 @@ def _linked(host: HostState, workstream_id: str) -> list[dict[str, Any]]:
     return [s for s in host.sessions if s.get("workstream_id") == workstream_id]
 
 
-def _unlinked_worktree(host: HostState, ident: str, directory: str) -> dict[str, Any] | None:
+def _unlinked_worktree(
+    host: HostState, ident: str, directory: str, resolver: SettingsResolver
+) -> dict[str, Any] | None:
     """The unrecorded worktree named `ident` (branch or folder), or else the one `directory` is in."""
-    found = discovery.unlinked_worktrees(host)
+    found = discovery.unlinked_worktrees(host, default_branch=resolver.default_branch)
     if ident:
         matches = [w for w in found if ident in (w["branch"], Path(w["path"]).name, w["path"])]
         if len(matches) > 1:
@@ -212,13 +217,6 @@ def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
     return ""
 
 
-def _safe_settings(folder: str) -> SettingsContext | None:
-    try:
-        return runtime.settings_for(folder or ".")
-    except Exception:
-        return None
-
-
 def _title_header(
     found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, titled: bool,
     warned: set[str] | None = None,
@@ -250,13 +248,20 @@ def _title_header(
         return None
 
 
+def _entry_settings(entry: WorkstreamEntry, resolver: SettingsResolver) -> SettingsContext | None:
+    try:
+        return targets.workstream_settings(entry, resolver) if entry.path else None
+    except Exception:
+        return None
+
+
 def _workstream_output(
     entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = "", *, titled: bool = True,
     warned: set[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
     pr_entry = _pr_entry(entry)
     tree = _tree(entry.path, _pr_head(entry, pr_entry))
-    ctx = data.settings.get(entry.id) or (_safe_settings(entry.path) if entry.path else None)
+    ctx = data.settings.get(entry.id) or _entry_settings(entry, data.resolver)
     found = detail.workstream_detail(
         entry, _linked(data.host, entry.id), data.running, ctx, data.now, resume_command,
         pr_entry, tree=tree,
@@ -278,7 +283,7 @@ def _session_output(
     pr_head = _pr_head(entry, _pr_entry(entry)) if entry is not None and in_worktree else ""
     tree = _tree(cwd, pr_head)
     folder = entry.path if entry is not None and entry.path else cwd
-    ctx = (data.settings.get(entry.id) if entry is not None else None) or _safe_settings(folder)
+    ctx = (data.settings.get(entry.id) if entry is not None else None) or data.resolver.display(folder)
     found = detail.session_detail(
         session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
         tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", ""))),
@@ -303,7 +308,7 @@ def _worktree_output(
     path = str(worktree["path"])
     here = view.open_sessions_in(path, view.unlinked_sessions(data.host))
     tree = _tree(path)
-    ctx = _safe_settings(path)
+    ctx = data.resolver.display(path)
     found = detail.worktree_detail(
         worktree, here, data.running, data.now, resume_command, tree=tree, host=host_id,
         readings=data.host.readings, ctx=ctx,
@@ -317,7 +322,7 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
     host_id = triage.host_label(JsonlSink(paths.telemetry_dir()).host_id())
     # With no id, an unrecorded folder outranks the calling agent; an explicit --session still names a session.
     if not args.id and not args.session:
-        worktree = _unlinked_worktree(data.host, "", args.dir)
+        worktree = _unlinked_worktree(data.host, "", args.dir, data.resolver)
         if worktree:
             return _worktree_output(worktree, data, host_id, titled=not args.json)
     target = targets.resolve(args.id, data.host, data.settings, args)
@@ -329,7 +334,7 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
     if unreadable is not None:
         _attach_memory_detail(unreadable, data.memory)
         return unreadable, detail.render_unreadable_session(unreadable)
-    worktree = _unlinked_worktree(data.host, args.id, args.dir) if args.id else None
+    worktree = _unlinked_worktree(data.host, args.id, args.dir, data.resolver) if args.id else None
     return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None
 
 
@@ -414,7 +419,7 @@ def build_listing(*, refresh: bool) -> Listing:
     data = gather()
     prs = pr_cache.targets(data.host)
     if refresh and pr_cache.refresh(prs, now=data.now).settled:
-        data = gather()
+        data = gather(resolver=data.resolver)
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
     hosts = collect.configured_hosts(load_context())
     if refresh:
@@ -427,13 +432,14 @@ def build_listing(*, refresh: bool) -> Listing:
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,
         readings=data.host.readings,
-        unlinked_worktrees=discovery.unlinked_worktrees(data.host), projects=projects,
+        unlinked_worktrees=discovery.unlinked_worktrees(data.host, default_branch=data.resolver.default_branch), projects=projects,
         herdr_core_id=local.core_id, joins=local.to_dicts(),
     )
-    default_settings = _safe_settings(".")
+    default_settings = data.resolver.display(".")
     rows = triage.build(
         [snapshot, *query.list_cache_hosts()], now=data.now, settings=data.settings, prs=pr_cache.entries(prs),
-        projects=projects, local_host=host_id, settings_fallback=default_settings, settings_for=_safe_settings,
+        projects=projects, local_host=host_id, settings_fallback=default_settings,
+        settings_for=data.resolver.display,
     )
     data = replace(data, memory=_memory_values(data))
     rows = _attach_list_memory(rows, data.memory, triage.host_label(host_id))
@@ -453,7 +459,7 @@ def _list(args: argparse.Namespace) -> int:
     text = triage.render_list(
         rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
         settings=data.settings, default_settings=default_settings, template_errors=errors,
-        settings_for=_safe_settings, local_host=host_id,
+        settings_for=data.resolver.display, local_host=host_id,
     )
     for error in errors:
         print(f"warning: {error}; that section uses the default row", file=sys.stderr)
@@ -464,7 +470,7 @@ def _list(args: argparse.Namespace) -> int:
 def panel_titles(listing: Listing) -> dict[str, str]:
     flat = [r for row in listing.rows for r in (row, *row.helpers)]
     titles = triage.lead_titles(
-        flat, listing.data.settings, listing.default_settings, settings_for=_safe_settings,
+        flat, listing.data.settings, listing.default_settings, settings_for=listing.data.resolver.display,
         local_host=listing.host_id,
     )
     return {panel.key_of(r): title for r, title in zip(flat, titles, strict=False)}
@@ -480,7 +486,7 @@ def _snapshot(args: argparse.Namespace) -> int:
         read_at=data.now,
         running=data.running,
         readings=query.list_readings(),
-        unlinked_worktrees=discovery.unlinked_worktrees(data.host),
+        unlinked_worktrees=discovery.unlinked_worktrees(data.host, default_branch=data.resolver.default_branch),
         projects=_projects(data.host),
         herdr_core_id=local.core_id or terminal_join.core_id(),
         joins=local.to_dicts(),

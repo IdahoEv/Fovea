@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from fovea.commands import runtime
+from fovea.commands.settings_resolver import SettingsResolver
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
+from fovea.ui import tags as tag_rules
 from fovea.ui import view
 
 WORKSTREAM_ID_RE = re.compile(r"^ws-[0-9a-f]{12}$")
@@ -82,5 +84,11 @@ def resolve(
     return None
 
 
-def settings_by_workstream(host: HostState) -> dict[str, SettingsContext]:
-    return {w.id: runtime.settings_for(w.path) for w in host.workstreams if w.status == "ok"}
+def workstream_settings(entry: WorkstreamEntry, resolver: SettingsResolver) -> SettingsContext:
+    """Only an open PR can be ready to merge, so only then must the base branch's requirements be read."""
+    return resolver.settings_for(entry.path, include_base=tag_rules.open_pr(entry.record or {}) is not None)
+
+
+def settings_by_workstream(host: HostState, resolver: SettingsResolver | None = None) -> dict[str, SettingsContext]:
+    resolver = resolver or SettingsResolver()
+    return {w.id: workstream_settings(w, resolver) for w in host.workstreams if w.status == "ok"}

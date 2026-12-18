@@ -11,11 +11,11 @@ from typing import Any
 from fovea.adapters.agent import agy, claude, codex, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
+from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import StopResult
 from fovea.lifecycle import projects
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
-from fovea.lifecycle.context import settings_for as _hook_settings_for
 from fovea.record import paths, query
 from fovea.settings.layers import SettingsContext
 
@@ -47,30 +47,14 @@ def settings_for(
     xdg_config_home: str | Path | None = None,
     worktree: Path | None = None,
     base_ref: str = "",
+    include_base: bool = True,
 ) -> SettingsContext:
-    wt = worktree if worktree is not None else paths.find_worktree_root(cwd)
-    gitdir = paths.git_dir(wt) if wt is not None else None
-    base_yaml: str | None = None
-    base_file = ".fovea/config.yaml (base branch)"
-    if base_config_path:
-        bp = Path(base_config_path)
-        if not bp.is_file():
-            raise FileNotFoundError(f"--base-config file not found: {bp}")
-        base_yaml = bp.read_text(encoding="utf-8")
-        base_file = f"{bp} (base branch)"
-    elif wt is not None and gitdir is not None and (paths.common_dir(gitdir) / "objects").is_dir():
-        ref = base_ref or git.base_ref(wt)
-        base_yaml = git.show_file(wt, ref, ".fovea/config.yaml")
-        base_file = f"{ref}:.fovea/config.yaml (base branch)"
-    return _hook_settings_for(
-        cwd,
-        calling_tool=calling_tool,
-        repo_slug=repo_slug,
-        base_repo_yaml=base_yaml,
-        base_repo_file=base_file,
-        xdg_config_home=xdg_config_home,
-        worktree=wt,
+    """One folder's settings. A command that needs several shares a `SettingsResolver`."""
+    resolver = SettingsResolver(
+        calling_tool=calling_tool, repo_slug=repo_slug, xdg_config_home=xdg_config_home, base_ref=base_ref,
+        base_config_path=base_config_path,
     )
+    return resolver.settings_for(cwd, worktree=worktree, include_base=include_base)
 
 
 class ClaudeProbe:
