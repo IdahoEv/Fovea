@@ -30,7 +30,7 @@ def running(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """Controls the local running check: session id -> state (default unknown)."""
     states: dict[str, str] = {}
 
-    def fake_running_check(caller_session_id: str = "") -> Any:
+    def fake_running_check(caller_session_id: str = "", *_: Any) -> Any:
         return lambda rec: states.get(str(rec.get("id")), "unknown")
 
     monkeypatch.setattr("fovea.commands.runtime.running_check", fake_running_check)
@@ -464,7 +464,7 @@ def test_ended_sessions_are_not_probed(
     session_lc.end(two_agents["sid_b"], reason="exit", env=ENV, destroy_unlinked=False)
     probed: list[str] = []
 
-    def check_factory(caller: str = "") -> Any:
+    def check_factory(caller: str = "", *_: Any) -> Any:
         def check(rec: dict[str, Any]) -> str:
             probed.append(str(rec.get("id")))
             return "running"

@@ -12,7 +12,7 @@ import re
 import sqlite3
 import subprocess
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,7 +30,7 @@ _STATE_DB = re.compile(r"^state_(\d+)\.sqlite$")
 
 Runner = Callable[..., ex.CommandResult]
 Prober = Callable[[Path], str | None]
-HolderFinder = Callable[[Path], list[int] | None]
+HolderFinder = Callable[[Iterable[Path]], Mapping[Path, list[int]] | None]
 PerThreadCheck = Callable[[int], bool]
 
 
@@ -91,36 +91,62 @@ def probe_lock(path: Path) -> str | None:
         os.close(fd)
 
 
-def holder_pids(path: Path, run: Runner = ex.run, proc_root: Path = Path("/proc")) -> list[int] | None:
-    """PIDs with `path` open: `lsof` where present, else a `/proc/<pid>/fd` scan; None when neither can say."""
-    try:
-        res = run(["lsof", "-t", "--", str(path)], timeout=10)
-    except FileNotFoundError:
-        return _proc_holders(path, proc_root)
-    except (OSError, subprocess.TimeoutExpired):
+def holder_pids_many(
+    paths: Iterable[Path], run: Runner = ex.run, proc_root: Path = Path("/proc")
+) -> dict[Path, list[int]] | None:
+    """PIDs with each path open, from one pass over `/proc` or one `lsof`; None when neither can say. A path
+    that has vanished has no holder."""
+    by_target: dict[str, list[Path]] = {}
+    for path in paths:
+        # Both sources name the file itself, never a symlink to it.
+        by_target.setdefault(str(path.resolve()), []).append(path)
+    if not by_target:
+        return {}
+    open_files = _proc_open_files(proc_root) if proc_root.is_dir() else _lsof_open_files(list(by_target), run)
+    if open_files is None:
         return None
-    # lsof exits 1 with no output when nothing has the file open.
-    if res.returncode not in (0, 1):
-        return None
-    return sorted({int(token) for token in res.stdout.split() if token.isdigit()})
+    holders: dict[str, set[int]] = {target: set() for target in by_target}
+    for pid, name in open_files:
+        if name in holders:
+            holders[name].add(pid)
+    return {path: sorted(holders[target]) for target, same in by_target.items() for path in same}
 
 
-def _proc_holders(path: Path, proc_root: Path) -> list[int] | None:
-    if not proc_root.is_dir():
-        return None
-    target = str(path.resolve())
-    found: set[int] = set()
+def _proc_open_files(proc_root: Path) -> Iterator[tuple[int, str]]:
     for entry in proc_root.iterdir():
         if not entry.name.isdigit():
             continue
         try:
             for fd in (entry / "fd").iterdir():
-                if os.readlink(fd) == target:
-                    found.add(int(entry.name))
-                    break
+                yield int(entry.name), os.readlink(fd)
         except OSError:
             continue
-    return sorted(found)
+
+
+def _lsof_open_files(targets: list[str], run: Runner) -> list[tuple[int, str]] | None:
+    try:
+        res = run(["lsof", "-Fpn", "--", *targets], timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    # lsof exits 1 when any path is missing or unheld, and still reports the others.
+    if res.returncode not in (0, 1):
+        return None
+    found: list[tuple[int, str]] = []
+    pid = 0
+    for line in res.stdout.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line.startswith("n") and pid:
+            found.append((pid, _unescape(line[1:])))
+    return found
+
+
+def _unescape(name: str) -> str:
+    """In the C locale, which a desktop app's children get, lsof writes each non-ASCII byte as `\\xNN`."""
+    if "\\x" not in name:
+        return name
+    raw = re.sub(rb"\\x([0-9a-f]{2})", lambda m: bytes.fromhex(m[1].decode()), name.encode())
+    return raw.decode(errors="replace")
 
 
 def is_per_thread_process(pid: int, run: Runner = ex.run) -> bool:
@@ -157,25 +183,29 @@ def threads(config: Path) -> list[Thread] | None:
     return [Thread(str(r[0]), str(r[1] or ""), str(r[2] or ""), int(r[3] or 0), str(r[4] or "")) for r in rows]
 
 
-def _held_ids(config: Path, prober: Prober) -> dict[str, str | None]:
+def _lock_states(config: Path, prober: Prober) -> dict[str, str | None]:
     locks = config / LOCKS_DIR
     if not locks.is_dir():
         return {}
     return {p.stem: prober(p) for p in locks.glob("*.lock")}
 
 
+def held_locks(config: Path, prober: Prober = probe_lock) -> list[Path]:
+    return [lock_path(tid, config) for tid, state in _lock_states(config, prober).items() if state == "held"]
+
+
 def liveness_map(
     config: Path,
     prober: Prober = probe_lock,
-    finder: HolderFinder = holder_pids,
+    finder: HolderFinder = holder_pids_many,
     per_thread: PerThreadCheck | None = None,
 ) -> dict[str, Liveness]:
     """Liveness for every thread that has a lock file. A held lock is running whatever `thread/list` says; a
     free one is a stale lock. A PID is recorded only when exactly one held lock has it open and it is a
     `--no-daemon` process: a daemon with one loaded thread looks the same by lock evidence alone."""
-    status = _held_ids(config, prober)
-    holders = {tid: finder(lock_path(tid, config)) for tid, s in status.items() if s == "held"}
-    uses = Counter(pid for pids in holders.values() for pid in (pids or []))
+    status = _lock_states(config, prober)
+    holders = finder([lock_path(tid, config) for tid, s in status.items() if s == "held"]) or {}
+    uses = Counter(pid for pids in holders.values() for pid in pids)
     out: dict[str, Liveness] = {}
     for tid, s in status.items():
         if s == "free":
@@ -183,7 +213,7 @@ def liveness_map(
         elif s != "held":
             out[tid] = Liveness(UNKNOWN)
         else:
-            pids = holders[tid] or []
+            pids = holders.get(lock_path(tid, config), [])
             if len(pids) == 1 and uses[pids[0]] == 1 and (per_thread or is_per_thread_process)(pids[0]):
                 out[tid] = Liveness(RUNNING, pid=pids[0])
             else:
@@ -196,7 +226,7 @@ def liveness(
     config: Path,
     *,
     prober: Prober = probe_lock,
-    finder: HolderFinder = holder_pids,
+    finder: HolderFinder = holder_pids_many,
     per_thread: PerThreadCheck | None = None,
 ) -> Liveness:
     """No lock file, or one that can't be read, is unknown."""
@@ -207,7 +237,7 @@ def discover(
     config: Path,
     *,
     prober: Prober = probe_lock,
-    finder: HolderFinder = holder_pids,
+    finder: HolderFinder = holder_pids_many,
     per_thread: PerThreadCheck | None = None,
 ) -> list[tuple[Thread, Liveness]]:
     """Every unarchived thread with its liveness; threads whose lock can't be read stay `unknown`."""

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from fovea.adapters.agent import agy, claude, codex
+from fovea.adapters.agent import claude
 from fovea.adapters.ui import herdr
+from fovea.commands.agent_locks import AgentLocks
 from fovea.contracts import TerminalFacts
 from fovea.ui import join
 
@@ -33,7 +34,7 @@ def _started(pid: int) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _claude_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evidence]:
+def _claude_evidence(sessions: Sequence[Mapping[str, Any]], _locks: AgentLocks) -> dict[str, join.Evidence]:
     files = claude.process_files()
     found: dict[str, join.Evidence] = {}
     for session in sessions:
@@ -48,8 +49,8 @@ def _claude_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Ev
     return found
 
 
-def _codex_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evidence]:
-    live = codex.liveness_map(codex.config_dir())
+def _codex_evidence(sessions: Sequence[Mapping[str, Any]], locks: AgentLocks) -> dict[str, join.Evidence]:
+    live = locks.codex()
     found: dict[str, join.Evidence] = {}
     for session in sessions:
         state = live.get(str(session.get("native_id", "")))
@@ -59,14 +60,12 @@ def _codex_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evi
     return found
 
 
-def _agy_evidence(sessions: Sequence[Mapping[str, Any]]) -> dict[str, join.Evidence]:
+def _agy_evidence(sessions: Sequence[Mapping[str, Any]], locks: AgentLocks) -> dict[str, join.Evidence]:
     found: dict[str, join.Evidence] = {}
     for session in sessions:
-        native = str(session.get("native_id", ""))
-        path = agy.presence_lock(native, None)
-        if path is None or agy.lock_state(native) != agy.HELD:
-            continue
-        found[str(session["id"])] = join.Evidence(pids=frozenset(codex.holder_pids(path) or []))
+        pids = locks.agy_pids(str(session.get("native_id", "")))
+        if pids is not None:
+            found[str(session["id"])] = join.Evidence(pids=pids)
     return found
 
 
@@ -77,10 +76,14 @@ def local_join(
     sessions: Sequence[Mapping[str, Any]],
     running: Mapping[str, str],
     check: Callable[[Mapping[str, Any]], str] | None = None,
+    *,
+    tools: Collection[str] = (),
+    locks: AgentLocks | None = None,
 ) -> LocalJoin:
     """Nothing when `hc` can't answer: an unjoined session keeps what its own records say. `check` supplies
-    running states missing from `running`, only for sessions a terminal could be."""
-    open_sessions = [s for s in sessions if s.get("state") == "open"]
+    running states missing from `running`, only for sessions a terminal could be. With `tools`, other
+    agents' sessions and terminals are left out; only same-agent claims can compete, so ambiguity still shows."""
+    open_sessions = [s for s in sessions if s.get("state") == "open" and (not tools or s.get("tool") in tools)]
     if not open_sessions:
         return LocalJoin()
     core_id = herdr.local_core_id()
@@ -90,14 +93,17 @@ def local_join(
         terminals = herdr.terminals()
     except herdr.HerdrError:
         return LocalJoin(core_id)
+    if tools:
+        terminals = [t for t in terminals if t.tool in tools]
     # A background session needs its job ID even with no terminal of its tool open.
     agents = {t.tool for t in terminals} | {"claude"}
     open_sessions = [s for s in open_sessions if s.get("tool") in agents]
+    locks = locks or AgentLocks(open_sessions)
     evidence: dict[str, join.Evidence] = {}
-    for tool, gather in _EVIDENCE.items():
-        mine = [s for s in open_sessions if s.get("tool") == tool]
+    for agent, gather in _EVIDENCE.items():
+        mine = [s for s in open_sessions if s.get("tool") == agent]
         if mine:
-            evidence.update(gather(mine))
+            evidence.update(gather(mine, locks))
     terminals = [replace(t, started_at=_started(t.pid)) if t.tool else t for t in terminals]
     states = dict(running)
     by_id = {str(s.get("id", "")): s for s in open_sessions}

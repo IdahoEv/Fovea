@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.commands import runtime
+from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
@@ -45,7 +46,8 @@ def workstream_of(host: HostState, session: dict[str, Any]) -> WorkstreamEntry |
 
 
 def resolve(
-    ident: str, host: HostState, settings: Mapping[str, SettingsContext], args: argparse.Namespace
+    ident: str, host: HostState, settings: Mapping[str, SettingsContext], args: argparse.Namespace,
+    locks: AgentLocks | None = None,
 ) -> tuple[str, Any] | None:
     """("workstream", entry) or ("session", record); an empty `ident` means where the caller is."""
     if WORKSTREAM_ID_RE.match(ident):
@@ -79,7 +81,7 @@ def resolve(
             return "workstream", unindexed
     if args.session or runtime.calling_tool(args):
         env = runtime.lifecycle_env(args.dir)
-        record = runtime.resolve_session(args, env).record
+        record = runtime.resolve_session(args, env, locks).record
         return "session", record
     return None
 

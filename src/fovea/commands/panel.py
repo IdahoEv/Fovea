@@ -9,9 +9,12 @@ from typing import Any
 
 from fovea.adapters.agent import claude
 from fovea.adapters.telemetry.jsonl import JsonlSink
+from fovea.adapters.ui import herdr
 from fovea.adapters.worktree import git
 from fovea.commands import collect, runtime, snapshot
 from fovea.commands import terminals as terminal_join
+from fovea.commands.agent_locks import AgentLocks
+from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import QuotaWindow, StatusInput
 from fovea.record import paths, query
 from fovea.record.query import HostState
@@ -57,14 +60,16 @@ def _local_target(ident: str) -> jump.Target | None:
     session = _session_of(host, ident)
     if session is None:
         return None
-    check = _state_check()
-    joins = {j["session_id"]: j for j in terminal_join.local_join(host.sessions, {}, check).to_dicts()}
+    locks = AgentLocks(host.sessions)
+    check = _state_check(locks)
+    found = terminal_join.local_join(host.sessions, {}, check, tools=(str(session.get("tool", "")),), locks=locks)
+    joins = {j["session_id"]: j for j in found.to_dicts()}
     return jump.resolve(session, joins.get(str(session["id"])), resume=snapshot.resume_command, running=check(session))
 
 
-def _state_check() -> Callable[[Mapping[str, Any]], str]:
+def _state_check(locks: AgentLocks) -> Callable[[Mapping[str, Any]], str]:
     """Checking every session takes too long for one click or a footer refresh."""
-    check = runtime.running_check()
+    check = runtime.running_check("", locks)
     return lambda session: snapshot.session_state(check, dict(session))
 
 
@@ -154,7 +159,8 @@ def _footer_lines(host: HostState, sid: str, *, local: bool) -> list[list[dict[s
         return []
     cwd = str(session.get("cwd", ""))
     worktree = paths.find_worktree_root(cwd) if local and cwd else None
-    settings = runtime.settings_for((cwd if local else "") or ".", calling_tool=str(session.get("tool", "")))
+    resolver = SettingsResolver(calling_tool=str(session.get("tool", "")))
+    settings = resolver.settings_for((cwd if local else "") or ".", include_base=False)
     values = resolve_all(settings)
     if values.get("ui.herdr.footer") is not True:
         return []
@@ -173,6 +179,21 @@ def _footer_lines(host: HostState, sid: str, *, local: bool) -> list[list[dict[s
     return footer.spans(rendered)
 
 
+def _local_joins(host: HostState, terminal: str) -> list[dict[str, str]]:
+    """The joins that could name `terminal`. Most terminals are shells or Claude panes, which have no footer,
+    so the terminal itself is read before anything else."""
+    try:
+        facts = herdr.terminal(terminal)
+    except herdr.HerdrError:
+        return []
+    if facts is None or facts.tool in ("", claude.TOOL):
+        return []
+    locks = AgentLocks(host.sessions)
+    return terminal_join.local_join(
+        host.sessions, {}, _state_check(locks), tools=(facts.tool,), locks=locks
+    ).to_dicts()
+
+
 def _footer(args: argparse.Namespace) -> int:
     machine, _, terminal = str(args.terminal).rpartition("/")
     if machine:
@@ -187,7 +208,7 @@ def _footer(args: argparse.Namespace) -> int:
         joins = list(cached.get("joins", [])) if cached is not None and fresh else []
     else:
         host = query.load_host()
-        joins = terminal_join.local_join(host.sessions, {}, _state_check()).to_dicts()
+        joins = _local_joins(host, terminal)
     sid = next((str(j.get("session_id", "")) for j in joins if j.get("terminal") == terminal), "")
     lines = _footer_lines(host, sid, local=not machine) if sid else []
     print(json.dumps({"session_id": sid if lines else "", "lines": lines}))

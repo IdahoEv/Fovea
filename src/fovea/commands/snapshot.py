@@ -20,6 +20,7 @@ from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
 from fovea.commands import collect, discovery, pr_cache, runtime, targets
 from fovea.commands import terminals as terminal_join
+from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import AgentSessionFacts, TreeState
 from fovea.lifecycle import session as session_lc
@@ -40,6 +41,7 @@ class Gathered:
     settings: dict[str, SettingsContext]
     now: str
     resolver: SettingsResolver
+    locks: AgentLocks
     memory: dict[str, str] = field(default_factory=dict)
 
 
@@ -144,9 +146,10 @@ def session_state(check: session_lc.RunningCheck, session: dict[str, Any]) -> st
 def gather(caller_session_id: str = "", resolver: SettingsResolver | None = None) -> Gathered:
     resolver = resolver or SettingsResolver()
     host = query.load_host()
-    check = runtime.running_check(caller_session_id)
+    locks = AgentLocks(host.sessions)
+    check = runtime.running_check(caller_session_id, locks)
     running = {str(s.get("id")): session_state(check, s) for s in host.sessions}
-    return Gathered(host, running, targets.settings_by_workstream(host, resolver), utc_now(), resolver)
+    return Gathered(host, running, targets.settings_by_workstream(host, resolver), utc_now(), resolver, locks)
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -325,7 +328,7 @@ def _output(args: argparse.Namespace, data: Gathered) -> tuple[dict[str, Any], s
         worktree = _unlinked_worktree(data.host, "", args.dir, data.resolver)
         if worktree:
             return _worktree_output(worktree, data, host_id, titled=not args.json)
-    target = targets.resolve(args.id, data.host, data.settings, args)
+    target = targets.resolve(args.id, data.host, data.settings, args, data.locks)
     if target is not None:
         kind, obj = target
         render = _workstream_output if kind == "workstream" else _session_output
@@ -385,7 +388,7 @@ def _show(args: argparse.Namespace) -> int:
         snapshot = cached_host(args.host)
         return _remote_show(args, snapshot) if snapshot else runtime.fail(f"no host {args.host} has reported")
     data = gather(args.session or "")
-    local = terminal_join.local_join(data.host.sessions, data.running)
+    local = terminal_join.local_join(data.host.sessions, data.running, locks=data.locks)
     sessions, running = join.apply(data.host.sessions, data.running, local.to_dicts())
     data = replace(data, host=replace(data.host, sessions=sessions), running=running)
     data = replace(data, memory=_memory_values(data))
@@ -427,7 +430,7 @@ def build_listing(*, refresh: bool) -> Listing:
     for machine, why in collect.errors(hosts):
         print(f"warning: {machine}: {why}", file=sys.stderr)
     projects = _projects(data.host)
-    local = terminal_join.local_join(data.host.sessions, data.running)
+    local = terminal_join.local_join(data.host.sessions, data.running, locks=data.locks)
     terminal_join.write_labels(local)
     snapshot = ui_snapshot.host_snapshot(
         data.host, host_id=host_id, read_at=data.now, running=data.running,
@@ -479,7 +482,7 @@ def panel_titles(listing: Listing) -> dict[str, str]:
 def _snapshot(args: argparse.Namespace) -> int:
     data = gather()
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
-    local = terminal_join.local_join(data.host.sessions, data.running)
+    local = terminal_join.local_join(data.host.sessions, data.running, locks=data.locks)
     payload = ui_snapshot.host_snapshot(
         data.host,
         host_id=host_id,

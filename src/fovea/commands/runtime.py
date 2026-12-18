@@ -11,6 +11,7 @@ from typing import Any
 from fovea.adapters.agent import agy, claude, codex, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
+from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import StopResult
 from fovea.lifecycle import projects
@@ -148,8 +149,8 @@ class CodexProbe:
     tool = "codex"
     can_schedule_shutdown = False
 
-    def __init__(self) -> None:
-        self._states: dict[str, codex.Liveness] | None = None
+    def __init__(self, locks: AgentLocks | None = None) -> None:
+        self._locks = locks or AgentLocks()
 
     def env_native_id(self) -> str:
         return codex.env_native_id()
@@ -162,9 +163,7 @@ class CodexProbe:
         native = str(record.get("native_id", ""))
         if caller_native_id and native == caller_native_id:
             return session_lc.RUNNING
-        if self._states is None:
-            self._states = codex.liveness_map(codex.config_dir())
-        return self._states.get(native, codex.Liveness(codex.UNKNOWN)).state
+        return self._locks.codex().get(native, codex.Liveness(codex.UNKNOWN)).state
 
     def stop_session(self, record: Record) -> StopResult:
         return codex.stop_session(str(record.get("native_id", "")))
@@ -220,7 +219,9 @@ PROBES: dict[str, type[Probe]] = {
 }
 
 
-def probe_for(tool: str) -> Probe | None:
+def probe_for(tool: str, locks: AgentLocks | None = None) -> Probe | None:
+    if tool == CodexProbe.tool:
+        return CodexProbe(locks)
     cls = PROBES.get(tool)
     return cls() if cls is not None else None
 
@@ -232,14 +233,15 @@ def env_caller_session_id() -> str:
     return session_lc.session_id_of(tool, native) if native else ""
 
 
-def running_check(caller_session_id: str = "") -> session_lc.RunningCheck:
+def running_check(caller_session_id: str = "", locks: AgentLocks | None = None) -> session_lc.RunningCheck:
+    """`locks` is shared by a command that also joins terminals, so both ask for lock holders once."""
     caller_native = caller_session_id.partition("-")[2]
     probes: dict[str, Probe | None] = {}
 
     def check(record: Record) -> str:
         tool = str(record.get("tool", ""))
         if tool not in probes:
-            probes[tool] = probe_for(tool)
+            probes[tool] = probe_for(tool, locks)
         probe = probes[tool]
         if probe is None:
             return session_lc.UNKNOWN
@@ -261,7 +263,9 @@ def calling_tool(args: argparse.Namespace) -> str:
     return str(args.tool or detect.calling_tool(os.environ))
 
 
-def resolve_session(args: argparse.Namespace, env: LifecycleEnv) -> session_lc.Resolution:
+def resolve_session(
+    args: argparse.Namespace, env: LifecycleEnv, locks: AgentLocks | None = None
+) -> session_lc.Resolution:
     tool = calling_tool(args)
     probe = probe_for(tool)
     if probe is None:
@@ -275,7 +279,7 @@ def resolve_session(args: argparse.Namespace, env: LifecycleEnv) -> session_lc.R
         process = claude.process_for_session(native) if native else None
     elif tool == "codex":
         native = str(args.session).partition("-")[2] if args.session else codex.env_native_id()
-        live = codex.liveness(native, codex.config_dir()) if native else None
+        live = (locks or AgentLocks()).codex().get(native) if native else None
         started = claude.process_start(live.pid) if live and live.pid else ""
         process = (live.pid, started) if live and live.pid else None
     resolution = session_lc.resolve_calling(

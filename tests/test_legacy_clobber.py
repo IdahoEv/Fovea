@@ -22,7 +22,7 @@ PR = {"number": 36, "url": "https://github.com/acme/widget/pull/36", "state": "o
 
 @pytest.fixture
 def running(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda caller_session_id="": lambda rec: "unknown")
+    monkeypatch.setattr("fovea.commands.runtime.running_check", lambda *_: lambda rec: "unknown")
 
 
 def dotfiles_rewrite(worktree: Path, tags: list[str], pr: dict[str, Any] | None) -> None:
