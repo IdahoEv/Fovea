@@ -41,6 +41,10 @@ def test_blank_state_dir_falls_back_to_xdg(monkeypatch: pytest.MonkeyPatch, tmp_
     assert paths.state_root() == tmp_path / "xdg" / "fovea"
 
 
+def test_state_root_is_isolated_without_requesting_the_fixture(tmp_path: Path) -> None:
+    assert paths.state_root().is_relative_to(tmp_path)
+
+
 def test_state_root_rejects_path_like_ids(state_root: Path) -> None:
     with pytest.raises(ValueError):
         paths.session_path("../escape")
