@@ -89,6 +89,20 @@ ui:
 
 See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
 
+### Reading `fovea list`
+
+Each row is a workstream (`≋`), a standalone session with no workstream (`◇`), a helper session under its workstream (`↳`), an unrecorded worktree (`○`), or an unreachable host (`?`). The default `list_row` columns are `id`, `ticket`, `tags`, `status`, `memory`, `goal`, and last output; customize them with `ui.templates.list_row` in your config.
+
+The first column is the identifier to pass to `fovea show` and `fovea jump`:
+
+| Row | `id` column | `fovea show <id>` | `fovea jump <id>` |
+| --- | --- | --- | --- |
+| Workstream | `ws-<12 hex>` workstream ID | yes | yes (its lead session) |
+| Standalone or helper session | `<tool>-<native_id>` session ID | yes | yes |
+| Unrecorded worktree | worktree path | yes | no |
+
+`fovea show <id>` also accepts a ticket ID/key, a worktree branch or path, or no `<id>` for the current directory. `fovea jump <id>` prints `hc attach <terminal>` for a joined terminal, otherwise the resume command. `fovea list --json` carries both `workstream_id` and `session_id` per entry; the plain list's `id` column shows the workstream ID for workstream rows, the session ID for standalone and helper rows, and the path for worktree rows.
+
 ### Available Commands
 
 | Command | Purpose |

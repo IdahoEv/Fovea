@@ -68,6 +68,14 @@ def _usage_value(
     return TemplateValue(text, stale=stale)
 
 
+def _row_id(row: Row) -> str:
+    if row.kind == "helper":
+        return row.session_id
+    if row.kind == "worktree":
+        return row.path
+    return row.workstream_id or row.session_id
+
+
 def entry_values(
     row: Row, tree: TreeState | None = None, *, rich: bool = False
 ) -> dict[str, TemplateValue]:
@@ -78,6 +86,7 @@ def entry_values(
         "git.sync": sync_glyphs(tree) if tree else "",
         "goal": row.goal or row.name,
         "host": row.host,
+        "id": _row_id(row),
         "kind": row.glyph,
         "kind.helper": row.glyph if row.kind == "helper" else "",
         "kind.long": row.kind,

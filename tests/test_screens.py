@@ -177,6 +177,19 @@ def test_rows_with_different_list_templates_keep_their_own_separator_and_widths(
     ]
 
 
+def test_list_row_id_is_the_actionable_identifier() -> None:
+    rows = [
+        helper_row(kind="workstream", workstream_id="ws-aaaaaaaaaaa1", session_id="claude-1"),
+        helper_row(kind="standalone", session_id="opencode-ses_1"),
+        helper_row(kind="helper", workstream_id="ws-aaaaaaaaaaa1", session_id="claude-2"),
+        helper_row(kind="worktree", path="/work/Is7-add-widget"),
+    ]
+    ctx = settings('ui:\n  templates:\n    list_row: ["{id}"]\n')
+    assert screens.render_list_rows(rows, ctx) == [
+        "ws-aaaaaaaaaaa1", "opencode-ses_1", "claude-2", "/work/Is7-add-widget",
+    ]
+
+
 def test_memory_fallback_treats_na_as_unavailable() -> None:
     ctx = settings('ui:\n  templates:\n    simple_list: "{memory|unknown}"\n')
     assert screens.render_title("simple_list", helper_row(memory="NA"), ctx) == "unknown"

@@ -1,10 +1,10 @@
-1   Is22  [!][WIP]          working  NA  fix login redirect
-2         [!]               waiting  NA  research Is22-fix-login-redirect
-3                           working  NA  test Is22-fix-login-redirect
-4         [!]               waiting  NA  implement Is20-old-work
-5   Is21  [!][L1✓ G2✓][PR]  ended    NA  add slugify helper
-6                           idle     NA  governor widget
-7   Is23  [L1✓][PR]         idle     NA  rate limiter
-8   Is24  [PLAN]            unknown  NA  docs pass
-9         [TALK]            unknown  NA  talk docs
-10                          gone     NA  ws-aaaaaaaaaaa5
+ws-aaaaaaaaaaa2      Is22  [!][WIP]          working  NA  fix login redirect
+claude-login-helper        [!]               waiting  NA  research Is22-fix-login-redirect
+opencode-ses_tests                           working  NA  test Is22-fix-login-redirect
+claude-leftover            [!]               waiting  NA  implement Is20-old-work
+ws-aaaaaaaaaaa1      Is21  [!][L1✓ G2✓][PR]  ended    NA  add slugify helper
+claude-governor                              idle     NA  governor widget
+ws-aaaaaaaaaaa3      Is23  [L1✓][PR]         idle     NA  rate limiter
+ws-aaaaaaaaaaa4      Is24  [PLAN]            unknown  NA  docs pass
+opencode-ses_talk          [TALK]            unknown  NA  talk docs
+ws-aaaaaaaaaaa5                              gone     NA  ws-aaaaaaaaaaa5

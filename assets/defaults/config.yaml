@@ -123,7 +123,7 @@ ui:
         - ["{model}", "effort {effort?}", "{context.bar} {context}", "{cost}", "5h {quota_5h}", "7d {quota_7d}", "last {last_output.clock?}", "turn {turn.duration?}"]
     simple_list: "{kind.helper}{attention}{tags} {ticket?} {goal<} {memory}"
     rich_title: "{kind.helper}{attention}{tags} {project?} {ticket?} {goal<} {memory} {pr?} {git.sync?}"
-    list_row: ["{row}", "{ticket}", "{attention}{tags}", "{status}", "{memory}", "{goal<}", "{last_output.text<}"]
+    list_row: ["{id}", "{ticket}", "{attention}{tags}", "{status}", "{memory}", "{goal<}", "{last_output.text<}"]
 
 telemetry:
   enabled: true

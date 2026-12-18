@@ -157,7 +157,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst.add_argument("--width", type=int, default=None, help="Fit lines to this width (default: the terminal's)")
 
     show = subparsers.add_parser("show", help="Details of a workstream, session or worktree")
-    show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key, worktree branch; default: here")
+    show.add_argument(
+        "id", nargs="?", default="",
+        help="ws-<id>, <tool>-<native_id>, ticket ID/key, worktree branch/path (as in fovea list's id column); default: here",
+    )
     show.add_argument("--json", action="store_true")
     runtime.add_session_args(show)
     show.add_argument("--host", default="", help="The entry of the host whose ID starts with this")

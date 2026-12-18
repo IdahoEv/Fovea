@@ -29,7 +29,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     pane.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
 
     go = subparsers.add_parser("jump", help="The live terminal of a session, or how to resume it")
-    go.add_argument("id", help="<tool>-<native_id> or ws-<id> (its lead)")
+    go.add_argument("id", help="<tool>-<native_id> or ws-<id> (its lead), as in fovea list's id column")
     go.add_argument("--host", default="", help="The host whose ID starts with this")
     go.add_argument("--json", action="store_true")
 
