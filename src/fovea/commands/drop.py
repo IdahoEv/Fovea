@@ -490,22 +490,18 @@ def _close_pending(facts: Facts, env: LifecycleEnv, caller_id: str) -> str:
     cleanup_state = facts.pending_cleanup
     if cleanup_state is None:
         return ""
-    disposition = close_lc.pending_resume(cleanup_state, Path(facts.path))
-    if disposition.obligation == "remove-checkout-and-branch" and facts.branch and facts.main:
-        failure = git.delete_local_branch(facts.main, facts.branch)
-        if failure:
-            return failure
     try:
-        close_lc.close_pending_entry(
+        result = close_lc.resume_pending(
             facts.key,
             cleanup_state,
+            facts.path,
             running_check=runtime.running_check(caller_id),
             caller_id=caller_id,
             env=env,
         )
-    except (close_lc.PendingSessionsError, RecordError, OSError, TelemetryError) as exc:
+    except (RecordError, OSError, TelemetryError) as exc:
         return str(exc)
-    return ""
+    return result.blocked
 
 
 def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
@@ -523,13 +519,15 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
                 lambda: _destroy_session(record, env, caller_id),
             ),
         ]
+    steps: list[Step] = []
     if facts.kind == "workstream" and facts.pending_cleanup is not None:
-        return [Step(
-            "close the pending cleanup",
+        disposition = close_lc.pending_resume(facts.pending_cleanup, Path(facts.path))
+        steps.append(Step(
+            "check the pending cleanup",
             f"the pending cleanup entry {facts.key}",
-            lambda: _close_pending(facts, env, caller_id),
-        )]
-    steps = [Step("save the records", "", lambda: _save(facts, env))]
+            lambda: disposition.blocked,
+        ))
+    steps.append(Step("save the records", "", lambda: _save(facts, env)))
     for record, state in facts.sessions:
         if _needs_stop(record, state):
             steps.append(
@@ -573,7 +571,11 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
             Step(
                 "close the workstream",
                 f"the workstream entry {facts.key}",
-                lambda: _finish_records(facts, env),
+                lambda: (
+                    _close_pending(facts, env, caller_id)
+                    if facts.pending_cleanup is not None
+                    else _finish_records(facts, env)
+                ),
             ),
         ]
     )
@@ -589,6 +591,7 @@ def _execute(facts: Facts, env: LifecycleEnv, caller_id: str) -> int:
             git.GitError,
             RecordError,
             OSError,
+            TelemetryError,
             ValueError,
             session_lc.CallingSessionError,
         ) as exc:

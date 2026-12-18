@@ -795,7 +795,8 @@ def test_prune_cleanup_stops_and_destroys_a_recorded_workstreams_alerting_sessio
 
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
 
-    assert f"REMOVED {BRANCH}" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f"REMOVED {BRANCH}" in out and f"fovea dismiss {sid}" in out
     assert not wt.exists() and query.read_index(ws["id"]) is None
     assert query.read_session(sid) is None
     assert closes == [(ws["id"], "finished")]
@@ -900,6 +901,7 @@ def test_drop_closes_a_pending_session_cleanup_and_destroys_kept_sessions(
     sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
     attention.raise_session(sid, cause="question", request="Stale?", env=ENV)
     stub_sessions(monkeypatch, {sid: session_lc.RUNNING})
+    monkeypatch.setattr(git_adapter, "remote_branch_present", lambda *_, **__: False)
     from fovea.lifecycle import close as close_lc
 
     real = close_lc.close_sessions
@@ -1083,6 +1085,120 @@ def test_prune_force_still_requires_merge_proof(
     out = capsys.readouterr().out
     assert f"SKIP    {BRANCH}" in out and "unproven" in out
     assert wt.is_dir() and git_adapter.branch_exists(repo, BRANCH)
+
+
+def test_remove_cleanup_resumes_its_own_pending_close_entry(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    from fovea.lifecycle import close as close_lc
+
+    real = close_lc.remove_then_complete
+    interrupted = True
+
+    def interrupt(*args: Any, **kwargs: Any) -> Any:
+        if interrupted:
+            kwargs["prepare"]()
+            raise ValueError("interrupted before removal")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("fovea.lifecycle.close.remove_then_complete", interrupt)
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 1
+    assert wt.is_dir() and query.read_index(ws["id"])["cleanup"]["handler"] == "close"
+    interrupted = False
+    capsys.readouterr()
+
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 0
+    assert not wt.exists() and query.read_index(ws["id"]) is None
+    assert git_adapter.branch_exists(repo, BRANCH)
+
+
+def test_prune_force_deletes_a_branch_with_pending_cleanup_and_keeps_record_stale(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    real = probes.delete_branch_at
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", lambda *a: "busy")
+    assert cli.main(["finish", "--tool", "claude", "--dir", str(wt)]) == 3
+    monkeypatch.setattr("fovea.adapters.worktree.landing.delete_branch_at", real)
+    assert git_adapter.branch_exists(repo, BRANCH) and query.read_index(ws["id"]) is not None
+    capsys.readouterr()
+
+    assert cli.main(["worktree", "prune", "--force", "--yes", "--dir", str(repo)]) == 0
+    assert not git_adapter.branch_exists(repo, BRANCH)
+    assert query.read_index(ws["id"]) is not None
+
+
+def test_cleanup_refuses_a_session_whose_stop_cannot_be_verified(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    monkeypatch.setattr(
+        "fovea.commands.runtime.running_check",
+        lambda caller="": lambda rec: session_lc.UNKNOWN,
+    )
+    monkeypatch.setattr("fovea.commands.worktree_cleanup.ensure_stopped", lambda *a, **k: 0)
+
+    assert cli.main(["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]) == 3
+    assert "could not be stopped" in capsys.readouterr().err
+    assert wt.is_dir() and query.read_session(sid) is not None
+    assert query.read_index(ws["id"]) is not None
+
+
+@pytest.mark.parametrize("mode", ["worktree", "prune"])
+def test_failed_unrecorded_cleanup_keeps_session_state(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    stub_landing(monkeypatch)
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    sid = start_session(wt, "stray")
+    attention.raise_session(sid, cause="question", request="Proceed?", env=ENV)
+    stub_sessions(monkeypatch, {sid: session_lc.NOT_RUNNING})
+
+    def refuse(cwd: object, path: object, *, force: bool = False) -> None:
+        raise git_adapter.GitError("busy")
+
+    monkeypatch.setattr(git_adapter, "remove_worktree", refuse)
+    args = (
+        ["worktree", "remove", BRANCH, "--cleanup", "--dir", str(repo)]
+        if mode == "worktree"
+        else ["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]
+    )
+    assert cli.main(args) != 0
+    record = query.read_session(sid)
+    assert wt.is_dir() and record is not None and attention.open_entries(record)
+
+
+def test_drop_reports_a_telemetry_failure_as_incomplete(
+    state_root: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = add_worktree(repo, tmp_path / BRANCH)
+    ws = make_workstream(wt)
+    sid = start_session(wt, "lead", workstream_id=ws["id"], role="lead")
+    stub_sessions(monkeypatch, {sid: session_lc.NOT_RUNNING})
+    monkeypatch.setattr(git_adapter, "remote_branch_present", lambda *_, **__: False)
+    monkeypatch.setattr(
+        "fovea.lifecycle.close.close_sessions",
+        lambda *a, **k: (_ for _ in ()).throw(TelemetryError("sink unavailable")),
+    )
+    assert cli.main(["drop", ws["id"], "--unattended", "--dir", str(repo)]) != 0
+    shown = capsys.readouterr()
+    match = re.search(r"--confirm ([0-9a-f]{12})", shown.out + shown.err)
+    assert match
+    assert cli.main(["drop", ws["id"], "--confirm", match[1], "--dir", str(repo)]) == 4
+    assert "stays listed" in capsys.readouterr().err
+    assert query.read_index(ws["id"]) is not None
 
 
 def test_prune_flags_cleanup_and_force_are_mutually_exclusive(

@@ -27,8 +27,14 @@ class PendingSessionsError(Exception):
 
 @dataclass(frozen=True)
 class PendingResume:
-    obligation: str  # "remove-checkout-and-branch" | "close-records-only" | "destroy-sessions"
+    obligation: str  # "remove-checkout-and-branch" | "close-records-only" | "destroy-sessions" | "invalid"
     blocked: str = ""
+
+
+@dataclass(frozen=True)
+class ResumeResult:
+    blocked: str = ""
+    removed: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,36 @@ class PendingCleanup:
             "session_ids": list(self.session_ids),
             "session_links": dict(self.session_links or {}),
         }
+
+    @classmethod
+    def from_dict(cls, data: Record) -> PendingCleanup:
+        session_ids = data.get("session_ids") or []
+        kept = data.get("kept") or []
+        links = data.get("session_links") or {}
+        if not isinstance(session_ids, (list, tuple)) or not all(isinstance(sid, str) for sid in session_ids):
+            raise ValueError("pending cleanup session_ids must be strings")
+        if not isinstance(kept, (list, tuple)) or not all(isinstance(sid, str) for sid in kept):
+            raise ValueError("pending cleanup kept must be strings")
+        if not isinstance(links, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in links.items()
+        ):
+            raise ValueError("pending cleanup session_links must map strings to strings")
+        raw_record = data.get("record")
+        record: Record = raw_record if isinstance(raw_record, dict) else {}
+        return cls(
+            handler=str(data.get("handler", "")),
+            record=record,
+            repo=str(data.get("repo", "")),
+            base_worktree=str(data.get("base_worktree", "")),
+            branch=str(data.get("branch", "")),
+            head=str(data.get("head", "")),
+            pr_state=str(data.get("pr_state", "stale")),
+            kept=tuple(kept),
+            outcome=str(data.get("outcome", "finished")),
+            drop_reason=str(data.get("drop_reason", "")),
+            session_ids=tuple(session_ids),
+            session_links={str(k): str(v) for k, v in links.items()},
+        )
 
 
 def release_for_close(
@@ -195,21 +231,31 @@ def pending_resume(cleanup: Record, target: Path) -> PendingResume:
     """One dispatcher for what a pending cleanup still owes and whether it may proceed."""
     handler = cleanup.get("handler")
     present = target.exists()
-    if handler == "sessions":
-        if present:
-            return PendingResume(
-                "destroy-sessions",
-                f"{target} still exists; finish removing the checkout before closing sessions",
-            )
-        return PendingResume("destroy-sessions")
-    if handler == "close":
+    if handler in ("close", "sessions"):
+        try:
+            PendingCleanup.from_dict(cleanup)
+        except ValueError as exc:
+            return PendingResume("invalid", f"invalid pending cleanup: {exc}")
+        if handler == "sessions":
+            if present:
+                return PendingResume(
+                    "destroy-sessions",
+                    f"{target} still exists; finish removing the checkout before closing sessions",
+                )
+            return PendingResume("destroy-sessions")
         if present:
             return PendingResume(
                 "close-records-only",
                 f"{target} still exists; rerun `fovea worktree remove` before closing its records",
             )
         return PendingResume("close-records-only")
-    return PendingResume("remove-checkout-and-branch")
+    if handler is None:
+        if not isinstance(cleanup.get("record"), dict) or not all(
+            str(cleanup.get(key) or "") for key in ("base_worktree", "branch", "head")
+        ):
+            return PendingResume("invalid", "invalid pending cleanup: missing finish cleanup fields")
+        return PendingResume("remove-checkout-and-branch")
+    return PendingResume("invalid", f"unknown pending cleanup handler {handler!r}")
 
 
 def close_pending_entry(
@@ -221,7 +267,8 @@ def close_pending_entry(
     env: LifecycleEnv,
 ) -> None:
     """Complete a pending close stored on the index entry, preserving its outcome and session links."""
-    record = cleanup.get("record") if isinstance(cleanup.get("record"), dict) else None
+    raw_record = cleanup.get("record")
+    record: Record | None = raw_record if isinstance(raw_record, dict) else None
     outcome = str(cleanup.get("outcome", "finished"))
     pr_state = str(cleanup.get("pr_state", "stale"))
     drop_reason = str(cleanup.get("drop_reason", ""))
@@ -266,6 +313,41 @@ def close_pending_entry(
         pr_state=pr_state,
         drop_reason=drop_reason,
     )
+
+
+def resume_pending(
+    workstream_id: str,
+    cleanup: Record,
+    target: str | Path,
+    *,
+    running_check: session_lc.RunningCheck,
+    caller_id: str = "",
+    env: LifecycleEnv,
+    delete_branch: Callable[[str, str, str], str] | None = None,
+) -> ResumeResult:
+    """Shared pending-cleanup executor: validate the obligation, refuse blocked work, then close."""
+    disposition = pending_resume(cleanup, Path(target))
+    if disposition.blocked:
+        return ResumeResult(blocked=disposition.blocked)
+    if disposition.obligation == "remove-checkout-and-branch" and delete_branch is not None:
+        failure = delete_branch(
+            str(cleanup.get("base_worktree", "")),
+            str(cleanup.get("branch", "")),
+            str(cleanup.get("head", "")),
+        )
+        if failure:
+            return ResumeResult(blocked=f"worktree removed; branch not deleted: {failure}")
+    try:
+        close_pending_entry(
+            workstream_id,
+            cleanup,
+            running_check=running_check,
+            caller_id=caller_id,
+            env=env,
+        )
+    except PendingSessionsError as exc:
+        return ResumeResult(blocked=str(exc))
+    return ResumeResult(removed=True)
 
 
 def remove_then_complete[T](

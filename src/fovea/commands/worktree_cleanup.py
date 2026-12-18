@@ -8,6 +8,7 @@ from typing import Any
 
 from fovea.adapters.worktree import git
 from fovea.commands import landing as collect_landing
+from fovea.commands import runtime
 from fovea.commands.session import ensure_stopped
 from fovea.lifecycle import landing as landing_lc
 from fovea.lifecycle import session as session_lc
@@ -23,12 +24,13 @@ class Outcome:
 
 def stop_sessions(sessions: Sessions, *, caller_id: str = "") -> str:
     """Stop every session in `sessions`; return the id that could not be stopped, or ""."""
+    check = runtime.running_check(caller_id)
     for record, state in sessions:
         if state in (session_lc.NOT_RUNNING, session_lc.REMOVED):
             continue
         sid = str(record.get("id", ""))
         rc = ensure_stopped(record, caller_id=caller_id)
-        if rc != 0:
+        if rc != 0 or check(record) not in (session_lc.NOT_RUNNING, session_lc.REMOVED):
             return sid
     return ""
 

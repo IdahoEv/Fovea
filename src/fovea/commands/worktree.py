@@ -133,7 +133,7 @@ def handle(args: argparse.Namespace) -> int:
         if target.is_main:
             return runtime.fail("refusing to remove the main checkout")
         return _remove(directory, Path(target.path), force=args.force, cleanup_mode=args.cleanup)
-    except (git.GitError, RecordError, TelemetryError, OSError, ValueError) as exc:
+    except (close_lc.PendingSessionsError, git.GitError, RecordError, TelemetryError, OSError, ValueError) as exc:
         return runtime.fail(str(exc))
 
 
@@ -156,7 +156,17 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
         print(f"removed: {path}")
         return 0
     if cleanup_mode:
-        blockers = guard.cleanup_blockers(guards)
+        stored_close = next(
+            (
+                entry.cleanup
+                for entry in attached.entries
+                if entry.cleanup is not None and entry.cleanup.get("handler") == "close"
+            ),
+            None,
+        )
+        blockers = guard.cleanup_blockers(
+            [item for item in guards if not (item.kind == "pending" and stored_close is not None)]
+        )
         if blockers:
             return _fail_guards(
                 f"cannot clean up {path}", blockers,
@@ -177,7 +187,11 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
         stopped = cleanup.stop_sessions(attached.sessions, caller_id=caller_id)
         if stopped:
             return runtime.fail(f"cannot clean up {path}: session {stopped} could not be stopped; nothing removed", code=3)
-        decision = cleanup.outcome_for(path, attached.record) if attached.has_workstream else cleanup.Outcome("dropped")
+        decision = (
+            cleanup.Outcome(str(stored_close.get("outcome", "dropped")), str(stored_close.get("pr_state", "stale")))
+            if stored_close is not None
+            else cleanup.outcome_for(path, attached.record) if attached.has_workstream else cleanup.Outcome("dropped")
+        )
         repo = workstream_lc.repo_of(path)
         record = attached.record
         if attached.has_workstream and not attached.workstream_ids:
@@ -230,13 +244,16 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
 
             def complete() -> None:
                 for workstream_id in ids:
-                    close_lc.close_pending_entry(
+                    result = close_lc.resume_pending(
                         workstream_id,
                         cleanup_state,
+                        path,
                         running_check=runtime.running_check(caller_id),
                         caller_id=caller_id,
                         env=env,
                     )
+                    if result.blocked:
+                        raise ValueError(result.blocked)
 
             def discard() -> None:
                 for workstream_id in marked:
@@ -249,14 +266,14 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
             close_lc.remove_then_complete(
                 path,
                 remove_checkout,
-                prepare=lambda: close_lc.close_sessions(
+                prepare=lambda: None,
+                complete=lambda: close_lc.close_sessions(
                     session_records,
                     outcome="dropped",
                     running_check=runtime.running_check(caller_id),
                     caller_id=caller_id,
                     env=env,
                 ),
-                complete=lambda: None,
                 discard=lambda: None,
             )
         print(f"removed: {path}")

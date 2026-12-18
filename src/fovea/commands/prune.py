@@ -183,7 +183,10 @@ def plan(
     held = {tree.branch for tree in trees}
     for branch in git.local_branches(directory):
         if branch != base and branch not in held:
-            proof = Candidate(branch, skip=PENDING_SKIP) if branch in pending else _proof(Path(main or directory), branch, "")
+            if branch in pending and not force:
+                proof = Candidate(branch, skip=PENDING_SKIP)
+            else:
+                proof = _proof(Path(main or directory), branch, "")
             found.append(proof)
     tree_paths = {Path(tree.path).resolve() for tree in trees}
     for entry in host.workstreams:
@@ -193,19 +196,13 @@ def plan(
         if entry_path in tree_paths:
             continue
         if entry.cleanup is not None:
-            handler = entry.cleanup.get("handler")
-            if cleanup_mode and handler in ("close", "sessions", None):
+            if cleanup_mode:
                 record = entry.cleanup.get("record")
                 found.append(Candidate(
                     str(entry.cleanup.get("branch", "")), entry.path,
                     detail=f"resume cleanup for {entry.id}", action="resume-close",
                     workstream_id=entry.id, record=record if isinstance(record, dict) else None,
                     repo=entry.repo, cleanup_state=entry.cleanup,
-                ))
-            elif cleanup_mode:
-                found.append(Candidate(
-                    entry.id, entry.path, skip=f"unknown pending cleanup handler {handler!r}",
-                    workstream_id=entry.id,
                 ))
             else:
                 found.append(Candidate(
@@ -320,13 +317,16 @@ def _finish_candidate(
                 workstream_id, pending, repo=repo, target=candidate.path,
                 create_index=True, env=env,
             )
-            close_lc.close_pending_entry(
+            resume_result = close_lc.resume_pending(
                 workstream_id,
                 cleanup_state,
+                candidate.path,
                 running_check=runtime.running_check(caller_id),
                 caller_id=caller_id,
                 env=env,
             )
+            if resume_result.blocked:
+                return resume_result.blocked
         else:
             close_lc.close_sessions(
                 remaining,
@@ -353,20 +353,18 @@ def _remove_clean(
     if stopped:
         return f"session {stopped} could not be stopped"
 
-    def prepare() -> None:
-        close_lc.close_sessions(
-            [record for record, _ in candidate.sessions],
+    session_records = [record for record, _ in candidate.sessions]
+    return close_lc.remove_then_complete(
+        Path(candidate.path),
+        lambda: _remove(directory, candidate, delete_remote),
+        prepare=lambda: None,
+        complete=lambda: close_lc.close_sessions(
+            session_records,
             outcome="dropped",
             running_check=runtime.running_check(caller_id),
             caller_id=caller_id,
             env=env,
-        )
-
-    return close_lc.remove_then_complete(
-        Path(candidate.path),
-        lambda: _remove(directory, candidate, delete_remote),
-        prepare=prepare,
-        complete=lambda: None,
+        ),
         discard=lambda: None,
     )
 
@@ -401,24 +399,16 @@ def _resume_close_candidate(candidate: Candidate, env: LifecycleEnv, caller_id: 
     cleanup_state = candidate.cleanup_state
     if cleanup_state is None:
         return "no pending cleanup to resume"
-    disposition = close_lc.pending_resume(cleanup_state, Path(candidate.path))
-    if disposition.blocked:
-        return disposition.blocked
-    if disposition.obligation == "remove-checkout-and-branch":
-        base = str(cleanup_state.get("base_worktree", ""))
-        branch = str(cleanup_state.get("branch", ""))
-        head = str(cleanup_state.get("head", ""))
-        failure = probes.delete_branch_at(base, branch, head)
-        if failure:
-            return f"worktree removed; branch not deleted: {failure}"
-    close_lc.close_pending_entry(
+    result = close_lc.resume_pending(
         candidate.workstream_id,
         cleanup_state,
+        candidate.path,
         running_check=runtime.running_check(caller_id),
         caller_id=caller_id,
         env=env,
+        delete_branch=probes.delete_branch_at,
     )
-    return ""
+    return result.blocked
 
 
 def _refresh_candidate(

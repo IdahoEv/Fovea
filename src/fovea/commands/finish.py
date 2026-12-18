@@ -8,7 +8,6 @@ Exit 0 finished, 2 stopped before anything changed, 3 handed back (`handoff=<rea
 from __future__ import annotations
 
 import argparse
-import io
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -78,7 +77,7 @@ def finish_worktree(
     request = shared.FinishRequest(
         dir=str(worktree), branch=branch, ticket_closed=ticket_closed, cleanup=cleanup,
         session=session, tool=tool,
-        reporter=reporter or shared.Reporter(io.StringIO(), io.StringIO()),
+        reporter=reporter or shared.default_reporter(),
     )
     return finish_cleanup.run_scheduled(request, env) if cleanup else _finish(request, env)
 

@@ -140,17 +140,18 @@ def resume(args: shared.FinishRequest, found: list[Entry], env: LifecycleEnv) ->
             return shared.hand_off("cleanup-pending", disposition.blocked, [], reporter)
         caller_session = caller_id(args, env)
         try:
-            close_lc.close_pending_entry(
+            resume_result = close_lc.resume_pending(
                 entry.id,
                 cleanup,
+                entry.path,
                 running_check=runtime.running_check(caller_session),
                 caller_id=caller_session,
                 env=env,
             )
-        except close_lc.PendingSessionsError as exc:
-            return shared.hand_off("sessions-running", str(exc), [], reporter)
         except (RecordError, OSError, TelemetryError) as exc:
             return shared.hand_off("remove-failed", f"record not closed: {exc}", [], reporter)
+        if resume_result.blocked:
+            return shared.hand_off("sessions-running", resume_result.blocked, [], reporter)
         print(f"Finished {branch} (cleanup closed)", file=reporter.out)
         print(f"closed: {entry.id}", file=reporter.out)
         return shared.FinishResult(shared.EXIT_OK, removed=True)
@@ -199,17 +200,18 @@ def run_scheduled(args: shared.FinishRequest, env: LifecycleEnv) -> shared.Finis
             return shared.hand_off("cleanup-pending", disposition.blocked, [], reporter)
         caller_session = caller_id(args, env)
         try:
-            close_lc.close_pending_entry(
+            resume_result = close_lc.resume_pending(
                 entry.id,
                 cleanup,
+                entry.path,
                 running_check=runtime.running_check(caller_session),
                 caller_id=caller_session,
                 env=env,
             )
-        except close_lc.PendingSessionsError as exc:
-            return shared.hand_off("sessions-running", str(exc), [], reporter)
         except (RecordError, OSError, TelemetryError) as exc:
             return shared.hand_off("remove-failed", f"record not closed: {exc}", [], reporter)
+        if resume_result.blocked:
+            return shared.hand_off("sessions-running", resume_result.blocked, [], reporter)
         print(f"closed: {entry.id}", file=reporter.out)
         return shared.FinishResult(shared.EXIT_OK, removed=True)
     done: list[str] = []
