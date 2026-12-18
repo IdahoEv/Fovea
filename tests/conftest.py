@@ -100,7 +100,7 @@ def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("fovea.adapters.ui.herdr._run", absent)
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("HERDR_APP_HOME", str(tmp_path / "herdr-app"))
     xdg_state = tmp_path / "xdg-state"

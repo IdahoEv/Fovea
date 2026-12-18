@@ -8,7 +8,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -16,10 +16,11 @@ from typing import Any
 from fovea.adapters.forge import github as forge
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
+from fovea.adapters.worktree import landing as probes
 from fovea.commands import runtime, targets
 from fovea.commands.session import ensure_stopped
 from fovea.contracts import PrFacts
-from fovea.lifecycle import attention
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import drop as drop_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
@@ -70,6 +71,8 @@ class Facts:
     pr: PrFacts | None = None
     pr_known: bool = True
     remote_branch: bool | None = False
+    pending_cleanup: dict[str, Any] | None = None
+    links: tuple[tuple[str, str], ...] = ()
 
 
 def _stopped(record: dict[str, Any], state: str) -> bool:
@@ -179,6 +182,39 @@ def _resumed_facts(
         if reachable and branch and git.branch_exists(main, branch)
         else []
     )
+    sessions = list(_folder_sessions(None, entry.id, check, env))
+    raw_saved = saved.get("sessions")
+    saved_sessions: list[Any] = raw_saved if isinstance(raw_saved, list) else []
+    kept = context.get("kept")
+    session_ids = context.get("session_ids")
+    persisted = [
+        str(item.get("id", "")) for item in saved_sessions if isinstance(item, dict)
+    ]
+    context_ids: list[str] = []
+    for values in (kept, session_ids):
+        if isinstance(values, (list, tuple)):
+            context_ids.extend(str(sid) for sid in values if isinstance(sid, str))
+    persisted.extend(context_ids)
+    seen = {str(session.get("id", "")) for session, _ in sessions}
+    for sid in dict.fromkeys(persisted):
+        if not sid or sid in seen:
+            continue
+        current = query.read_session(sid, env.state_root)
+        if current is not None:
+            owner = str(current.get("workstream_id") or "")
+            if owner and owner != entry.id:
+                continue
+            sessions.append((current, check(current)))
+            seen.add(sid)
+    sessions.sort(key=lambda pair: str(pair[0].get("id", "")))
+    raw_links = context.get("session_links")
+    links = {
+        str(key): str(value)
+        for key, value in (raw_links.items() if isinstance(raw_links, dict) else ())
+    }
+    for sid in context_ids:
+        if sid:
+            links.setdefault(sid, entry.id)
     return Facts(
         kind="workstream",
         key=entry.id,
@@ -192,12 +228,13 @@ def _resumed_facts(
         resumed=True,
         changed=[],
         unpushed=unpushed,
-        sessions=_folder_sessions(None, entry.id, check, env),
+        sessions=tuple(sessions),
         pr=pr,
         pr_known=pr_known,
         remote_branch=git.remote_branch_present(main, branch)
         if main and branch and Path(main).is_dir()
         else None,
+        links=tuple(links.items()),
     )
 
 
@@ -205,15 +242,19 @@ def _finished_copy(entry: WorkstreamEntry, env: LifecycleEnv) -> drop_lc.Saved |
     """A finished workstream awaiting cleanup carries what a saved drop copy would."""
     if entry.cleanup is None:
         return None
+    context: dict[str, Any] = {
+        "branch": entry.cleanup["branch"],
+        "main": entry.cleanup["base_worktree"],
+        "repo": entry.cleanup.get("repo", ""),
+        "name": _workstream_name(entry),
+    }
+    for key in ("kept", "session_ids", "session_links"):
+        if entry.cleanup.get(key):
+            context[key] = entry.cleanup[key]
     return {
         "record": entry.cleanup["record"],
         "index": query.read_index(entry.id, env.state_root),
-        "context": {
-            "branch": entry.cleanup["branch"],
-            "main": entry.cleanup["base_worktree"],
-            "repo": entry.cleanup.get("repo", ""),
-            "name": _workstream_name(entry),
-        },
+        "context": context,
     }
 
 
@@ -237,17 +278,24 @@ def _gather_for(kind: str, obj: Any, env: LifecycleEnv, check: session_lc.Runnin
         if obj.status == "gone":
             saved = drop_lc.load(obj.id, env) or _finished_copy(obj, env)
             if saved is not None:
-                return _resumed_facts(obj, saved, check, env)
+                facts = _resumed_facts(obj, saved, check, env)
+                return replace(facts, pending_cleanup=obj.cleanup) if obj.cleanup is not None else facts
+            sessions = _folder_sessions(None, obj.id, check, env)
+            record, session_repo = close_lc.stale_record(
+                obj.path, obj.id, [session for session, _ in sessions], root=env.state_root
+            )
             return Facts(
                 kind="workstream",
                 key=obj.id,
                 name=obj.id,
                 path=obj.path,
+                repo=obj.repo or session_repo,
+                record=record,
                 problem=obj.reason,
                 index=query.read_index(obj.id, env.state_root),
                 changed=[],
                 unpushed=[],
-                sessions=_folder_sessions(None, obj.id, check, env),
+                sessions=sessions,
                 remote_branch=None,
                 pr_known=False,
             )
@@ -384,20 +432,42 @@ class Step:
     run: Callable[[], str]
 
 
-def _destroy_session(record: dict[str, Any], env: LifecycleEnv) -> str:
-    sid = str(record["id"])
-    if query.read_session(sid, env.state_root) is None:
-        return ""
-    attention.clear_session(sid, cleared_by="destroyed", resolution="cancelled", env=env)
-    if record.get("workstream_id"):
-        session_lc.unlink(sid, reason="dropped", env=env)
-    session_lc.destroy(sid, env=env)
+def _destroy_session(record: dict[str, Any], env: LifecycleEnv, caller_id: str) -> str:
+    tickets = None
+    workstream_id = record.get("workstream_id")
+    cwd = record.get("cwd")
+    if isinstance(workstream_id, str) and workstream_id:
+        entry = query.read_index(workstream_id, env.state_root)
+        indexed = str(entry.get("path", "")) if isinstance(entry, dict) else ""
+        candidates = [p for p in (indexed, str(cwd) if isinstance(cwd, str) else "") if p]
+        for path in candidates:
+            top, _ = close_lc.stale_record(path, workstream_id, [record], root=env.state_root)
+            if isinstance(top, dict):
+                tickets = workstream_lc.ticket_refs(top)
+                break
+    close_lc.close_sessions(
+        [record],
+        outcome="dropped",
+        tickets=tickets,
+        running_check=runtime.running_check(caller_id),
+        caller_id=caller_id,
+        env=env,
+    )
     return ""
 
 
-def _destroy_sessions(facts: Facts, env: LifecycleEnv) -> str:
-    for record, _ in facts.sessions:
-        _destroy_session(record, env)
+def _destroy_sessions(facts: Facts, env: LifecycleEnv, caller_id: str) -> str:
+    tickets = workstream_lc.ticket_refs(facts.record) if facts.record else None
+    close_lc.close_sessions(
+        [record for record, _ in facts.sessions],
+        workstream_ids=[facts.key] if facts.kind == "workstream" else [],
+        outcome="dropped",
+        tickets=tickets,
+        running_check=runtime.running_check(caller_id),
+        caller_id=caller_id,
+        links=dict(facts.links),
+        env=env,
+    )
     return ""
 
 
@@ -433,9 +503,7 @@ def _finish_records(facts: Facts, env: LifecycleEnv) -> str:
         return ""
     pr_state = "refreshed" if facts.pr_known else "stale"
     try:
-        workstream_lc.close_removed(
-            facts.key, facts.record, repo=facts.repo, env=env, pr_state=pr_state
-        )
+        close_lc.close_workstream(facts.key, facts.record, repo=facts.repo, env=env, pr_state=pr_state)
     except (RecordError, OSError, TelemetryError) as exc:
         return str(exc)
     return ""
@@ -464,6 +532,25 @@ def _save(facts: Facts, env: LifecycleEnv) -> str:
     return ""
 
 
+def _close_pending(facts: Facts, env: LifecycleEnv, caller_id: str) -> str:
+    cleanup_state = facts.pending_cleanup
+    if cleanup_state is None:
+        return ""
+    try:
+        result = close_lc.resume_pending(
+            facts.key,
+            cleanup_state,
+            facts.path,
+            running_check=runtime.running_check(caller_id),
+            caller_id=caller_id,
+            env=env,
+            delete_branch=probes.delete_branch_at,
+        )
+    except (RecordError, OSError, TelemetryError) as exc:
+        return str(exc)
+    return result.blocked
+
+
 def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
     if facts.kind == "session":
         record, _ = facts.sessions[0]
@@ -476,10 +563,18 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
             Step(
                 "destroy its record",
                 f"record of {facts.key}",
-                lambda: _destroy_session(record, env),
+                lambda: _destroy_session(record, env, caller_id),
             ),
         ]
-    steps = [Step("save the records", "", lambda: _save(facts, env))]
+    steps: list[Step] = []
+    if facts.kind == "workstream" and facts.pending_cleanup is not None:
+        disposition = close_lc.pending_resume(facts.pending_cleanup, Path(facts.path))
+        steps.append(Step(
+            "check the pending cleanup",
+            f"the pending cleanup entry {facts.key}",
+            lambda: disposition.blocked,
+        ))
+    steps.append(Step("save the records", "", lambda: _save(facts, env)))
     for record, state in facts.sessions:
         if _needs_stop(record, state):
             steps.append(
@@ -494,7 +589,7 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
             Step(
                 "destroy session records",
                 "session records in this folder",
-                lambda: _destroy_sessions(facts, env),
+                lambda: _destroy_sessions(facts, env, caller_id),
             ),
             Step(
                 "close the PR",
@@ -523,7 +618,11 @@ def _steps(facts: Facts, env: LifecycleEnv, caller_id: str) -> list[Step]:
             Step(
                 "close the workstream",
                 f"the workstream entry {facts.key}",
-                lambda: _finish_records(facts, env),
+                lambda: (
+                    _close_pending(facts, env, caller_id)
+                    if facts.pending_cleanup is not None
+                    else _finish_records(facts, env)
+                ),
             ),
         ]
     )
@@ -539,6 +638,7 @@ def _execute(facts: Facts, env: LifecycleEnv, caller_id: str) -> int:
             git.GitError,
             RecordError,
             OSError,
+            TelemetryError,
             ValueError,
             session_lc.CallingSessionError,
         ) as exc:

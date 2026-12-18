@@ -6,7 +6,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from fovea.adapters.agent import agy, claude, codex, detect, opencode
 from fovea.adapters.telemetry.jsonl import JsonlSink
@@ -20,6 +20,17 @@ from fovea.record import paths, query
 from fovea.settings.layers import SettingsContext
 
 Record = dict[str, Any]
+
+
+class SessionArgs(Protocol):
+    @property
+    def dir(self) -> str: ...
+    @property
+    def session(self) -> str: ...
+    @property
+    def tool(self) -> str: ...
+
+
 KNOWN_TOOLS = ("claude", "opencode", "codex", "agy")
 BaseRefError = git.BaseRefError
 
@@ -272,13 +283,13 @@ def add_session_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--dir", default=".", help="Working directory (default: current)")
 
 
-def calling_tool(args: argparse.Namespace) -> str:
+def calling_tool(args: SessionArgs) -> str:
     if args.session:
         return str(args.session).partition("-")[0]
     return str(args.tool or detect.calling_tool(os.environ))
 
 
-def resolve_session(args: argparse.Namespace, env: LifecycleEnv) -> session_lc.Resolution:
+def resolve_session(args: SessionArgs, env: LifecycleEnv) -> session_lc.Resolution:
     tool = calling_tool(args)
     probe = probe_for(tool)
     if probe is None:

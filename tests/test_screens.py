@@ -16,7 +16,7 @@ from fovea.contracts import TreeState
 from fovea.record.query import WorkstreamEntry
 from fovea.settings.layers import SettingsContext, load_yaml_with_lines
 from fovea.ui import screens, triage
-from fovea.ui.view import Row, current_pr_number, workstream_row
+from fovea.ui.view import Alert, Row, current_pr_number, workstream_row
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -177,6 +177,100 @@ def test_rows_with_different_list_templates_keep_their_own_separator_and_widths(
     ]
 
 
+def test_list_table_header_aligns_and_widens_columns() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}"]\n')
+    rows = [helper_row(ticket="Is7", goal="a"), helper_row(ticket="Is100", goal="longer goal")]
+    table = screens.render_list_table(rows, ctx, now=NOW, header=True)
+    assert table.header == "ticket  goal"
+    assert table.lines == ["Is7     a", "Is100   longer goal"]
+    assert table.lines[0].index("a") == table.header.index("goal")
+    assert table.lines[1].index("longer") == table.header.index("goal")
+
+
+def test_list_table_header_is_suppressed_when_rows_have_different_shapes() -> None:
+    narrow = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}"]\n')
+    wide = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}", "{status}"]\n')
+    rows = [
+        helper_row(ticket="Is1", goal="one"),
+        helper_row(ticket="Is100", goal="two", status="working"),
+    ]
+    table = screens.render_list_table(rows, narrow, now=NOW, row_contexts=[narrow, wide], header=True)
+    plain = screens.render_list_table(rows, narrow, now=NOW, row_contexts=[narrow, wide], header=False)
+    assert table.header == ""
+    assert table.lines == plain.lines
+
+
+def test_list_table_header_is_suppressed_when_same_shape_templates_differ() -> None:
+    first = settings('ui:\n  templates:\n    list_row: ["{ticket}", "{goal}"]\n')
+    second = settings('ui:\n  templates:\n    list_row: ["{status}", "{memory}"]\n')
+    rows = [
+        helper_row(ticket="Is1", goal="one"),
+        helper_row(status="idle", memory="~90 MB"),
+    ]
+    table = screens.render_list_table(rows, first, now=NOW, row_contexts=[first, second], header=True)
+    plain = screens.render_list_table(rows, first, now=NOW, row_contexts=[first, second], header=False)
+    assert table.header == ""
+    assert table.lines == plain.lines
+
+
+def test_list_table_uses_now_for_time_dependent_columns() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: ["{disposition}", "{alerts}"]\n')
+    row = helper_row(
+        status="ended",
+        last_activity="waiting",
+        stale=True,
+        read_at="2026-12-11T11:00:00Z",
+        alerts=(Alert(wait_id="w1", cause="question", request="Which DB?", since="2026-12-11T11:50:00Z",
+                      scope="session"),),
+    )
+    table = screens.render_list_table([row], ctx, now=NOW, header=False)
+    assert "read 1h ago" in table.lines[0] and "10m" in table.lines[0]
+
+
+def test_list_table_header_omits_columns_empty_on_every_row() -> None:
+    ctx = settings('ui:\n  templates:\n    list_row: ["{id}", "{ticket}"]\n')
+    table = screens.render_list_table(
+        [helper_row(kind="standalone", session_id="opencode-ses_1")], ctx, now=NOW, header=True
+    )
+    assert table.header == "id"
+    assert table.lines == ["opencode-ses_1"]
+
+
+def test_default_panel_row_name() -> None:
+    ctx = settings()
+    assert screens.render_title("panel_row_name", helper_row(memory="~90 MB"), ctx) == "check redirects · ~90 MB"
+    assert screens.render_title("panel_row_name", helper_row(), ctx) == "check redirects"
+    assert screens.render_title(
+        "panel_row_name", helper_row(goal="", name="", memory="~90 MB"), ctx
+    ) == "~90 MB"
+
+
+def test_default_panel_row_detail_joins_populated_fields() -> None:
+    ctx = settings()
+    row = helper_row(
+        path="/w/repo", summary="Add widget", status="ended", last_activity="waiting 1d ago",
+        alerts=(Alert(wait_id="w1", cause="question", request="Which DB?", since="2026-12-11T11:50:00Z",
+                      scope="session"),),
+    )
+    assert screens.render_title("panel_row_detail", row, ctx, now=NOW) == (
+        '/w/repo · Add widget · question "Which DB?" 10m · ended (waiting 1d ago)'
+    )
+    assert screens.render_title("panel_row_detail", helper_row(path="/w/repo"), ctx, now=NOW) == "/w/repo"
+
+
+def test_list_row_id_is_the_actionable_identifier() -> None:
+    rows = [
+        helper_row(kind="workstream", workstream_id="ws-aaaaaaaaaaa1", session_id="claude-1"),
+        helper_row(kind="standalone", session_id="opencode-ses_1"),
+        helper_row(kind="helper", workstream_id="ws-aaaaaaaaaaa1", session_id="claude-2"),
+        helper_row(kind="worktree", path="/work/Is7-add-widget"),
+    ]
+    ctx = settings('ui:\n  templates:\n    list_row: ["{id}"]\n')
+    assert screens.render_list_rows(rows, ctx) == [
+        "ws-aaaaaaaaaaa1", "opencode-ses_1", "claude-2", "/work/Is7-add-widget",
+    ]
+
+
 def test_memory_fallback_treats_na_as_unavailable() -> None:
     ctx = settings('ui:\n  templates:\n    simple_list: "{memory|unknown}"\n')
     assert screens.render_title("simple_list", helper_row(memory="NA"), ctx) == "unknown"
@@ -208,7 +302,7 @@ def test_show_rich_title_fits_with_the_kind_glyph(
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(snapshot.shutil, "get_terminal_size", lambda *a, **k: os.terminal_size((40, 24)))
     found: dict[str, Any] = {"kind": kind, "name": "x", "goal": "a very long goal that needs shortening"}
-    header = snapshot._title_header(found, ctx, None, titled=True)
+    header = snapshot._title_header(found, ctx, None, now=NOW, titled=True)
     assert header is not None
     line = detail._titled(header, kind, "legacy")
     assert line.startswith(prefix) and templates.visible_width(line) == 40
@@ -238,3 +332,13 @@ def test_an_unreadable_record_supplies_no_identity_to_screens() -> None:
     row = workstream_row(entry, [], {}, None, NOW)
     assert (row.ticket, row.goal, row.pr, row.summary) == ("", entry.id, 0, "")
     assert (row.name, row.alerts, row.tags) == (entry.id, (), ())
+
+
+def test_default_panel_row_detail_keeps_the_rows_outcome_reason() -> None:
+    ctx = settings()
+    ready = helper_row(kind="workstream", path="/w/repo", ready_to_merge=True)
+    remaining = helper_row(kind="workstream", path="/w/repo", remaining=("checks pending", "conflicts"))
+    assert screens.render_title("panel_row_detail", ready, ctx, now=NOW) == "/w/repo · ready to merge"
+    assert screens.render_title("panel_row_detail", remaining, ctx, now=NOW) == (
+        "/w/repo · remains: checks pending, conflicts"
+    )

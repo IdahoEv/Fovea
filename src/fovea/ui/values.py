@@ -9,7 +9,16 @@ from typing import Any
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
 from fovea.ui.templates import TemplateValue
-from fovea.ui.view import GLYPHS, Row, current_github, workstream_key
+from fovea.ui.view import (
+    GLYPHS,
+    Row,
+    alert_text,
+    current_github,
+    disposition,
+    outcome,
+    row_id,
+    workstream_key,
+)
 
 NOT_COLLECTED = "Fovea doesn't collect this yet"
 UNCOLLECTED_ITEMS = {
@@ -101,13 +110,25 @@ def _memory_item(row: Row) -> Item:
     return _unreadable("no attributable session memory sample", "NA")
 
 
-def _common_items(row: Row) -> Items:
+def _memory_dot(row: Row) -> str:
+    memory = row.memory if row.memory and row.memory != "NA" else None
+    goal = row.goal or row.name
+    return f"· {memory}" if memory and goal else (memory or "")
+
+
+def _common_items(row: Row, now: str) -> Items:
     flagged = bool(row.alerts) or row.ready_to_merge
     helper = row.kind == "helper"
     return {
         **_uncollected(),
         **_usage_items(row),
         "memory": _memory_item(row),
+        "memory.blank": _text(row.memory if row.memory and row.memory != "NA" else "", "no memory sample"),
+        "memory.dot": _text(_memory_dot(row), "no memory sample"),
+        "id": _text(row_id(row), "no identifier"),
+        "alerts": _text("; ".join(alert_text(alert, now) for alert in row.alerts), "no open alert"),
+        "outcome": _text(outcome(row), "no readiness, remaining checks, or note"),
+        "disposition": _text(disposition(row, now), "shown only for ended or stale entries"),
         "kind": _text(row.glyph, ""),
         "kind.long": _text(row.kind, ""),
         "kind.helper": _text(GLYPHS["helper"] if helper else "", "shown only for helpers"),
@@ -129,7 +150,7 @@ def workstream_items(
     now: str,
 ) -> Items:
     return {
-        **_common_items(row),
+        **_common_items(row, now),
         **_pr_items(record, pr_entry, now),
         **_review_items(record),
         "ticket": _text(workstream_key(record, settings_ctx), "no tickets on this workstream"),
@@ -143,7 +164,7 @@ def workstream_items(
     }
 
 
-def session_items(row: Row, session: Mapping[str, Any]) -> Items:
+def session_items(row: Row, session: Mapping[str, Any], now: str = "") -> Items:
     workstream_only = {
         "ticket": "tickets",
         "title": "a title",
@@ -155,7 +176,7 @@ def session_items(row: Row, session: Mapping[str, Any]) -> Items:
         "reviews.long": "reviews",
     }
     return {
-        **_common_items(row),
+        **_common_items(row, now),
         **{key: _text("", f"only workstreams have {what}") for key, what in workstream_only.items()},
         "goal": _text(str(session.get("goal", "")), "no goal set for this session"),
         "summary": _text(str(session.get("summary", "")), "no summary set; use `fovea summary`"),
@@ -163,6 +184,7 @@ def session_items(row: Row, session: Mapping[str, Any]) -> Items:
 
 
 SAMPLE_TEXT = {
+    "id": "ws-4f1c2a9e70a1",
     "kind": GLYPHS["workstream"],
     "kind.long": "workstream",
     "attention": "[!]",
@@ -182,6 +204,10 @@ SAMPLE_TEXT = {
     "pr.state": "open",
     "reviews": "[L2✓ G1]",
     "reviews.long": "reviews: 2 local, 1 github",
+    "alerts": 'question "Proceed?" 2m',
+    "outcome": "remains: checks pending",
+    "disposition": "ended (waiting 2m ago)",
+    "memory.dot": "· 42 MB",
 }
 
 

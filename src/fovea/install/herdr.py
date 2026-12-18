@@ -6,8 +6,10 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-MODS = ("fovea", "fovea-footer")
-FILES = ("mod.json", "main.js")
+MODS = {
+    "fovea": ("mod.json", "main.js", "glyph-workstream.svg", "glyph-standalone.svg", "glyph-helper.svg", "glyph-worktree.svg"),
+    "fovea-footer": ("mod.json", "main.js"),
+}
 
 
 def config_dir(env: Mapping[str, str] | None = None) -> Path | None:
@@ -21,6 +23,6 @@ def config_dir(env: Mapping[str, str] | None = None) -> Path | None:
 def mod_files(clone: Path, directory: Path) -> list[tuple[Path, str]]:
     return [
         (directory / "mods" / mod / name, (clone / "assets" / "herdr" / mod / name).read_text(encoding="utf-8"))
-        for mod in MODS
-        for name in FILES
+        for mod, names in MODS.items()
+        for name in names
     ]

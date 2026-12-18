@@ -807,6 +807,7 @@ def test_herdr_mods_are_installed_only_where_herdr_app_has_run(
     rc, _ = install(capsys, dirs)
 
     assert rc == 0 and (app / "mods" / "fovea" / "main.js").is_file()
+    assert (app / "mods" / "fovea" / "glyph-workstream.svg").is_file()
     assert (app / "mods" / "fovea-footer" / "mod.json").is_file()
     run(capsys, "uninstall")
     assert not (app / "mods").exists()

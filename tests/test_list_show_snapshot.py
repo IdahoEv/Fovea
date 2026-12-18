@@ -170,6 +170,21 @@ def test_two_agent_workstreams_render_agent_ticket_stage_and_activity(
     assert second.startswith("≋  opencode") and "Is8" in second and "[PLAN]" in second and "idle" in second
 
 
+def test_list_header_aligns_columns_with_rows(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = run_cli(capsys, "list", "--header")
+    assert rc == 0
+    header, *lines = out.splitlines()
+    assert header.startswith("   agent")
+    assert header.split() == ["agent", "id", "ticket", "tags", "status", "memory", "goal"]
+    a_line = next(line for line in lines if two_agents["ws_a"]["id"] in line)
+    assert a_line.index(two_agents["ws_a"]["id"]) == header.index("id")
+    assert a_line.index("working") == header.index("status")
+    assert a_line.index("add widget") == header.index("goal")
+    assert json.loads(run_cli(capsys, "list", "--header", "--json")[1])["entries"]
+
+
 def test_attention_on_one_session_flags_only_its_row_and_sorts_first(
     two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -652,3 +667,21 @@ def test_an_unlinked_worktree_is_found_by_path_when_branches_collide(monkeypatch
     monkeypatch.setattr(discovery, "unlinked_worktrees", lambda host: found)
 
     assert snapshot._unlinked_worktree(HostState((), ()), "/b/chore", ".") == found[1]
+
+
+def test_show_resolves_a_remote_unlinked_worktree_path(
+    state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.record import store
+
+    snapshot = {
+        "schema_version": 0, "host_id": "remote123456", "read_at": "2026-12-11T12:00:00Z",
+        "sessions": [], "running_checks": [], "workstreams": [], "readings": {},
+        "unlinked_worktrees": [
+            {"path": "/w/loose", "branch": "loose", "repo": "/w/.git", "project": "acme/widget"}
+        ],
+        "projects": {}, "joins": [],
+    }
+    store.write_cache_host("remote123456", snapshot, root=state_root)
+    rc, out = run_cli(capsys, "show", "/w/loose", "--host", "remote12")
+    assert rc == 0 and "worktree" in out and "/w/loose" in out and "loose" in out

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+import sys
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TextIO
 
 from fovea.adapters.worktree import git
 from fovea.commands import runtime
@@ -17,22 +20,58 @@ EXIT_OK, EXIT_USAGE, EXIT_STOP, EXIT_HANDOFF, EXIT_BLOCKED = 0, 1, 2, 3, 4
 BLOCKER_PATHS_SHOWN = 3
 
 
+@dataclass
+class Reporter:
+    out: TextIO
+    err: TextIO
+
+
+def default_reporter() -> Reporter:
+    return Reporter(sys.stdout, sys.stderr)
+
+
+@dataclass(frozen=True)
+class FinishRequest:
+    dir: str = "."
+    branch: str = ""
+    ticket_closed: bool = False
+    cleanup: str = ""
+    session: str = ""
+    tool: str = ""
+    reporter: Reporter = field(default_factory=default_reporter)
+    delete_remote: bool = False
+    prune_session_ids: tuple[str, ...] = ()
+    prune_session_links: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class FinishResult:
+    code: int
+    reason: str = ""
+    removed: bool = False
+
+
 class Handoff(Exception):
     def __init__(self, reason: str, detail: str = "") -> None:
         super().__init__(reason)
         self.reason, self.detail = reason, detail
 
 
-def hand_off(reason: str, detail: str, done: list[str]) -> int:
-    print(f"handoff={reason}")
-    print(f"detail={detail.replace(chr(10), '; ')}")
-    print(f"done={','.join(done)}")
-    return EXIT_HANDOFF
+def hand_off(reason: str, detail: str, done: list[str], reporter: Reporter) -> FinishResult:
+    safe_detail = detail.replace(chr(10), "; ")
+    print(f"handoff={reason}", file=reporter.out)
+    print(f"detail={safe_detail}", file=reporter.out)
+    print(f"done={','.join(done)}", file=reporter.out)
+    summary = f"handoff={reason}" + (f" detail={safe_detail}" if safe_detail else "")
+    return FinishResult(EXIT_HANDOFF, reason=summary)
 
 
-def blocked(blocker: str) -> int:
-    print(f"blocked: {blocker}; the workstream stays listed with [!] until a retry finds the worktree clean")
-    return EXIT_BLOCKED
+def blocked(blocker: str, reporter: Reporter) -> FinishResult:
+    print(
+        f"blocked: {blocker}; the workstream stays listed with [!] until a retry finds the worktree clean",
+        file=reporter.out,
+    )
+    return FinishResult(EXIT_BLOCKED, reason=f"blocked: {blocker}")
 
 
 def cleanup_blocker(worktree: Path) -> str:
@@ -90,9 +129,9 @@ def stranded_detail(running: list[str]) -> str:
     return f"stop {', '.join(running)} before finishing; removing the worktree would strand them"
 
 
-def print_closing_notices(session_ids: list[str]) -> None:
+def print_closing_notices(session_ids: list[str], reporter: Reporter) -> None:
     for sid in dict.fromkeys(session_ids):
-        print_closing_notice(sid)
+        print_closing_notice(sid, out=reporter.out)
 
 
 def _inside(rec: Record, folder: Path) -> bool:

@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from fovea.contracts import TreeState
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve
 from fovea.ui import tags as tag_rules
-from fovea.ui.templates import TemplateValue, closed_line, render_line, visible_width
-from fovea.ui.view import Row, sync_glyphs
+from fovea.ui.templates import (
+    TemplateValue,
+    closed_line,
+    render_line,
+    template_fields,
+    visible_width,
+)
+from fovea.ui.view import Row, alert_text, disposition, outcome, row_id, sync_glyphs
 
 COLUMN_GAP = "  "
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -69,33 +76,42 @@ def _usage_value(
 
 
 def entry_values(
-    row: Row, tree: TreeState | None = None, *, rich: bool = False
+    row: Row, tree: TreeState | None = None, *, rich: bool = False, now: str
 ) -> dict[str, TemplateValue]:
     """Items an entry can supply; any other item hides. `rich` adds the color and links a supporting screen can show."""
     texts = {
         "agent": row.agent,
+        "alerts": "; ".join(alert_text(a, now) for a in row.alerts),
         "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
+        "disposition": disposition(row, now),
         "git.sync": sync_glyphs(tree) if tree else "",
         "goal": row.goal or row.name,
         "host": row.host,
+        "id": row_id(row),
         "kind": row.glyph,
         "kind.helper": row.glyph if row.kind == "helper" else "",
         "kind.long": row.kind,
+        "outcome": outcome(row),
+        "path": row.path,
         "pr": f"PR #{row.pr}" if row.pr else "",
         "project": row.project.rsplit("/", 1)[-1],
+        "role": row.role,
         "status": row.status,
         "summary": row.summary,
         "tags": tag_rules.format_tags([t for t in row.tags if t != "!"]),
         "ticket": row.ticket,
     }
     values = {key: TemplateValue(text) for key, text in texts.items()}
+    memory = row.memory if row.memory and row.memory != "NA" else None
+    goal = texts["goal"]
+    dotted_memory = f"· {memory}" if memory and goal else (memory or "")
     values.update(
         {
             "model": TemplateValue(row.model or None, unavailable="NA"),
             "effort": TemplateValue(row.effort or None, unavailable="NA"),
-            "memory": TemplateValue(
-                row.memory if row.memory and row.memory != "NA" else None, unavailable="NA"
-            ),
+            "memory": TemplateValue(memory, unavailable="NA"),
+            "memory.blank": TemplateValue(memory or ""),
+            "memory.dot": TemplateValue(dotted_memory),
             "context": _usage_value(row.context_percent, row.quota_stale, "NA"),
             "context.bar": TemplateValue(None, unavailable="NA"),
             "cost": _usage_value(row.cost_usd, row.quota_stale, "$NA", money=True),
@@ -128,43 +144,91 @@ def render_title(
     tree: TreeState | None = None,
     rich: bool = False,
     width: int | None = None,
+    now: str = "",
 ) -> str:
     template, separator = _line_template(screen, settings_ctx, " ")
     line = render_line(
-        template, entry_values(row, tree, rich=rich), separator=separator, width=width or None,
+        template, entry_values(row, tree, rich=rich, now=now), separator=separator, width=width or None,
         measure=visible_width if rich else len, measure_is_monotonic=rich,
     )
     return closed_line(line) if rich and width else line
 
 
-def render_list_rows(
+@dataclass(frozen=True)
+class ListTable:
+    header: str
+    lines: list[str]
+
+
+def _column_label(column: str) -> str:
+    labels: list[str] = []
+    for field in template_fields(column):
+        label = field.key.split(".", 1)[0].replace("_", " ")
+        if label and label not in labels:
+            labels.append(label)
+    if len(labels) > 1 and "attention" in labels:
+        labels.remove("attention")
+    return "/".join(labels) if labels else column.strip()
+
+
+def render_list_table(
     rows: Sequence[Row],
     settings_ctx: SettingsContext,
     *,
+    now: str,
     row_contexts: Sequence[SettingsContext | None] | None = None,
-) -> list[str]:
+    header: bool = False,
+) -> ListTable:
     """Each entry of the `list_row` template is a column; a column empty on every row is left out."""
-    specs: list[tuple[list[str], str]] = []
+    specs: list[tuple[list[str], str, list[str], tuple[str, ...]]] = []
     for number, row in enumerate(rows, start=1):
         ctx = settings_ctx
         if row_contexts is not None and row_contexts[number - 1] is not None:
             ctx = row_contexts[number - 1]  # type: ignore[assignment]
         template, separator = _line_template("list_row", ctx, COLUMN_GAP)
         columns = [template] if isinstance(template, str) else template
-        values = {**entry_values(row), "row": TemplateValue(str(number))}
-        specs.append(([render_line([column], values) for column in columns], separator))
+        values = {**entry_values(row, now=now), "row": TemplateValue(str(number))}
+        cells = [render_line([column], values) for column in columns]
+        labels = [_column_label(column) for column in columns]
+        specs.append((cells, separator, labels, tuple(columns)))
     if not specs:
-        return []
+        return ListTable("", [])
     # Rows with the same column count and separator share widths, so mixed templates in one table
     # do not shift each other's columns or borrow another template's separator.
     widths_by_shape: dict[tuple[int, str], list[int]] = {}
-    for cells, separator in specs:
-        widths = widths_by_shape.setdefault((len(cells), separator), [0] * len(cells))
+    for cells, separator, _labels, _columns in specs:
+        shape = (len(cells), separator)
+        widths = widths_by_shape.setdefault(shape, [0] * len(cells))
         for index, cell in enumerate(cells):
             widths[index] = max(widths[index], len(cell))
+    header_keys = {(len(cells), separator, columns) for cells, separator, _labels, columns in specs}
+    emit_header = header and len(header_keys) == 1
+    header_separator = specs[0][1]
+    labels = specs[0][2]
+    if emit_header:
+        header_widths = widths_by_shape[(len(specs[0][0]), header_separator)]
+        for index, label in enumerate(labels):
+            if header_widths[index]:
+                header_widths[index] = max(header_widths[index], len(label))
     lines: list[str] = []
-    for cells, separator in specs:
+    for cells, separator, _labels, _columns in specs:
         widths = widths_by_shape[(len(cells), separator)]
         line = separator.join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True) if width).rstrip()
         lines.append(line)
-    return lines
+    header_line = ""
+    if emit_header:
+        widths = widths_by_shape[(len(specs[0][0]), header_separator)]
+        header_line = header_separator.join(
+            label.ljust(width) for label, width in zip(labels, widths, strict=True) if width
+        ).rstrip()
+    return ListTable(header_line, lines)
+
+
+def render_list_rows(
+    rows: Sequence[Row],
+    settings_ctx: SettingsContext,
+    *,
+    now: str = "",
+    row_contexts: Sequence[SettingsContext | None] | None = None,
+) -> list[str]:
+    return render_list_table(rows, settings_ctx, now=now, row_contexts=row_contexts).lines
