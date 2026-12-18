@@ -7,12 +7,13 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from fovea.adapters.agent import codex as codex_agent
 from fovea.commands import runtime
 from fovea.contracts import StopResult
 from fovea.lifecycle import attention, lead
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -99,7 +100,7 @@ def _lead_check(args: argparse.Namespace) -> int:
     return 0 if result.outcome in ("is_lead", "took", "running") else 3
 
 
-def caller_id(args: argparse.Namespace, env: LifecycleEnv) -> str:
+def caller_id(args: runtime.SessionArgs, env: LifecycleEnv) -> str:
     try:
         return str(runtime.resolve_session(args, env).record["id"])
     except session_lc.CallingSessionError:
@@ -112,7 +113,7 @@ def _release(args: argparse.Namespace) -> int:
     read = query.read_workstream(worktree) if worktree is not None else None
     tickets = workstream_lc.ticket_refs(read.record) if read is not None else None
     caller = caller_id(args, env)
-    report = session_lc.release_for_close(
+    report = close_lc.release_for_close(
         args.workstream,
         outcome=args.outcome,
         running_check=runtime.running_check(caller),
@@ -124,14 +125,15 @@ def _release(args: argparse.Namespace) -> int:
     return 0
 
 
-def print_release(report: session_lc.ReleaseReport) -> None:
+def print_release(report: session_lc.ReleaseReport, *, out: TextIO | None = None) -> None:
+    stream = out or sys.stdout
     for sid in report.destroyed:
-        print(f"destroyed: {sid}")
+        print(f"destroyed: {sid}", file=stream)
     for sid in report.unlinked + report.kept:
-        print(f"unlinked: {sid}")
+        print(f"unlinked: {sid}", file=stream)
 
 
-def print_closing_notice(session_id: str) -> None:
+def print_closing_notice(session_id: str, *, out: TextIO | None = None) -> None:
     """For a record that outlives its workstream: how to remove it if it lingers."""
     record = query.read_session(session_id)
     if record is None:
@@ -141,7 +143,8 @@ def print_closing_notice(session_id: str) -> None:
     delete = f" (or `opencode session delete {record.get('native_id', '')}`)" if opencode else ""
     print(
         f"{session_id}: The workstream is finalized. This session is safe to close.{cannot} "
-        f"If it still appears in `fovea list`, run `fovea dismiss {session_id}`{delete}."
+        f"If it still appears in `fovea list`, run `fovea dismiss {session_id}`{delete}.",
+        file=out or sys.stdout,
     )
 
 

@@ -32,7 +32,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     pane.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
 
     go = subparsers.add_parser("jump", help="The live terminal of a session, or how to resume it")
-    go.add_argument("id", help="<tool>-<native_id> or ws-<id> (its lead)")
+    go.add_argument("id", help="<tool>-<native_id> or ws-<id> (its lead), as in fovea list's id column")
     go.add_argument("--host", default="", help="The host whose ID starts with this")
     go.add_argument("--json", action="store_true")
 
@@ -44,7 +44,8 @@ def _panel(args: argparse.Namespace) -> int:
     listing = snapshot.build_listing(refresh=not args.no_refresh)
     found = panel.model(
         listing.rows, listing.data.now, group_by=args.group_by, project=args.project, host=args.host,
-        titles=snapshot.panel_titles(listing), local_host=triage.host_label(listing.host_id),
+        names=snapshot.panel_names(listing), details=snapshot.panel_details(listing),
+        local_host=triage.host_label(listing.host_id),
     )
     print(json.dumps(found))
     return 0

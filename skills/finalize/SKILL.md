@@ -77,8 +77,11 @@ Act on the exit code:
 - **`no-record`** — a topic-branch worktree with no workstream record. Report it; `fovea worktree
   prune --yes` removes it once landed.
 
-To sweep every merged worktree and branch in the repo, run `fovea worktree prune` (dry run) and
-`fovea worktree prune --yes` to remove.
+To sweep merge-proven worktrees and branches, run `fovea worktree prune` (dry run), then
+`fovea worktree prune --yes` for unrecorded leftovers. Recorded workstreams stay for
+`fovea finish`; `fovea worktree prune --cleanup --yes` runs merge-proven recorded workstreams
+through `fovea finish`, closes stale records, and stops sessions on unrecorded ones. It leaves
+dirty, locked, pending, or finish-handoff candidates listed.
 
 ### 3. Report (handoff or failure only)
 

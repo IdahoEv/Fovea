@@ -1,12 +1,35 @@
 // The Fovea Triage List in herdr. `fovea panel` decides rows, order and text, `triage-panel.js` keeps the
 // state, and this draws it. It changes no work and no records.
-import { View, div } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, panes, run, theme, window as appWindow } from "herdr";
 import { TriagePanel } from "./triage-panel.js";
 
 const READ_MS = 10000;
 const REFRESH_MS = 60000;
+const COLUMN_GAP = 6;
+const NAME_OFFSET = 12 + 16 + 16 + 72 + 110 + COLUMN_GAP * 5;
+const AGENT_ICONS = {
+  claude: { icon: "icons/claude.svg", tint: false },
+  codex: { icon: "icons/codex.svg", tint: false },
+  opencode: { icon: "icons/opencode.svg", tint: true },
+  agy: { icon: "icons/antigravity.svg", tint: false },
+};
+const GLYPH_ICONS = {
+  workstream: "mods/fovea/glyph-workstream.svg",
+  standalone: "mods/fovea/glyph-standalone.svg",
+  helper: "mods/fovea/glyph-helper.svg",
+  worktree: "mods/fovea/glyph-worktree.svg",
+};
+
+function agentIcon(entry, size, color) {
+  const name = String(entry.tool || entry.agent || "").replace(/\?$/, "");
+  const program = AGENT_ICONS[name];
+  if (!program?.icon) return null;
+  return program.tint
+    ? svg(program.icon).size(size).flex_none().text_color(color)
+    : image(program.icon).w(size).h(size).flex_none();
+}
 
 // A terminal without a pane, such as a sub-agent, can only be peeked at.
 function open(terminal) {
@@ -19,6 +42,7 @@ export default class Triage extends View {
   init(_props, cx) {
     this.panel = new TriagePanel((args) => exec("fovea", args, { timeout: 60000 }));
     this.expanded = new Set();
+    this.showDetail = false;
     if (checking()) return;
     this.keep(cx, READ_MS, () => this.panel.read());
     this.keep(cx, REFRESH_MS, () => this.panel.refresh());
@@ -66,17 +90,48 @@ export default class Triage extends View {
       .child(label);
   }
 
+  statusGlyph(t, state) {
+    if (state === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
+    if (state === "waiting" || state === "blocked") return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
+    if (state === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
+    if (state === "ended" || state === "done") return div().size(7).mx(3).flex_none().rounded(4).bg(t.done ?? t.dim);
+    return div().size(7).mx(3).flex_none().rounded(4).bg(t.dim + "00");
+  }
+
   entry(t, entry, depth, path) {
     const helpers = entry.helpers ?? [];
     const open = this.expanded.has(entry.key);
     const shown = helpers.filter((h) => open || h.always_shown);
     const color = entry.needs_you ? t.blocked : entry.stale || entry.done ? t.dim : t.foreground;
     const id = `${path}:${entry.key}`;
+    const pic = agentIcon(entry, 16, t.foreground);
+    const glyphIcon = GLYPH_ICONS[entry.kind];
     const head = h_flex()
-      .gap(6)
+      .gap(COLUMN_GAP)
       .items_center()
-      .child(div().flex_none().text_color(color).child(`${entry.glyph} ${entry.agent}`))
-      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(color).child(entry.title))
+      .child(div().w(12).flex_none().text_center().font_semibold().text_color(t.blocked).child(entry.attention ? "!" : ""))
+      .child(
+        div()
+          .size(16)
+          .flex_none()
+          .flex()
+          .items_center()
+          .justify_center()
+          .when(Boolean(glyphIcon), (el) => el.child(svg(glyphIcon).size(16).flex_none().text_color(color)))
+          .when(!glyphIcon, (el) => el.child(div().text_color(color).text_center().child(entry.glyph))),
+      )
+      .child(
+        div()
+          .size(16)
+          .flex_none()
+          .flex()
+          .items_center()
+          .justify_center()
+          .when(Boolean(pic), (el) => el.child(pic)),
+      )
+      .child(div().w(72).flex_none().truncate().text_color(color).child(entry.label ?? ""))
+      .child(div().w(110).flex_none().truncate().text_color(color).child(entry.tags ?? ""))
+      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(color).child(entry.name ?? ""))
       .children(
         helpers.length
           ? [
@@ -88,8 +143,19 @@ export default class Triage extends View {
             ]
           : [],
       )
+      .child(div().w(36).flex_none().text_right().text_size(11).text_color(t.dim).child(entry.last_seen ?? ""))
+      .child(
+        div()
+          .size(16)
+          .flex_none()
+          .flex()
+          .items_center()
+          .justify_center()
+          .when(Boolean(entry.status), (el) => el.tooltip(entry.status))
+          .child(this.statusGlyph(t, entry.state)),
+      )
       .children(entry.detail_id ? [this.button(t, `d-${id}`, "ⓘ", (cx) => this.show(entry, cx))] : []);
-    const rest = [entry.status, entry.summary, entry.outcome].filter(Boolean).join("  ");
+    const detail = entry.detail ?? "";
     const row = v_flex()
       .id(`e-${id}`)
       .pl(8 + depth * 16)
@@ -100,7 +166,9 @@ export default class Triage extends View {
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.jump(entry, cx))
       .child(head)
-      .child(div().truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(rest));
+      .when(this.showDetail && Boolean(detail), (el) =>
+        el.child(div().pl(NAME_OFFSET).truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(detail)),
+      );
     return [row, ...shown.flatMap((h) => this.entry(t, h, depth + 1, id))];
   }
 
@@ -118,7 +186,13 @@ export default class Triage extends View {
       .text_size(11)
       .child(choice("group", group || "none"))
       .child(choice("project", project || "all"))
-      .child(choice("host", host || "all"));
+      .child(choice("host", host || "all"))
+      .child(
+        this.button(t, "detail", `detail: ${this.showDetail ? "on" : "off"}`, (cx) => {
+          this.showDetail = !this.showDetail;
+          cx.notify();
+        }),
+      );
   }
 
   body(t) {

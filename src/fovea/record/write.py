@@ -118,13 +118,23 @@ def ensure_excluded(worktree: str | Path) -> None:
         fh.write(("" if not existing or existing.endswith("\n") else "\n") + f"{name}\n")
 
 
-def write_index(workstream_id: str, worktree: str | Path, *, root: Path | None = None, now: str | None = None) -> Record:
+def write_index(
+    workstream_id: str, worktree: str | Path, *, root: Path | None = None, now: str | None = None,
+    repo: str = "", common_dir: str = "",
+) -> Record:
+    gitdir = paths.git_dir(worktree)
     entry: Record = {
         "schema_version": 0,
         "id": workstream_id,
         "path": str(Path(worktree).resolve()),
         "updated_at": now or utc_now(),
     }
+    resolved_repo = paths.repo_slug(gitdir) if gitdir is not None else repo
+    if resolved_repo:
+        entry["repo"] = resolved_repo
+    resolved_common = str(paths.common_dir(gitdir)) if gitdir is not None else common_dir
+    if resolved_common:
+        entry["common_dir"] = resolved_common
     validate("index", entry)
     atomic_write_json(paths.index_path(workstream_id, root), entry, root=root)
     return entry

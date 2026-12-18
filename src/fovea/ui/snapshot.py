@@ -35,6 +35,7 @@ def host_snapshot(
         "workstreams": [
             {"id": w.id, "path": w.path, "status": w.status, "reason": w.reason, "record": w.record}
             | ({"cleanup": w.cleanup} if w.cleanup else {})
+            | ({"repo": w.repo} if w.repo else {})
             for w in host.workstreams
         ],
         "readings": dict(readings or {}),

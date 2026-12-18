@@ -158,18 +158,18 @@ def test_a_create_whose_last_good_write_fails_can_be_retried(
 ) -> None:
     gitdir = paths.git_dir(worktree)
     assert gitdir is not None
-    fail_writes_to(monkeypatch, paths.last_good_path(worktree))
 
     def create() -> dict[str, Any]:
         return workstream_lc.create(
             worktree, slug="retry", title="Retry", tickets=[], branch="Is7-add-widget", origin="ticket", env=ENV
         )
 
-    with pytest.raises(OSError):
-        create()
+    with pytest.MonkeyPatch.context() as failing:
+        fail_writes_to(failing, paths.last_good_path(worktree))
+        with pytest.raises(OSError):
+            create()
     assert not (worktree / ".workstream.json").exists()
 
-    monkeypatch.undo()
     rec = create()
     assert query.read_index(rec["id"]) is not None
 

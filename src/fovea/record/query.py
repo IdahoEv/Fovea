@@ -62,6 +62,15 @@ def list_sessions(root: Path | None = None) -> list[dict[str, Any]]:
     return sessions
 
 
+def read_last_good_record(
+    worktree: str | Path, workstream_id: str, root: Path | None = None
+) -> dict[str, Any] | None:
+    data = _read_optional(paths.last_good_path(worktree, root))
+    if data is None or data.get("schema_version") != SCHEMA_VERSION or data.get("id") != workstream_id:
+        return None
+    return data
+
+
 def read_last_good(worktree: str | Path, branch: str, root: Path | None = None) -> dict[str, Any] | None:
     """Fovea's own last write of this worktree's record for `branch`, or None when absent, unreadable or stale.
 
@@ -215,7 +224,10 @@ def readable_session(session: dict[str, Any]) -> dict[str, Any]:
 def readable_entry(entry: WorkstreamEntry) -> WorkstreamEntry:
     if not newer_schema(entry.record):
         return entry
-    return WorkstreamEntry(entry.id, entry.path, "unreadable", None, UNSUPPORTED_SCHEMA)
+    return WorkstreamEntry(
+        entry.id, entry.path, "unreadable", None, UNSUPPORTED_SCHEMA, entry.cleanup, entry.repo,
+        entry.common_dir,
+    )
 
 
 def cleanup_of(index: dict[str, Any]) -> dict[str, Any] | None:
@@ -247,6 +259,8 @@ class WorkstreamEntry:
     record: dict[str, Any] | None
     reason: str = ""
     cleanup: dict[str, Any] | None = None  # set once finished, while the checkout is still to be removed
+    repo: str = ""
+    common_dir: str = ""
 
 
 @dataclass(frozen=True)
@@ -271,7 +285,11 @@ def _read_workstream_retrying(path: str, root: Path | None = None) -> Workstream
 def load_workstream_entry(entry: dict[str, Any], root: Path | None = None) -> WorkstreamEntry:
     """A pending cleanup falls back to the record saved with it once the worktree's own is gone."""
     ws_id = str(entry.get("id", ""))
-    loaded = _load_from_worktree(entry, root)
+    loaded = replace(
+        _load_from_worktree(entry, root),
+        repo=str(entry.get("repo", "")),
+        common_dir=str(entry.get("common_dir", "")),
+    )
     cleanup = cleanup_of(entry)
     if cleanup is None:
         return loaded

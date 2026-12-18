@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +23,11 @@ from fovea.commands import finish_shared as shared
 from fovea.commands import landing as collect_landing
 from fovea.commands.session import caller_id, print_release
 from fovea.lifecycle import cleanup as cleanup_lc
+from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import finish as finish_lc
 from fovea.lifecycle import landing as landing_lc
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import reviews as reviews_lc
-from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths
@@ -48,83 +49,137 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def handle(args: argparse.Namespace) -> int:
-    env = runtime.lifecycle_env(args.dir)
-    if args.cleanup:
-        return finish_cleanup.run_scheduled(args, env)
-    worktree = runtime.worktree_of(args.dir)
+    reporter = shared.default_reporter()
+    return finish_worktree(
+        Path(args.dir),
+        branch=args.branch,
+        ticket_closed=args.ticket_closed,
+        env=runtime.lifecycle_env(args.dir),
+        cleanup=args.cleanup,
+        session=args.session,
+        tool=args.tool,
+        reporter=reporter,
+    ).code
+
+
+def finish_worktree(
+    worktree: Path,
+    *,
+    branch: str = "",
+    ticket_closed: bool = False,
+    env: LifecycleEnv | None = None,
+    cleanup: str = "",
+    session: str = "",
+    tool: str = "none",
+    reporter: shared.Reporter | None = None,
+    delete_remote: bool = False,
+    prune_session_ids: tuple[str, ...] = (),
+    prune_session_links: Mapping[str, str] | None = None,
+) -> shared.FinishResult:
+    """Finish one worktree with a typed result, for CLI and batch cleanup callers."""
+    env = env or runtime.lifecycle_env(worktree)
+    request = shared.FinishRequest(
+        dir=str(worktree), branch=branch, ticket_closed=ticket_closed, cleanup=cleanup,
+        session=session, tool=tool,
+        reporter=reporter or shared.default_reporter(),
+        delete_remote=delete_remote,
+        prune_session_ids=prune_session_ids,
+        prune_session_links=prune_session_links,
+    )
+    return finish_cleanup.run_scheduled(request, env) if cleanup else _finish(request, env)
+
+
+def _fail(reporter: shared.Reporter, message: str, code: int) -> shared.FinishResult:
+    print(f"error: {message}", file=reporter.err)
+    return shared.FinishResult(code, reason=f"error: {message}")
+
+
+def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishResult:
+    reporter = request.reporter
+    worktree = runtime.worktree_of(request.dir)
     record = workstream_lc.ensure_v0(worktree, env=env) if worktree is not None else None
-    pending = finish_cleanup.find(args, worktree, record is not None, env)
+    pending = finish_cleanup.find(request, worktree, record is not None, env)
     if pending:
-        return finish_cleanup.resume(args, pending, env)
+        return finish_cleanup.resume(request, pending, env)
     if worktree is None or record is None:
         if worktree is not None and _is_leftover(worktree):
             detail = f"no workstream record, but {worktree} is still checked out; `fovea worktree prune --yes` removes it once landed"
-            return shared.hand_off("no-record", detail, [])
-        print("no workstream record here; nothing to close")
-        return EXIT_OK
+            return shared.hand_off("no-record", detail, [], reporter)
+        print("no workstream record here; nothing to close", file=reporter.out)
+        return shared.FinishResult(EXIT_OK, removed=False)
     branch = git.current_branch(worktree)
     if not branch:
-        return runtime.fail("detached HEAD; check out the branch to finish", code=EXIT_USAGE)
-    if args.branch and args.branch != branch:
-        return runtime.fail(f"{worktree} is on '{branch}', not '{args.branch}'", code=EXIT_USAGE)
+        return _fail(reporter, "detached HEAD; check out the branch to finish", code=EXIT_USAGE)
+    if request.branch and request.branch != branch:
+        return _fail(reporter, f"{worktree} is on '{branch}', not '{request.branch}'", code=EXIT_USAGE)
     recorded = str(record.get("branch") or "")
     if recorded and recorded != branch:
-        return runtime.fail(f"the workstream records branch '{recorded}' but {worktree} is on '{branch}'", code=EXIT_USAGE)
+        return _fail(
+            reporter,
+            f"the workstream records branch '{recorded}' but {worktree} is on '{branch}'",
+            code=EXIT_USAGE,
+        )
 
     facts = collect_landing.collect(worktree, branch)
     verdict = landing_lc.verdict(facts)
     if verdict in landing_lc.STOP_VERDICTS:
-        print(f"stopped={verdict}")
-        print(f"reason={_reason(verdict, worktree)}")
-        return EXIT_STOP
+        text = _reason(verdict, worktree)
+        print(f"stopped={verdict}", file=reporter.out)
+        print(f"reason={text}", file=reporter.out)
+        return shared.FinishResult(EXIT_STOP, reason=f"stopped={verdict} reason={text}")
     if verdict != landing_lc.READY:
-        return shared.hand_off(verdict, landing_lc.REASONS[verdict], [])
+        return shared.hand_off(verdict, landing_lc.REASONS[verdict], [], reporter)
 
     base_worktree = next((w.path for w in git.list_worktrees(worktree, git_dirs=False) if w.branch == facts.base), "")
     if not base_worktree:
-        return shared.hand_off("no-base-worktree", f"base branch {facts.base} has no worktree", [])
+        return shared.hand_off("no-base-worktree", f"base branch {facts.base} has no worktree", [], reporter)
 
     blocker = shared.cleanup_blocker(worktree)
     if blocker:
-        _refresh_pr(worktree, record, env)
+        _refresh_pr(worktree, record, env, reporter)
         reviews_lc.finish_stage(worktree, env=env)
         finish_lc.hold(worktree, blocker, env=env)
-        return shared.blocked(blocker)
+        return shared.blocked(blocker, reporter)
 
-    session = caller_id(args, env)
+    session = caller_id(request, env)
     caller = shared.calling_record(session, worktree, record["id"], env)
     locked = str(worktree) in probes.locked_paths(base_worktree)
     if locked and (caller is None or not shared.can_shut_down(caller)):
-        return shared.hand_off("locked", shared.locked_detail(worktree), [])
+        return shared.hand_off("locked", shared.locked_detail(worktree), [], reporter)
 
     running = shared.sessions_not_stopped(session, worktree, record["id"], caller, env)
     if running:
-        return shared.hand_off("sessions-running", shared.stranded_detail(running), [])
+        return shared.hand_off("sessions-running", shared.stranded_detail(running), [], reporter)
 
     done: list[str] = []
     kept: list[str] = []
     try:
-        _close_tickets(worktree, record, facts, args.ticket_closed, done)
+        _close_tickets(worktree, record, facts, request.ticket_closed, done)
         pulled = probes.pull_ff_only(base_worktree, facts.base)
         if pulled:
             raise shared.Handoff("needs-pull", f"`git -C {base_worktree} pull --ff-only` failed: {pulled}")
         done.append("pull")
-        cleanup = _close_record(args, worktree, record, base_worktree, facts, env)
+        cleanup = _close_record(
+            request, worktree, record, base_worktree, facts, env, delete_remote=request.delete_remote,
+            session_ids=request.prune_session_ids, session_links=request.prune_session_links,
+        )
         kept = cleanup["kept"]
         done.append("record")
-        shutdown = finish_cleanup.remove_checkout(record["id"], cleanup, worktree, caller, locked, done, env)
+        shutdown = finish_cleanup.remove_checkout(
+            record["id"], cleanup, worktree, caller, locked, done, env, reporter
+        )
     except shared.Handoff as exc:
-        code = shared.hand_off(exc.reason, exc.detail, done)
+        result = shared.hand_off(exc.reason, exc.detail, done, reporter)
         # A later run may come from elsewhere, so name now what outlives the workstream.
-        shared.print_closing_notices(kept)
-        return code
+        shared.print_closing_notices(kept, reporter)
+        return result
 
     landed = f"PR #{facts.pr.number}, merged as {facts.pr.merge_commit[:7]}" if facts.pr else facts.branch
-    print(f"Finished {branch} ({landed}): {', '.join(done)}")
-    print(f"{'pending' if locked else 'closed'}: {record['id']}")
-    print(shutdown)
-    shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []))
-    return EXIT_OK
+    print(f"Finished {branch} ({landed}): {', '.join(done)}", file=reporter.out)
+    print(f"{'pending' if locked else 'closed'}: {record['id']}", file=reporter.out)
+    print(shutdown, file=reporter.out)
+    shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []), reporter)
+    return shared.FinishResult(EXIT_OK, removed=not worktree.exists())
 
 
 def _is_leftover(worktree: Path) -> bool:
@@ -175,14 +230,15 @@ def _close_tickets(
 
 
 def _close_record(
-    args: argparse.Namespace, worktree: Path, record: Record, base_worktree: str, facts: landing_lc.Facts,
-    env: LifecycleEnv,
+    request: shared.FinishRequest, worktree: Path, record: Record, base_worktree: str, facts: landing_lc.Facts,
+    env: LifecycleEnv, *, delete_remote: bool = False,
+    session_ids: tuple[str, ...] = (), session_links: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Release the workstream's sessions, finish its record and mark it `cleanup-pending`. Returns what the
     removal needs, including the session records that outlive the workstream."""
     finish_lc.release(worktree, env=env)
-    caller = caller_id(args, env)
-    report = session_lc.release_for_close(
+    caller = caller_id(request, env)
+    report = close_lc.release_for_close(
         str(record["id"]),
         outcome="finished",
         running_check=runtime.running_check(caller),
@@ -190,30 +246,40 @@ def _close_record(
         tickets=workstream_lc.ticket_refs(record),
         caller_id=caller,
     )
-    print_release(report)
-    pr_state = _refresh_pr(worktree, record, env)
+    print_release(report, out=request.reporter.out)
+    pr_state = _refresh_pr(worktree, record, env, request.reporter)
     reviews_lc.finish_stage(worktree, env=env)
-    cleanup = {
-        "record": workstream_lc.ensure_v0(worktree, env=env),
-        "repo": workstream_lc.repo_of(worktree),
-        "base_worktree": base_worktree,
-        "branch": facts.branch,
-        "head": facts.head,
-        "pr_state": pr_state,
-        "kept": report.unlinked + report.kept,
-    }
+    pending = close_lc.PendingCleanup(
+        handler="finish",
+        record=workstream_lc.ensure_v0(worktree, env=env) or {},
+        repo=workstream_lc.repo_of(worktree),
+        base_worktree=base_worktree,
+        branch=facts.branch,
+        head=facts.head,
+        pr_state=pr_state,
+        kept=tuple(report.unlinked + report.kept),
+        session_ids=tuple(session_ids),
+        session_links=dict(session_links or {}),
+        delete_remote=delete_remote,
+    )
+    cleanup = pending.to_dict()
     cleanup_lc.mark(str(record["id"]), cleanup, env=env)
     return cleanup
 
 
-def _refresh_pr(worktree: Path, record: Record, env: LifecycleEnv) -> str:
+def _refresh_pr(
+    worktree: Path, record: Record, env: LifecycleEnv, reporter: shared.Reporter | None = None
+) -> str:
     branch = str(record.get("branch") or "")
     if not branch:
         return "stale"
     try:
         found = forge.find_pr(git.repo_slug(worktree), branch, cwd=str(worktree))
     except (git.GitError, forge.ForgeError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        print(f"warning: PR lookup failed; closing with cached PR state ({exc})")
+        print(
+            f"warning: PR lookup failed; closing with cached PR state ({exc})",
+            file=(reporter or shared.default_reporter()).out,
+        )
         return "stale"
     if found is None:
         return "stale" if record.get("prs") else "refreshed"

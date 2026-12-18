@@ -17,23 +17,22 @@ from fovea.record.query import (
 from fovea.settings.layers import SettingsContext
 from fovea.ui import join
 from fovea.ui import tags as tag_rules
-from fovea.ui.screens import ScreenTemplateError, render_list_rows
+from fovea.ui.screens import ListTable, ScreenTemplateError, render_list_table, render_title
 from fovea.ui.snapshot import SCHEMA_VERSION
 from fovea.ui.templates import TemplateSyntaxError
 from fovea.ui.view import (
     GLYPHS,
     LATE_GROUP,
-    Alert,
     DirExists,
     Row,
     age,
+    alert_text,
     build_rows,
     is_dir,
     seconds_old,
     urgency_group,
 )
 
-LIST_REQUEST_CHARS = 80
 HOST_LABEL_CHARS = 8
 MIN_SUMMARY_CHARS = 12
 LIVE_STATUSES = ("working", "waiting", "idle")
@@ -51,7 +50,7 @@ def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
     workstreams = tuple(
         readable_entry(WorkstreamEntry(
             str(w.get("id", "")), str(w.get("path", "")), str(w.get("status", "")), w.get("record"),
-            str(w.get("reason", "")), w.get("cleanup"),
+            str(w.get("reason", "")), w.get("cleanup"), str(w.get("repo", "")),
         ))
         for w in snapshot.get("workstreams", [])
         if isinstance(w, dict)
@@ -212,12 +211,6 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
 
 
-def _alert_text(alert: Alert, now: str) -> str:
-    request = f' "{_clip(alert.request, LIST_REQUEST_CHARS)}"' if alert.request else ""
-    waited = age(alert.since, now)
-    return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
-
-
 def _read_note(row: Row, now: str) -> str:
     return f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
 
@@ -233,7 +226,7 @@ def status_text(row: Row, now: str, *, brief: bool = False) -> str:
 
 def outcome_text(row: Row, now: str) -> str:
     if row.alerts:
-        return "· " + "; ".join(_alert_text(a, now) for a in row.alerts)
+        return "· " + "; ".join(alert_text(a, now) for a in row.alerts)
     if row.ready_to_merge:
         return "· ready to merge"
     if row.waiting_on_teammate:
@@ -321,24 +314,53 @@ def _template_line(
     return _clip(join(status_note(row, now, brief=True), ""), width)
 
 
-def lead_titles(
+def lead_table(
     rows: list[Row],
     settings: Mapping[str, SettingsContext] | None = None,
     default_settings: SettingsContext | None = None,
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
-) -> list[str]:
+    *,
+    now: str,
+    header: bool = False,
+) -> ListTable:
     """Each row's `list_row` template output, or nothing when the template can't be used."""
+    if not rows:
+        return ListTable("", [])
+    ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row in rows]
+    fallback = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
+    try:
+        return render_list_table(rows, fallback, now=now, row_contexts=ctxs, header=header)
+    except (ScreenTemplateError, TemplateSyntaxError) as exc:
+        _report(template_errors, exc)
+        return ListTable("", [])
+
+
+def row_texts(
+    rows: list[Row],
+    screen: str,
+    settings: Mapping[str, SettingsContext] | None = None,
+    default_settings: SettingsContext | None = None,
+    template_errors: list[str] | None = None,
+    settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_host: str = "",
+    *,
+    now: str = "",
+) -> list[str]:
+    """Each row rendered through the named screen template, or empty where the template can't be used."""
     if not rows:
         return []
     ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row in rows]
     fallback = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
-    try:
-        return render_list_rows(rows, fallback, row_contexts=ctxs)
-    except (ScreenTemplateError, TemplateSyntaxError) as exc:
-        _report(template_errors, exc)
-        return []
+    out: list[str] = []
+    for row, ctx in zip(rows, ctxs, strict=True):
+        try:
+            out.append(render_title(screen, row, ctx or fallback, now=now))
+        except (ScreenTemplateError, TemplateSyntaxError) as exc:
+            _report(template_errors, exc)
+            out.append("")
+    return out
 
 
 def _lines(
@@ -352,6 +374,7 @@ def _lines(
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
+    header: bool = False,
 ) -> list[str]:
     if settings is None and default_settings is None and settings_for is None:
         lines: list[str] = []
@@ -361,6 +384,8 @@ def _lines(
             lines.extend(
                 render_row(h, now, indent="  ", width=width) for h in row.helpers if show_helpers or h.alerts
             )
+        if header and lines:
+            lines.insert(0, "  ".join((" ", f"{'agent':<9}", "name", "tags", "status", "summary", "outcome")))
         return lines
     flat: list[tuple[Row, bool]] = []
     for row in rows:
@@ -368,13 +393,16 @@ def _lines(
         flat.extend((h, False) for h in row.helpers if show_helpers or h.alerts)
     if not flat:
         return []
-    templated = lead_titles(
-        [row for row, _ in flat], settings, default_settings, template_errors, settings_for, local_host
+    table = lead_table(
+        [row for row, _ in flat], settings, default_settings, template_errors, settings_for, local_host,
+        now=now, header=header,
     )
-    if not templated:
-        return _lines(rows, now, show_helpers, width, color)
+    if not table.lines:
+        return _lines(rows, now, show_helpers, width, color, header=header)
     lines = []
-    for (row, main), templ in zip(flat, templated, strict=True):
+    if header and table.header:
+        lines.append("  ".join((" ", f"{'agent':<9}", table.header)))
+    for (row, main), templ in zip(flat, table.lines, strict=True):
         if templ.strip():
             line = _template_line(row, templ, now, indent="" if main else "  ", width=width, main=main)
         else:
@@ -400,11 +428,12 @@ def _section(
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
+    header: bool = False,
 ) -> list[str]:
     if group_by not in GROUP_KEYS:
         return _lines(
             rows, now, show_helpers, width, color, settings, default_settings, template_errors, settings_for,
-            local_host,
+            local_host, header,
         )
     groups: dict[str, list[Row]] = {}
     for row in rows:
@@ -416,7 +445,7 @@ def _section(
             f"  {line}"
             for line in _lines(
                 members, now, show_helpers, max(0, width - 2) if width else 0, color,
-                settings, default_settings, template_errors, settings_for, local_host,
+                settings, default_settings, template_errors, settings_for, local_host, header,
             )
         )
     return out
@@ -435,6 +464,7 @@ def render_list(
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
+    header: bool = False,
 ) -> str:
     """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale".
 
@@ -449,7 +479,7 @@ def render_list(
     stale = [r for r in rows if r.stale]
     out = _section(
         current, now, show_helpers, group_by, width, color, settings, default_settings, template_errors,
-        settings_for, local_host,
+        settings_for, local_host, header,
     )
     if stale:
         out.append(_group_header("Stale", len(stale), width))
@@ -457,7 +487,7 @@ def render_list(
             f"  {line}"
             for line in _lines(
                 stale, now, show_helpers, max(0, width - 2) if width else 0, color,
-                settings, default_settings, template_errors, settings_for, local_host,
+                settings, default_settings, template_errors, settings_for, local_host, header,
             )
         )
     return "\n".join(out)

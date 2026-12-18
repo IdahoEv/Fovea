@@ -75,7 +75,7 @@ def _session_items(
     row = view.helper_row(session, runtime.running_check()(session), now, reading=reading, ctx=ctx)
     if session.get("role") != "helper":
         row = replace(row, kind="standalone", glyph=view.GLYPHS["standalone"])
-    return values.session_items(row, session)
+    return values.session_items(row, session, now)
 
 
 def _live_items(args: argparse.Namespace) -> tuple[values.Items, str] | None:

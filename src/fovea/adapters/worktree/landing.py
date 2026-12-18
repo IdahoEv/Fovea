@@ -127,6 +127,9 @@ def delete_branch_at(cwd: str | Path, branch: str, tip: str) -> str:
     when already gone, else the failure text."""
     if not git.branch_exists(cwd, branch):
         return ""
+    held = next((w.path for w in git.list_worktrees(cwd, git_dirs=False) if w.branch == branch), "")
+    if held:
+        return f"checked out at {held}"
     res = _git(cwd, "update-ref", "-d", f"refs/heads/{branch}", tip)
     if res.returncode != 0:
         return (res.stderr.strip().splitlines() or ["git update-ref -d failed"])[-1]

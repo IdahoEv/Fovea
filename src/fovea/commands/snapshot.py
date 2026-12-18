@@ -171,8 +171,18 @@ def gather(
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    lst = subparsers.add_parser("list", help="Workstreams, worktrees and sessions across hosts, most urgent first")
+    lst = subparsers.add_parser(
+        "list",
+        help="Workstreams, worktrees and sessions across hosts, most urgent first",
+        epilog=(
+            "Default columns: id, ticket, tags, status, memory, goal, last output. "
+            "The id column is accepted by `fovea show` (workstream ID, session ID, or worktree path) "
+            "and by `fovea jump` for session and workstream IDs only. `--header` prints a column header "
+            "aligned with the rows (blank in the kind-glyph column). `--json` exposes workstream_id and session_id."
+        ),
+    )
     lst.add_argument("--json", action="store_true")
+    lst.add_argument("--header", action="store_true", help="Print a column header row above the list")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
     lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR and host state")
     lst.add_argument("--project", default="", help="Only entries of this owner/repo")
@@ -181,7 +191,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst.add_argument("--width", type=int, default=None, help="Fit lines to this width (default: the terminal's)")
 
     show = subparsers.add_parser("show", help="Details of a workstream, session or worktree")
-    show.add_argument("id", nargs="?", default="", help="ws-<id>, <tool>-<native_id>, ticket ID/key, worktree branch; default: here")
+    show.add_argument(
+        "id", nargs="?", default="",
+        help="ws-<id>, <tool>-<native_id>, ticket ID/key, worktree branch/path (as in fovea list's id column); default: here",
+    )
     show.add_argument("--json", action="store_true")
     runtime.add_session_args(show)
     show.add_argument("--host", default="", help="The entry of the host whose ID starts with this")
@@ -220,7 +233,7 @@ def _pr_head(entry: WorkstreamEntry, pr_entry: dict[str, Any] | None) -> str:
 
 
 def _title_header(
-    found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, titled: bool,
+    found: dict[str, Any], ctx: SettingsContext | None, tree: TreeState | None, *, now: str, titled: bool,
     warned: set[str] | None = None,
 ) -> str | None:
     if not titled or ctx is None:
@@ -232,7 +245,7 @@ def _title_header(
         row = replace(detail.header_row(found), memory=str(found.get("memory") or "NA"))
         return screens.render_title(
             "rich_title" if rich else "simple_list", row, ctx,
-            tree=tree, rich=rich, width=budget,
+            tree=tree, rich=rich, width=budget, now=now,
         )
 
     try:
@@ -271,7 +284,7 @@ def _workstream_output(
         readings=data.host.readings, settings_fallback=ctx,
     )
     _attach_memory_detail(found, data.memory)
-    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
+    header = _title_header(found, ctx, tree, now=data.now, titled=titled, warned=warned)
     return found, detail.render_workstream_detail(found, shown=shown, header=header)
 
 
@@ -293,7 +306,7 @@ def _session_output(
     )
     _attach_memory_detail(found, data.memory)
     warned: set[str] = set()
-    header = _title_header(found, ctx, tree, titled=titled, warned=warned)
+    header = _title_header(found, ctx, tree, now=data.now, titled=titled, warned=warned)
     text = detail.render_session_detail(found, header=header)
     if entry is not None:
         found["workstream"], ws_text = _workstream_output(
@@ -316,7 +329,7 @@ def _worktree_output(
         readings=data.host.readings, ctx=ctx,
     )
     _attach_memory_detail(found, data.memory)
-    header = _title_header(found, ctx, tree, titled=titled)
+    header = _title_header(found, ctx, tree, now=data.now, titled=titled)
     return found, detail.render_worktree_detail(found, header=header)
 
 
@@ -361,6 +374,19 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
     label = triage.host_label(str(snapshot.get("host_id", "")))
     session = next((s for s in host.sessions if s.get("id") == args.id), None)
     entry = next((w for w in host.workstreams if w.id == args.id), None)
+    worktrees = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
+    matches = [
+        w for w in worktrees
+        if args.id and args.id in (
+            str(w.get("path", "")), str(w.get("branch", "")), Path(str(w.get("path", ""))).name
+        )
+    ]
+    if len(matches) > 1:
+        return runtime.fail(
+            f"{args.id} matches several worktrees: "
+            + ", ".join(str(w.get("path", "")) for w in matches)
+        )
+    worktree = matches[0] if matches else None
     if session is not None:
         found = detail.session_detail(
             session, running.get(args.id, "unknown"), now, resume_command, host=label,
@@ -373,8 +399,14 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
             host=label, readings=host.readings,
         )
         text = detail.render_workstream_detail(found)
+    elif worktree is not None:
+        here = view.open_sessions_in(str(worktree.get("path", "")), view.unlinked_sessions(host))
+        found = detail.worktree_detail(
+            worktree, here, running, now, resume_command, host=label, readings=host.readings,
+        )
+        text = detail.render_worktree_detail(found)
     else:
-        return runtime.fail(f"host {label} reported no workstream or session {args.id}")
+        return runtime.fail(f"host {label} reported no workstream or session {args.id} (nor worktree)")
     read_at = str(snapshot.get("read_at", ""))
     note = f"stale: last read {view.age(read_at, now) or '?'} ago\n" if stale else ""
     print(json.dumps(found, indent=2) if args.json else note + text)
@@ -476,7 +508,7 @@ def _list(args: argparse.Namespace) -> int:
     text = triage.render_list(
         rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
         settings=data.settings, default_settings=default_settings, template_errors=errors,
-        settings_for=data.resolver.display, local_host=host_id,
+        settings_for=data.resolver.display, local_host=host_id, header=args.header,
     )
     for error in errors:
         print(f"warning: {error}; that section uses the default row", file=sys.stderr)
@@ -484,13 +516,21 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
-def panel_titles(listing: Listing) -> dict[str, str]:
+def _panel_texts(listing: Listing, screen: str) -> dict[str, str]:
     flat = [r for row in listing.rows for r in (row, *row.helpers)]
-    titles = triage.lead_titles(
-        flat, listing.data.settings, listing.default_settings, settings_for=listing.data.resolver.display,
-        local_host=listing.host_id,
+    texts = triage.row_texts(
+        flat, screen, listing.data.settings, listing.default_settings, settings_for=listing.data.resolver.display,
+        local_host=listing.host_id, now=listing.data.now,
     )
-    return {panel.key_of(r): title for r, title in zip(flat, titles, strict=False)}
+    return {panel.key_of(r): text for r, text in zip(flat, texts, strict=False)}
+
+
+def panel_names(listing: Listing) -> dict[str, str]:
+    return _panel_texts(listing, "panel_row_name")
+
+
+def panel_details(listing: Listing) -> dict[str, str]:
+    return _panel_texts(listing, "panel_row_detail")
 
 
 def _snapshot(args: argparse.Namespace) -> int:

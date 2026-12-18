@@ -303,6 +303,8 @@ def index_errors(data: dict[str, Any]) -> list[str]:
     path = data.get("path")
     if not isinstance(path, str) or not path.startswith("/"):
         chk.errors.append(f"'path' must be an absolute path, got {path!r}")
+    chk.string("repo")
+    chk.string("common_dir")
     chk.time("updated_at", required=True)
     return chk.errors
 
