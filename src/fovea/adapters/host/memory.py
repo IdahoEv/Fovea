@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fovea.adapters import exec as ex
+from fovea.adapters.host import footprint
 from fovea.contracts import AgentSessionFacts, MemorySample
 
 EXIT_BLOCKED = 3
@@ -22,6 +23,7 @@ TOP_CMD = ["top", "-l", "1", "-stats", "pid,mem"]
 STOPPED_STATES = ("not_running", "removed")
 
 Runner = Callable[..., ex.CommandResult]
+_LIVE_RUN: Runner = ex.run
 
 _DARWIN_LEVELS = {"1": "normal", "2": "warn", "4": "critical"}
 _TOP_MEM_RE = re.compile(r"^(\d+(?:\.\d+)?)([BKMGT])[+-]?$", re.IGNORECASE)
@@ -178,11 +180,19 @@ def sample_footprint(
     run: Runner = ex.run,
     platform: str | None = None,
     env: Mapping[str, str] | None = None,
+    load_reader: Callable[[], footprint.Reader | None] | None = None,
 ) -> dict[int, int]:
-    """Per-PID `phys_footprint` in KB on macOS for tracked PIDs; `{}` when unavailable."""
+    """Per-PID `phys_footprint` in KB on macOS for tracked PIDs; `{}` when unavailable. A PID that can't be
+    read is left out, so its resident size stands in. `top` takes about a second, so it is only the fallback."""
     pid_set = set(pids)
     if not pid_set or (platform or sys.platform) != "darwin":
         return {}
+    source_env = os.environ if env is None else env
+    # PIDs from a fixture or an injected runner say nothing about this host's processes.
+    live = run is _LIVE_RUN and not source_env.get("MEM_GUARD_PS_FIXTURE")
+    reader = (load_reader or footprint.libproc_reader)() if live else None
+    if reader is not None:
+        return {pid: kb for pid in pid_set if (kb := reader(pid)) is not None}
     out = _exec_stdout(TOP_CMD, run=run, env=env)
     if out is None:
         return {}
@@ -570,16 +580,22 @@ def sample_memory(
     run: Runner = ex.run,
     platform: str | None = None,
     env: Mapping[str, str] | None = None,
+    sessions_only: bool = False,
 ) -> MemorySample:
     """Attribute memory per distinct session process tree and sample host pressure.
 
     Sessions without a live distinct client/worker PID here (or sharing a server/daemon PID whose
     RSS cannot be split, or whose recorded start time shows the PID was reused) receive `None` in
     `per_session_rss_mb` (rendered as `'NA'`), while shared servers and untracked agent trees still
-    count once in `total_agent_rss_mb`.
+    count once in `total_agent_rss_mb`. With `sessions_only`, only `per_session_rss_mb` is meaningful:
+    host pressure and agents outside `sessions` are not read.
     """
     source_env = os.environ if env is None else env
-    host = read_host(run=run, platform=platform, env=source_env)
+    host = (
+        HostPressure("unknown", None, 0, "not read")
+        if sessions_only
+        else read_host(run=run, platform=platform, env=source_env)
+    )
     procs = sample_processes(run=run, env=source_env)
     per_session: dict[str, int | None] = {_session_id(s): None for s in sessions}
 
@@ -615,7 +631,8 @@ def sample_memory(
         roots.append(Root(pid=pid, label=f"shared pid {pid}", source="shared"))
 
     known_pids = {r.pid for r in roots}
-    for pid in discover_agent_roots(procs, known_pids, cfg.agent_names):
+    others = [] if sessions_only else discover_agent_roots(procs, known_pids, cfg.agent_names)
+    for pid in others:
         name = agent_name_of(procs[pid].name, cfg.agent_names) or _basename(procs[pid].name)
         roots.append(Root(pid=pid, label=f"{name} pid {pid}", source="unmanaged"))
 

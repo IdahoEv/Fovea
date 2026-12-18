@@ -83,7 +83,7 @@ def _memory_values(data: Gathered) -> dict[str, str]:
     if not any(fact.pid is not None for fact in facts):
         return {sid: "NA" for sid in ids}
     try:
-        sample = host_memory.sample_memory(facts)
+        sample = host_memory.sample_memory(facts, sessions_only=True)
         return {sid: host_memory.session_memory(sample, sid) for sid in ids}
     except Exception:
         return {sid: "NA" for sid in ids}
