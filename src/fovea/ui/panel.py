@@ -33,6 +33,7 @@ def _entry(row: Row, now: str, titles: Mapping[str, str], local_host: str) -> di
         "detail_id": _detail_id(row, local_host),
         "session_id": row.session_id,
         "host": row.host,
+        "project": row.project,
         "glyph": row.glyph,
         "agent": row.agent,
         "title": title or default,

@@ -8,6 +8,7 @@ from pathlib import Path
 
 MODS = ("fovea", "fovea-footer")
 FILES = ("mod.json", "main.js")
+SHARED = (("fovea", "triage-panel.js"),)
 
 
 def config_dir(env: Mapping[str, str] | None = None) -> Path | None:
@@ -19,8 +20,6 @@ def config_dir(env: Mapping[str, str] | None = None) -> Path | None:
 
 
 def mod_files(clone: Path, directory: Path) -> list[tuple[Path, str]]:
-    return [
-        (directory / "mods" / mod / name, (clone / "assets" / "herdr" / mod / name).read_text(encoding="utf-8"))
-        for mod in MODS
-        for name in FILES
-    ]
+    sources = [(mod, clone / "assets" / "herdr" / mod / name) for mod in MODS for name in FILES]
+    sources += [(mod, clone / "assets" / "js" / name) for mod, name in SHARED]
+    return [(directory / "mods" / mod / source.name, source.read_text(encoding="utf-8")) for mod, source in sources]

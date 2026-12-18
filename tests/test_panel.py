@@ -55,6 +55,19 @@ def test_grouping_gives_one_titled_section_per_host() -> None:
     assert found["hosts"] == ["4f1c2a9e", "9b8a7c6d"] and found["projects"] == ["acme/widget"]
 
 
+def test_every_entry_and_helper_names_its_project() -> None:
+    linked = {"workstream_id": "ws-0123456789ab"}
+    snap = snapshot(
+        LOCAL, [session("lead", role="lead", **linked), session("h", role="helper", **linked)],
+        workstreams=[workstream("ws-0123456789ab")], projects={"ws-0123456789ab": "acme/widget"},
+    )
+
+    [entry] = model(snap)["sections"][0]["entries"]
+
+    assert entry["project"] == "acme/widget"
+    assert [h["project"] for h in entry["helpers"]] == ["acme/widget"]
+
+
 def test_helpers_are_collapsed_unless_they_need_you() -> None:
     linked = {"workstream_id": "ws-0123456789ab"}
     snap = snapshot(

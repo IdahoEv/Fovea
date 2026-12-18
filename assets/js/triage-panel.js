@@ -1,0 +1,107 @@
+// State of a Triage List panel, for any UI: the last good read, the filter, and which request is current.
+// The UI supplies `run(args)`, resolving to { code, stdout, stderr } of one `fovea` command.
+
+export const GROUPS = ["", "project", "host"];
+
+const next = (values, current) => values[(values.indexOf(current) + 1) % values.length];
+
+// Mirrors `fovea panel --group-by --project --host`, so a click needs no new read.
+export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
+  const matches = (entry) => (!project || entry.project === project) && (!host || entry.host === host);
+  const groups = new Map();
+  const stale = [];
+  for (const entry of data.sections.flatMap((section) => section.entries).filter(matches)) {
+    if (entry.stale) {
+      stale.push(entry);
+      continue;
+    }
+    const title = group ? entry[group] || `(no ${group})` : "";
+    if (!groups.has(title)) groups.set(title, []);
+    groups.get(title).push(entry);
+  }
+  const sections = [...groups].map(([title, entries]) => ({ title, stale: false, entries }));
+  return stale.length ? [...sections, { title: "Stale", stale: true, entries: stale }] : sections;
+}
+
+export class TriagePanel {
+  constructor(run) {
+    this.run = run;
+    this.data = null;
+    this.error = "";
+    this.notice = null;
+    this.detail = null;
+    this.filter = { group: "", project: "", host: "" };
+    this.refreshing = false;
+    this.jumps = 0;
+    this.shows = 0;
+  }
+
+  async fovea(args) {
+    const result = await this.run(args);
+    if (result.code !== 0) throw new Error(result.stderr.trim() || `fovea ${args[0]} failed`);
+    return result.stdout;
+  }
+
+  // False when another refresh is still running; that one's result stands.
+  async refresh() {
+    if (this.refreshing) return false;
+    this.refreshing = true;
+    try {
+      this.data = JSON.parse(await this.fovea(["panel"]));
+      this.error = "";
+    } catch (e) {
+      this.error = String(e.message ?? e);
+    } finally {
+      this.refreshing = false;
+    }
+    return true;
+  }
+
+  sections() {
+    return this.data ? sectionsOf(this.data, this.filter) : [];
+  }
+
+  cycle(name) {
+    const values = name === "group" ? GROUPS : ["", ...(this.data?.[`${name}s`] ?? [])];
+    this.filter[name] = next(values, this.filter[name]);
+  }
+
+  // The terminal to open, "" when there is a notice to read instead, or null when a later click took over.
+  async jump(entry) {
+    // A remote check is slow; an earlier click must not take focus from a later one.
+    const asked = ++this.jumps;
+    const note = (lines) => {
+      this.notice = { title: entry.title, lines };
+      return "";
+    };
+    if (!entry.session_id) return note(["no session to jump to"]);
+    try {
+      const target = JSON.parse(await this.fovea(["jump", entry.session_id, "--host", entry.host, "--json"]));
+      if (asked !== this.jumps) return null;
+      if (!target.terminal) return note([target.reason, target.warning, target.command].filter(Boolean));
+      this.notice = null;
+      return target.terminal;
+    } catch (e) {
+      return asked === this.jumps ? note([String(e.message ?? e)]) : null;
+    }
+  }
+
+  // False when a later request, or closing the detail, made this one moot.
+  async show(entry) {
+    const asked = ++this.shows;
+    let detail;
+    try {
+      detail = await this.fovea(["show", entry.detail_id, "--host", entry.host]);
+    } catch (e) {
+      detail = String(e.message ?? e);
+    }
+    if (asked !== this.shows) return false;
+    this.detail = detail;
+    return true;
+  }
+
+  closeDetail() {
+    this.shows++;
+    this.detail = null;
+  }
+}

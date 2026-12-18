@@ -1,19 +1,11 @@
-// The Fovea Triage List. `fovea panel` decides rows, order and text; this draws them and asks
-// `fovea jump` and `fovea show` when you pick one. It changes no work and no records.
+// The Fovea Triage List in herdr. `fovea panel` decides rows, order and text, `triage-panel.js` keeps the
+// state, and this draws it. It changes no work and no records.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, panes, run, theme, window as appWindow } from "herdr";
+import { TriagePanel } from "./triage-panel.js";
 
-const GROUPS = ["", "project", "host"];
 const REFRESH_MS = 10000;
-
-async function fovea(args) {
-  const result = await exec("fovea", args, { timeout: 60000 });
-  if (result.code !== 0) throw new Error(result.stderr.trim() || `fovea ${args[0]} failed`);
-  return result.stdout;
-}
-
-const next = (values, current) => values[(values.indexOf(current) + 1) % values.length];
 
 // A terminal without a pane, such as a sub-agent, can only be peeked at.
 function open(terminal) {
@@ -24,16 +16,8 @@ function open(terminal) {
 
 export default class Triage extends View {
   init(_props, cx) {
-    this.data = null;
-    this.error = "";
-    this.notice = null;
-    this.detail = null;
+    this.panel = new TriagePanel((args) => exec("fovea", args, { timeout: 60000 }));
     this.expanded = new Set();
-    this.filter = { group: "", project: "", host: "" };
-    this.busy = false;
-    this.again = false;
-    this.jumps = 0;
-    this.shows = 0;
     if (checking()) return;
     cx.timer.every(REFRESH_MS, (cx) => {
       if (appWindow()?.visible !== false) this.refresh(cx);
@@ -42,77 +26,23 @@ export default class Triage extends View {
   }
 
   refresh(cx) {
-    if (this.busy) {
-      this.again = true;
-      return;
-    }
-    this.busy = true;
     cx.spawn(async (cx) => {
-      const { group, project, host } = this.filter;
-      const args = ["panel"];
-      if (group) args.push("--group-by", group);
-      if (project) args.push("--project", project);
-      if (host) args.push("--host", host);
-      try {
-        this.data = JSON.parse(await fovea(args));
-        this.error = "";
-      } catch (e) {
-        this.error = String(e.message ?? e);
-        this.data = null;
-      }
-      this.busy = false;
-      cx.notify();
-      if (this.again) {
-        this.again = false;
-        this.refresh(cx);
-      }
+      if (await this.panel.refresh()) cx.notify();
     });
   }
 
-  setFilter(name, values, cx) {
-    this.filter[name] = next(values, this.filter[name]);
-    this.refresh(cx);
-    cx.notify();
-  }
-
   jump(entry, cx) {
-    if (!entry.session_id) {
-      this.notice = { title: entry.title, lines: ["no session to jump to"] };
-      return cx.notify();
-    }
-    // A remote check is slow; an earlier click must not take focus from a later one.
-    const asked = ++this.jumps;
     cx.spawn(async (cx) => {
-      try {
-        const target = JSON.parse(await fovea(["jump", entry.session_id, "--host", entry.host, "--json"]));
-        if (asked !== this.jumps) return;
-        if (target.terminal) {
-          this.notice = null;
-          open(target.terminal);
-        } else {
-          const lines = [target.reason, target.warning, target.command].filter(Boolean);
-          this.notice = { title: entry.title, lines };
-        }
-      } catch (e) {
-        if (asked !== this.jumps) return;
-        this.notice = { title: entry.title, lines: [String(e.message ?? e)] };
-      }
+      const terminal = await this.panel.jump(entry);
+      if (terminal === null) return;
+      if (terminal) open(terminal);
       cx.notify();
     });
   }
 
   show(entry, cx) {
-    const asked = ++this.shows;
     cx.spawn(async (cx) => {
-      let detail;
-      try {
-        detail = await fovea(["show", entry.detail_id, "--host", entry.host]);
-      } catch (e) {
-        detail = String(e.message ?? e);
-      }
-      if (asked !== this.shows) return;
-      this.detail = detail;
-      cx.notify();
+      if (await this.panel.show(entry)) cx.notify();
     });
   }
 
@@ -170,30 +100,28 @@ export default class Triage extends View {
   }
 
   toolbar(t) {
-    const { group, project, host } = this.filter;
+    const { group, project, host } = this.panel.filter;
+    const choice = (name, value) =>
+      this.button(t, name, `${name}: ${value}`, (cx) => {
+        this.panel.cycle(name);
+        cx.notify();
+      });
     return h_flex()
       .gap(4)
       .px(8)
       .py(4)
       .text_size(11)
-      .child(this.button(t, "group", `group: ${group || "none"}`, (cx) => this.setFilter("group", GROUPS, cx)))
-      .child(
-        this.button(t, "project", `project: ${project || "all"}`, (cx) =>
-          this.setFilter("project", ["", ...(this.data?.projects ?? [])], cx),
-        ),
-      )
-      .child(
-        this.button(t, "host", `host: ${host || "all"}`, (cx) =>
-          this.setFilter("host", ["", ...(this.data?.hosts ?? [])], cx),
-        ),
-      );
+      .child(choice("group", group || "none"))
+      .child(choice("project", project || "all"))
+      .child(choice("host", host || "all"));
   }
 
   body(t) {
-    if (this.error) return [div().px(8).text_color(t.blocked).child(this.error)];
-    if (!this.data) return [div().px(8).text_color(t.muted).child("Reading…")];
-    const sections = this.data.sections;
-    if (!sections.length) return [div().px(8).text_color(t.muted).child("Nothing open.")];
+    const { data, error } = this.panel;
+    const muted = (text) => [div().px(8).text_color(t.muted).child(text)];
+    if (!data) return error ? [] : muted("Reading…");
+    const sections = this.panel.sections();
+    if (!sections.length) return muted("Nothing open.");
     return sections.flatMap((section, i) => [
       ...(section.title
         ? [div().px(8).pt(8).text_size(11).text_color(t.dim).child(`${section.title} (${section.entries.length})`)]
@@ -205,13 +133,13 @@ export default class Triage extends View {
   render() {
     const t = theme();
     const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground);
-    if (this.detail !== null) {
+    const { detail, error, notice } = this.panel;
+    if (detail !== null) {
       return root
         .child(
           h_flex().px(8).py(4).child(
             this.button(t, "back", "← list", (cx) => {
-              this.shows++;
-              this.detail = null;
+              this.panel.closeDetail();
               cx.notify();
             }),
           ),
@@ -224,12 +152,12 @@ export default class Triage extends View {
             .overflow_y_scroll()
             .px(8)
             .text_size(12)
-            .children(this.detail.split("\n").map((line) => div().child(line || " "))),
+            .children(detail.split("\n").map((line) => div().child(line || " "))),
         );
     }
-    const notice = this.notice;
     return root
       .child(this.toolbar(t))
+      .children(error ? [div().px(8).py(4).text_color(t.blocked).child(error)] : [])
       .child(v_flex().id("list").flex_1().min_h(0).overflow_y_scroll().px(4).children(this.body(t)))
       .children(
         notice
@@ -242,7 +170,7 @@ export default class Triage extends View {
                 .border_color(t.border)
                 .text_size(11)
                 .on_click((_e, cx) => {
-                  this.notice = null;
+                  this.panel.notice = null;
                   cx.notify();
                 })
                 .child(div().font_semibold().child(`${notice.title} (click to close)`))
