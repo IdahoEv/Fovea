@@ -194,10 +194,10 @@ def test_list_table_header_omits_columns_empty_on_every_row() -> None:
     assert table.lines == ["opencode-ses_1"]
 
 
-def test_list_table_can_omit_fields_shown_elsewhere() -> None:
-    ctx = settings('ui:\n  templates:\n    list_row: ["{id}", "{attention}{tags}", "{goal}"]\n')
-    table = screens.render_list_table([helper_row()], ctx, omit=("attention", "tags"))
-    assert table.lines == ["check redirects"]
+def test_default_panel_row_name() -> None:
+    ctx = settings()
+    assert screens.render_title("panel_row_name", helper_row(memory="~90 MB"), ctx) == "check redirects ~90 MB"
+    assert screens.render_title("panel_row_name", helper_row(), ctx) == "check redirects NA"
 
 
 def test_list_row_id_is_the_actionable_identifier() -> None:

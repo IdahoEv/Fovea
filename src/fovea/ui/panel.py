@@ -6,8 +6,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from fovea.ui import tags as tag_rules
-from fovea.ui.triage import GROUP_KEYS, outcome_text, status_note, status_text
-from fovea.ui.view import Row
+from fovea.ui.triage import GROUP_KEYS, outcome_text, status_text
+from fovea.ui.view import Row, age
 
 
 def key_of(row: Row) -> str:
@@ -25,8 +25,24 @@ def _detail_id(row: Row, local_host: str) -> str:
     return row.workstream_id or row.session_id
 
 
-def _entry(row: Row, now: str, titles: Mapping[str, str], local_host: str) -> dict[str, Any]:
-    title = titles.get(key_of(row), "").strip()
+def _label(row: Row) -> str:
+    if row.ticket:
+        return row.ticket
+    if not row.role or row.role == "implement":
+        return ""
+    return row.role.capitalize()
+
+
+def _last_seen(row: Row, now: str) -> str:
+    if row.status_since:
+        return age(row.status_since, now)
+    if row.stale and row.read_at:
+        return age(row.read_at, now)
+    return ""
+
+
+def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dict[str, Any]:
+    name = names.get(key_of(row), "").strip()
     return {
         "key": key_of(row),
         "detail_id": _detail_id(row, local_host),
@@ -36,11 +52,15 @@ def _entry(row: Row, now: str, titles: Mapping[str, str], local_host: str) -> di
         "glyph": row.glyph,
         "agent": row.agent,
         "tool": row.tool,
+        "role": row.role,
+        "ticket": row.ticket,
+        "label": _label(row),
         "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
         "tags": tag_rules.format_tags([t for t in row.tags if t != "!"]),
-        "title": title or row.name,
-        # A `list_row` template shows the status itself, so only what it leaves out follows it.
-        "status": status_note(row, now) if title else status_text(row, now),
+        "name": name or row.name,
+        "state": row.status,
+        "status": status_text(row, now),
+        "last_seen": _last_seen(row, now),
         "summary": row.summary,
         "outcome": outcome_text(row, now),
         "needs_you": bool(row.alerts) or row.ready_to_merge,
@@ -48,7 +68,7 @@ def _entry(row: Row, now: str, titles: Mapping[str, str], local_host: str) -> di
         "stale": row.stale,
         "terminal": row.terminal,
         "helpers": [
-            {**_entry(h, now, titles, local_host), "always_shown": bool(h.alerts)} for h in row.helpers
+            {**_entry(h, now, names, local_host), "always_shown": bool(h.alerts)} for h in row.helpers
         ],
     }
 
@@ -60,7 +80,7 @@ def model(
     group_by: str = "",
     project: str = "",
     host: str = "",
-    titles: Mapping[str, str] | None = None,
+    names: Mapping[str, str] | None = None,
     local_host: str = "",
 ) -> dict[str, Any]:
     """Filter choices come from every row, so a filter can always be changed back."""
@@ -78,7 +98,7 @@ def model(
         "projects": sorted({r.project for r in rows if r.project}),
         "hosts": sorted({r.host for r in rows if r.host}),
         "sections": [
-            {"title": title, "stale": old, "entries": [_entry(r, now, titles or {}, local_host) for r in members]}
+            {"title": title, "stale": old, "entries": [_entry(r, now, names or {}, local_host) for r in members]}
             for title, old, members in sections
         ],
     }

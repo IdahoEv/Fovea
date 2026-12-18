@@ -50,6 +50,7 @@ export default class Triage extends View {
     this.notice = null;
     this.detail = null;
     this.expanded = new Set();
+    this.showDetail = false;
     this.filter = { group: "", project: "", host: "" };
     this.busy = false;
     this.again = false;
@@ -98,7 +99,7 @@ export default class Triage extends View {
 
   jump(entry, cx) {
     if (!entry.session_id) {
-      this.notice = { title: entry.title, lines: ["no session to jump to"] };
+      this.notice = { title: entry.name, lines: ["no session to jump to"] };
       return cx.notify();
     }
     // A remote check is slow; an earlier click must not take focus from a later one.
@@ -112,11 +113,11 @@ export default class Triage extends View {
           open(target.terminal);
         } else {
           const lines = [target.reason, target.warning, target.command].filter(Boolean);
-          this.notice = { title: entry.title, lines };
+          this.notice = { title: entry.name, lines };
         }
       } catch (e) {
         if (asked !== this.jumps) return;
-        this.notice = { title: entry.title, lines: [String(e.message ?? e)] };
+        this.notice = { title: entry.name, lines: [String(e.message ?? e)] };
       }
       cx.notify();
     });
@@ -152,6 +153,14 @@ export default class Triage extends View {
       .child(label);
   }
 
+  statusGlyph(t, state) {
+    if (state === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
+    if (state === "waiting" || state === "blocked") return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
+    if (state === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
+    if (state === "ended" || state === "done") return div().size(7).mx(3).flex_none().rounded(4).bg(t.done ?? t.dim);
+    return div().size(7).mx(3).flex_none().rounded(4).bg(t.dim + "00");
+  }
+
   entry(t, entry, depth, path) {
     const helpers = entry.helpers ?? [];
     const open = this.expanded.has(entry.key);
@@ -163,6 +172,7 @@ export default class Triage extends View {
     const head = h_flex()
       .gap(6)
       .items_center()
+      .child(div().w(12).flex_none().text_center().font_semibold().text_color(t.blocked).child(entry.attention ? "!" : ""))
       .child(
         div()
           .size(16)
@@ -182,9 +192,9 @@ export default class Triage extends View {
           .justify_center()
           .when(Boolean(pic), (el) => el.child(pic)),
       )
-      .child(div().w(20).flex_none().text_color(color).child(entry.attention ?? ""))
+      .child(div().w(72).flex_none().truncate().text_color(color).child(entry.label ?? ""))
       .child(div().w(110).flex_none().truncate().text_color(color).child(entry.tags ?? ""))
-      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(color).child(entry.title))
+      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(color).child(entry.name ?? ""))
       .children(
         helpers.length
           ? [
@@ -195,6 +205,17 @@ export default class Triage extends View {
               }),
             ]
           : [],
+      )
+      .child(div().w(36).flex_none().text_right().text_size(11).text_color(t.dim).child(entry.last_seen ?? ""))
+      .child(
+        div()
+          .size(16)
+          .flex_none()
+          .flex()
+          .items_center()
+          .justify_center()
+          .when(Boolean(entry.status), (el) => el.tooltip(entry.status))
+          .child(this.statusGlyph(t, entry.state)),
       )
       .children(entry.detail_id ? [this.button(t, `d-${id}`, "ⓘ", (cx) => this.show(entry, cx))] : []);
     const rest = [entry.status, entry.summary, entry.outcome].filter(Boolean).join("  ");
@@ -208,7 +229,9 @@ export default class Triage extends View {
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.jump(entry, cx))
       .child(head)
-      .child(div().truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(rest));
+      .when(this.showDetail && Boolean(rest), (el) =>
+        el.child(div().truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(rest)),
+      );
     return [row, ...shown.flatMap((h) => this.entry(t, h, depth + 1, id))];
   }
 
@@ -229,6 +252,12 @@ export default class Triage extends View {
         this.button(t, "host", `host: ${host || "all"}`, (cx) =>
           this.setFilter("host", ["", ...(this.data?.hosts ?? [])], cx),
         ),
+      )
+      .child(
+        this.button(t, "detail", `detail: ${this.showDetail ? "on" : "off"}`, (cx) => {
+          this.showDetail = !this.showDetail;
+          cx.notify();
+        }),
       );
   }
 

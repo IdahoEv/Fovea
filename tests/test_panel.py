@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from fovea.ui import jump, panel, triage
+from fovea.ui.view import Row
 
 NOW = "2026-12-16T10:00:00Z"
 LOCAL = "4f1c2a9e0b7d4c3e8a6f5b2d1c0e9f8a"
@@ -56,6 +57,33 @@ def test_entries_carry_attention_and_non_alert_tags_separately() -> None:
     assert (entry["attention"], entry["tags"], entry["tool"], entry["kind"]) == ("[!]", "[TALK]", "claude", "standalone")
 
 
+def test_role_carries_session_purpose_and_label_prefers_ticket() -> None:
+    found = model(snapshot(LOCAL, [session("a", purpose="governor")]))
+    [session_entry] = found["sections"][0]["entries"]
+    row = Row(kind="workstream", glyph="≋", agent="claude", name="add widget", tags=(), status="working", group=6,
+              role="implement", ticket="Is7")
+    [workstream_entry] = panel.model([row], NOW)["sections"][0]["entries"]
+
+    assert (session_entry["role"], session_entry["ticket"], session_entry["label"]) == ("governor", "", "Governor")
+    assert (workstream_entry["role"], workstream_entry["ticket"], workstream_entry["label"]) == (
+        "implement", "Is7", "Is7"
+    )
+
+
+def test_workstream_and_helper_roles_come_from_their_sessions() -> None:
+    linked = {"workstream_id": "ws-0123456789ab"}
+    snap = snapshot(
+        LOCAL,
+        [session("lead", role="lead", purpose="implement", **linked),
+         session("h1", role="helper", purpose="talk", **linked)],
+    )
+    snap["workstreams"] = [workstream("ws-0123456789ab")]
+
+    [entry] = model(snap)["sections"][0]["entries"]
+
+    assert (entry["role"], entry["helpers"][0]["role"]) == ("implement", "talk")
+
+
 def test_grouping_gives_one_titled_section_per_host() -> None:
     found = model(snapshot(LOCAL, [session("a")]), snapshot(REMOTE, [session("b")]), group_by="host")
 
@@ -99,6 +127,7 @@ def test_unlinked_worktrees_are_told_apart_by_host_and_only_local_ones_have_deta
     entries = {e["host"]: e for s in found["sections"] for e in s["entries"]}
     assert entries[LOCAL[:8]]["key"] != entries[REMOTE[:8]]["key"]
     assert (entries[LOCAL[:8]]["detail_id"], entries[REMOTE[:8]]["detail_id"]) == ("/w/loose", "")
+    assert entries[LOCAL[:8]]["label"] == ""
 
 
 def test_stale_entries_form_their_own_section_without_a_terminal() -> None:
@@ -114,10 +143,18 @@ def test_stale_entries_form_their_own_section_without_a_terminal() -> None:
     assert current["entries"][0]["stale"] is False
 
 
-def test_the_entry_title_uses_the_list_row_titles_given() -> None:
-    found = model(snapshot(LOCAL, [session("a")]), titles={f"{LOCAL[:8]}:claude-a": "Is7  custom"})
+def test_the_entry_name_uses_the_panel_row_name_given() -> None:
+    found = model(snapshot(LOCAL, [session("a")]), names={f"{LOCAL[:8]}:claude-a": "Is7  custom"})
 
-    assert found["sections"][0]["entries"][0]["title"] == "Is7  custom"
+    assert found["sections"][0]["entries"][0]["name"] == "Is7  custom"
+
+
+def test_entries_carry_state_last_seen_and_status_text() -> None:
+    snap = snapshot(LOCAL, [session("a", activity={"value": "working", "updated_at": "2026-12-16T09:40:00Z"})])
+
+    [entry] = model(snap)["sections"][0]["entries"]
+
+    assert (entry["state"], entry["last_seen"], entry["status"]) == ("working", "20m", "working 20m")
 
 
 def resume(tool: str, native: str) -> str:

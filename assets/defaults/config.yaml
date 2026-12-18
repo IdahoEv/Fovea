@@ -124,6 +124,7 @@ ui:
     simple_list: "{kind.helper}{attention}{tags} {ticket?} {goal<} {memory}"
     rich_title: "{kind.helper}{attention}{tags} {project?} {ticket?} {goal<} {memory} {pr?} {git.sync?}"
     list_row: ["{id}", "{ticket}", "{attention}{tags}", "{status}", "{memory}", "{goal<}", "{last_output.text<}"]
+    panel_row_name: "{goal} {memory}"
 
 telemetry:
   enabled: true

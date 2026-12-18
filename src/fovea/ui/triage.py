@@ -17,7 +17,7 @@ from fovea.record.query import (
 from fovea.settings.layers import SettingsContext
 from fovea.ui import join
 from fovea.ui import tags as tag_rules
-from fovea.ui.screens import ListTable, ScreenTemplateError, render_list_table
+from fovea.ui.screens import ListTable, ScreenTemplateError, render_list_table, render_title
 from fovea.ui.snapshot import SCHEMA_VERSION
 from fovea.ui.templates import TemplateSyntaxError
 from fovea.ui.view import (
@@ -330,7 +330,6 @@ def lead_table(
     local_host: str = "",
     *,
     header: bool = False,
-    omit: Sequence[str] = (),
 ) -> ListTable:
     """Each row's `list_row` template output, or nothing when the template can't be used."""
     if not rows:
@@ -338,26 +337,34 @@ def lead_table(
     ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row in rows]
     fallback = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
     try:
-        return render_list_table(rows, fallback, row_contexts=ctxs, header=header, omit=omit)
+        return render_list_table(rows, fallback, row_contexts=ctxs, header=header)
     except (ScreenTemplateError, TemplateSyntaxError) as exc:
         _report(template_errors, exc)
         return ListTable("", [])
 
 
-def lead_titles(
+def row_texts(
     rows: list[Row],
+    screen: str,
     settings: Mapping[str, SettingsContext] | None = None,
     default_settings: SettingsContext | None = None,
     template_errors: list[str] | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
-    *,
-    omit: Sequence[str] = (),
 ) -> list[str]:
-    """Each row's `list_row` template output, or nothing when the template can't be used."""
-    return lead_table(
-        rows, settings, default_settings, template_errors, settings_for, local_host, omit=omit
-    ).lines
+    """Each row rendered through the named screen template, or empty where the template can't be used."""
+    if not rows:
+        return []
+    ctxs = [_ctx_for(row, settings, default_settings, settings_for, local_host) for row in rows]
+    fallback = default_settings or next((c for c in ctxs if c is not None), SettingsContext(layers=()))
+    out: list[str] = []
+    for row, ctx in zip(rows, ctxs, strict=True):
+        try:
+            out.append(render_title(screen, row, ctx or fallback))
+        except (ScreenTemplateError, TemplateSyntaxError) as exc:
+            _report(template_errors, exc)
+            out.append("")
+    return out
 
 
 def _lines(

@@ -474,13 +474,13 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
-def panel_titles(listing: Listing) -> dict[str, str]:
+def panel_names(listing: Listing) -> dict[str, str]:
     flat = [r for row in listing.rows for r in (row, *row.helpers)]
-    titles = triage.lead_titles(
-        flat, listing.data.settings, listing.default_settings, settings_for=_safe_settings,
-        local_host=listing.host_id, omit=("attention", "tags"),
+    names = triage.row_texts(
+        flat, "panel_row_name", listing.data.settings, listing.default_settings, settings_for=_safe_settings,
+        local_host=listing.host_id,
     )
-    return {panel.key_of(r): title for r, title in zip(flat, titles, strict=False)}
+    return {panel.key_of(r): name for r, name in zip(flat, names, strict=False)}
 
 
 def _snapshot(args: argparse.Namespace) -> int:

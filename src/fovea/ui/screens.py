@@ -99,6 +99,7 @@ def entry_values(
         "kind.long": row.kind,
         "pr": f"PR #{row.pr}" if row.pr else "",
         "project": row.project.rsplit("/", 1)[-1],
+        "role": row.role,
         "status": row.status,
         "summary": row.summary,
         "tags": tag_rules.format_tags([t for t in row.tags if t != "!"]),
@@ -176,7 +177,6 @@ def render_list_table(
     *,
     row_contexts: Sequence[SettingsContext | None] | None = None,
     header: bool = False,
-    omit: Sequence[str] = (),
 ) -> ListTable:
     """Each entry of the `list_row` template is a column; a column empty on every row is left out."""
     specs: list[tuple[list[str], str, list[str]]] = []
@@ -187,8 +187,6 @@ def render_list_table(
         template, separator = _line_template("list_row", ctx, COLUMN_GAP)
         columns = [template] if isinstance(template, str) else template
         values = {**entry_values(row), "row": TemplateValue(str(number))}
-        for key in omit:
-            values.pop(key, None)
         labels = [_column_label(column) for column in columns] if header else []
         specs.append(([render_line([column], values) for column in columns], separator, labels))
     if not specs:
