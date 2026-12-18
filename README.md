@@ -15,6 +15,14 @@
 
 Fovea is an an agentic development workflow for maximizing your most limited resource:  human attention. When coding with a fleet, keeping your agents unblocked and applying your judgment efficiently is your bottleneck.
 
+## FOVEA IS PRE-RELEASE
+
+Fovea is not ready for others to use yet. Feel free to poke around the code for ideas, or see the older version of these concepts in my [dotfiles](https://github.com/IdahoEv/dotfiles/).
+
+### Latest news
+
+- 2026-12-18: As of this morning, I have just begun dogfooding Fovea on its own development. Basic functionality and workstream orchestration work in Claude Code and OpenCode, but the UI layer is still extremely rough. Codex and Antigravity adapters are planned next, after the UI gets a little more polish. And after that, cross-host communication to manage fleets running on multiple hosts. Around that point I may consider a first release. See docs/fovea-roadmap.md for more detials.
+
 ## Core Design Principles
 
 - Maximize efficient use of the developer's attention
