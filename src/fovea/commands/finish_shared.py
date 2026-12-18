@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
@@ -40,6 +40,8 @@ class FinishRequest:
     tool: str = ""
     reporter: Reporter = field(default_factory=default_reporter)
     delete_remote: bool = False
+    prune_session_ids: tuple[str, ...] = ()
+    prune_session_links: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)

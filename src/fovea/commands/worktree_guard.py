@@ -72,7 +72,9 @@ def inspect_attachments(
 ) -> Attachments:
     resolved = _resolved(folder)
     entries = tuple(
-        entry for entry in host.workstreams if entry.path and _resolved(entry.path) == resolved
+        entry for entry in host.workstreams
+        if entry.path and _resolved(entry.path) == resolved
+        and not (isinstance(entry.cleanup, dict) and entry.cleanup.get("unrecorded"))
     )
     record = next((entry.record for entry in entries if entry.record is not None), None)
     record_error = next(

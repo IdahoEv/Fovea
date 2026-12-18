@@ -688,7 +688,8 @@ def test_prune_cleanup_retries_finish_kept_session_cleanup_after_failure(
 
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
     pending = query.read_index(ws["id"])
-    assert pending is not None and pending["cleanup"]["handler"] == "sessions"
+    assert pending is not None and pending["cleanup"]["handler"] == "finish"
+    assert pending["cleanup"]["session_ids"] == [sid]
     assert query.read_session(sid) is not None
 
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
@@ -796,7 +797,7 @@ def test_prune_cleanup_stops_and_destroys_a_recorded_workstreams_alerting_sessio
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 0
 
     out = capsys.readouterr().out
-    assert f"REMOVED {BRANCH}" in out and f"fovea dismiss {sid}" in out
+    assert f"REMOVED {BRANCH}" in out
     assert not wt.exists() and query.read_index(ws["id"]) is None
     assert query.read_session(sid) is None
     assert closes == [(ws["id"], "finished")]
@@ -922,7 +923,7 @@ def test_drop_closes_a_pending_session_cleanup_and_destroys_kept_sessions(
     monkeypatch.setattr("fovea.lifecycle.close.close_sessions", fail_once)
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
     pending = query.read_index(ws["id"])
-    assert pending is not None and pending["cleanup"]["handler"] == "sessions"
+    assert pending is not None and pending["cleanup"]["handler"] == "finish"
     capsys.readouterr()
 
     assert cli.main(["drop", ws["id"], "--unattended", "--dir", str(repo)]) != 0
@@ -960,7 +961,7 @@ def test_pending_cleanup_refuses_to_destroy_a_running_session(
     monkeypatch.setattr("fovea.lifecycle.close.close_sessions", fail_once)
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1
     pending = query.read_index(ws["id"])
-    assert pending is not None and pending["cleanup"]["handler"] == "sessions"
+    assert pending is not None and pending["cleanup"]["handler"] == "finish"
 
     states[sid] = session_lc.RUNNING
     assert cli.main(["worktree", "prune", "--cleanup", "--yes", "--dir", str(repo)]) == 1

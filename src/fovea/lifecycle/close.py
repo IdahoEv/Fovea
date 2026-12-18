@@ -52,6 +52,7 @@ class PendingCleanup:
     session_ids: tuple[str, ...] = ()
     session_links: Mapping[str, str] | None = None
     delete_remote: bool = False
+    unrecorded: bool = False
 
     def __post_init__(self) -> None:
         if self.handler not in ("finish", "close", "sessions"):
@@ -65,7 +66,7 @@ class PendingCleanup:
             raise ValueError(f"pending outcome must be finished or dropped, got {self.outcome!r}")
 
     def to_dict(self) -> Record:
-        return {
+        payload = {
             "handler": self.handler,
             "record": self.record,
             "repo": self.repo,
@@ -80,6 +81,9 @@ class PendingCleanup:
             "session_links": dict(self.session_links or {}),
             "delete_remote": self.delete_remote,
         }
+        if self.unrecorded:
+            payload["unrecorded"] = True
+        return payload
 
     @classmethod
     def from_dict(cls, data: Record) -> PendingCleanup:
@@ -112,6 +116,7 @@ class PendingCleanup:
             session_ids=tuple(session_ids),
             session_links={str(k): str(v) for k, v in links.items()},
             delete_remote=bool(data.get("delete_remote", False)),
+            unrecorded=bool(data.get("unrecorded", False)),
         )
 
 
@@ -235,6 +240,56 @@ def discard_pending(workstream_id: str, *, env: LifecycleEnv) -> None:
     record_write.clear_cleanup(workstream_id, root=env.state_root, now=env.now())
 
 
+def remove_pending_entry(workstream_id: str, *, env: LifecycleEnv) -> None:
+    record_write.remove_index(workstream_id, root=env.state_root)
+
+
+def pending_unrecorded_id(target: str | Path, *, env: LifecycleEnv, root: Path | None = None) -> str:
+    resolved = Path(target).resolve()
+    for entry in query.list_index(root if root is not None else env.state_root):
+        cleanup = query.cleanup_of(entry)
+        if cleanup and cleanup.get("unrecorded") and Path(str(entry.get("path", ""))).resolve() == resolved:
+            return str(entry.get("id", ""))
+    return ""
+
+
+def mark_unrecorded_sessions_pending(
+    target: str | Path,
+    *,
+    base_worktree: str,
+    branch: str,
+    head: str,
+    repo: str,
+    sessions: Sequence[Record],
+    env: LifecycleEnv,
+) -> tuple[str, Record]:
+    existing = pending_unrecorded_id(target, env=env)
+    workstream_id = existing or record_write.new_workstream_id()
+    pending = PendingCleanup(
+        handler="sessions",
+        record={},
+        repo=repo,
+        base_worktree=base_worktree,
+        branch=branch,
+        head=head,
+        pr_state="stale",
+        outcome="dropped",
+        session_ids=tuple(str(session.get("id", "")) for session in sessions if session.get("id")),
+        session_links={},
+        unrecorded=True,
+    )
+    payload = mark_pending(
+        workstream_id, pending, repo=repo, target=target, create_index=not existing, env=env
+    )
+    return workstream_id, payload
+
+
+def owns_saved_session(record: Record, workstream_id: str) -> bool:
+    """A saved session belongs to this cleanup unless it now links to another workstream."""
+    owner = str(record.get("workstream_id") or "")
+    return not owner or owner == workstream_id
+
+
 def pending_resume(cleanup: Record, target: Path) -> PendingResume:
     """One dispatcher for what a pending cleanup still owes and whether it may proceed."""
     handler = cleanup.get("handler")
@@ -293,7 +348,7 @@ def close_pending_entry(
     records = [
         current for sid in session_ids
         for current in (query.read_session(sid, env.state_root),)
-        if current is not None
+        if current is not None and owns_saved_session(current, workstream_id)
     ]
     if records:
         active = [

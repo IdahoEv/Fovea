@@ -423,6 +423,39 @@ def sync_glyphs(tree: TreeState) -> str:
     return glyphs or ("≡" if tree.compared_with else "")
 
 
+def row_id(row: Row) -> str:
+    if row.kind == "helper":
+        return row.session_id
+    if row.kind == "worktree":
+        return row.path
+    return row.workstream_id or row.session_id
+
+
+def disposition(row: Row, now: str) -> str:
+    if row.status in ("working", "waiting", "idle"):
+        return ""
+    text = row.status
+    if row.last_activity:
+        text += f" ({row.last_activity})"
+    if row.stale:
+        read = f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
+        text += f" [{read}]"
+    return text
+
+
+def outcome(row: Row) -> str:
+    """Readiness, remaining checks, teammate approval and notes; alerts have their own field."""
+    if row.alerts:
+        return ""
+    if row.ready_to_merge:
+        return "ready to merge"
+    if row.waiting_on_teammate:
+        return "waiting on teammate approval"
+    if row.remaining:
+        return "remains: " + ", ".join(row.remaining)
+    return row.note
+
+
 def session_name(session: Mapping[str, Any]) -> str:
     if session.get("goal"):
         return str(session["goal"])

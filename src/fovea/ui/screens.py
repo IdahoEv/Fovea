@@ -18,7 +18,7 @@ from fovea.ui.templates import (
     template_fields,
     visible_width,
 )
-from fovea.ui.view import Row, age, alert_text, sync_glyphs
+from fovea.ui.view import Row, alert_text, disposition, outcome, row_id, sync_glyphs
 
 COLUMN_GAP = "  "
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -75,39 +75,6 @@ def _usage_value(
     return TemplateValue(text, stale=stale)
 
 
-def _row_id(row: Row) -> str:
-    if row.kind == "helper":
-        return row.session_id
-    if row.kind == "worktree":
-        return row.path
-    return row.workstream_id or row.session_id
-
-
-def _disposition(row: Row, now: str) -> str:
-    if row.status in ("working", "waiting", "idle"):
-        return ""
-    text = row.status
-    if row.last_activity:
-        text += f" ({row.last_activity})"
-    if row.stale:
-        read = f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
-        text += f" [{read}]"
-    return text
-
-
-def _outcome(row: Row) -> str:
-    """Readiness, remaining checks, teammate approval and notes; alerts have their own field."""
-    if row.alerts:
-        return ""
-    if row.ready_to_merge:
-        return "ready to merge"
-    if row.waiting_on_teammate:
-        return "waiting on teammate approval"
-    if row.remaining:
-        return "remains: " + ", ".join(row.remaining)
-    return row.note
-
-
 def entry_values(
     row: Row, tree: TreeState | None = None, *, rich: bool = False, now: str
 ) -> dict[str, TemplateValue]:
@@ -116,15 +83,15 @@ def entry_values(
         "agent": row.agent,
         "alerts": "; ".join(alert_text(a, now) for a in row.alerts),
         "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
-        "disposition": _disposition(row, now),
+        "disposition": disposition(row, now),
         "git.sync": sync_glyphs(tree) if tree else "",
         "goal": row.goal or row.name,
         "host": row.host,
-        "id": _row_id(row),
+        "id": row_id(row),
         "kind": row.glyph,
         "kind.helper": row.glyph if row.kind == "helper" else "",
         "kind.long": row.kind,
-        "outcome": _outcome(row),
+        "outcome": outcome(row),
         "path": row.path,
         "pr": f"PR #{row.pr}" if row.pr else "",
         "project": row.project.rsplit("/", 1)[-1],

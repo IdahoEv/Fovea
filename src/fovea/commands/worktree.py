@@ -143,7 +143,7 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
     attached = guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root)
     main = git.main_worktree(directory) or str(directory)
     locked = {Path(item).resolve() for item in probes.locked_paths(main)}
-    changed = git.changed_paths(path)
+    changed = git.changed_paths(path) if path.is_dir() else None
     guards = guard.collect_guards(attached, changed=changed, locked=path.resolve() in locked)
     if force:
         if guards:
@@ -189,26 +189,34 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
             return runtime.fail(f"cannot clean up {path}: session {stopped} could not be stopped; nothing removed", code=3)
         branch = git.current_branch(path) or ""
         head = git.head_sha(path, f"refs/heads/{branch}") if branch else git.head_sha(path, "HEAD")
-        saved_branch = str(stored_close.get("branch", "")) if stored_close is not None else ""
-        saved_head = str(stored_close.get("head", "")) if stored_close is not None else ""
-        if stored_close is not None and branch == saved_branch and head == saved_head:
-            decision = cleanup.Outcome(
-                str(stored_close.get("outcome", "dropped")), str(stored_close.get("pr_state", "stale"))
-            )
-        elif attached.has_workstream:
-            decision = cleanup.outcome_for(path, attached.record)
-        else:
-            decision = cleanup.Outcome("dropped")
         repo = workstream_lc.repo_of(path)
         record = attached.record
         if attached.has_workstream and not attached.workstream_ids:
             record = workstream_lc.ensure_v0(path, env=env) or record
+        decision = cleanup.outcome_for(path, record) if attached.has_workstream else cleanup.Outcome("dropped")
         ids = list(attached.workstream_ids)
         if record is not None and isinstance(record.get("id"), str) and record["id"]:
             ids = list(dict.fromkeys([*ids, record["id"]]))
         session_records = [session for session, _ in attached.sessions]
+        original_sessions = {str(session.get("id", "")) for session in session_records}
+        original_workstreams = set(attached.workstream_ids) | set(ids)
+
+        def check_no_new_attachments() -> str:
+            fresh = guard.inspect_attachments(
+                path, query.load_host(env.state_root), runtime.running_check(caller_id), root=env.state_root
+            )
+            new_sessions = [sid for sid in fresh.session_ids if sid not in original_sessions]
+            if new_sessions:
+                return f"session(s) registered in {path} during cleanup: {', '.join(new_sessions)}; nothing removed"
+            new_workstreams = [wid for wid in fresh.workstream_ids if wid not in original_workstreams]
+            if new_workstreams:
+                return f"workstream(s) recorded in {path} during cleanup: {', '.join(new_workstreams)}; nothing removed"
+            return ""
 
         def remove_checkout() -> str:
+            unexpected = check_no_new_attachments()
+            if unexpected:
+                raise ValueError(unexpected)
             git.remove_worktree(directory, path)
             paths.clear_worktree_state(path, env.state_root)
             return ""
@@ -264,23 +272,58 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
                 for workstream_id in marked:
                     close_lc.discard_pending(workstream_id, env=env)
 
-            close_lc.remove_then_complete(
-                path, remove_checkout, prepare=prepare, complete=complete, discard=discard
-            )
+            try:
+                close_lc.remove_then_complete(
+                    path, remove_checkout, prepare=prepare, complete=complete, discard=discard
+                )
+            except (close_lc.PendingSessionsError, RecordError, TelemetryError, OSError, ValueError) as exc:
+                if path.exists():
+                    raise
+                return _partial_removal_failure(path, main, exc)
         else:
-            close_lc.remove_then_complete(
-                path,
-                remove_checkout,
-                prepare=lambda: None,
-                complete=lambda: close_lc.close_sessions(
-                    session_records,
-                    outcome="dropped",
+            holder: dict[str, Any] = {}
+
+            def prepare_unrecorded() -> None:
+                if not session_records:
+                    return
+                workstream_id, payload = close_lc.mark_unrecorded_sessions_pending(
+                    path,
+                    base_worktree=main,
+                    branch=branch or head[:12] or "detached",
+                    head=head,
+                    repo=repo,
+                    sessions=session_records,
+                    env=env,
+                )
+                holder["id"], holder["payload"] = workstream_id, payload
+
+            def complete_unrecorded() -> None:
+                if not holder:
+                    return
+                close_lc.close_pending_entry(
+                    holder["id"],
+                    holder["payload"],
                     running_check=runtime.running_check(caller_id),
                     caller_id=caller_id,
                     env=env,
-                ),
-                discard=lambda: None,
-            )
+                )
+
+            def discard_unrecorded() -> None:
+                if holder.get("id"):
+                    close_lc.remove_pending_entry(str(holder["id"]), env=env)
+
+            try:
+                close_lc.remove_then_complete(
+                    path,
+                    remove_checkout,
+                    prepare=prepare_unrecorded,
+                    complete=complete_unrecorded,
+                    discard=discard_unrecorded,
+                )
+            except (close_lc.PendingSessionsError, RecordError, TelemetryError, OSError, ValueError) as exc:
+                if path.exists():
+                    raise
+                return _partial_removal_failure(path, main, exc)
         print(f"removed: {path}")
         if attached.has_workstream and ids:
             print(f"closed: {', '.join(ids)}")
@@ -290,10 +333,23 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
             f"refusing to remove {path}", guards,
             hint="stop sessions or run `fovea finish`/`fovea drop`, or use --cleanup to close Fovea state or --force to remove it anyway",
         )
+    fresh = guard.inspect_attachments(
+        path, query.load_host(env.state_root), runtime.running_check(), root=env.state_root
+    )
+    if fresh.has_workstream or fresh.sessions:
+        return runtime.fail(f"Fovea state appeared in {path} since the check; re-run the command")
     git.remove_worktree(directory, path)
     paths.clear_worktree_state(path, env.state_root)
     print(f"removed: {path}")
     return 0
+
+
+def _partial_removal_failure(path: Path, base: str, exc: Exception) -> int:
+    print(f"removed: {path}")
+    return runtime.fail(
+        f"worktree removed, but closing its Fovea state failed: {exc}; resume the remaining cleanup with "
+        f"`fovea finish --dir {base}` or `fovea worktree prune --cleanup --yes --dir {base}`"
+    )
 
 
 def _fail_guards(headline: str, guards: list[guard.Guard], *, hint: str) -> int:

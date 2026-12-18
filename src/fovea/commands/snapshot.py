@@ -371,7 +371,7 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
     worktrees = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
     matches = [
         w for w in worktrees
-        if args.id in (
+        if args.id and args.id in (
             str(w.get("path", "")), str(w.get("branch", "")), Path(str(w.get("path", ""))).name
         )
     ]

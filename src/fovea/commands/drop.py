@@ -201,6 +201,9 @@ def _resumed_facts(
             continue
         current = query.read_session(sid, env.state_root)
         if current is not None:
+            owner = str(current.get("workstream_id") or "")
+            if owner and owner != entry.id:
+                continue
             sessions.append((current, check(current)))
             seen.add(sid)
     sessions.sort(key=lambda pair: str(pair[0].get("id", "")))

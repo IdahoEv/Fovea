@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,8 @@ def finish_worktree(
     tool: str = "none",
     reporter: shared.Reporter | None = None,
     delete_remote: bool = False,
+    prune_session_ids: tuple[str, ...] = (),
+    prune_session_links: Mapping[str, str] | None = None,
 ) -> shared.FinishResult:
     """Finish one worktree with a typed result, for CLI and batch cleanup callers."""
     env = env or runtime.lifecycle_env(worktree)
@@ -80,6 +83,8 @@ def finish_worktree(
         session=session, tool=tool,
         reporter=reporter or shared.default_reporter(),
         delete_remote=delete_remote,
+        prune_session_ids=prune_session_ids,
+        prune_session_links=prune_session_links,
     )
     return finish_cleanup.run_scheduled(request, env) if cleanup else _finish(request, env)
 
@@ -155,7 +160,8 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
             raise shared.Handoff("needs-pull", f"`git -C {base_worktree} pull --ff-only` failed: {pulled}")
         done.append("pull")
         cleanup = _close_record(
-            request, worktree, record, base_worktree, facts, env, delete_remote=request.delete_remote
+            request, worktree, record, base_worktree, facts, env, delete_remote=request.delete_remote,
+            session_ids=request.prune_session_ids, session_links=request.prune_session_links,
         )
         kept = cleanup["kept"]
         done.append("record")
@@ -226,6 +232,7 @@ def _close_tickets(
 def _close_record(
     request: shared.FinishRequest, worktree: Path, record: Record, base_worktree: str, facts: landing_lc.Facts,
     env: LifecycleEnv, *, delete_remote: bool = False,
+    session_ids: tuple[str, ...] = (), session_links: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Release the workstream's sessions, finish its record and mark it `cleanup-pending`. Returns what the
     removal needs, including the session records that outlive the workstream."""
@@ -251,6 +258,8 @@ def _close_record(
         head=facts.head,
         pr_state=pr_state,
         kept=tuple(report.unlinked + report.kept),
+        session_ids=tuple(session_ids),
+        session_links=dict(session_links or {}),
         delete_remote=delete_remote,
     )
     cleanup = pending.to_dict()

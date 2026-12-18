@@ -57,6 +57,11 @@ def remove_checkout(
         if remote:
             raise shared.Handoff("remove-failed", f"branch deleted locally; remote kept: {remote}")
         done.append("remote branch deleted")
+        cleanup["delete_remote"] = False
+        try:
+            cleanup_lc.mark(workstream_id, cleanup, env=env)
+        except (OSError, RecordError, TelemetryError):
+            pass
     _complete(workstream_id, cleanup, env)
     if probe is None or caller is None:
         return "shutdown: no calling session"
@@ -80,6 +85,8 @@ def _remove_folder(base: str, worktree: Path) -> None:
 def _complete(workstream_id: str, cleanup: dict[str, Any], env: LifecycleEnv) -> None:
     try:
         cleanup_lc.complete(workstream_id, cleanup, env=env, running_check=runtime.running_check())
+    except close_lc.PendingSessionsError as exc:
+        raise shared.Handoff("sessions-running", str(exc)) from exc
     except (OSError, TelemetryError) as exc:
         raise shared.Handoff("remove-failed", f"checkout removed; record not closed: {exc}") from exc
 
