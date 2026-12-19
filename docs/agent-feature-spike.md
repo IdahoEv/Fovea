@@ -7,7 +7,7 @@ Run 2026-12-18 with `codex-cli 0.179.0` (`codex exec --subagents`) and `agy 1.6.
 | `subagent` | Yes: `collaboration.spawn_agent` returned `ALPHA-7` | Yes: `invoke_subagent` returned `ALPHA-7` |
 | `nested-subagent` | Yes: spawned agent spawned a child, `BETA-9` relayed up | Yes: same, `BETA-9` relayed up |
 | `parallel-subagents` | Yes: two agents ran concurrently (`GAMMA-1`, `DELTA-2`; `list_agents` showed both running) | Yes: launched in one turn, replies 1 s apart |
-| `background-wait` | No: `exec` + explicit `wait` only; no wake on exit | Yes: `run_command` backgrounded `sleep 2`; a `<SYSTEM_MESSAGE>` woke the turn |
+| `background-wait` | No: `exec` + explicit `wait` only; no wake on exit | Yes: `run_command` backgrounded `sleep 2`; a `<SYSTEM_MESSAGE>` woke the turn (only a 2 s command in print mode; poll-length waits untested) |
 | `ask-user` | Unverified: `request_user_input_async` is declared; not answered in non-interactive `exec` | Unverified: `ask_question` is declared; not answered in print mode |
 | `session-list` | Unverified: `list_agents` lists subagents of this thread, not other sessions | No: `manage_subagents` lists only this conversation's subagents |
 | `session-launch` | Unverified: needs the launcher (herdr) interactively | Unverified: same |

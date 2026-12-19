@@ -265,15 +265,18 @@ def test_review_commands_run_on_codex_and_agy_once_subagents_are_verified(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str, command: str
 ) -> None:
     sid = session(tool, f"{tool}-{command}", worktree)
-    rc, _, err = prompt(capsys, command, "--session", sid, "--dir", str(worktree))
+    rc, out, err = prompt(capsys, command, "--session", sid, "--dir", str(worktree))
     assert rc == 0, err
+    for feature in ("subagent", "nested-subagent", "parallel-subagents"):
+        assert f"`{feature}` is unavailable" not in out + err
 
 
 @pytest.mark.parametrize("tool", ["codex", "agy"])
+@pytest.mark.parametrize("command", ["open-pr", "github-review-comments"])
 def test_background_wait_fallback_is_printed_only_where_unverified(
-    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str, command: str
 ) -> None:
-    sid = session(tool, f"{tool}-open-pr", worktree)
-    rc, out, err = prompt(capsys, "open-pr", "--session", sid, "--dir", str(worktree))
+    sid = session(tool, f"{tool}-{command}-bw", worktree)
+    rc, out, err = prompt(capsys, command, "--session", sid, "--dir", str(worktree))
     assert rc == 0, err
     assert ("`background-wait` is unavailable" in out) == (tool == "codex")
