@@ -229,3 +229,42 @@ def test_provider_names_cannot_escape_providers_directory() -> None:
     values = {"tracker.provider": "../../../README", "reviews.x.source": "github", "reviews.x.reviewer": "../../LICENSE"}
     sections = prompt_cmd.provider_sections(spec, values)
     assert len(sections) == 1 and sections[0].startswith("# Tracker: GitHub")
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+def test_m1b_agent_runs_command_without_required_features(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str
+) -> None:
+    sid = session(tool, f"{tool}-pick", worktree)
+    rc, _, err = prompt(capsys, "pick", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+def test_m1b_agent_listed_in_agents_m1b_is_not_refused_for_agent(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str
+) -> None:
+    sid = session(tool, f"{tool}-start", worktree)
+    rc, _, err = prompt(capsys, "start", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+
+
+def test_agent_outside_both_lists_is_refused_naming_supported_agents(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session("agy", "agy-groom", worktree)
+    rc, _, err = prompt(capsys, "prompt-audit", "--session", sid, "--dir", str(worktree))
+    assert rc == 2
+    assert "/prompt-audit is not available on agy (supported: claude)" in err
+    assert "milestone" not in err
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+def test_m1b_agent_still_stops_on_missing_required_feature(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str
+) -> None:
+    sid = session(tool, f"{tool}-lrc", worktree)
+    rc, _, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
+    assert rc == 2
+    assert "requires `subagent`, which " + tool + " lacks" in err
+    assert "not available" not in err
