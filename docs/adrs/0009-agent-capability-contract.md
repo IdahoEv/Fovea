@@ -50,9 +50,9 @@ Subagents on Claude Code and OpenCode cannot prompt the user directly. When a su
 | `/finalize`, `/land` | — | `session-close`, `phase-display`, `ask-user` | `claude`, `opencode` (B4, B8) | `codex`, `agy` |
 | `/project-review`, `/project-review-apply` | `subagent`, `nested-subagent` | `parallel-subagents` | `claude` (Claude-only in M1) | — |
 | `/prompt-audit` | `subagent` | — | `claude` (Claude-only in M1, B6) | — |
+| `/iterate` | — | — | Excluded from M1 (B7) | Excluded from M1 (B7) |
 
 Remaining gaps: the three Claude-only commands stay so by the roadmap (M2). Codex and agy lack verified `ask-user`, `session-list`, `session-launch`, `plan-gate`, `session-close` and `phase-display`, so those commands use their fallbacks; Codex also lacks `background-wait`. Evidence: `docs/agent-feature-spike.md`.
-| `/iterate` | — | — | Excluded from M1 (B7) | Excluded from M1 (B7) |
 
 ## Consequences
 
