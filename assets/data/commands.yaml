@@ -2,7 +2,8 @@
 # `required` features for the calling agent, prints notices for missing `optional` ones, and prints
 # the listed provider modules, default fragments and settings (prefixes match every key below them).
 # `agents` is the M1a target set; `agents_m1b` lists agents added in M1b, whose wrappers install per
-# command that has a skill directory.
+# command that has a skill directory. `/project-review`, `/project-review-apply` and `/prompt-audit`
+# stay Claude-only: they need `subagent` (and `nested-subagent`) that Codex and agy have not verified.
 
 kickoff:
   source: assets/prompts/kickoff/session.md
@@ -37,7 +38,7 @@ pick:
 groom:
   source: skills/groom/SKILL.md
   agents: [claude, opencode]
-  agents_m1b: [codex]
+  agents_m1b: [codex, agy]
   required: []
   optional: [ask-user, session-launch]
   providers: [tracker]
@@ -47,7 +48,7 @@ groom:
 remind:
   source: skills/remind/SKILL.md
   agents: [claude, opencode]
-  agents_m1b: [agy]
+  agents_m1b: [codex, agy]
   required: []
   optional: [session-list]
   providers: [tracker]
@@ -67,7 +68,7 @@ start:
 implement:
   source: skills/implement/SKILL.md
   agents: [claude, opencode]
-  agents_m1b: []
+  agents_m1b: [codex, agy]
   required: []
   optional: [session-launch, plan-gate, phase-display]
   providers: [tracker]
@@ -87,7 +88,7 @@ discuss:
 talk:
   source: skills/talk/SKILL.md
   agents: [claude, opencode]
-  agents_m1b: []
+  agents_m1b: [codex, agy]
   required: []
   optional: [session-launch, plan-gate, phase-display]
   providers: []
@@ -137,7 +138,7 @@ merge:
 sync:
   source: skills/sync/SKILL.md
   agents: [claude, opencode]
-  agents_m1b: [codex]
+  agents_m1b: [codex, agy]
   required: []
   optional: []
   providers: []
