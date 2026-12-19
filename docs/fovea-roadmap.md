@@ -49,7 +49,7 @@ M1 starts by testing [D11, D5 and D1](https://github.com/IdahoEv/dotfiles/blob/a
 
 ### Commands
 
-**The basic commands are required on Claude and OpenCode, and existing Codex wrappers stay in M1** (owner). "Today" means dotfiles has the command or a wrapper for it; I haven't test-run them.
+**The basic commands are required on Claude and OpenCode; Codex and agy run every basic command in M1 except `/project-review`, `/project-review-apply` and `/prompt-audit`** (owner). "Today" means dotfiles has the command or a wrapper for it; I haven't test-run them.
 
 | Basic command | Works today on |
 | --- | --- |
@@ -101,7 +101,7 @@ M1 starts by testing [D11, D5 and D1](https://github.com/IdahoEv/dotfiles/blob/a
 
 | Item | Source |
 | --- | --- |
-| Complete Codex's parity with Claude through adapters: `/remind`, `/iterate`, `/project-review` and any other Fovea command it lacks | Owner |
+| Complete Codex and agy parity with Claude through adapters: `/iterate`, `/project-review`, `/project-review-apply`, `/prompt-audit` and the features [not yet verified](agent-feature-spike.md) on those agents | Owner |
 | herdr header, early in M2, if herdr works out | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
 | Multi-host: herdr views show agents from multiple hosts, with two-host acceptance | Owner, [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
 | Basic telemetry and telemetry analysis: turns, usage, quota, review events and queries; some history may be unrecoverable | Owner, [telemetry](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea/telemetry-design.md#status) |
