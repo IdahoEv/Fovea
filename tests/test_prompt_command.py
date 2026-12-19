@@ -260,11 +260,20 @@ def test_agent_outside_both_lists_is_refused_naming_supported_agents(
 
 
 @pytest.mark.parametrize("tool", ["codex", "agy"])
-def test_m1b_agent_still_stops_on_missing_required_feature(
+@pytest.mark.parametrize("command", ["local-review-cycle", "github-review-comments"])
+def test_review_commands_run_on_codex_and_agy_once_subagents_are_verified(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str, command: str
+) -> None:
+    sid = session(tool, f"{tool}-{command}", worktree)
+    rc, _, err = prompt(capsys, command, "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+def test_background_wait_fallback_is_printed_only_where_unverified(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str
 ) -> None:
-    sid = session(tool, f"{tool}-lrc", worktree)
-    rc, _, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
-    assert rc == 2
-    assert "requires `subagent`, which " + tool + " lacks" in err
-    assert "not available" not in err
+    sid = session(tool, f"{tool}-open-pr", worktree)
+    rc, out, err = prompt(capsys, "open-pr", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert ("`background-wait` is unavailable" in out) == (tool == "codex")
