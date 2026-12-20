@@ -18,7 +18,7 @@
 
 Fovea F10 was re-graded after review (`sample_memory` → `sample_footprint`). One Claude semble run (F3) answered without calling semble.
 
-Recorded runs were not isolated from host user config: 13 of 96 answers begin with the persona line from the host `~/.claude/CLAUDE.md`, across both agents and both arms. `bench.py` now sets `OPENCODE_DISABLE_CLAUDE_CODE=1` and limits Claude Code to project setting sources. Recorded Claude runs invoked the `haiku` alias and the `model` column holds the configured ID `claude-haiku-5-5`, not an observed value; `bench.py` now passes the pinned ID and records the model Claude reports.
+Recorded runs were not isolated from host user config: 13 of 96 answers begin with the persona line from the host `~/.claude/CLAUDE.md`, across both agents and both arms. `bench.py` now sets `OPENCODE_DISABLE_CLAUDE_CODE=1` and limits Claude Code to project setting sources. Recorded runs stamp the `model` column from the configured IDs rather than observed output, and Claude was invoked through the `haiku` alias; `bench.py` now passes pinned IDs and records the model each agent reports when present.
 
 ## Results
 
@@ -123,7 +123,7 @@ Fovea's `fovea install` plans owned actions, refuses unowned-file overwrites, re
 |---|---|---|---|
 | Files in `code` index | 225 | 1,069 | incomplete (partial cache) |
 | Cold index + first search | 1.40 s, 243 MB peak RSS | 1.53 s, 322 MB peak RSS | timed out at 900 s; no result |
-| `code` index size | 12.0 MB | 32.3 MB | 3.9 GB partial (semantic vectors 1,744,446 × 256) |
+| `code` index size | 12.0 MB | 32.3 MB | 3.9 GB partial (semantic vectors 1,704,446 × 256) |
 | Warm CLI search median | 0.52 s | 0.60 s (0.58–0.71) | not run |
 | First-hit path rank / hit@5 | 6/12 / 12/12 | 5/12 / 11/12 | not run |
 | CLI output for 12 queries | 11.8k approx tokens | 12.4k approx tokens | not run |

@@ -108,6 +108,22 @@ def cache_stats(cache_dir: Path) -> dict[str, Any]:
     return {"exists": True, "bytes": total, "entries": entries}
 
 
+def _run_error(res: dict[str, Any]) -> str:
+    if res.get("timed_out"):
+        return "timeout"
+    if res["exit_code"] != 0:
+        return f"exit {res['exit_code']}"
+    return str(res.get("parse_error", ""))
+
+
+def _search_meta(res: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "exit_code": res["exit_code"],
+        "timed_out": res.get("timed_out", False),
+        "error": _run_error(res),
+    }
+
+
 def search_json(query: str, repo: str, env: dict[str, str], top_k: int = 5) -> dict[str, Any]:
     proc = run(
         ["semble", "search", query, repo, "--top-k", str(top_k), "--format", "json"],
@@ -173,13 +189,7 @@ def probe_repo(name: str, repo: str, queries: list[dict[str, Any]], cache_root: 
             ),
             None,
         )
-        error = ""
-        if res["timed_out"]:
-            error = "timeout"
-        elif res["exit_code"] != 0:
-            error = f"exit {res['exit_code']}"
-        elif res["parse_error"]:
-            error = res["parse_error"]
+        error = _run_error(res)
         record = {
             "id": item["id"],
             "query": item["query"],
@@ -214,7 +224,8 @@ def probe_repo(name: str, repo: str, queries: list[dict[str, Any]], cache_root: 
                 "expected_in_files": expected in files,
             }
         warm_runs.append(record)
-    wall_ms = sorted(r["wall_ms"] for r in warm_runs)
+    ok_runs = [r for r in warm_runs if not r["error"]]
+    wall_ms = sorted(r["wall_ms"] for r in ok_runs)
     median = round(statistics.median(wall_ms), 1) if wall_ms else None
     hits1 = sum(1 for r in warm_runs if r["hit@1"])
     hits5 = sum(1 for r in warm_runs if r["hit@5"])
@@ -239,7 +250,7 @@ def probe_repo(name: str, repo: str, queries: list[dict[str, Any]], cache_root: 
             "hit@1": f"{hits1}/{len(warm_runs)}",
             "hit@5": f"{hits5}/{len(warm_runs)}",
             "failed_queries": failed_queries,
-            "total_approx_tokens": sum(r["approx_tokens"] for r in warm_runs),
+            "total_approx_tokens": sum(r["approx_tokens"] for r in ok_runs),
         },
     }
 
@@ -286,21 +297,44 @@ def _probe_worktrees(root: Path, cache_root: Path) -> dict[str, Any]:
 
     steps: dict[str, Any] = {"root": str(root), "main_key": key_for(main), "wt_key": key_for(wt)}
     first = search_json("alpha function", str(main), env)
+    if _run_error(first):
+        steps["main_initial"] = {
+            "wall_ms": round(first["wall_s"] * 1000, 1),
+            **_search_meta(first),
+        }
+        steps["aborted"] = "main_initial search failed"
+        return steps
     steps["main_initial"] = {
         "wall_ms": round(first["wall_s"] * 1000, 1),
         "paths": [r.get("file_path") for r in first["parsed"].get("results", [])],
         "cache_dirs": sorted(cache_stats(cache_dir)["entries"].keys()),
+        **_search_meta(first),
     }
     wt_first = search_json("alpha function", str(wt), env)
+    if _run_error(wt_first):
+        steps["wt_initial"] = {
+            "wall_ms": round(wt_first["wall_s"] * 1000, 1),
+            **_search_meta(wt_first),
+        }
+        steps["aborted"] = "wt_initial search failed"
+        return steps
     steps["wt_initial"] = {
         "wall_ms": round(wt_first["wall_s"] * 1000, 1),
         "cache_dirs": sorted(cache_stats(cache_dir)["entries"].keys()),
+        **_search_meta(wt_first),
     }
 
     (main / "a.py").write_text(
         "def alpha():\n    return 1\n\n\ndef brand_new_symbol():\n    return 42\n", encoding="utf-8"
     )
     edited = search_json("brand_new_symbol", str(main), env)
+    if _run_error(edited):
+        steps["edit_main"] = {
+            "wall_ms": round(edited["wall_s"] * 1000, 1),
+            **_search_meta(edited),
+        }
+        steps["aborted"] = "edit_main search failed"
+        return steps
     meta = json.loads((cache_dir / key_for(main) / "index" / "metadata.json").read_text(encoding="utf-8"))
     steps["edit_main"] = {
         "wall_ms": round(edited["wall_s"] * 1000, 1),
@@ -309,6 +343,7 @@ def _probe_worktrees(root: Path, cache_root: Path) -> dict[str, Any]:
         in json.dumps(edited["parsed"].get("results", [])),
         "stored_mtime_matches": meta["files"]["a.py"]["mtime_ns"]
         == (main / "a.py").stat().st_mtime_ns,
+        **_search_meta(edited),
     }
 
     build_index = run(
@@ -325,22 +360,38 @@ def _probe_worktrees(root: Path, cache_root: Path) -> dict[str, Any]:
 
     (main / "b.py").unlink()
     deleted = search_json("beta function", str(main), env)
+    if _run_error(deleted):
+        steps["delete_file"] = {
+            "wall_ms": round(deleted["wall_s"] * 1000, 1),
+            **_search_meta(deleted),
+        }
+        steps["aborted"] = "delete_file search failed"
+        return steps
     meta = json.loads((cache_dir / key_for(main) / "index" / "metadata.json").read_text(encoding="utf-8"))
     steps["delete_file"] = {
         "wall_ms": round(deleted["wall_s"] * 1000, 1),
         "files_after": sorted(meta["files"].keys()),
         "b_removed": "b.py" not in meta["files"],
+        **_search_meta(deleted),
     }
 
     old_mtime = meta["files"]["a.py"]["mtime_ns"]
     os.utime(main / "a.py", ns=(old_mtime + 1_000_000_000, old_mtime + 1_000_000_000))
     touched = search_json("brand_new_symbol", str(main), env)
+    if _run_error(touched):
+        steps["touch_file"] = {
+            "wall_ms": round(touched["wall_s"] * 1000, 1),
+            **_search_meta(touched),
+        }
+        steps["aborted"] = "touch_file search failed"
+        return steps
     meta = json.loads((cache_dir / key_for(main) / "index" / "metadata.json").read_text(encoding="utf-8"))
     steps["touch_file"] = {
         "wall_ms": round(touched["wall_s"] * 1000, 1),
         "mtime_changed": meta["files"]["a.py"]["mtime_ns"] != old_mtime,
         "new_mtime_matches": meta["files"]["a.py"]["mtime_ns"]
         == (main / "a.py").stat().st_mtime_ns,
+        **_search_meta(touched),
     }
 
     docs_initial = cache_stats(cache_dir)["entries"][key_for(main)].get("content_type")
@@ -359,11 +410,20 @@ def _probe_worktrees(root: Path, cache_root: Path) -> dict[str, Any]:
     moved = root / "wt-renamed"
     shutil.move(str(wt), str(moved))
     moved_first = search_json("alpha function", str(moved), env)
+    if _run_error(moved_first):
+        steps["rename_worktree"] = {
+            "wall_ms": round(moved_first["wall_s"] * 1000, 1),
+            "renamed_key": key_for(moved),
+            **_search_meta(moved_first),
+        }
+        steps["aborted"] = "rename_worktree search failed"
+        return steps
     steps["rename_worktree"] = {
         "wall_ms": round(moved_first["wall_s"] * 1000, 1),
         "renamed_key": key_for(moved),
         "cache_dirs": sorted(cache_stats(cache_dir)["entries"].keys()),
         "old_wt_key_still_cached": key_for(wt) in cache_stats(cache_dir)["entries"],
+        **_search_meta(moved_first),
     }
     steps["cache_total_bytes"] = cache_stats(cache_dir)["bytes"]
     return steps

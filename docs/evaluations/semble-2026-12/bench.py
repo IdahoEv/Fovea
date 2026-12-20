@@ -8,6 +8,7 @@ import csv
 import json
 import os
 import random
+import signal
 import subprocess
 import sys
 import time
@@ -21,10 +22,29 @@ MODELS = {"claude": "claude-haiku-5-5", "opencode": "opencode-go/claude-haiku-5-
 MCP_SERVER = {"type": "stdio", "command": "uvx", "args": ["--from", SEMPLE_PIN, "semble"]}
 OPENCODE_MCP = {"type": "local", "command": ["uvx", "--from", SEMPLE_PIN, "semble"], "enabled": True}
 
-def _text(value: str | bytes | None) -> str:
-    if value is None:
-        return ""
-    return value.decode("utf-8", "replace") if isinstance(value, bytes) else value
+def run_agent(
+    argv: list[str], cwd: str, env: dict[str, str] | None, timeout: int
+) -> tuple[str, str, int, bool]:
+    proc = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    timed_out = False
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = proc.communicate()
+    return stdout, stderr, 124 if timed_out else proc.returncode, timed_out
 
 
 CSV_COLUMNS = [
@@ -132,20 +152,13 @@ def run_claude(prompt: str, repo_path: str, semble: bool, configs: dict[str, Pat
         argv[argv.index("--allowedTools") + 1] = tools
         argv += ["--mcp-config", str(configs["claude_semble"])]
     started = time.monotonic()
-    try:
-        proc = subprocess.run(
-            argv, cwd=repo_path, capture_output=True, text=True, timeout=timeout, check=False
-        )
-        timed_out = False
-    except subprocess.TimeoutExpired as exc:
-        proc = subprocess.CompletedProcess(argv, 124, _text(exc.stdout), _text(exc.stderr))
-        timed_out = True
+    stdout, stderr, returncode, timed_out = run_agent(argv, repo_path, None, timeout)
     wall = time.monotonic() - started
 
     tool_calls: list[str] = []
     result: dict[str, Any] = {}
     served_model = ""
-    for line in proc.stdout.splitlines():
+    for line in stdout.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
@@ -170,12 +183,12 @@ def run_claude(prompt: str, repo_path: str, semble: bool, configs: dict[str, Pat
     error = ""
     if timed_out:
         error = "timeout"
-    elif proc.returncode != 0:
-        error = f"exit {proc.returncode}"
+    elif returncode != 0:
+        error = f"exit {returncode}"
     return {
-        "raw_stdout": proc.stdout,
-        "raw_stderr": proc.stderr,
-        "exit_code": proc.returncode,
+        "raw_stdout": stdout,
+        "raw_stderr": stderr,
+        "exit_code": returncode,
         "wall_s": round(wall, 3),
         "tokens_total": tokens_in + tokens_out + cache_read + cache_write,
         "tokens_input": tokens_in,
@@ -211,14 +224,7 @@ def run_opencode(
         prompt,
     ]
     started = time.monotonic()
-    try:
-        proc = subprocess.run(
-            argv, cwd=repo_path, env=env, capture_output=True, text=True, timeout=timeout, check=False
-        )
-        timed_out = False
-    except subprocess.TimeoutExpired as exc:
-        proc = subprocess.CompletedProcess(argv, 124, _text(exc.stdout), _text(exc.stderr))
-        timed_out = True
+    stdout, stderr, returncode, timed_out = run_agent(argv, repo_path, env, timeout)
     wall = time.monotonic() - started
 
     tool_calls: list[str] = []
@@ -226,12 +232,23 @@ def run_opencode(
     text_parts: list[str] = []
     token_sums = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
     steps = 0
-    for line in proc.stdout.splitlines():
+    served_model = ""
+    for line in stdout.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
         part = event.get("part") or {}
+        for source in (event, part):
+            if not isinstance(source, dict):
+                continue
+            model = source.get("model")
+            if isinstance(model, str):
+                served_model = model
+            model_id = source.get("modelID")
+            if isinstance(model_id, str):
+                provider_id = source.get("providerID")
+                served_model = f"{provider_id}/{model_id}" if isinstance(provider_id, str) and provider_id else model_id
         if event.get("type") == "tool_use":
             name = str(part.get("tool", ""))
             tool_calls.append(name)
@@ -253,14 +270,14 @@ def run_opencode(
     error = ""
     if timed_out:
         error = "timeout"
-    elif proc.returncode != 0:
-        error = f"exit {proc.returncode}"
+    elif returncode != 0:
+        error = f"exit {returncode}"
     elif not text_parts:
         error = "no text answer"
     return {
-        "raw_stdout": proc.stdout,
-        "raw_stderr": proc.stderr,
-        "exit_code": proc.returncode,
+        "raw_stdout": stdout,
+        "raw_stderr": stderr,
+        "exit_code": returncode,
         "wall_s": round(wall, 3),
         "tokens_total": total,
         "tokens_input": token_sums["input"],
@@ -273,7 +290,7 @@ def run_opencode(
         "semble_calls": semble_calls,
         "answer": "\n".join(text_parts),
         "error": error,
-        "model": MODELS["opencode"],
+        "model": served_model or MODELS["opencode"],
     }
 
 
@@ -381,7 +398,7 @@ def main() -> int:
     parser.add_argument("--bench-dir", required=True, type=Path)
     parser.add_argument("--queries", default=HERE / "queries.json", type=Path)
     parser.add_argument("--instructions", default=HERE / "semble_instructions.md", type=Path)
-    parser.add_argument("--repo", action="append", required=True, help="name=/absolute/path")
+    parser.add_argument("--repo", action="append", default=[], help="name=/absolute/path")
     parser.add_argument("--agents", default="claude,opencode")
     parser.add_argument("--approaches", default="grep,semble")
     parser.add_argument("--only-repo", action="append", default=[])
@@ -400,6 +417,8 @@ def main() -> int:
     if args.aggregate_only:
         write_aggregates(bench_dir)
         return 0
+    if not repos:
+        parser.error("--repo is required unless --aggregate-only is used")
     missing = [name for name in repos if not Path(repos[name]).is_dir()]
     if missing:
         print(f"missing repo paths: {missing}", file=sys.stderr)
