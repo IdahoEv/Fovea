@@ -12,8 +12,8 @@
 # when anything newer appears (and still fires immediately on an unresolved thread).
 #
 # It also detects AI-reviewer SIGN-OFF: the latest non-author activity is a review
-# whose body carries an all-clear marker from the enabled review-bot providers
-# (`signoff_patterns` from `fovea review-bots`) or an APPROVED state from any
+# whose body carries a generic all-clear marker or a matching provider's
+# `signoff_patterns` (`fovea review-bots`), or an APPROVED state from any
 # reviewer, AND there are no unresolved threads. That exits 3 so the caller can
 # announce "ready to merge" instead of treating every exit-0 event as complaints.
 # Findings-in-body reviews don't match the markers, so they still exit 0.
@@ -25,7 +25,7 @@
 #
 # A provider's "couldn't run" notice (`unavailable_patterns` from `fovea
 # review-bots`) is not a review: it is excluded from the activity above and
-# reported as exit 4.
+# reported as exit 4. Provider patterns apply only to reviews by that provider.
 #
 # Usage: github-review-poll.sh [pr_number]
 # Exits 0 when new activity (possible complaints) is found; 1 on timeout;
@@ -51,7 +51,8 @@ OWNER=$(gh repo view --json owner --jq '.owner.login')
 REPO=$(gh repo view --json name --jq '.name')
 
 # Sign-off phrases and unavailable-notice patterns come from the enabled review-bot
-# provider modules (`fovea review-bots`). Bodies are matched case-blind. A phrase
+# provider modules (`fovea review-bots`), each applied only to reviews whose author
+# matches that provider's `author_pattern`. Bodies are matched case-blind. A phrase
 # marker counts only as a whole line (headings, bullets, emphasis and emoji allowed);
 # LGTM only alone on the first line. A negated, quoted, conditional ("… once CI
 # passes") or questioning marker is no sign-off.
@@ -63,29 +64,18 @@ printf '%s' "$PROVIDERS_JSON" | jq -e 'type == "array"' >/dev/null 2>&1 || {
   echo "github-review-poll: \`fovea review-bots\` did not print a JSON array" >&2
   exit 5
 }
-PROVIDER_SIGNOFF=$(printf '%s' "$PROVIDERS_JSON" | jq -r '[.[].signoff_patterns[]?] | join("|")') || {
-  echo "github-review-poll: invalid signoff_patterns in review-bot provider output" >&2
-  exit 5
-}
-PROVIDER_UNAVAILABLE=$(printf '%s' "$PROVIDERS_JSON" | jq -r '[.[].unavailable_patterns[]?] | join("|")') || {
-  echo "github-review-poll: invalid unavailable_patterns in review-bot provider output" >&2
-  exit 5
-}
 SIGNOFF_PHRASES='ready to merge'
-if [ -n "$PROVIDER_SIGNOFF" ]; then
-  SIGNOFF_PHRASES="$SIGNOFF_PHRASES|$PROVIDER_SIGNOFF"
-fi
 DEFAULT_SIGNOFF='(\A|\n)[ \t#*_+\p{So}\p{M}-]*('"$SIGNOFF_PHRASES"')[ \t\r*_.!\p{So}\p{M}]*(\n|\z)|\A[ \t]*(#+[ \t]*)?[*_]*lgtm[ \t\r*_.!]*(\n|\z)'
 if [ -n "${POLL_SIGNOFF_PATTERNS:-}" ]; then
   SIGNOFF_RE="${DEFAULT_SIGNOFF}|${POLL_SIGNOFF_PATTERNS}"
 else
   SIGNOFF_RE="${DEFAULT_SIGNOFF}"
 fi
-
-# Review bodies that mean "the reviewer could not run", not "the reviewer found nothing".
-UNAVAILABLE_RE=${PROVIDER_UNAVAILABLE:-'a^'}
 SIGNOFF_RE_JSON=$(jq -Rn --arg v "$SIGNOFF_RE" '$v')
-UNAVAILABLE_RE_JSON=$(jq -Rn --arg v "$UNAVAILABLE_RE" '$v')
+PROVIDERS_JSON_LITERAL=$(jq -Rn --arg v "$PROVIDERS_JSON" '$v') || {
+  echo "github-review-poll: invalid review-bot provider output" >&2
+  exit 5
+}
 
 # One query for everything we care about.
 read -r -d '' QUERY <<'GQL'
@@ -112,21 +102,53 @@ GQL
 # is APPROVED-state or whose body matches a sign-off marker.
 snapshot() {
   gh api graphql -f query="$QUERY" -f owner="$OWNER" -f repo="$REPO" -F pr="$PR_NUMBER" --jq '
-    .data.repository.pullRequest as $pr
+    def author_matches($p; $login):
+      (($login // "") | test(($p.author_pattern // "a^"); "i"));
+    def provider_signoff($providers; $login; $body):
+      (($login // "") as $l
+       | ($body // "") as $b
+       | any($providers[];
+           . as $p
+           | author_matches($p; $l)
+             and (($p.signoff_patterns // []) as $patterns
+                  | (($patterns | length) > 0)
+                    and ($b | test(("(\\A|\\n)[ \\t#*_+\\p{So}\\p{M}-]*(" + ($patterns | join("|")) + ")[ \\t\\r*_.!\\p{So}\\p{M}]*(\\n|\\z)"); "i")))));
+    def provider_unavailable($providers; $login; $body):
+      (($login // "") as $l
+       | ($body // "") as $b
+       | any($providers[];
+           . as $p
+           | author_matches($p; $l)
+             and (($p.unavailable_patterns // []) as $patterns
+                  | (($patterns | length) > 0)
+                    and ($b | test(($patterns | join("|")); "i")))));
+    ('"$PROVIDERS_JSON_LITERAL"' | fromjson) as $providers
+    | .data.repository.pullRequest as $pr
     | ($pr.author.login) as $me
     | [
-        ($pr.reviews.nodes[]  | select(.author.login != $me and ((.body // "") | test('"$UNAVAILABLE_RE_JSON"'; "i") | not)) | {ts: .submittedAt, kind: "review", state: .state, body: (.body // "")}),
-        ($pr.comments.nodes[] | select(.author.login != $me) | {ts: .createdAt, kind: "comment"}),
-        ($pr.reviewThreads.nodes[].comments.nodes[] | select(.author.login != $me) | {ts: .createdAt, kind: "thread"})
+        ($pr.reviews.nodes[]
+         | select(.author.login != $me
+             and (provider_unavailable($providers; .author.login; .body) | not))
+         | {ts: .submittedAt, kind: "review", state: .state, body: (.body // ""), login: (.author.login // "")}),
+        ($pr.comments.nodes[]
+         | select(.author.login != $me)
+         | {ts: .createdAt, kind: "comment", login: (.author.login // "")}),
+        ($pr.reviewThreads.nodes[].comments.nodes[]
+         | select(.author.login != $me)
+         | {ts: .createdAt, kind: "thread", login: (.author.login // "")})
       ]
     | map(select(.ts != null))
-    | (sort_by(.ts) | last // {ts: "", kind: "none"}) as $latest
+    | (sort_by(.ts) | last // {ts: "", kind: "none", login: "", body: ""}) as $latest
     | ([$pr.reviewThreads.nodes[] | select(.isResolved == false)] | length) as $unresolved
     | (if $latest.kind == "review" and ($latest.state == "APPROVED") then 1
        elif $latest.kind == "review"
-         and ($latest.body | test('"$SIGNOFF_RE_JSON"'; "i"))
+         and (($latest.body | test('"$SIGNOFF_RE_JSON"'; "i"))
+              or provider_signoff($providers; $latest.login; $latest.body))
        then 1 else 0 end) as $signoff
-    | ([$pr.reviews.nodes[] | select(.author.login != $me and ((.body // "") | test('"$UNAVAILABLE_RE_JSON"'; "i"))) | .submittedAt] | max // "") as $unavail
+    | ([$pr.reviews.nodes[]
+        | select(.author.login != $me
+            and provider_unavailable($providers; .author.login; .body))
+        | .submittedAt] | max // "") as $unavail
     | "\(if $latest.ts == "" then "-" else $latest.ts end) \($unresolved) \($signoff) \(if $unavail == "" then "-" else $unavail end)"
   '
 }

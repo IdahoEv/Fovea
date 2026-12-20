@@ -330,6 +330,17 @@ def test_request_review_blocks_a_push_triggered_provider(
     assert json.loads(gh.read_text())["reviewers"] == {}
 
 
+def test_request_review_blocks_an_open_triggered_provider(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_config(tmp_path, "reviews:\n  github:\n    trigger: open\n")
+
+    code, out, err = run(capsys, "request-review", "--dir", str(worktree))
+
+    assert code == 1 and "reviews.github.trigger is open" in err
+    assert json.loads(gh.read_text())["reviewers"] == {}
+
+
 def test_request_review_and_open_pr_block_a_provider_with_no_request_action(
     gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -362,7 +373,7 @@ def test_request_review_and_open_pr_block_a_provider_with_no_request_action(
     code, out, err = run(capsys, "request-review", "--dir", str(worktree))
 
     assert code == 1
-    assert "reviews.audit.request is false" in err and "reviewer has no request action" in err
+    assert "reviews.audit.request is false" in err and "reviews.github.trigger is open" in err
     assert "blocked:  is" not in err
 
 

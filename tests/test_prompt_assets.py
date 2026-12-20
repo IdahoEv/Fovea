@@ -461,13 +461,15 @@ def _fake_fovea(tmp_path: Path, providers: str, path: Path | None = None) -> Pat
     return fovea
 
 
-def _poll_with_review(tmp_path: Path, body: str, providers: str | None = None) -> subprocess.CompletedProcess[str]:
+def _poll_with_review(
+    tmp_path: Path, body: str, providers: str | None = None, author: str = "bot",
+) -> subprocess.CompletedProcess[str]:
     gh = tmp_path / "gh"
     gh.write_text(FAKE_GH, encoding="utf-8")
     gh.chmod(0o755)
     _fake_fovea(tmp_path, providers if providers is not None else _providers_json("copilot", "coderabbit"))
     (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
-    review = {"author": {"login": "bot"}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
+    review = {"author": {"login": author}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
     (tmp_path / "review.json").write_text(_pr([review]), encoding="utf-8")
     script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
     env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
@@ -509,36 +511,58 @@ COPILOT_CLOSER_LOOK = (
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-@pytest.mark.parametrize(("body", "exit_code"), [
-    (COPILOT_ALL_CLEAR, 3),
-    ("### 🟢 Merge recommended\n\nNothing to flag.", 3),
-    ("**No issues found** 🎉", 3),
-    ("Summary of the diff.\n\n- ✅️ Verified successful.\n", 3),
-    ("Merge approved", 3),
-    ("Ready to merge.\r\nThanks!", 3),
-    ("Summary of the diff.\n\n+ Ready to merge\n", 3),
-    (COPILOT_CLOSER_LOOK, 0),
-    ("This is not ready to merge: the parser still drops input.", 0),
-    ("Not ready to merge", 0),
-    ("> Ready to merge\n\nQuoting the earlier note; the new commit breaks it.", 0),
-    ('"Ready to merge"', 0),
-    ('You said "no issues found" but the tests fail.', 0),
-    ("Ready to merge once CI passes.", 0),
-    ("Ready to merge?", 0),
-    ("Approval recommended only after the null check is fixed.", 0),
-    ("I would not call this merge recommended.", 0),
+@pytest.mark.parametrize(("author", "body", "exit_code"), [
+    ("copilot-pull-request-reviewer[bot]", COPILOT_ALL_CLEAR, 3),
+    ("Copilot", "### 🟢 Merge recommended\n\nNothing to flag.", 3),
+    ("copilot-pull-request-reviewer[bot]", "**No issues found** 🎉", 3),
+    ("coderabbitai[bot]", "Summary of the diff.\n\n- ✅️ Verified successful.\n", 3),
+    ("coderabbitai[bot]", "Merge approved", 3),
+    ("human-reviewer", "Ready to merge.\r\nThanks!", 3),
+    ("human-reviewer", "Summary of the diff.\n\n+ Ready to merge\n", 3),
+    ("copilot-pull-request-reviewer[bot]", COPILOT_CLOSER_LOOK, 0),
+    ("human-reviewer", "This is not ready to merge: the parser still drops input.", 0),
+    ("human-reviewer", "Not ready to merge", 0),
+    ("human-reviewer", "> Ready to merge\n\nQuoting the earlier note; the new commit breaks it.", 0),
+    ("human-reviewer", '"Ready to merge"', 0),
+    ("copilot-pull-request-reviewer[bot]", 'You said "no issues found" but the tests fail.', 0),
+    ("human-reviewer", "Ready to merge once CI passes.", 0),
+    ("human-reviewer", "Ready to merge?", 0),
+    ("copilot-pull-request-reviewer[bot]", "Approval recommended only after the null check is fixed.", 0),
+    ("copilot-pull-request-reviewer[bot]", "I would not call this merge recommended.", 0),
 ])
 def test_review_poll_counts_only_a_standalone_marker_line_as_sign_off(
-        tmp_path: Path, body: str, exit_code: int) -> None:
-    res = _poll_with_review(tmp_path, body)
+        tmp_path: Path, author: str, body: str, exit_code: int) -> None:
+    res = _poll_with_review(tmp_path, body, author=author)
 
     assert res.returncode == exit_code, res.stdout + res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_matches_provider_patterns_only_for_reviews_that_provider_authored(tmp_path: Path) -> None:
+    cases = [
+        ("human-signoff", "human-reviewer", "Merge approved", 0),
+        ("copilot-signoff", "Copilot", "Merge recommended", 3),
+        ("coderabbit-copilot-marker", "coderabbitai[bot]", "Approval recommended", 0),
+        ("human-unavailable", "human-reviewer", "job was not started because Actions is disabled", 0),
+        ("copilot-unavailable", "copilot-pull-request-reviewer[bot]", "job was not started because Actions is disabled", 4),
+        ("coderabbit-copilot-unavailable", "coderabbitai[bot]", "job was not started because Actions is disabled", 0),
+        ("coderabbit-unavailable", "coderabbitai[bot]", "Review paused while rate-limited", 4),
+    ]
+    for name, author, body, exit_code in cases:
+        case = tmp_path / name
+        case.mkdir()
+        res = _poll_with_review(case, body, author=author)
+        assert res.returncode == exit_code, (name, res.stdout + res.stderr)
 
 
 def test_review_poll_reads_signoff_and_unavailable_patterns_from_providers(tmp_path: Path) -> None:
     import json
 
-    custom = json.dumps([{"signoff_patterns": ["ship it"], "unavailable_patterns": ["quota exceeded"]}])
+    custom = json.dumps([{
+        "author_pattern": "^bot$",
+        "signoff_patterns": ["ship it"],
+        "unavailable_patterns": ["quota exceeded"],
+    }])
     first = tmp_path / "signoff"
     first.mkdir()
     assert _poll_with_review(first, "Ship it", providers=custom).returncode == 3
@@ -553,7 +577,11 @@ def test_review_poll_reads_signoff_and_unavailable_patterns_from_providers(tmp_p
 def test_review_poll_escapes_provider_patterns_before_inserting_them_in_jq(tmp_path: Path) -> None:
     import json
 
-    custom = json.dumps([{"signoff_patterns": ["\\d+ issues"], "unavailable_patterns": ["quota \"exceeded\""]}])
+    custom = json.dumps([{
+        "author_pattern": "^bot$",
+        "signoff_patterns": ["\\d+ issues"],
+        "unavailable_patterns": ["quota \"exceeded\""],
+    }])
     signoff = tmp_path / "signoff"
     signoff.mkdir()
     assert _poll_with_review(signoff, "12 issues", providers=custom).returncode == 3
@@ -600,7 +628,9 @@ def test_review_poll_fails_on_provider_lookup_error(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
 def test_review_poll_does_not_treat_ordinary_paused_prose_as_unavailable(tmp_path: Path) -> None:
-    res = _poll_with_review(tmp_path, "The parser flag is never paused while the loop runs.")
+    res = _poll_with_review(
+        tmp_path, "The parser flag is never paused while the loop runs.", author="coderabbitai[bot]",
+    )
 
     assert res.returncode == 0, res.stdout + res.stderr
 

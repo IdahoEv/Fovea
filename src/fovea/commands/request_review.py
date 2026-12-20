@@ -41,7 +41,7 @@ def handle(args: argparse.Namespace) -> int:
         provider = config.provider
         if (
             config.request
-            and config.trigger != "push"
+            and config.trigger == "request"
             and provider is not None
             and provider.request_method != "none"
             and provider.name not in seen
@@ -60,6 +60,8 @@ def handle(args: argparse.Namespace) -> int:
                 reasons.append(f"reviews.{config.name}.request is false")
             elif config.trigger == "push":
                 reasons.append(f"reviews.{config.name}.trigger is push; the review runs on every push")
+            elif config.trigger == "open":
+                reasons.append(f"reviews.{config.name}.trigger is open; the review runs when the PR opens")
             elif config.provider is None:
                 reasons.append(f"reviews.{config.name}.reviewer is empty")
             else:
