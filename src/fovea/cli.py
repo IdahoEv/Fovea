@@ -96,6 +96,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     runtime.register_project_here(getattr(args, "dir", None))
     try:
         return handler(args)
+    except runtime.NoMainCheckoutError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     except runtime.BaseRefError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

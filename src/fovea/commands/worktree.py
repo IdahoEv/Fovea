@@ -89,10 +89,7 @@ def seed(main: Path, worktree: Path, rules: dict[str, Any]) -> list[str]:
 
 
 def create(directory: Path, branch: str, *, name: str = "", base: str = "") -> tuple[Path, list[str]]:
-    main_str = git.main_worktree(directory)
-    if not main_str:
-        raise git.GitError(runtime.no_main_checkout(directory))
-    main = Path(main_str)
+    main = Path(git.main_worktree(directory))
     existing = next((w for w in git.list_worktrees(main) if w.branch == branch), None)
     if existing is not None:
         return Path(existing.path), []

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 from dataclasses import replace
@@ -65,7 +66,37 @@ def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
     return ""
 
 
+def _bare_default_branch(cwd: str | Path) -> str:
+    common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        return ""
+    root = Path(common)
+    try:
+        config = (root / "config").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    in_core, bare = False, False
+    for raw in config:
+        line = raw.strip()
+        if line.startswith("["):
+            in_core = line == "[core]"
+        elif in_core and "=" in line:
+            key, _, value = line.partition("=")
+            if key.strip() == "bare":
+                bare = value.strip().lower() == "true"
+    if not bare:
+        return ""
+    try:
+        head = (root / "HEAD").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return head.removeprefix("ref: refs/heads/") if head.startswith("ref: refs/heads/") else ""
+
+
 def default_branch(cwd: str | Path, remote: str = "origin") -> str:
+    bare = _bare_default_branch(cwd)
+    if bare:
+        return bare
     ref = _git_out(cwd, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD")
     if ref.startswith(f"{remote}/"):
         return ref.removeprefix(f"{remote}/")
@@ -218,25 +249,35 @@ class BaseRefError(GitError):
     pass
 
 
+class NoMainCheckoutError(GitError):
+    """No main checkout to anchor settings, placement, or sessions; the message gives setup steps."""
+
+    def __init__(self, message: str, *, bare: str = "", branch: str = "") -> None:
+        super().__init__(message)
+        self.bare = bare
+        self.branch = branch
+
+
 def main_worktree(cwd: str | Path) -> str:
     """Path of the repository's main checkout; new worktrees go beside it, so a bare-repo layout
-    (`<project>/.git` plus `<project>/main`) keeps them inside `<project>`. A bare repository with no
-    default-branch checkout has no main checkout and returns ""."""
+    (`<project>/.git` plus `<project>/main`) keeps them inside `<project>`. Raises
+    NoMainCheckoutError when there is no default-branch checkout to anchor the work."""
     entries = _worktree_entries(cwd)
+    if not entries:
+        raise NoMainCheckoutError(f"{cwd} is not inside a git repository")
     primary = _primary(entries, cwd)
     if primary is not None:
         return entries[primary][0]
-    return ""
-
-
-def bare_without_default_checkout(cwd: str | Path) -> str:
-    """Path of a bare repository with no checkout of its default branch, or "" for any other repo."""
-    entries = _worktree_entries(cwd)
-    if not entries or not entries[0][2]:
-        return ""
-    if _primary(entries, cwd) is not None:
-        return ""
-    return _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or entries[0][0]
+    bare = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or entries[0][0]
+    branch = default_branch(bare) or "main"
+    target = Path(bare).parent / branch
+    command = f"git -C {shlex.quote(bare)} worktree add {shlex.quote(str(target))} {shlex.quote(branch)}"
+    raise NoMainCheckoutError(
+        f"{bare} is a bare repository with no checkout of the default branch ({branch}); "
+        f"create one before running Fovea: `{command}`",
+        bare=bare,
+        branch=branch,
+    )
 
 
 def fetch(cwd: str | Path, remote: str = "origin") -> bool:

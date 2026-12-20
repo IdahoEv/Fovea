@@ -9,7 +9,7 @@ import pytest
 
 from fovea.adapters.worktree.git import (
     BaseRefError,
-    bare_without_default_checkout,
+    NoMainCheckoutError,
     base_ref,
     default_branch,
     delete_remote_branch,
@@ -93,19 +93,47 @@ def test_default_branch_without_origin_head(tmp_path: Path, refs: list[str], exp
 
 
 @pytest.mark.parametrize("layout", ["project/.git", "widget.git"])
-def test_main_worktree_has_no_fallback_for_a_bare_repo_without_a_checkout(
+def test_main_worktree_raises_for_a_bare_repo_without_a_default_checkout(
     tmp_path: Path, layout: str
 ) -> None:
     source = _repo(tmp_path / "source", commit=True)
     bare = tmp_path / layout
     bare.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "clone", "-q", "--bare", str(source), str(bare)], check=True, capture_output=True)
+    directories = [bare, bare.parent] if layout == "project/.git" else [bare]
 
-    assert main_worktree(bare) == ""
-    assert bare_without_default_checkout(bare) == str(bare.resolve())
-    if layout == "project/.git":
-        assert main_worktree(bare.parent) == ""
-        assert bare_without_default_checkout(bare.parent) == str(bare.resolve())
+    for directory in directories:
+        with pytest.raises(NoMainCheckoutError) as raised:
+            main_worktree(directory)
+        assert raised.value.bare == str(bare.resolve())
+        assert raised.value.branch == "main"
+        message = str(raised.value)
+        assert "no checkout of the default branch (main)" in message
+        assert f"git -C {bare.resolve()}" in message
+        assert f"worktree add {bare.parent / 'main'} main" in message
+
+
+def test_main_worktree_raises_outside_a_git_repository(tmp_path: Path) -> None:
+    with pytest.raises(NoMainCheckoutError, match="not inside a git repository"):
+        main_worktree(tmp_path)
+
+
+def test_main_worktree_uses_a_non_main_default_branch_in_a_bare_repo(tmp_path: Path) -> None:
+    source = _repo(tmp_path / "source", commit=True)
+    _git(source, "branch", "-m", "trunk")
+    project = tmp_path / "project"
+    subprocess.run(
+        ["git", "clone", "-q", "--bare", str(source), str(project / ".git")], check=True, capture_output=True
+    )
+    with pytest.raises(NoMainCheckoutError) as raised:
+        main_worktree(project)
+    assert raised.value.branch == "trunk"
+    assert "worktree add" in str(raised.value) and " trunk" in str(raised.value)
+
+    trunk = project / "trunk"
+    _git(project / ".git", "worktree", "add", "-q", str(trunk), "trunk")
+    assert main_worktree(project) == str(trunk.resolve())
+    assert main_worktree(trunk) == str(trunk.resolve())
 
 
 def test_main_worktree_prefers_the_default_branch_checkout_in_a_bare_repo(tmp_path: Path) -> None:
@@ -120,7 +148,6 @@ def test_main_worktree_prefers_the_default_branch_checkout_in_a_bare_repo(tmp_pa
     _git(project / ".git", "worktree", "add", "-q", str(main), "main")
 
     assert main_worktree(project) == str(main.resolve())
-    assert bare_without_default_checkout(project) == ""
 
 
 def _remote_with_branch(tmp_path: Path) -> tuple[Path, Path, str]:

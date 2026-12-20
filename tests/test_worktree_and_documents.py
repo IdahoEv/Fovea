@@ -106,6 +106,7 @@ def test_checkoutless_bare_repo_is_refused(
 
     commands = [
         ["worktree", "add", "Is9-thing", "--base", "main", "--dir", str(directory)],
+        ["worktree", "prune", "--yes", "--dir", str(directory)],
         ["start", "1", "--launcher", "none", "--dir", str(directory)],
         ["discuss", "architecture", "--launcher", "none", "--dir", str(directory)],
     ]
@@ -114,7 +115,8 @@ def test_checkoutless_bare_repo_is_refused(
         err = capsys.readouterr().err
         assert str(bare.resolve()) in err
         assert "no checkout of the default branch (main)" in err
-        assert "git worktree add" in err
+        assert f"git -C {bare.resolve()} worktree add" in err
+        assert "before running Fovea" in err
 
     assert git(bare, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert git(bare, "branch", "--format=%(refname:short)").split() == ["main"]
@@ -134,6 +136,7 @@ def test_bare_repo_without_a_default_branch_checkout_is_refused(
     err = capsys.readouterr().err
     assert str((project / ".git").resolve()) in err
     assert "no checkout of the default branch (main)" in err
+    assert f"git -C {(project / '.git').resolve()} worktree add" in err
     assert (project / "feature").exists()
     assert not (project / "Is9-thing").exists()
 

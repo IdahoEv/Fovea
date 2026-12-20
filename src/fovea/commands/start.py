@@ -123,10 +123,10 @@ def handle_start(args: argparse.Namespace) -> int:
     if not ids:
         return runtime.fail("give a ticket id")
     directory = Path(args.dir).resolve()
-    main_str = git.main_worktree(directory)
-    if not main_str:
-        return runtime.fail(runtime.no_main_checkout(directory))
-    main = Path(main_str)
+    try:
+        main = Path(git.main_worktree(directory))
+    except git.NoMainCheckoutError as exc:
+        return runtime.fail(str(exc))
     try:
         ctx = runtime.settings_for(main)
     except git.GitError as exc:
@@ -240,10 +240,10 @@ def _ensure_workstream(
 
 def handle_discuss(args: argparse.Namespace) -> int:
     directory = Path(args.dir).resolve()
-    main_str = git.main_worktree(directory)
-    if not main_str:
-        return runtime.fail(runtime.no_main_checkout(directory))
-    main = Path(main_str)
+    try:
+        main = Path(git.main_worktree(directory))
+    except git.NoMainCheckoutError as exc:
+        return runtime.fail(str(exc))
     ctx = runtime.settings_for(main)
     naming = NamingContext(slug=args.topic.lower(), tags="[TALK]")
     label = surface_name("session", naming, ctx)
