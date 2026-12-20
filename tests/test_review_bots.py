@@ -136,6 +136,8 @@ def test_shipped_provider_patterns_compile_in_jq() -> None:
 def test_coderabbit_outside_diff_parsing_skips_resolved_blocks() -> None:
     text = (PROVIDERS / "coderabbit.md").read_text(encoding="utf-8")
     assert "Skip any inner block whose `<summary>` already starts with `[RESOLVED]`" in text
+    assert "safe_path=$(printf '%s' \"{file_path}\" | sed 's/[\\/&]/\\\\&/g')" in text
+    assert "<summary>[RESOLVED] ${safe_path} ({comment_num})<\\/summary>" in text
 
 
 def test_no_bot_name_or_login_is_hardcoded_outside_providers() -> None:
@@ -355,6 +357,30 @@ def test_request_review_and_open_pr_block_a_provider_with_no_request_action(
     assert code == 1 and "has no request action" in err
     assert json.loads(gh.read_text())["prs"] == []
 
+    user_config(tmp_path, "reviews:\n  audit:\n    source: github\n    reviewer: copilot\n    request: false\n"
+                         "  github:\n    reviewer: gemini\n    trigger: open\n")
+    code, out, err = run(capsys, "request-review", "--dir", str(worktree))
+
+    assert code == 1
+    assert "reviews.audit.request is false" in err and "reviewer has no request action" in err
+    assert "blocked:  is" not in err
+
+
+def test_request_review_prefers_a_request_eligible_duplicate_provider_entry(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_config(
+        tmp_path,
+        "reviews:\n  alpha:\n    source: github\n    reviewer: copilot\n    trigger: push\n"
+        "  github:\n    trigger: request\n",
+    )
+
+    code, out, err = run(capsys, "request-review", "--dir", str(worktree))
+
+    assert code == 0, err
+    assert "review_requested=copilot" in out
+    assert json.loads(gh.read_text())["reviewers"] == {"7": ["@copilot"]}
+
 
 def test_third_bot_needs_only_a_provider_module_and_config(
     gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
@@ -499,7 +525,8 @@ def test_state_script_counts_bot_rounds_and_in_flight_stars_from_providers(tmp_p
         {"user": {"login": "Copilot"}, "submitted_at": "2026-01-01T00:00:00Z", "body": "ok"},
         {"user": {"login": "Copilot"}, "submitted_at": "2026-01-01T00:30:00Z",
          "body": "job was not started because Actions is disabled"},
-        {"user": {"login": "coderabbitai[bot]"}, "submitted_at": "2026-01-01T01:00:00Z", "body": "ok"},
+        {"user": {"login": "coderabbitai[bot]"}, "submitted_at": "2026-01-01T01:00:00Z",
+         "body": "ok " + "x" * 200_000},
     ]]
     (state / "reviews.json").write_text(json.dumps(reviews), encoding="utf-8")
     (state / "timeline.json").write_text(json.dumps([

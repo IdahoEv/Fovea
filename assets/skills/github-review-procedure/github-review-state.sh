@@ -90,13 +90,13 @@ if [ -n "$pr" ]; then
     echo "github-review-state: failed to fetch the review-request timeline from gh" >&2
     exit 5
   }
-  bot_parts="$(jq -nr --argjson providers "$PROVIDERS_JSON" --argjson reviews "$reviews_raw" \
+  bot_parts="$(printf '%s' "$reviews_raw" | jq -r --argjson providers "$PROVIDERS_JSON" \
     --argjson timeline "$timeline_json" --arg head "$head_at" '
     def list: if length > 0 and (.[0] | type) == "array" then add // [] else . end;
     def unavailable($p):
       ($p.unavailable_patterns // []) as $u
       | ($u | length) > 0 and ((.body // "") | test($u | join("|"); "i"));
-    ($reviews | list) as $all
+    (. | list) as $all
     | ($timeline // []) as $tl
     | [ $providers[] as $p
         | ($all | map(select((.user.login // "") | test($p.author_pattern)))) as $authored

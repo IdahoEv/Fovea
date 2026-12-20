@@ -30,23 +30,41 @@ def handle(args: argparse.Namespace) -> int:
     try:
         values = resolve_all(runtime.settings_for(worktree))
         configs = review_bots.enabled_reviews(values)
+        all_configs = review_bots.github_reviews(values)
     except (git.GitError, review_bots.ProviderError) as exc:
         return runtime.fail(str(exc))
     if not configs:
         return runtime.fail("blocked: no enabled review-bot provider")
-    requestable = [
-        config for config in configs
-        if config.request and config.trigger != "push"
-        and config.provider is not None and config.provider.request_method != "none"
-    ]
+    requestable: list[review_bots.ReviewConfig] = []
+    seen: set[str] = set()
+    for config in all_configs:
+        provider = config.provider
+        if (
+            config.request
+            and config.trigger != "push"
+            and provider is not None
+            and provider.request_method != "none"
+            and provider.name not in seen
+        ):
+            seen.add(provider.name)
+            requestable.append(config)
     if not requestable:
-        if all(not config.request for config in configs):
-            keys = ", ".join(f"reviews.{config.name}.request" for config in configs if not config.request)
+        if all(not config.request for config in all_configs):
+            keys = ", ".join(f"reviews.{config.name}.request" for config in all_configs if not config.request)
             return runtime.fail(f"blocked: {keys} is false")
-        if all(config.provider is None or config.provider.request_method == "none" for config in configs):
+        if all(config.provider is None or config.provider.request_method == "none" for config in all_configs):
             return runtime.fail("blocked: no enabled review provider has a request action")
-        keys = ", ".join(f"reviews.{config.name}.trigger" for config in configs if config.request and config.trigger == "push")
-        return runtime.fail(f"blocked: {keys} is push; the review runs on every push")
+        reasons: list[str] = []
+        for config in all_configs:
+            if not config.request:
+                reasons.append(f"reviews.{config.name}.request is false")
+            elif config.trigger == "push":
+                reasons.append(f"reviews.{config.name}.trigger is push; the review runs on every push")
+            elif config.provider is None:
+                reasons.append(f"reviews.{config.name}.reviewer is empty")
+            else:
+                reasons.append(f"reviews.{config.name}.reviewer has no request action")
+        return runtime.fail("blocked: " + "; ".join(reasons))
     repo = git.repo_slug(worktree)
     requested: list[str] = []
     try:

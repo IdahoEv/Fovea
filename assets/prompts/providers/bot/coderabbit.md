@@ -65,7 +65,8 @@ These comments can't be marked resolved through the API. Resolve them by editing
 ```bash
 current_body=$(gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews/{review_id} --jq '.body')
 escaped_path=$(echo "{file_path}" | sed 's/[][\/.^$*+?|(){}]/\\&/g')
-updated_body=$(echo "$current_body" | sed "s/<summary>${escaped_path} ({comment_num})<\/summary>/<summary>[RESOLVED] {file_path} ({comment_num})<\/summary>/")
+safe_path=$(printf '%s' "{file_path}" | sed 's/[\/&]/\\&/g')
+updated_body=$(echo "$current_body" | sed "s/<summary>${escaped_path} ({comment_num})<\/summary>/<summary>[RESOLVED] ${safe_path} ({comment_num})<\/summary>/")
 gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews/{review_id} -X PUT -f body="$updated_body"
 ```
 
