@@ -92,7 +92,7 @@ def test_default_branch_without_origin_head(tmp_path: Path, refs: list[str], exp
     assert default_branch(repo) == expected
 
 
-@pytest.mark.parametrize("layout", ["project/.git", "widget.git"])
+@pytest.mark.parametrize("layout", ["project/.git", "widget.git", "widget.repo"])
 def test_main_worktree_raises_for_a_bare_repo_without_a_default_checkout(
     tmp_path: Path, layout: str
 ) -> None:
@@ -102,7 +102,7 @@ def test_main_worktree_raises_for_a_bare_repo_without_a_default_checkout(
     subprocess.run(["git", "clone", "-q", "--bare", str(source), str(bare)], check=True, capture_output=True)
     directories = [bare, bare.parent] if layout == "project/.git" else [bare]
 
-    project = bare.parent if bare.name == ".git" else bare.with_suffix("")
+    project = bare.parent if bare.name == ".git" else bare.parent / bare.name.removesuffix(".git")
     for directory in directories:
         with pytest.raises(NoMainCheckoutError) as raised:
             main_worktree(directory)

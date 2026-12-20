@@ -89,6 +89,7 @@ def test_worktree_add_seeds_synced_paths_and_round_trips(
         ("project/.git", "bare"),
         ("project/.git", "project"),
         ("widget.git", "bare"),
+        ("widget.repo", "bare"),
     ],
 )
 def test_checkoutless_bare_repo_is_refused(

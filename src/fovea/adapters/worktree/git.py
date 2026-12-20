@@ -259,7 +259,12 @@ def main_worktree(cwd: str | Path) -> str:
     bare = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or entries[0][0]
     branch = default_branch(bare) or "main"
     bare_path = Path(bare)
-    project = bare_path.parent if bare_path.name in (".git", ".bare") else bare_path.with_suffix("")
+    if bare_path.name in (".git", ".bare"):
+        project = bare_path.parent
+    elif bare_path.name.endswith(".git"):
+        project = bare_path.parent / bare_path.name.removesuffix(".git")
+    else:
+        project = bare_path
     target = project / branch
     command = f"git -C {shlex.quote(bare)} worktree add {shlex.quote(str(target))} {shlex.quote(branch)}"
     raise NoMainCheckoutError(
