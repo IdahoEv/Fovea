@@ -438,10 +438,31 @@ def _pr(reviews: list[dict[str, Any]]) -> str:
     return json.dumps({"data": {"repository": {"pullRequest": pr}}})
 
 
-def _poll_with_review(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:
+def _providers_json(*names: str) -> str:
+    import json
+
+    from fovea.commands.review_bots import parse_provider
+
+    payloads = []
+    for name in names:
+        text = (PROMPTS / "providers" / "bot" / f"{name}.md").read_text(encoding="utf-8")
+        payloads.append(parse_provider(name, text).payload("request"))
+    return json.dumps(payloads)
+
+
+def _fake_fovea(tmp_path: Path, providers: str, path: Path | None = None) -> Path:
+    fovea = path or tmp_path / "fovea"
+    fovea.write_text(f'#!/bin/sh\ncat "{tmp_path / "providers.json"}"\n', encoding="utf-8")
+    fovea.chmod(0o755)
+    (tmp_path / "providers.json").write_text(providers, encoding="utf-8")
+    return fovea
+
+
+def _poll_with_review(tmp_path: Path, body: str, providers: str | None = None) -> subprocess.CompletedProcess[str]:
     gh = tmp_path / "gh"
     gh.write_text(FAKE_GH, encoding="utf-8")
     gh.chmod(0o755)
+    _fake_fovea(tmp_path, providers if providers is not None else _providers_json("copilot", "coderabbit"))
     (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
     review = {"author": {"login": "bot"}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
     (tmp_path / "review.json").write_text(_pr([review]), encoding="utf-8")
@@ -509,6 +530,21 @@ def test_review_poll_counts_only_a_standalone_marker_line_as_sign_off(
     res = _poll_with_review(tmp_path, body)
 
     assert res.returncode == exit_code, res.stdout + res.stderr
+
+
+def test_review_poll_reads_signoff_and_unavailable_patterns_from_providers(tmp_path: Path) -> None:
+    import json
+
+    custom = json.dumps([{"signoff_patterns": ["ship it"], "unavailable_patterns": ["quota exceeded"]}])
+    first = tmp_path / "signoff"
+    first.mkdir()
+    assert _poll_with_review(first, "Ship it", providers=custom).returncode == 3
+    second = tmp_path / "not-a-marker"
+    second.mkdir()
+    assert _poll_with_review(second, "Approval recommended", providers=custom).returncode == 0
+    third = tmp_path / "unavailable"
+    third.mkdir()
+    assert _poll_with_review(third, "Quota exceeded", providers=custom).returncode == 4
 
 
 def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> None:

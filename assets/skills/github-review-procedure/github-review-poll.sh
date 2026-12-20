@@ -4,29 +4,28 @@
 #
 # The old version only watched for *unresolved inline review threads*, which
 # silently missed:
-#   - reviews whose findings live in the review body (Copilot "Suppressed
-#     comments", CodeRabbit "Outside diff range comments")
+#   - reviews whose findings live in the review body (provider modules:
+#     "Findings outside inline threads")
 #   - top-level summary-only reviews
 #   - plain PR issue comments
 # It now snapshots the latest non-author activity timestamp at startup and fires
 # when anything newer appears (and still fires immediately on an unresolved thread).
 #
 # It also detects AI-reviewer SIGN-OFF: the latest non-author activity is a review
-# whose body carries a known all-clear marker (Copilot "Approval recommended" /
-# "Merge recommended" / "No issues found", CodeRabbit "Merge approved" / "Verified successful", an
-# APPROVED state from any reviewer) AND there are no unresolved threads. That
-# exits 3 so the caller can announce "ready to merge" instead of treating every
-# exit-0 event as complaints. Findings-in-body reviews (Suppressed/Outside-diff)
-# don't match the markers, so they still exit 0.
+# whose body carries an all-clear marker from the enabled review-bot providers
+# (`signoff_patterns` from `fovea review-bots`) or an APPROVED state from any
+# reviewer, AND there are no unresolved threads. That exits 3 so the caller can
+# announce "ready to merge" instead of treating every exit-0 event as complaints.
+# Findings-in-body reviews don't match the markers, so they still exit 0.
 #
 # Sign-off markers can be extended per repo/session via POLL_SIGNOFF_PATTERNS
 # (an extended-regex, alternation already included; it is ORed with the defaults),
-# e.g. for a future @claude reviewer:
+# e.g. for a future reviewer:
 #   POLL_SIGNOFF_PATTERNS='@claude.*approved' github-review-poll.sh
 #
-# A bot's "job was not started" notice (Actions billing / spending limit) is not
-# a review: it is excluded from the activity above and reported as exit 4. Keep
-# UNAVAILABLE_RE in step with github-review-state.sh.
+# A provider's "couldn't run" notice (`unavailable_patterns` from `fovea
+# review-bots`) is not a review: it is excluded from the activity above and
+# reported as exit 4.
 #
 # Usage: github-review-poll.sh [pr_number]
 # Exits 0 when new activity (possible complaints) is found; 1 on timeout;
@@ -45,11 +44,19 @@ fi
 OWNER=$(gh repo view --json owner --jq '.owner.login')
 REPO=$(gh repo view --json name --jq '.name')
 
-# Known all-clear markers across AI reviewers. Bodies are matched case-blind.
-# A phrase marker counts only as a whole line (headings, bullets, emphasis and emoji
-# allowed); LGTM only alone on the first line. A negated, quoted, conditional
-# ("… once CI passes") or questioning marker is no sign-off.
-SIGNOFF_PHRASES='approval recommended|merge recommended|no issues found|merge approved|verified successful|ready to merge'
+# Sign-off phrases and unavailable-notice patterns come from the enabled review-bot
+# provider modules (`fovea review-bots`). Bodies are matched case-blind. A phrase
+# marker counts only as a whole line (headings, bullets, emphasis and emoji allowed);
+# LGTM only alone on the first line. A negated, quoted, conditional ("… once CI
+# passes") or questioning marker is no sign-off.
+PROVIDERS_JSON=$(fovea review-bots 2>/dev/null || echo '[]')
+[ -n "$PROVIDERS_JSON" ] || PROVIDERS_JSON='[]'
+PROVIDER_SIGNOFF=$(printf '%s' "$PROVIDERS_JSON" | jq -r '[.[].signoff_patterns[]?] | join("|")' 2>/dev/null || true)
+PROVIDER_UNAVAILABLE=$(printf '%s' "$PROVIDERS_JSON" | jq -r '[.[].unavailable_patterns[]?] | join("|")' 2>/dev/null || true)
+SIGNOFF_PHRASES='ready to merge'
+if [ -n "$PROVIDER_SIGNOFF" ]; then
+  SIGNOFF_PHRASES="$SIGNOFF_PHRASES|$PROVIDER_SIGNOFF"
+fi
 DEFAULT_SIGNOFF='(\\A|\\n)[ \\t#*_+\\p{So}\\p{M}-]*('"$SIGNOFF_PHRASES"')[ \\t\\r*_.!\\p{So}\\p{M}]*(\\n|\\z)|\\A[ \\t]*(#+[ \\t]*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
 if [ -n "${POLL_SIGNOFF_PATTERNS:-}" ]; then
   SIGNOFF_RE="${DEFAULT_SIGNOFF}|${POLL_SIGNOFF_PATTERNS}"
@@ -58,7 +65,7 @@ else
 fi
 
 # Review bodies that mean "the reviewer could not run", not "the reviewer found nothing".
-UNAVAILABLE_RE='job was not started because|spending limit needs to be increased'
+UNAVAILABLE_RE=${PROVIDER_UNAVAILABLE:-'a^'}
 
 # One query for everything we care about.
 read -r -d '' QUERY <<'GQL'

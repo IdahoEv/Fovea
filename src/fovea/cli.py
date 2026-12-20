@@ -39,6 +39,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "open-pr": ("open_pr", "handle"),
     "request-review": ("request_review", "handle"),
     "review-unattended": ("review_unattended", "handle"),
+    "review-bots": ("review_bots", "handle"),
     "merge": ("merge", "handle"),
     "worktree": ("worktree", "handle"),
     "statusline": ("statusline", "handle"),

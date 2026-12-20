@@ -7,29 +7,19 @@ from pathlib import Path
 
 from fovea.adapters.forge import github as forge
 from fovea.adapters.worktree import git
-from fovea.commands import runtime
+from fovea.commands import review_bots, runtime
 from fovea.record import paths
 from fovea.settings.resolve import resolve_all
 
-LEVELS = ("copilot", "copilot+claude")
+LEVELS = ("bots", "bots+claude")
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("request-review", help="(Re-)request the configured bot review on this branch's PR")
     p.add_argument("--pr", type=int, default=None, help="PR number (default: the current branch's PR)")
-    p.add_argument("--level", choices=LEVELS, default="copilot", help="copilot+claude also dispatches --workflow")
-    p.add_argument("--workflow", default="claude.yml", help="Review workflow for --level copilot+claude")
+    p.add_argument("--level", choices=LEVELS, default="bots", help="bots+claude also dispatches --workflow")
+    p.add_argument("--workflow", default="claude.yml", help="Review workflow for --level bots+claude")
     p.add_argument("--dir", default=".", help="Working directory (default: current)")
-
-
-def _bots(values: dict[str, object]) -> list[str]:
-    names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
-    bots = [
-        str(values.get(f"reviews.{n}.reviewer", "") or "copilot")
-        for n in names
-        if values.get(f"reviews.{n}.source", n) == "github" and values.get(f"reviews.{n}.enabled", True) is not False
-    ]
-    return bots or ["copilot"]
 
 
 def handle(args: argparse.Namespace) -> int:
@@ -43,6 +33,9 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail(str(exc))
     if values.get("reviews.github.enabled", True) is False or values.get("reviews.github.request", True) is False:
         return runtime.fail("blocked: reviews.github.enabled or reviews.github.request is false")
+    providers = review_bots.enabled_providers(values)
+    if not providers:
+        return runtime.fail("blocked: no enabled review-bot provider")
     repo = git.repo_slug(worktree)
     requested: list[str] = []
     try:
@@ -56,10 +49,12 @@ def handle(args: argparse.Namespace) -> int:
             if found is None or found.state != "open":
                 return runtime.fail(f"no open PR for branch {branch}; pass --pr")
             number = found.number
-        for bot in _bots(values):
-            forge.request_review(repo, number, bot, cwd=str(worktree))
-            requested.append(bot)
-        if args.level == "copilot+claude":
+        for provider, trigger in providers:
+            if trigger == "push":
+                continue
+            if review_bots.request_provider(repo, number, provider, cwd=str(worktree)):
+                requested.append(provider.name)
+        if args.level == "bots+claude":
             forge.dispatch_review_workflow(repo, args.workflow, number, cwd=str(worktree))
     except forge.ForgeError as exc:
         if requested:

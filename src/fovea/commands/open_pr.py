@@ -10,7 +10,7 @@ from typing import Any
 
 from fovea.adapters.forge import github as forge
 from fovea.adapters.worktree import git
-from fovea.commands import runtime
+from fovea.commands import review_bots, runtime
 from fovea.commands.prompt import source_line
 from fovea.contracts import NamingContext, TicketFact
 from fovea.lifecycle import pr as pr_lc
@@ -31,7 +31,7 @@ AGENT_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("open-pr", help="Push this branch and open (or update) its PR")
     p.add_argument("--draft", action="store_true", help="Open as a draft")
-    p.add_argument("--review", default="", help="Bot to request on a new PR: copilot or none (default: settings)")
+    p.add_argument("--review", default="", help="Review-bot provider to request on a new PR, or none (default: settings)")
     p.add_argument("--issue", default="", help="Comma list of ticket ids this PR closes (default: all)")
     p.add_argument("--base", default="", help="Base branch (default: the repo's default branch)")
     p.add_argument("--no-push", action="store_true", help="Skip the push (the branch is already up to date)")
@@ -56,16 +56,6 @@ def _record(worktree: Path, env: LifecycleEnv) -> dict[str, Any]:
 def _telemetry_log_dir(values: dict[str, Any]) -> Path:
     custom = values.get("telemetry.log_path")
     return Path(os.path.expanduser(str(custom))) if custom else paths.telemetry_log_dir()
-
-
-def _github_bots(values: dict[str, Any]) -> list[tuple[str, str]]:
-    names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
-    out: list[tuple[str, str]] = []
-    for name in names:
-        if values.get(f"reviews.{name}.source", name) != "github" or values.get(f"reviews.{name}.enabled", True) is False:
-            continue
-        out.append((name, str(values.get(f"reviews.{name}.reviewer", "") or "")))
-    return out
 
 
 def build_body(
@@ -128,6 +118,11 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail(str(exc))
     values = resolve_all(ctx)
     issues = [i.strip().removeprefix("#") for i in args.issue.split(",") if i.strip()]
+    override_provider = None
+    if args.review and args.review != "none":
+        override_provider = review_bots.load_provider(args.review)
+        if override_provider is None:
+            return runtime.fail(f"unknown review-bot provider {args.review!r}")
 
     try:
         if not args.no_push:
@@ -162,20 +157,32 @@ def handle(args: argparse.Namespace) -> int:
 
     pr_lc.record_pr(worktree, number=pr.number, state=pr.state or "open", url=pr.url, title=pr.title,
                     head=head, head_source="push", env=env)
-    bots = _github_bots(values)
-    if bots:
-        reviews_lc.plan(worktree, [("github", reviewer) for _, reviewer in bots], env=env)
+    github_reviews = review_bots.github_reviews(values)
+    if github_reviews:
+        reviews_lc.plan(worktree, [("github", config.reviewer) for config in github_reviews], env=env)
     requested: list[str] = []
-    wants = args.review or ("copilot" if values.get("reviews.github.request", True) is not False else "none")
-    if created and wants != "none":
-        for _, reviewer in bots or [("github", "")]:
-            bot = reviewer or wants
+    requestable: list[review_bots.BotProvider] = []
+    if args.review == "none":
+        requestable = []
+    elif override_provider is not None:
+        requestable = [override_provider]
+    elif values.get("reviews.github.request", True) is not False:
+        for config in github_reviews:
+            provider = config.provider
+            if (
+                config.trigger == "request"
+                and provider is not None
+                and provider.request_method != "none"
+                and all(existing.name != provider.name for existing in requestable)
+            ):
+                requestable.append(provider)
+    if created:
+        for provider in requestable:
             try:
-                forge.request_review(repo, pr.number, bot, cwd=str(worktree))
+                if review_bots.request_provider(repo, pr.number, provider, cwd=str(worktree)):
+                    requested.append(provider.name)
             except forge.ForgeError as exc:
                 print(f"warning: {exc}")
-            else:
-                requested.append(bot)
     print(f"pr={pr.url}")
     print(f"number={pr.number}")
     print(f"action={'created' if created else 'updated'}")

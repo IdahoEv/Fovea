@@ -10,6 +10,7 @@ VALID_LAYERS = ("D", "U", "R", "P", "W")
 VALID_SURFACES = ("branch", "worktree", "session", "pr", "commit")
 VALID_FORMS = ("kebab", "words", "Title", "snake")
 VALID_REVIEW_SOURCES = ("local", "github", "human")
+VALID_REVIEW_TRIGGERS = ("open", "push", "request")
 VALID_MERGE_CONDITIONS = ("checks", "approval", "clean")
 VALID_COLORS = ("red", "green", "blue", "yellow", "magenta", "cyan", "orange", "purple")
 VALID_TRACKER_PROVIDERS = ("github", "shortcut", "github-mcp")
@@ -90,6 +91,7 @@ def _layers(chars: str) -> frozenset[str]:
 KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.source$"), _layers("URPW"), "enum", VALID_REVIEW_SOURCES),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.reviewer$"), _layers("URPW"), "str"),
+    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.trigger$"), _layers("URPW"), "enum", VALID_REVIEW_TRIGGERS),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.enabled$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.required$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.max_rounds$"), _layers("URPW"), "int_ge_1"),

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.adapters.worktree import git
-from fovea.commands import runtime
+from fovea.commands import review_bots, runtime
 from fovea.install import assets
 from fovea.install import opencode as oc
 from fovea.lifecycle import lead
@@ -84,20 +84,6 @@ def _format(value: Any) -> str:
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
-def _bots(values: dict[str, Any]) -> list[str]:
-    bots: list[str] = []
-    names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
-    for review in names:
-        if values.get(f"reviews.{review}.source", review) != "github":
-            continue
-        if values.get(f"reviews.{review}.enabled", True) is False:
-            continue
-        bot = str(values.get(f"reviews.{review}.reviewer", "") or "copilot")
-        if bot not in bots:
-            bots.append(bot)
-    return bots
-
-
 def provider_sections(spec: dict[str, Any], values: dict[str, Any]) -> list[str]:
     sections: list[str] = []
     providers = spec.get("providers", [])
@@ -109,12 +95,8 @@ def provider_sections(spec: dict[str, Any], values: dict[str, Any]) -> list[str]
         if path.is_file():
             sections.append(path.read_text(encoding="utf-8").strip())
     if "bot" in providers:
-        for bot in _bots(values):
-            if not _SAFE_NAME.fullmatch(bot):
-                continue
-            path = assets.asset("assets", "prompts", "providers", "bot", f"{bot}.md")
-            if path.is_file():
-                sections.append(path.read_text(encoding="utf-8").strip())
+        for bot, _trigger in review_bots.enabled_providers(values):
+            sections.append(bot.text)
     return sections
 
 
