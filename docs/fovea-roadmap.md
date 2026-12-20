@@ -54,9 +54,9 @@ M1 starts by testing [D11, D5 and D1](https://github.com/IdahoEv/dotfiles/blob/a
 | Basic command | Works today on |
 | --- | --- |
 | `/governor`, `/start`, `/discuss`, `/pick`, `/open-pr`, `/finalize`, `/land`, `/merge`, `/local-review-cycle`, `/github-review-comments` | Claude, OpenCode, Codex, agy |
-| `/groom`, `/sync` | Claude, OpenCode, Codex |
-| `/remind` | Claude, agy; new on OpenCode |
-| `/talk`, `/implement`: fixed commands that run `/discuss` and `/start`, with no alias setting | New on Claude and OpenCode |
+| `/groom`, `/sync` | Claude, OpenCode, Codex; new on agy |
+| `/remind` | Claude, agy; new on OpenCode and Codex |
+| `/talk`, `/implement`: fixed commands that run `/discuss` and `/start`, with no alias setting | New on Claude, OpenCode, Codex and agy |
 | `/iterate` | None; [not built, design provisional](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-prompts.md#iterate-provisional) |
 
 `/project-review`, `/project-review-apply` and `/prompt-audit` work on Claude today, so the parity rule below puts them in M1 on Claude. The first two can stay Claude-only in early milestones (owner).
