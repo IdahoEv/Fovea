@@ -14,7 +14,13 @@
 # or notice (requests to bots are not in reviewRequests, only in the timeline);
 # in_flight push, while the head commit is newer than its last review.
 # A provider is omitted until it has a completed or running round (0 without a * is hidden).
+# Exits 0 on success, 1 on a usage error, 5 on a setup error (missing jq or failing provider lookup).
 set -euo pipefail
+
+command -v jq >/dev/null 2>&1 || {
+  echo "github-review-state: jq is required to read review-bot provider patterns" >&2
+  exit 5
+}
 
 pr="" local_n="" bare=0
 while [ $# -gt 0 ]; do
@@ -45,8 +51,14 @@ if [ -z "$local_n" ]; then
 fi
 [ -n "$pr" ] || pr="$(gh pr view --json number --jq .number 2>/dev/null || true)"
 
-PROVIDERS_JSON=$(fovea review-bots 2>/dev/null || echo '[]')
-[ -n "$PROVIDERS_JSON" ] || PROVIDERS_JSON='[]'
+if ! PROVIDERS_JSON=$(fovea review-bots); then
+  echo "github-review-state: \`fovea review-bots\` failed; cannot read review-bot provider patterns" >&2
+  exit 5
+fi
+printf '%s' "$PROVIDERS_JSON" | jq -e 'type == "array"' >/dev/null 2>&1 || {
+  echo "github-review-state: \`fovea review-bots\` did not print a JSON array" >&2
+  exit 5
+}
 bot_parts=""
 
 if [ -n "$pr" ]; then
@@ -88,7 +100,10 @@ if [ -n "$pr" ]; then
         | select($count > 0 or $star != "")
         | ", \($count) \($p.label)\($star)"
       ] | join("")
-  ')" || bot_parts=""
+  ')" || {
+    echo "github-review-state: failed to compute bot rounds from review-bot providers" >&2
+    exit 5
+  }
 fi
 
 star_l=""

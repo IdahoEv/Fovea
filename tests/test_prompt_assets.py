@@ -379,6 +379,9 @@ def _state_script_rounds(tmp_path: Path, events: list[dict[str, Any]], *extra: s
     gh.parent.mkdir(parents=True)
     gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     gh.chmod(0o755)
+    fovea = tmp_path / "bin" / "fovea"
+    fovea.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
+    fovea.chmod(0o755)
     script = PROC_SKILLS / "github-review-procedure" / "github-review-state.sh"
     env = {"PATH": f"{gh.parent}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
            "XDG_STATE_HOME": str(tmp_path / "state")}
@@ -570,7 +573,36 @@ def test_review_poll_requires_jq(tmp_path: Path) -> None:
 
     res = subprocess.run([str(script), "1"], env={"PATH": str(bin_dir)}, capture_output=True, text=True, timeout=30)
 
-    assert res.returncode == 2 and "jq is required" in res.stderr
+    assert res.returncode == 5 and "jq is required" in res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_fails_on_provider_lookup_error(tmp_path: Path) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\ncase \"$1 $2\" in\n"
+        "  'repo view') [[ \"$*\" == *owner* ]] && echo o || echo r ;;\n"
+        "  *) echo 1 ;;\nesac\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    fovea = tmp_path / "fovea"
+    fovea.write_text("#!/bin/sh\necho 'bad provider' >&2\nexit 1\n", encoding="utf-8")
+    fovea.chmod(0o755)
+    script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
+    env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path)}
+
+    res = subprocess.run([str(script), "7"], env=env, capture_output=True, text=True, timeout=30)
+
+    assert res.returncode == 5
+    assert "bad provider" in res.stderr and "review-bots" in res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_does_not_treat_ordinary_paused_prose_as_unavailable(tmp_path: Path) -> None:
+    res = _poll_with_review(tmp_path, "The parser flag is never paused while the loop runs.")
+
+    assert res.returncode == 0, res.stdout + res.stderr
 
 
 def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> None:

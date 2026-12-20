@@ -10,7 +10,7 @@ signoff_patterns:
   - "verified successful"
 unavailable_patterns:
   - "rate[- ]?limited"
-  - "paused"
+  - "review paused"
 request:
   method: pr_comment
   body: "@coderabbitai review"
@@ -34,7 +34,7 @@ The latest CodeRabbit review on the head commit has no actionable comments and n
 
 ## Unavailable
 
-A CodeRabbit comment that it is rate-limited or paused means no round is coming: report it and stop waiting.
+A CodeRabbit review body reporting that the review is rate-limited or paused means no round is coming: report it and stop waiting.
 
 ## Findings outside inline threads
 
@@ -58,7 +58,7 @@ The actual comment content here...
 </details>
 ```
 
-Parsing: take each inner `<details>` block inside the outer block as one file; its `<summary>` gives `{file_path} ({n})`, and its `<blockquote>` holds the comment(s), separated by `---` when there are several. Each comment starts with its line number(s) (`45` or `199-210`) and severity. Extract those and add the comments to the processing list.
+Parsing: take each inner `<details>` block inside the outer block as one file; its `<summary>` gives `{file_path} ({n})`, and its `<blockquote>` holds the comment(s), separated by `---` when there are several. Each comment starts with its line number(s) (`45` or `199-210`) and severity. Skip any inner block whose `<summary>` already starts with `[RESOLVED]`: only extract unresolved comments and add them to the processing list.
 
 These comments can't be marked resolved through the API. Resolve them by editing the review body: prefix the file's `<summary>` with `[RESOLVED]` once every comment on that file is resolved, using the reviews endpoint (not the comments endpoint):
 

@@ -120,6 +120,24 @@ def test_shipped_providers_declare_the_contract_fields() -> None:
         assert "## Prompt tips" in provider.text
 
 
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_shipped_provider_patterns_compile_in_jq() -> None:
+    for path in sorted(PROVIDERS.glob("*.md")):
+        provider = review_bots.parse_provider(path.stem, path.read_text(encoding="utf-8"))
+        patterns = [provider.author_pattern, *provider.signoff_patterns, *provider.unavailable_patterns]
+        for pattern in patterns:
+            res = subprocess.run(
+                ["jq", "-n", "--arg", "p", pattern, '"x" | test($p; "i")'],
+                capture_output=True, text=True,
+            )
+            assert res.returncode == 0, (path.name, pattern, res.stderr)
+
+
+def test_coderabbit_outside_diff_parsing_skips_resolved_blocks() -> None:
+    text = (PROVIDERS / "coderabbit.md").read_text(encoding="utf-8")
+    assert "Skip any inner block whose `<summary>` already starts with `[RESOLVED]`" in text
+
+
 def test_no_bot_name_or_login_is_hardcoded_outside_providers() -> None:
     files = [
         ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-poll.sh",
@@ -220,7 +238,7 @@ def test_request_review_uses_each_enabled_review_entry(
 def test_prompt_prints_settings_for_custom_github_review_entries(
     worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    user_config(tmp_path, "reviews:\n  rabbit:\n    source: github\n    reviewer: coderabbit\n    trigger: push\n")
+    user_config(tmp_path, "reviews:\n  rabbit:\n    source: github\n    reviewer: coderabbit\n    trigger: push\n    confirm_commits: false\n")
     ws = workstream_lc.create(
         worktree, slug="add widget", tickets=[{"provider": "github", "id": "7"}],
         branch="Is7-add-widget", origin="ticket", env=ENV,
@@ -238,6 +256,7 @@ def test_prompt_prints_settings_for_custom_github_review_entries(
     assert code == 0, err
     assert "- `reviews.rabbit.reviewer`: coderabbit" in out
     assert "- `reviews.rabbit.trigger`: push" in out
+    assert "- `reviews.rabbit.confirm_commits`: false" in out
     assert "- `reviews.local.max_rounds`" not in out
     assert "# Review bot: CodeRabbit" in out and "# Review bot: GitHub Copilot" in out
 
@@ -488,3 +507,22 @@ def test_state_script_counts_bot_rounds_and_in_flight_stars_from_providers(tmp_p
 
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip() == "0 local, 1 Copilot*, 1 Coderabbit*"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_state_script_fails_on_provider_lookup_error(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fovea = bin_dir / "fovea"
+    fovea.write_text("#!/bin/sh\necho 'bad provider' >&2\nexit 1\n", encoding="utf-8")
+    fovea.chmod(0o755)
+    script = ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-state.sh"
+    env = {
+        "PATH": f"{bin_dir}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin",
+        "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "xdg-state"),
+    }
+
+    res = subprocess.run([str(script), "--bare", "--pr", "7"], cwd=tmp_path, env=env, capture_output=True, text=True)
+
+    assert res.returncode == 5
+    assert "bad provider" in res.stderr and "review-bots" in res.stderr

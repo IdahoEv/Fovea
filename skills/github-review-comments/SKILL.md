@@ -65,7 +65,7 @@ Print the agent's report **unaltered, at top level** (session rules: tables). If
 
 ## 5. Approve the commit
 
-**Unattended mode or `reviews.github.confirm_commits: false`:** this explicitly overrides the skill's no-commit-without-approval rule. Don't ask. Commit with the proposed message plus this session's attribution trailer and go to step 6.
+**Unattended mode, or every enabled GitHub review entry prints `reviews.<name>.confirm_commits: false`:** this explicitly overrides the skill's no-commit-without-approval rule. Don't ask. Commit with the proposed message plus this session's attribution trailer and go to step 6.
 
 Otherwise, if files changed, ask one `AskUserQuestion`. Write it as if the printed report were never shown, because background sessions often don't show it.
 
@@ -116,7 +116,8 @@ It polls every 45 s for up to 2 h. Exit codes:
 - **1**: timeout. Say "No new bot activity after 2 hours. Polling stopped." and run `fovea phase --attn --cause question --request "No bot review after 2 hours on PR #<n>; re-request or finish?" --session <id>`.
 - **2**: no PR found. Say so, run `fovea phase --attn --cause question --request "No PR found for this branch; how to proceed?" --session <id>`, and stop.
 - **4**: a reviewer couldn't run (see the provider module's `## Unavailable` section). Name it, run `fovea phase --attn --cause question --request "<reviewer> couldn't run on PR #<n>; fix it or finish?" --session <id>`, and don't re-poll.
+- **5**: setup error (missing `jq`, failing `fovea review-bots`, or a failed snapshot query). Report its stderr message and stop; fix the environment or provider configuration before polling again.
 
-In unattended mode, every exit other than 0 ends with the stop procedure, naming the reason: 3 is "reviewer sign-off", 1 "poll timeout", 2 "no PR", 4 "reviewer unavailable". Exit 0 re-invokes (repeat any `--max-rounds <N>` you were given), and `next-round` in step 0 enforces the round cap.
+In unattended mode, every exit other than 0 ends with the stop procedure, naming the reason: 3 is "reviewer sign-off", 1 "poll timeout", 2 "no PR", 4 "reviewer unavailable", 5 "setup error". Exit 0 re-invokes (repeat any `--max-rounds <N>` you were given), and `next-round` in step 0 enforces the round cap.
 
 A review with findings only in its body (see each provider module's `## Findings outside inline threads`) doesn't match a sign-off marker, so it correctly exits 0.

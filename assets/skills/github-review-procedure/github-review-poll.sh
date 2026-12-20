@@ -29,12 +29,13 @@
 #
 # Usage: github-review-poll.sh [pr_number]
 # Exits 0 when new activity (possible complaints) is found; 1 on timeout;
-# 2 on setup error; 3 when AI reviewers have signed off (all-clear, no
-# unresolved threads); 4 when a reviewer reported it could not run.
+# 2 when no PR is found; 3 when AI reviewers have signed off (all-clear, no
+# unresolved threads); 4 when a reviewer reported it could not run; 5 on a setup
+# error (missing jq, failing provider lookup, or a failed snapshot query).
 
 command -v jq >/dev/null 2>&1 || {
   echo "github-review-poll: jq is required to read review-bot provider patterns" >&2
-  exit 2
+  exit 5
 }
 
 INTERVAL=${POLL_INTERVAL:-45}
@@ -54,10 +55,22 @@ REPO=$(gh repo view --json name --jq '.name')
 # marker counts only as a whole line (headings, bullets, emphasis and emoji allowed);
 # LGTM only alone on the first line. A negated, quoted, conditional ("… once CI
 # passes") or questioning marker is no sign-off.
-PROVIDERS_JSON=$(fovea review-bots 2>/dev/null || echo '[]')
-[ -n "$PROVIDERS_JSON" ] || PROVIDERS_JSON='[]'
-PROVIDER_SIGNOFF=$(printf '%s' "$PROVIDERS_JSON" | jq -r '[.[].signoff_patterns[]?] | join("|")' 2>/dev/null || true)
-PROVIDER_UNAVAILABLE=$(printf '%s' "$PROVIDERS_JSON" | jq -r '[.[].unavailable_patterns[]?] | join("|")' 2>/dev/null || true)
+if ! PROVIDERS_JSON=$(fovea review-bots); then
+  echo "github-review-poll: \`fovea review-bots\` failed; cannot read review-bot provider patterns" >&2
+  exit 5
+fi
+printf '%s' "$PROVIDERS_JSON" | jq -e 'type == "array"' >/dev/null 2>&1 || {
+  echo "github-review-poll: \`fovea review-bots\` did not print a JSON array" >&2
+  exit 5
+}
+PROVIDER_SIGNOFF=$(printf '%s' "$PROVIDERS_JSON" | jq -r '[.[].signoff_patterns[]?] | join("|")') || {
+  echo "github-review-poll: invalid signoff_patterns in review-bot provider output" >&2
+  exit 5
+}
+PROVIDER_UNAVAILABLE=$(printf '%s' "$PROVIDERS_JSON" | jq -r '[.[].unavailable_patterns[]?] | join("|")') || {
+  echo "github-review-poll: invalid unavailable_patterns in review-bot provider output" >&2
+  exit 5
+}
 SIGNOFF_PHRASES='ready to merge'
 if [ -n "$PROVIDER_SIGNOFF" ]; then
   SIGNOFF_PHRASES="$SIGNOFF_PHRASES|$PROVIDER_SIGNOFF"
@@ -115,10 +128,17 @@ snapshot() {
        then 1 else 0 end) as $signoff
     | ([$pr.reviews.nodes[] | select(.author.login != $me and ((.body // "") | test('"$UNAVAILABLE_RE_JSON"'; "i"))) | .submittedAt] | max // "") as $unavail
     | "\(if $latest.ts == "" then "-" else $latest.ts end) \($unresolved) \($signoff) \(if $unavail == "" then "-" else $unavail end)"
-  ' 2>/dev/null
+  '
 }
 
-baseline=$(snapshot)
+baseline=$(snapshot) || {
+  echo "github-review-poll: snapshot query failed" >&2
+  exit 5
+}
+[ -n "$baseline" ] || {
+  echo "github-review-poll: snapshot query returned no data" >&2
+  exit 5
+}
 base_ts=$(echo "$baseline" | awk '{print $1}')
 base_unavail=$(echo "$baseline" | awk '{print $4}')
 [ "$base_ts" = "-" ] && base_ts=""
@@ -134,7 +154,10 @@ newer_than_baseline() {
 end=$((SECONDS + TIMEOUT))
 while [ $SECONDS -lt $end ]; do
   sleep $INTERVAL
-  cur=$(snapshot)
+  cur=$(snapshot) || {
+    echo "github-review-poll: snapshot query failed" >&2
+    exit 5
+  }
   cur_ts=$(echo "$cur" | awk '{print $1}')
   unresolved=$(echo "$cur" | awk '{print $2}')
   signoff=$(echo "$cur" | awk '{print $3}')
