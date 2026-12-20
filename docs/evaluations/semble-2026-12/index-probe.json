@@ -1,0 +1,707 @@
+{
+  "repos": {
+    "fovea": {
+      "repo": "fovea",
+      "path": "/Users/evan/Documents/Development/Fovea/Is7-evaluate-semble-code-search-fovea",
+      "cold": {
+        "wall_s": 1.3977,
+        "time_real_s": 1.39,
+        "max_rss_mb": 243.1,
+        "exit_code": 0,
+        "stdout_nonempty": true,
+        "warnings": {
+          "count": 0,
+          "sample": []
+        },
+        "cache": {
+          "exists": true,
+          "bytes": 11985018,
+          "entries": {
+            "3cbc4c0916580b9bc9e7523bcfcfca62980045384710b57ed335a2c964d9ddd9": {
+              "bytes": 11984916,
+              "root_path": "/Users/evan/Documents/Development/Fovea/Is7-evaluate-semble-code-search-fovea",
+              "files": 225,
+              "content_type": [
+                "code"
+              ],
+              "time": 1797796792.415661,
+              "index_bytes": 11984916,
+              "index_children": {
+                "semantic_index": 3843220,
+                "metadata.json": 19885,
+                "sparse_index": 5490402,
+                "chunks.json": 2631409
+              }
+            }
+          }
+        }
+      },
+      "warm": {
+        "runs": [
+          {
+            "id": "F1",
+            "query": "How does Fovea load and order its layered configuration files from most specific to default?",
+            "wall_ms": 500.8,
+            "exit_code": 0,
+            "stdout_chars": 4119,
+            "approx_tokens": 1030,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/settings/layers.py",
+              "src/fovea/commands/settings_resolver.py",
+              "src/fovea/commands/project_config.py",
+              "src/fovea/commands/install.py",
+              "src/fovea/commands/snapshot.py"
+            ],
+            "expected_path": "src/fovea/settings/layers.py",
+            "expected_symbol": "load_context",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": 2
+          },
+          {
+            "id": "F2",
+            "query": "Where does `fovea prompt` check that the calling agent supports a command's required features?",
+            "wall_ms": 500.3,
+            "exit_code": 0,
+            "stdout_chars": 4451,
+            "approx_tokens": 1113,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/commands/prompt.py",
+              "src/fovea/commands/panel.py",
+              "src/fovea/commands/terminals.py",
+              "src/fovea/commands/session.py",
+              "src/fovea/commands/runtime.py"
+            ],
+            "expected_path": "src/fovea/commands/prompt.py",
+            "expected_symbol": "capability_report",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": null
+          },
+          {
+            "id": "F3",
+            "query": "How does `fovea install` generate the OpenCode command wrapper files that point at Fovea's skills?",
+            "wall_ms": 506.8,
+            "exit_code": 0,
+            "stdout_chars": 3832,
+            "approx_tokens": 958,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/commands/install.py",
+              "src/fovea/install/opencode.py",
+              "src/fovea/commands/open_pr.py",
+              "src/fovea/commands/prompt.py",
+              "src/fovea/commands/takeover.py"
+            ],
+            "expected_path": "src/fovea/install/opencode.py",
+            "expected_symbol": "wrapper_text",
+            "rank": 2,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 2
+          },
+          {
+            "id": "F4",
+            "query": "How does Fovea mark open attention entries as cleared in a session record?",
+            "wall_ms": 532.5,
+            "exit_code": 0,
+            "stdout_chars": 4493,
+            "approx_tokens": 1123,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/lifecycle/session.py",
+              "src/fovea/commands/clear.py",
+              "src/fovea/lifecycle/attention.py",
+              "src/fovea/commands/worktree_guard.py",
+              "src/fovea/lifecycle/finish.py"
+            ],
+            "expected_path": "src/fovea/lifecycle/attention.py",
+            "expected_symbol": "clear_entries",
+            "rank": 3,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 1
+          },
+          {
+            "id": "F5",
+            "query": "How does Fovea create a new git worktree for a workstream and seed its sync rules?",
+            "wall_ms": 548.8,
+            "exit_code": 0,
+            "stdout_chars": 4126,
+            "approx_tokens": 1032,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/commands/worktree.py",
+              "src/fovea/commands/statusline.py",
+              "src/fovea/commands/finish_cleanup.py",
+              "src/fovea/commands/sync.py",
+              "src/fovea/adapters/worktree/git.py"
+            ],
+            "expected_path": "src/fovea/commands/worktree.py",
+            "expected_symbol": "create",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": null
+          },
+          {
+            "id": "F6",
+            "query": "Where does Fovea evaluate required review and condition checks before a merge?",
+            "wall_ms": 530.0,
+            "exit_code": 0,
+            "stdout_chars": 3762,
+            "approx_tokens": 940,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/lifecycle/merge.py",
+              "src/fovea/settings/resolve.py",
+              "src/fovea/commands/merge.py",
+              "src/fovea/ui/view.py",
+              "src/fovea/contracts.py"
+            ],
+            "expected_path": "src/fovea/lifecycle/merge.py",
+            "expected_symbol": "evaluate_required_checks",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": 1
+          },
+          {
+            "id": "F7",
+            "query": "How does Fovea write session records atomically and lock record files?",
+            "wall_ms": 623.9,
+            "exit_code": 0,
+            "stdout_chars": 3912,
+            "approx_tokens": 978,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/record/write.py",
+              "src/fovea/record/store.py",
+              "src/fovea/commands/session.py",
+              "src/fovea/record/files.py",
+              "src/fovea/record/locks.py"
+            ],
+            "expected_path": "src/fovea/record/files.py",
+            "expected_symbol": "atomic_write_text",
+            "rank": 4,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": null
+          },
+          {
+            "id": "F8",
+            "query": "How does Fovea normalize SSH and HTTPS remote URLs into one repository key?",
+            "wall_ms": 564.6,
+            "exit_code": 0,
+            "stdout_chars": 3515,
+            "approx_tokens": 879,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/remote_url.py",
+              "src/fovea/adapters/worktree/git.py",
+              "src/fovea/record/paths.py",
+              "src/fovea/commands/repo_facts.py",
+              "src/fovea/adapters/tracker/shortcut.py"
+            ],
+            "expected_path": "src/fovea/remote_url.py",
+            "expected_symbol": "repo_key",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": 1
+          },
+          {
+            "id": "F9",
+            "query": "How does Fovea pass a pending launch declaration to a newly started agent session?",
+            "wall_ms": 502.9,
+            "exit_code": 0,
+            "stdout_chars": 4269,
+            "approx_tokens": 1067,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/lifecycle/session.py",
+              "src/fovea/commands/launch.py",
+              "src/fovea/adapters/launcher/claude.py",
+              "src/fovea/commands/start.py",
+              "src/fovea/record/write.py"
+            ],
+            "expected_path": "src/fovea/record/write.py",
+            "expected_symbol": "write_pending_launch",
+            "rank": 5,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 5
+          },
+          {
+            "id": "F10",
+            "query": "How does Fovea sample per-session memory usage on macOS?",
+            "wall_ms": 520.5,
+            "exit_code": 0,
+            "stdout_chars": 3487,
+            "approx_tokens": 872,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/adapters/host/memory.py",
+              "src/fovea/commands/snapshot.py",
+              "src/fovea/commands/describe.py",
+              "src/fovea/commands/session.py",
+              "src/fovea/ui/values.py"
+            ],
+            "expected_path": "src/fovea/adapters/host/memory.py",
+            "expected_symbol": "sample_footprint",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": null
+          },
+          {
+            "id": "F11",
+            "query": "How does Fovea build the command line and kickoff message for launching a headless OpenCode session?",
+            "wall_ms": 515.3,
+            "exit_code": 0,
+            "stdout_chars": 3876,
+            "approx_tokens": 969,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/commands/launch.py",
+              "src/fovea/adapters/launcher/opencode.py",
+              "src/fovea/commands/start.py",
+              "src/fovea/commands/takeover.py",
+              "src/fovea/commands/prompt.py"
+            ],
+            "expected_path": "src/fovea/adapters/launcher/opencode.py",
+            "expected_symbol": "argv",
+            "rank": 2,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": null
+          },
+          {
+            "id": "F12",
+            "query": "How does the herdr footer turn statusline ANSI escapes into styled text spans?",
+            "wall_ms": 519.0,
+            "exit_code": 0,
+            "stdout_chars": 3332,
+            "approx_tokens": 833,
+            "result_count": 5,
+            "top_paths": [
+              "src/fovea/ui/statusline.py",
+              "src/fovea/ui/footer.py",
+              "assets/herdr/fovea-footer/main.js",
+              "src/fovea/commands/panel.py",
+              "src/fovea/install/herdr.py"
+            ],
+            "expected_path": "src/fovea/ui/footer.py",
+            "expected_symbol": "spans",
+            "rank": 2,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 2
+          }
+        ],
+        "median_wall_ms": 520.5,
+        "mean_wall_ms": 530.4,
+        "max_wall_ms": 623.9,
+        "hit@1": "6/12",
+        "hit@5": "12/12",
+        "total_approx_tokens": 11794
+      }
+    },
+    "kardashev": {
+      "repo": "kardashev",
+      "path": "/Users/evan/Documents/Development/Kardashev/main",
+      "cold": {
+        "wall_s": 1.5273,
+        "time_real_s": null,
+        "max_rss_mb": 322.2,
+        "exit_code": 0,
+        "stdout_nonempty": true,
+        "warnings": {
+          "count": 4,
+          "sample": [
+            "Language nginx not found, falling back to line chunking",
+            "Language gdshader not found, falling back to line chunking",
+            "Language gdshader not found, falling back to line chunking",
+            "Language gdshader not found, falling back to line chunking"
+          ]
+        },
+        "cache": {
+          "exists": true,
+          "bytes": 32284595,
+          "entries": {
+            "c74def474cf8823bdc2b3ef077a301176f0cadcc40c4dc9d8198367eba68c263": {
+              "bytes": 32284493,
+              "root_path": "/Users/evan/Documents/Development/Kardashev/main",
+              "files": 1069,
+              "content_type": [
+                "code"
+              ],
+              "time": 1797796800.306208,
+              "index_bytes": 32284493,
+              "index_children": {
+                "semantic_index": 10343572,
+                "metadata.json": 119768,
+                "sparse_index": 14610995,
+                "chunks.json": 7210158
+              }
+            }
+          }
+        }
+      },
+      "warm": {
+        "runs": [
+          {
+            "id": "K1",
+            "query": "How does the orbit camera controller handle mouse drag and zoom input?",
+            "wall_ms": 588.0,
+            "exit_code": 0,
+            "stdout_chars": 4470,
+            "approx_tokens": 1118,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.GodotEngine/ui/OrbitCameraController.cs",
+              "src/Kardashev.Core/utils/CameraPanMath.cs",
+              "src/Kardashev.GodotEngine/ui/ControlsCatalog.cs",
+              "src/Kardashev.GodotEngine/scenes/Main.cs",
+              "src/Kardashev.GodotEngine/scenes/PlanetView/PlanetView.cs"
+            ],
+            "expected_path": "src/Kardashev.GodotEngine/ui/OrbitCameraController.cs",
+            "expected_symbol": "OrbitCameraController",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": 2
+          },
+          {
+            "id": "K2",
+            "query": "How does the game decide whether a moon is suitable for a lunar outpost?",
+            "wall_ms": 595.8,
+            "exit_code": 0,
+            "stdout_chars": 3627,
+            "approx_tokens": 907,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/entities/LunarOutpostPlacementPhase.cs",
+              "src/Kardashev.Core/gamestate/GameSession.cs",
+              "src/Kardashev.Core/entities/LunarOutpostPlacementFinder.cs",
+              "src/Kardashev.Core/entities/LunarOutpost.cs",
+              "src/Kardashev.Core/worldgen/MoonSuitability.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/worldgen/MoonSuitability.cs",
+            "expected_symbol": "MoonSuitability",
+            "rank": 5,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 5
+          },
+          {
+            "id": "K3",
+            "query": "How are Lagrange point slots arranged around a body?",
+            "wall_ms": 595.1,
+            "exit_code": 0,
+            "stdout_chars": 3878,
+            "approx_tokens": 970,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/universe/LagrangeVisibility.cs",
+              "src/Kardashev.Core/ui/LagrangeSlotLayout.cs",
+              "src/Kardashev.Core/universe/LagrangePoint.cs",
+              "src/Kardashev.Core/universe/LagrangeSlots.cs",
+              "src/Kardashev.Core/universe/LagrangeTarget.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/universe/LagrangeSlots.cs",
+            "expected_symbol": "LagrangeSlots",
+            "rank": 4,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 4
+          },
+          {
+            "id": "K4",
+            "query": "How does a mass driver launch ships during a simulation phase?",
+            "wall_ms": 607.2,
+            "exit_code": 0,
+            "stdout_chars": 3993,
+            "approx_tokens": 998,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/simulation/SimulationPhaseManager.cs",
+              "src/Kardashev.Core/entities/MassDriverPhase.cs",
+              "src/Kardashev.Core/gamestate/GameSession.cs",
+              "src/Kardashev.Core/entities/LaunchShipCommand.cs",
+              "src/Kardashev.GodotEngine/scenes/dev/ProvingGroundScenarios.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/entities/MassDriverPhase.cs",
+            "expected_symbol": "MassDriverPhase",
+            "rank": 2,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 2
+          },
+          {
+            "id": "K5",
+            "query": "How does the goal tracker evaluate task completion and decide a goal is complete?",
+            "wall_ms": 579.8,
+            "exit_code": 0,
+            "stdout_chars": 4181,
+            "approx_tokens": 1045,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/conditions/LiveGoalConditionContext.cs",
+              "src/Kardashev.Core/telemetry/TelemetryGoalPhase.cs",
+              "src/Kardashev.Core/goals/GoalTracker.cs",
+              "src/Kardashev.Core/goals/GoalTaskEvaluator.cs",
+              "src/Kardashev.Core/goals/GoalCompletionModalWatcher.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/goals/GoalTracker.cs",
+            "expected_symbol": "GoalTracker",
+            "rank": 3,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 2
+          },
+          {
+            "id": "K6",
+            "query": "How does the installation building funder choose which building to fund?",
+            "wall_ms": 629.9,
+            "exit_code": 0,
+            "stdout_chars": 4481,
+            "approx_tokens": 1120,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/entities/InstallationBuildingFunder.cs",
+              "src/Kardashev.Core/universe/InstallationBuildingMeshData.cs",
+              "src/Kardashev.Core/entities/InstallationAutoPlacer.cs",
+              "src/Kardashev.Core/entities/PlaceBuildingCommand.cs",
+              "src/Kardashev.GodotEngine/scenes/Main.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/entities/InstallationBuildingFunder.cs",
+            "expected_symbol": "InstallationBuildingFunder",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": 1
+          },
+          {
+            "id": "K7",
+            "query": "How are player settings stored and loaded from disk?",
+            "wall_ms": 624.2,
+            "exit_code": 0,
+            "stdout_chars": 4387,
+            "approx_tokens": 1097,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/settings/SettingsStore.cs",
+              "src/Kardashev.Core/telemetry/PlayerNameStore.cs",
+              "src/Kardashev.GodotEngine/ui/SettingsPanel.cs",
+              "src/Kardashev.Core/settings/SettingsRegistry.cs",
+              "src/Kardashev.Core/simulation/actions/PlayerAction.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/settings/SettingsStore.cs",
+            "expected_symbol": "SettingsStore",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": null
+          },
+          {
+            "id": "K8",
+            "query": "How does the simulation phase manager order and run the per-tick simulation phases?",
+            "wall_ms": 642.4,
+            "exit_code": 0,
+            "stdout_chars": 4500,
+            "approx_tokens": 1125,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/simulation/SimulationPhaseManager.cs",
+              "src/Kardashev.Core/simulation/PhaseTimingRecorder.cs",
+              "src/Kardashev.Core/simulation/SimCadence.cs",
+              "test/Kardashev.Core/unit/simulation/SimulationPhaseCadenceTest.cs",
+              "src/Kardashev.Core/simulation/SimulationPhaseManager.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/simulation/SimulationPhaseManager.cs",
+            "expected_symbol": "SimulationPhaseManager",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": 4
+          },
+          {
+            "id": "K9",
+            "query": "How does the mini system diagram compute satellite positions and draw orbits?",
+            "wall_ms": 614.9,
+            "exit_code": 0,
+            "stdout_chars": 3795,
+            "approx_tokens": 949,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.GodotEngine/scenes/SystemView/SystemViewMeshUtils.cs",
+              "src/Kardashev.Core/ui/MiniSystemDiagram.cs",
+              "src/Kardashev.Core/ui/SatelliteDisplayOrbits.cs",
+              "src/Kardashev.Core/ui/SystemBodyRows.cs",
+              "src/Kardashev.GodotEngine/ui/MiniSystemBoxController.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/ui/MiniSystemDiagram.cs",
+            "expected_symbol": "MiniSystemDiagram",
+            "rank": 2,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": 2
+          },
+          {
+            "id": "K10",
+            "query": "How does the build menu decide which buildings are unlocked and visible?",
+            "wall_ms": 713.5,
+            "exit_code": 0,
+            "stdout_chars": 4087,
+            "approx_tokens": 1022,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/ui/BuildMenu.cs",
+              "src/Kardashev.Core/progression/BuildingUpgradeRule.cs",
+              "src/Kardashev.Core/ui/BuildMenuLoader.cs",
+              "src/Kardashev.Core/ui/BuildMenuRules.cs",
+              "src/Kardashev.Core/entities/PlaceBuildingCommand.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/ui/BuildMenuRules.cs",
+            "expected_symbol": "BuildMenuRules",
+            "rank": 4,
+            "hit@1": false,
+            "hit@5": true,
+            "symbol_rank": null
+          },
+          {
+            "id": "K11",
+            "query": "How are telemetry events filtered by user consent before being written to disk?",
+            "wall_ms": 601.1,
+            "exit_code": 0,
+            "stdout_chars": 4032,
+            "approx_tokens": 1008,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/telemetry/TelemetryConsentFlow.cs",
+              "src/Kardashev.GodotEngine/gamestate/Globals.cs",
+              "src/Kardashev.Core/telemetry/TelemetryConsentStore.cs",
+              "src/Kardashev.Core/telemetry/PlayerNameStore.cs",
+              "run-game.sh"
+            ],
+            "expected_path": "src/Kardashev.Core/telemetry/ConsentGatedTelemetrySink.cs",
+            "expected_symbol": "ConsentGatedTelemetrySink",
+            "rank": null,
+            "hit@1": false,
+            "hit@5": false,
+            "symbol_rank": 2
+          },
+          {
+            "id": "K12",
+            "query": "How are orbital positions computed from Keplerian elements over time?",
+            "wall_ms": 578.8,
+            "exit_code": 0,
+            "stdout_chars": 4017,
+            "approx_tokens": 1004,
+            "result_count": 5,
+            "top_paths": [
+              "src/Kardashev.Core/universe/orbital/KeplerianOrbitalMechanics.cs",
+              "src/Kardashev.Core/universe/orbital/OrbitalElements.cs",
+              "src/Kardashev.Core/universe/orbital/OrbitalBody.cs",
+              "src/Kardashev.Core/universe/orbital/IOrbitalMechanics.cs",
+              "src/Kardashev.Core/universe/Spob.cs"
+            ],
+            "expected_path": "src/Kardashev.Core/universe/orbital/KeplerianOrbitalMechanics.cs",
+            "expected_symbol": "KeplerianOrbitalMechanics",
+            "rank": 1,
+            "hit@1": true,
+            "hit@5": true,
+            "symbol_rank": 1
+          }
+        ],
+        "median_wall_ms": 607.2,
+        "mean_wall_ms": 614.2,
+        "max_wall_ms": 713.5,
+        "hit@1": "5/12",
+        "hit@5": "11/12",
+        "total_approx_tokens": 12363
+      }
+    }
+  },
+  "worktrees": {
+    "root": "/var/folders/jk/2_h07mbs4hv8pk7z4bbb8np80000gn/T/semble-wt-probe-tj9fsejv",
+    "main_key": "6e2170a5da157bdba9dd7640a47df090ee81b932b18206866763d0b7fabbdadd",
+    "wt_key": "5c874ec06d7c39d35e6186262ddb0d5926dcf1f038fa8655b3a98e08bfec79a7",
+    "main_initial": {
+      "wall_ms": 496.4,
+      "paths": [
+        "a.py",
+        "b.py"
+      ],
+      "cache_dirs": [
+        "6e2170a5da157bdba9dd7640a47df090ee81b932b18206866763d0b7fabbdadd"
+      ]
+    },
+    "wt_initial": {
+      "wall_ms": 494.1,
+      "cache_dirs": [
+        "5c874ec06d7c39d35e6186262ddb0d5926dcf1f038fa8655b3a98e08bfec79a7",
+        "6e2170a5da157bdba9dd7640a47df090ee81b932b18206866763d0b7fabbdadd"
+      ]
+    },
+    "edit_main": {
+      "wall_ms": 497.6,
+      "result_paths": [
+        "a.py",
+        "b.py"
+      ],
+      "contains_new_symbol": true,
+      "stored_mtime_matches": true
+    },
+    "gitignore": {
+      "exit_code": 0,
+      "indexed_files": [
+        "a.py",
+        "b.py"
+      ],
+      "ignored_present": false,
+      "readme_in_code_index": false
+    },
+    "delete_file": {
+      "wall_ms": 495.7,
+      "files_after": [
+        "a.py"
+      ],
+      "b_removed": true
+    },
+    "touch_file": {
+      "wall_ms": 502.9,
+      "mtime_changed": true,
+      "new_mtime_matches": true
+    },
+    "content_docs": {
+      "exit_code": 0,
+      "initial_content_type": [
+        "code"
+      ],
+      "main_key_index_children": {
+        "semantic_index": 1172,
+        "metadata.json": 341,
+        "sparse_index": 241331,
+        "chunks.json": 153
+      },
+      "main_key_bytes": 485679
+    },
+    "rename_worktree": {
+      "wall_ms": 506.6,
+      "renamed_key": "06a9901b554fb6bf0abdbab75e759b5f01db8cfb1cfa9a059ec07d63df77feb7",
+      "cache_dirs": [
+        "06a9901b554fb6bf0abdbab75e759b5f01db8cfb1cfa9a059ec07d63df77feb7",
+        "5c874ec06d7c39d35e6186262ddb0d5926dcf1f038fa8655b3a98e08bfec79a7",
+        "6e2170a5da157bdba9dd7640a47df090ee81b932b18206866763d0b7fabbdadd"
+      ],
+      "old_wt_key_still_cached": true
+    },
+    "cache_total_bytes": 974925
+  }
+}
