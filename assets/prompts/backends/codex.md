@@ -8,12 +8,16 @@ Fovea's commands are written for Claude Code. On Codex, your wrapper skill (`${C
 | --- | --- |
 | `fovea prompt <command>` | Run as written in step 1 with `--tool codex` the first time (later calls pass `--session <id>`). Stop if it exits non-zero. |
 | `fovea phase` | Run as written. |
-| `fovea:<agent>` | Spawn a subagent that reads `<fovea_root>/agents/<agent>.md`, its skills and this adapter. |
+| `fovea:<agent>` | Spawn a subagent with `collaboration.spawn_agent` (it may spawn its own; several may run at once; `collaboration.list_agents` shows them) that reads `<fovea_root>/agents/<agent>.md`, its skills and this adapter. |
 | `${CLAUDE_PLUGIN_ROOT}` | Replace with `<fovea_root>`. |
 | `AskUserQuestion` | Ask in plain text with the full proposal, end the turn, and wait. Never assume approval. |
 | `ListAgents` | Use `fovea list`, worktrees and open PRs; say sessions on other agents weren't checked. |
 | `claude agents` | Use `fovea list`. |
 | `Co-Authored-By` | Use the project's configured Codex attribution; otherwise follow the AI disclosure default. |
+
+## Features
+
+Verified in real runs: `subagent`, `nested-subagent`, `parallel-subagents`. A background command (`exec`) is collected with an explicit `wait`; Codex is not woken when it finishes, so `background-wait` stays unavailable and the fallback applies.
 
 ## Sandbox writes
 

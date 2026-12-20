@@ -1,20 +1,20 @@
 # Agent features (ADR-0009). `agents` lists who has the feature natively; `fallback` is used when an
 # optional feature is missing. A missing required feature stops the command.
 subagent:
-  agents: [claude, opencode]
+  agents: [claude, opencode, codex, agy]
   fallback: none
 nested-subagent:
-  agents: [claude]
+  agents: [claude, codex, agy]
   configurable: {opencode: "experimental.subagent_depth >= 2 and the workflow-manager agent (fovea install)"}
   fallback: none
 parallel-subagents:
-  agents: [claude, opencode]
+  agents: [claude, opencode, codex, agy]
   fallback: Run one subagent at a time.
 ask-user:
   agents: [claude, opencode]
   fallback: Print the full self-contained question and end the turn; never assume approval.
 background-wait:
-  agents: [claude]
+  agents: [claude, agy]
   fallback: Say that the user must rerun the command when the background step finishes.
 session-launch:
   agents: [claude, opencode]
