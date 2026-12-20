@@ -9,9 +9,11 @@ import pytest
 
 from fovea.adapters.worktree.git import (
     BaseRefError,
+    bare_without_default_checkout,
     base_ref,
     default_branch,
     delete_remote_branch,
+    main_worktree,
     slug_from_remote_url,
 )
 
@@ -88,6 +90,37 @@ def test_default_branch_without_origin_head(tmp_path: Path, refs: list[str], exp
     for ref in refs:
         _git(repo, "update-ref", ref, "HEAD")
     assert default_branch(repo) == expected
+
+
+@pytest.mark.parametrize("layout", ["project/.git", "widget.git"])
+def test_main_worktree_has_no_fallback_for_a_bare_repo_without_a_checkout(
+    tmp_path: Path, layout: str
+) -> None:
+    source = _repo(tmp_path / "source", commit=True)
+    bare = tmp_path / layout
+    bare.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "clone", "-q", "--bare", str(source), str(bare)], check=True, capture_output=True)
+
+    assert main_worktree(bare) == ""
+    assert bare_without_default_checkout(bare) == str(bare.resolve())
+    if layout == "project/.git":
+        assert main_worktree(bare.parent) == ""
+        assert bare_without_default_checkout(bare.parent) == str(bare.resolve())
+
+
+def test_main_worktree_prefers_the_default_branch_checkout_in_a_bare_repo(tmp_path: Path) -> None:
+    source = _repo(tmp_path / "source", commit=True)
+    project = tmp_path / "project"
+    subprocess.run(
+        ["git", "clone", "-q", "--bare", str(source), str(project / ".git")], check=True, capture_output=True
+    )
+    other = project / "other"
+    main = project / "main"
+    _git(project / ".git", "worktree", "add", "-q", "-b", "other", str(other), "main")
+    _git(project / ".git", "worktree", "add", "-q", str(main), "main")
+
+    assert main_worktree(project) == str(main.resolve())
+    assert bare_without_default_checkout(project) == ""
 
 
 def _remote_with_branch(tmp_path: Path) -> tuple[Path, Path, str]:

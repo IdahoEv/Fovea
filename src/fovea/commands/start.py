@@ -125,7 +125,7 @@ def handle_start(args: argparse.Namespace) -> int:
     directory = Path(args.dir).resolve()
     main_str = git.main_worktree(directory)
     if not main_str:
-        return runtime.fail(f"{directory} is not inside a git repository")
+        return runtime.fail(runtime.no_main_checkout(directory))
     main = Path(main_str)
     try:
         ctx = runtime.settings_for(main)
@@ -242,7 +242,7 @@ def handle_discuss(args: argparse.Namespace) -> int:
     directory = Path(args.dir).resolve()
     main_str = git.main_worktree(directory)
     if not main_str:
-        return runtime.fail(f"{directory} is not inside a git repository")
+        return runtime.fail(runtime.no_main_checkout(directory))
     main = Path(main_str)
     ctx = runtime.settings_for(main)
     naming = NamingContext(slug=args.topic.lower(), tags="[TALK]")

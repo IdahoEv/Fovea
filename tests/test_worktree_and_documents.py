@@ -83,6 +83,61 @@ def test_worktree_add_seeds_synced_paths_and_round_trips(
     assert not wt.exists()
 
 
+@pytest.mark.parametrize(
+    ("bare_path", "caller"),
+    [
+        ("project/.git", "bare"),
+        ("project/.git", "project"),
+        ("widget.git", "bare"),
+    ],
+)
+def test_checkoutless_bare_repo_is_refused(
+    state_root: Path,
+    tmp_path: Path,
+    bare_path: str,
+    caller: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source = make_repo(tmp_path / "source")
+    bare = tmp_path / bare_path
+    bare.parent.mkdir(parents=True, exist_ok=True)
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(bare))
+    directory = bare.parent if caller == "project" else bare
+
+    commands = [
+        ["worktree", "add", "Is9-thing", "--base", "main", "--dir", str(directory)],
+        ["start", "1", "--launcher", "none", "--dir", str(directory)],
+        ["discuss", "architecture", "--launcher", "none", "--dir", str(directory)],
+    ]
+    for argv in commands:
+        assert cli.main(argv) == 1
+        err = capsys.readouterr().err
+        assert str(bare.resolve()) in err
+        assert "no checkout of the default branch (main)" in err
+        assert "git worktree add" in err
+
+    assert git(bare, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert git(bare, "branch", "--format=%(refname:short)").split() == ["main"]
+    assert not (bare.parent / "Is9-thing").exists()
+    assert not list(state_root.glob("worktrees/*"))
+
+
+def test_bare_repo_without_a_default_branch_checkout_is_refused(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = make_repo(tmp_path / "source")
+    project = tmp_path / "project"
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(project / ".git"))
+    git(project / ".git", "worktree", "add", "-q", "-b", "feature", str(project / "feature"), "main")
+
+    assert cli.main(["worktree", "add", "Is9-thing", "--base", "feature", "--dir", str(project)]) == 1
+    err = capsys.readouterr().err
+    assert str((project / ".git").resolve()) in err
+    assert "no checkout of the default branch (main)" in err
+    assert (project / "feature").exists()
+    assert not (project / "Is9-thing").exists()
+
+
 def test_bare_layout_keeps_worktrees_inside_the_project(
     state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

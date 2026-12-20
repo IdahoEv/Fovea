@@ -188,8 +188,7 @@ def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path, default: str
     if entries[0][2]:
         branch = default or default_branch(cwd)
         on_default = [i for i in checkouts if entries[i][1] == branch]
-        if on_default:
-            return on_default[0]
+        return on_default[0] if on_default else None
     return checkouts[0]
 
 
@@ -221,12 +220,23 @@ class BaseRefError(GitError):
 
 def main_worktree(cwd: str | Path) -> str:
     """Path of the repository's main checkout; new worktrees go beside it, so a bare-repo layout
-    (`<project>/.git` plus `<project>/main`) keeps them inside `<project>`."""
+    (`<project>/.git` plus `<project>/main`) keeps them inside `<project>`. A bare repository with no
+    default-branch checkout has no main checkout and returns ""."""
     entries = _worktree_entries(cwd)
     primary = _primary(entries, cwd)
     if primary is not None:
         return entries[primary][0]
-    return entries[0][0] if entries else ""
+    return ""
+
+
+def bare_without_default_checkout(cwd: str | Path) -> str:
+    """Path of a bare repository with no checkout of its default branch, or "" for any other repo."""
+    entries = _worktree_entries(cwd)
+    if not entries or not entries[0][2]:
+        return ""
+    if _primary(entries, cwd) is not None:
+        return ""
+    return _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or entries[0][0]
 
 
 def fetch(cwd: str | Path, remote: str = "origin") -> bool:

@@ -342,6 +342,19 @@ def worktree_for_workstream(workstream_id: str) -> Path | None:
     return Path(entry["path"]) if entry and isinstance(entry.get("path"), str) else None
 
 
+def no_main_checkout(directory: str | Path) -> str:
+    """Why `directory` cannot host work needing the main checkout: a bare repo gets its setup command."""
+    bare = git.bare_without_default_checkout(directory)
+    if not bare:
+        return f"{directory} is not inside a git repository"
+    branch = git.default_branch(bare) or "main"
+    target = Path(bare).parent / branch
+    return (
+        f"{bare} is a bare repository with no checkout of the default branch ({branch}); "
+        f"create one with `git worktree add {target} {branch}`"
+    )
+
+
 def fail(message: str, code: int = 1) -> int:
     print(f"error: {message}", file=sys.stderr)
     return code
