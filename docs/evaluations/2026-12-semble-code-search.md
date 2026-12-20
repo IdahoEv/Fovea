@@ -1,7 +1,7 @@
 # Evaluating semble for Fovea code search
 
 - **Issue:** [#7](https://github.com/IdahoEv/Fovea/issues/7) · **Date:** 2026-12-20 · **Branch:** `Is7-evaluate-semble-code-search-fovea`
-- **Verdict: adopt optionally, not a default dependency.** OpenCode: `semble[mcp]==0.9.2` cut median tokens 33% (Fovea) and 35% (Kardashev) and wall time 10% on both, all answers correct. Claude Code: neutral on Fovea (+4% tokens, +16% wall), worse on Kardashev (+26% tokens, +17% wall; up to 3.7× tokens from extra MCP turns). Linux cold index exceeded 15 minutes (3.9 GB partial cache, 1.7M chunks). Quality was 96/96.
+- **Verdict: adopt optionally, not a default dependency.** OpenCode: `semble[mcp]==0.9.2` cut median tokens 33% (Fovea) and 35% (Kardashev) and wall time 10% on both, all answers correct. Claude Code: neutral on Fovea (+4% tokens, +16% wall), worse on Kardashev (+26% tokens, +17% wall; up to 3.7× tokens from extra MCP turns). Linux cold index exceeded 15 minutes (3.9 GB partial cache, 1.7M semantic vectors). Quality was 96/96.
 
 ## Method
 
@@ -13,10 +13,12 @@
 | Repos | Fovea (`4432900b`, 137 Python files in `src/`, 25k src lines); Kardashev `main/` (`7e8fc6a8`, 1,103 C# files, 131k lines, read-only); Linux clone (`5c47761b`, 97,280 files, 13 pre-existing modified files left untouched) for the CLI scale probe only |
 | Queries | 12 per repo, pre-registered path and symbol ground truth, mixed natural-language and symbol queries ([queries.json](semble-2026-12/queries.json), [queries_linux.json](semble-2026-12/queries_linux.json)) |
 | Arms | `semble`: installed MCP server plus the installer's verbatim instruction block appended to the prompt; `grep`: same prompt with native Read/Grep/Glob only. Both arms denied Edit/Write/Bash; Claude Code used `--strict-mcp-config --permission-mode dontAsk`, OpenCode used an isolated config denying edit/write/bash |
-| Controls | 96 agent runs (2 repos × 12 queries × 2 arms × 2 agents), warm indexes, arm order shuffled per query with a fixed seed, identical system/repo instructions across arms, 240 s timeout |
+| Controls | 96 agent runs (2 repos × 12 queries × 2 arms × 2 agents), warm indexes, arm order shuffled per query with a fixed seed, same prompts per agent, 240 s timeout |
 | Metrics | Tokens are the agent-reported total summed over turns (input + output + cache read/write; OpenCode adds reasoning); wall time is subprocess wall time including MCP/model startup; correct = answer names expected file and symbol, auto-graded then reviewed by hand |
 
 Fovea F10 was re-graded after review (`sample_memory` → `sample_footprint`). One Claude semble run (F3) answered without calling semble.
+
+Recorded runs were not isolated from host user config: 13 of 96 answers begin with the persona line from the host `~/.claude/CLAUDE.md`, across both agents and both arms. `bench.py` now sets `OPENCODE_DISABLE_CLAUDE_CODE=1` and limits Claude Code to project setting sources. Recorded Claude runs invoked the `haiku` alias and the `model` column holds the configured ID `claude-haiku-5-5`, not an observed value; `bench.py` now passes the pinned ID and records the model Claude reports.
 
 ## Results
 
@@ -122,7 +124,7 @@ Fovea's `fovea install` plans owned actions, refuses unowned-file overwrites, re
 | Files in `code` index | 225 | 1,069 | incomplete (partial cache) |
 | Cold index + first search | 1.40 s, 243 MB peak RSS | 1.53 s, 322 MB peak RSS | timed out at 900 s; no result |
 | `code` index size | 12.0 MB | 32.3 MB | 3.9 GB partial (semantic vectors 1,744,446 × 256) |
-| Warm CLI search median | 0.52 s | 0.61 s (0.58–0.71) | not run |
+| Warm CLI search median | 0.52 s | 0.60 s (0.58–0.71) | not run |
 | First-hit path rank / hit@5 | 6/12 / 12/12 | 5/12 / 11/12 | not run |
 | CLI output for 12 queries | 11.8k approx tokens | 12.4k approx tokens | not run |
 

@@ -303,7 +303,7 @@
             "symbol_rank": 2
           }
         ],
-        "median_wall_ms": 520.5,
+        "median_wall_ms": 519.8,
         "mean_wall_ms": 530.4,
         "max_wall_ms": 623.9,
         "hit@1": "6/12",
@@ -619,7 +619,7 @@
             "symbol_rank": 1
           }
         ],
-        "median_wall_ms": 607.2,
+        "median_wall_ms": 604.2,
         "mean_wall_ms": 614.2,
         "max_wall_ms": 713.5,
         "hit@1": "5/12",

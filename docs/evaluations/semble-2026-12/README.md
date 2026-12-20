@@ -9,7 +9,7 @@ Supporting data for [the 2026-12-20 evaluation](../2026-12-semble-code-search.md
 - `probe.py` — CLI-level probe: cold index build (wall, max RSS, cache size), 12 warm searches (latency, hit@1/hit@5, output tokens, optional `rg -l` baseline), and a temporary-repo worktree/staleness probe.
 - `results.csv` / `results.json` — 96 agent runs (Fovea 48, Kardashev 48); columns carry tokens, wall seconds, turns, tool calls, semble calls, path/symbol match and final answer.
 - `index-probe.json` — cold/warm cache measurements for Fovea and Kardashev plus the worktree probe.
-- `index-probe-linux.json` — Linux clone (`5c47761b`, 97,280 files) cold probe: timed out at 900 s with a 3.9 GB partial cache and 1.7M chunks; warm queries and the Linux agent matrix were not run.
+- `index-probe-linux.json` — Linux clone (`5c47761b`, 97,280 files) cold probe: timed out at 900 s with a 3.9 GB partial cache and 1.7M semantic vectors; warm queries and the Linux agent matrix were not run.
 
 Reproduce from a clone with `uv` and Claude Code/OpenCode on `PATH`:
 
@@ -21,3 +21,5 @@ python3 probe.py --repo fovea=<fovea> --repo kardashev=<kardashev-main> --querie
   --out index-probe.json --cache-root <cache> --worktree-probe
 python3 probe.py --repo linux=<linux> --queries queries_linux.json --out index-probe-linux.json --cache-root <cache>
 ```
+
+`index-probe-linux.json` is hand-augmented: its git metadata, `partial_cache` breakdown, `note`, and `decision` fields were collected manually from the timeout run. `probe.py` emits a narrower `cold` schema on timeout and does not delete the partial cache.

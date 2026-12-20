@@ -9,6 +9,8 @@ import json
 import os
 import re
 import shutil
+import signal
+import statistics
 import subprocess
 import tempfile
 import time
@@ -27,25 +29,33 @@ def _text(value: str | bytes | None) -> str:
 
 def run(argv: list[str], env: dict[str, str], cwd: str | None = None, timeout: int = 900) -> dict[str, Any]:
     started = time.monotonic()
+    proc = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    timed_out = False
     try:
-        proc = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
-        wall = time.monotonic() - started
-        return {
-            "wall_s": round(wall, 4),
-            "exit_code": proc.returncode,
-            "stdout": proc.stdout,
-            "stderr": proc.stderr,
-            "timed_out": False,
-        }
-    except subprocess.TimeoutExpired as exc:
-        wall = time.monotonic() - started
-        return {
-            "wall_s": round(wall, 4),
-            "exit_code": 124,
-            "stdout": _text(exc.stdout),
-            "stderr": _text(exc.stderr),
-            "timed_out": True,
-        }
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = proc.communicate()
+    wall = time.monotonic() - started
+    return {
+        "wall_s": round(wall, 4),
+        "exit_code": 124 if timed_out else proc.returncode,
+        "stdout": _text(stdout),
+        "stderr": _text(stderr),
+        "timed_out": timed_out,
+    }
 
 
 def run_timed_rss(argv: list[str], env: dict[str, str], timeout: int = 900) -> dict[str, Any]:
@@ -104,11 +114,12 @@ def search_json(query: str, repo: str, env: dict[str, str], top_k: int = 5) -> d
         env,
     )
     parsed: dict[str, Any] = {}
+    parse_error = ""
     try:
         parsed = json.loads(proc["stdout"])
     except ValueError:
-        parsed = {}
-    return {**proc, "parsed": parsed}
+        parse_error = "invalid json"
+    return {**proc, "parsed": parsed, "parse_error": parse_error}
 
 
 def probe_repo(name: str, repo: str, queries: list[dict[str, Any]], cache_root: Path) -> dict[str, Any]:
@@ -162,11 +173,19 @@ def probe_repo(name: str, repo: str, queries: list[dict[str, Any]], cache_root: 
             ),
             None,
         )
+        error = ""
+        if res["timed_out"]:
+            error = "timeout"
+        elif res["exit_code"] != 0:
+            error = f"exit {res['exit_code']}"
+        elif res["parse_error"]:
+            error = res["parse_error"]
         record = {
             "id": item["id"],
             "query": item["query"],
             "wall_ms": round(res["wall_s"] * 1000, 1),
             "exit_code": res["exit_code"],
+            "error": error,
             "stdout_chars": len(res["stdout"]),
             "approx_tokens": round(len(res["stdout"]) / 4),
             "result_count": len(results),
@@ -196,9 +215,10 @@ def probe_repo(name: str, repo: str, queries: list[dict[str, Any]], cache_root: 
             }
         warm_runs.append(record)
     wall_ms = sorted(r["wall_ms"] for r in warm_runs)
-    median = wall_ms[len(wall_ms) // 2] if wall_ms else None
+    median = round(statistics.median(wall_ms), 1) if wall_ms else None
     hits1 = sum(1 for r in warm_runs if r["hit@1"])
     hits5 = sum(1 for r in warm_runs if r["hit@5"])
+    failed_queries = [r["id"] for r in warm_runs if r["error"]]
     return {
         "repo": name,
         "path": repo,
@@ -218,6 +238,7 @@ def probe_repo(name: str, repo: str, queries: list[dict[str, Any]], cache_root: 
             "max_wall_ms": max(wall_ms) if wall_ms else None,
             "hit@1": f"{hits1}/{len(warm_runs)}",
             "hit@5": f"{hits5}/{len(warm_runs)}",
+            "failed_queries": failed_queries,
             "total_approx_tokens": sum(r["approx_tokens"] for r in warm_runs),
         },
     }
@@ -225,6 +246,13 @@ def probe_repo(name: str, repo: str, queries: list[dict[str, Any]], cache_root: 
 
 def probe_worktrees(cache_root: Path) -> dict[str, Any]:
     root = Path(tempfile.mkdtemp(prefix="semble-wt-probe-"))
+    try:
+        return _probe_worktrees(root, cache_root)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _probe_worktrees(root: Path, cache_root: Path) -> dict[str, Any]:
     cache_dir = cache_root / "worktree-probe"
     if cache_dir.exists():
         shutil.rmtree(cache_dir)

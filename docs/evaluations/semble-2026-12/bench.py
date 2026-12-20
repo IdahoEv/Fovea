@@ -21,6 +21,12 @@ MODELS = {"claude": "claude-haiku-5-5", "opencode": "opencode-go/claude-haiku-5-
 MCP_SERVER = {"type": "stdio", "command": "uvx", "args": ["--from", SEMPLE_PIN, "semble"]}
 OPENCODE_MCP = {"type": "local", "command": ["uvx", "--from", SEMPLE_PIN, "semble"], "enabled": True}
 
+def _text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else value
+
+
 CSV_COLUMNS = [
     "repo",
     "query_id",
@@ -111,8 +117,10 @@ def run_claude(prompt: str, repo_path: str, semble: bool, configs: dict[str, Pat
         "stream-json",
         "--verbose",
         "--model",
-        "haiku",
+        MODELS["claude"],
         "--no-session-persistence",
+        "--setting-sources",
+        "project",
         "--strict-mcp-config",
         "--permission-mode",
         "dontAsk",
@@ -130,17 +138,23 @@ def run_claude(prompt: str, repo_path: str, semble: bool, configs: dict[str, Pat
         )
         timed_out = False
     except subprocess.TimeoutExpired as exc:
-        proc = subprocess.CompletedProcess(argv, 124, exc.stdout or "", exc.stderr or "")
+        proc = subprocess.CompletedProcess(argv, 124, _text(exc.stdout), _text(exc.stderr))
         timed_out = True
     wall = time.monotonic() - started
 
     tool_calls: list[str] = []
     result: dict[str, Any] = {}
+    served_model = ""
     for line in proc.stdout.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
+        if isinstance(event.get("model"), str):
+            served_model = event["model"]
+        message = event.get("message")
+        if isinstance(message, dict) and isinstance(message.get("model"), str):
+            served_model = message["model"]
         if event.get("type") == "assistant":
             for block in event.get("message", {}).get("content", []):
                 if block.get("type") == "tool_use":
@@ -174,7 +188,7 @@ def run_claude(prompt: str, repo_path: str, semble: bool, configs: dict[str, Pat
         "semble_calls": sum(1 for name in tool_calls if "semble" in name),
         "answer": answer,
         "error": error,
-        "model": MODELS["claude"],
+        "model": served_model or MODELS["claude"],
     }
 
 
@@ -183,6 +197,7 @@ def run_opencode(
 ) -> dict[str, Any]:
     env = os.environ.copy()
     env["OPENCODE_CONFIG"] = str(configs["opencode_semble" if semble else "opencode_grep"])
+    env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
     argv = [
         "opencode",
         "run",
@@ -202,7 +217,7 @@ def run_opencode(
         )
         timed_out = False
     except subprocess.TimeoutExpired as exc:
-        proc = subprocess.CompletedProcess(argv, 124, exc.stdout or "", exc.stderr or "")
+        proc = subprocess.CompletedProcess(argv, 124, _text(exc.stdout), _text(exc.stderr))
         timed_out = True
     wall = time.monotonic() - started
 
