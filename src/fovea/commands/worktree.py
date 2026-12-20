@@ -138,7 +138,7 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
     env = runtime.lifecycle_env(directory)
     host = query.load_host(env.state_root)
     attached = guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root)
-    main = git.main_worktree(directory) or str(directory)
+    main = git.main_worktree(directory)
     locked = {Path(item).resolve() for item in probes.locked_paths(main)}
     changed = git.changed_paths(path) if path.is_dir() else None
     guards = guard.collect_guards(attached, changed=changed, locked=path.resolve() in locked)
@@ -225,7 +225,7 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
                 handler="close",
                 record=record if isinstance(record, dict) else {},
                 repo=repo,
-                base_worktree=git.main_worktree(directory) or str(directory),
+                base_worktree=git.main_worktree(directory),
                 branch=pending_branch,
                 head=head,
                 pr_state=decision.pr_state,

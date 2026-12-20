@@ -8,9 +8,9 @@
 
 Fovea supports two repository layouts: a plain checkout, where `<project>/` is the main checkout and new worktrees go beside it, and a bare repository (`<project>/.git` or `<name>.git`) with a default-branch checkout, where that checkout is the main checkout and new worktrees go beside it inside `<project>`.
 
-A bare repository with no checkout of its default branch is refused by `fovea start`, `fovea discuss`, `fovea worktree add` and `prune`, and `fovea drop`. `main_worktree` raises `NoMainCheckoutError` when there is no default-branch checkout to anchor the work; command handlers catch it and exit 1 with a message naming the bare repository, the missing default-branch checkout, and the `git -C <bare> worktree add <target> <branch>` command that creates one. Nothing is created: no worktree, workstream record, kickoff, or tracker update.
+A bare repository with no checkout of its default branch is refused by `fovea start`, `fovea discuss`, `fovea worktree add`, `remove` and `prune`, and `fovea drop` of a worktree target. `main_worktree` raises `NoMainCheckoutError` when there is no default-branch checkout to anchor the work; command handlers catch it and exit 1 with a message naming the bare repository, the missing default-branch checkout, and the `git -C <bare> worktree add <target> <branch>` command that creates one. Nothing is created: no worktree, workstream record, kickoff, or tracker update.
 
-Settings, tracker calls, and worktree placement are read from the main checkout. A bare repository without a default-branch checkout has none, so the refusal runs before any settings layer, tracker call, or placement decision. `default_branch` reads a bare repository's `HEAD` so a non-`main` default branch (such as `trunk`) is recognized.
+Settings, tracker calls, and worktree placement are read from the main checkout. A bare repository without a default-branch checkout has none, so the refusal runs before any settings layer, tracker call, or placement decision. `default_branch` reads a bare repository's `HEAD` when that branch resolves, so a non-`main` default branch (such as `trunk`) is recognized.
 
 Read-only `fovea worktree list` and `path` keep running from the directory they are given.
 

@@ -66,35 +66,23 @@ def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
     return ""
 
 
-def _bare_default_branch(cwd: str | Path) -> str:
+def _bare_default_branch(cwd: str | Path, remote: str = "origin") -> str:
+    if _git_out(cwd, "config", "--type=bool", "--get", "core.bare") != "true":
+        return ""
     common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return ""
-    root = Path(common)
-    try:
-        config = (root / "config").read_text(encoding="utf-8").splitlines()
-    except OSError:
+    branch = _git_out(common, "symbolic-ref", "--short", "HEAD")
+    if not branch:
         return ""
-    in_core, bare = False, False
-    for raw in config:
-        line = raw.strip()
-        if line.startswith("["):
-            in_core = line == "[core]"
-        elif in_core and "=" in line:
-            key, _, value = line.partition("=")
-            if key.strip() == "bare":
-                bare = value.strip().lower() == "true"
-    if not bare:
+    refs = (f"refs/heads/{branch}", f"refs/remotes/{remote}/{branch}")
+    if not any(_git(cwd, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode == 0 for ref in refs):
         return ""
-    try:
-        head = (root / "HEAD").read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-    return head.removeprefix("ref: refs/heads/") if head.startswith("ref: refs/heads/") else ""
+    return branch
 
 
 def default_branch(cwd: str | Path, remote: str = "origin") -> str:
-    bare = _bare_default_branch(cwd)
+    bare = _bare_default_branch(cwd, remote)
     if bare:
         return bare
     ref = _git_out(cwd, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD")
@@ -270,7 +258,9 @@ def main_worktree(cwd: str | Path) -> str:
         return entries[primary][0]
     bare = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or entries[0][0]
     branch = default_branch(bare) or "main"
-    target = Path(bare).parent / branch
+    bare_path = Path(bare)
+    project = bare_path.parent if bare_path.name in (".git", ".bare") else bare_path.with_suffix("")
+    target = project / branch
     command = f"git -C {shlex.quote(bare)} worktree add {shlex.quote(str(target))} {shlex.quote(branch)}"
     raise NoMainCheckoutError(
         f"{bare} is a bare repository with no checkout of the default branch ({branch}); "

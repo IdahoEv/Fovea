@@ -102,6 +102,7 @@ def test_main_worktree_raises_for_a_bare_repo_without_a_default_checkout(
     subprocess.run(["git", "clone", "-q", "--bare", str(source), str(bare)], check=True, capture_output=True)
     directories = [bare, bare.parent] if layout == "project/.git" else [bare]
 
+    project = bare.parent if bare.name == ".git" else bare.with_suffix("")
     for directory in directories:
         with pytest.raises(NoMainCheckoutError) as raised:
             main_worktree(directory)
@@ -110,7 +111,7 @@ def test_main_worktree_raises_for_a_bare_repo_without_a_default_checkout(
         message = str(raised.value)
         assert "no checkout of the default branch (main)" in message
         assert f"git -C {bare.resolve()}" in message
-        assert f"worktree add {bare.parent / 'main'} main" in message
+        assert f"worktree add {project / 'main'} main" in message
 
 
 def test_main_worktree_raises_outside_a_git_repository(tmp_path: Path) -> None:
@@ -147,6 +148,35 @@ def test_main_worktree_prefers_the_default_branch_checkout_in_a_bare_repo(tmp_pa
     _git(project / ".git", "worktree", "add", "-q", "-b", "other", str(other), "main")
     _git(project / ".git", "worktree", "add", "-q", str(main), "main")
 
+    assert main_worktree(project) == str(main.resolve())
+
+
+def test_default_branch_reads_bare_head_through_git_config_grammar(tmp_path: Path) -> None:
+    source = _repo(tmp_path / "source", commit=True)
+    _git(source, "branch", "-m", "trunk")
+    project = tmp_path / "project"
+    subprocess.run(
+        ["git", "clone", "-q", "--bare", str(source), str(project / ".git")], check=True, capture_output=True
+    )
+    _git(project / ".git", "config", "core.bare", "yes")
+    trunk = project / "trunk"
+    _git(project / ".git", "worktree", "add", "-q", str(trunk), "trunk")
+
+    assert default_branch(project) == "trunk"
+    assert main_worktree(project) == str(trunk.resolve())
+
+
+def test_default_branch_falls_back_when_bare_head_names_an_absent_branch(tmp_path: Path) -> None:
+    source = _repo(tmp_path / "source", commit=True)
+    project = tmp_path / "project"
+    subprocess.run(
+        ["git", "clone", "-q", "--bare", str(source), str(project / ".git")], check=True, capture_output=True
+    )
+    _git(project / ".git", "symbolic-ref", "HEAD", "refs/heads/master")
+    main = project / "main"
+    _git(project / ".git", "worktree", "add", "-q", str(main), "main")
+
+    assert default_branch(project) == "main"
     assert main_worktree(project) == str(main.resolve())
 
 

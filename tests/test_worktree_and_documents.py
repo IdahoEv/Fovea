@@ -104,6 +104,9 @@ def test_checkoutless_bare_repo_is_refused(
     git(tmp_path, "clone", "-q", "--bare", str(source), str(bare))
     directory = bare.parent if caller == "project" else bare
 
+    assert cli.main(["worktree", "list", "--dir", str(directory)]) == 0
+    assert capsys.readouterr().out == ""
+
     commands = [
         ["worktree", "add", "Is9-thing", "--base", "main", "--dir", str(directory)],
         ["worktree", "prune", "--yes", "--dir", str(directory)],
@@ -132,11 +135,22 @@ def test_bare_repo_without_a_default_branch_checkout_is_refused(
     git(tmp_path, "clone", "-q", "--bare", str(source), str(project / ".git"))
     git(project / ".git", "worktree", "add", "-q", "-b", "feature", str(project / "feature"), "main")
 
-    assert cli.main(["worktree", "add", "Is9-thing", "--base", "feature", "--dir", str(project)]) == 1
-    err = capsys.readouterr().err
-    assert str((project / ".git").resolve()) in err
-    assert "no checkout of the default branch (main)" in err
-    assert f"git -C {(project / '.git').resolve()} worktree add" in err
+    assert cli.main(["worktree", "list", "--dir", str(project)]) == 0
+    assert capsys.readouterr().out.strip() == f"{project / 'feature'}\tfeature"
+    assert cli.main(["worktree", "path", "feature", "--dir", str(project)]) == 0
+    assert capsys.readouterr().out.strip() == str(project / "feature")
+
+    commands = [
+        ["worktree", "add", "Is9-thing", "--base", "feature", "--dir", str(project)],
+        ["worktree", "remove", "feature", "--dir", str(project)],
+        ["drop", "feature", "--dir", str(project)],
+    ]
+    for argv in commands:
+        assert cli.main(argv) == 1
+        err = capsys.readouterr().err
+        assert str((project / ".git").resolve()) in err
+        assert "no checkout of the default branch (main)" in err
+        assert f"git -C {(project / '.git').resolve()} worktree add" in err
     assert (project / "feature").exists()
     assert not (project / "Is9-thing").exists()
 

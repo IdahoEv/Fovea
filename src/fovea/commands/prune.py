@@ -173,8 +173,8 @@ def plan(
     base = git.default_branch(directory)
     trees = git.list_worktrees(directory, git_dirs=False)
     main = git.main_worktree(directory)
-    repo_of_directory = workstream_lc.repo_of(main or directory)
-    locked = {Path(item).resolve() for item in probes.locked_paths(main or directory)}
+    repo_of_directory = workstream_lc.repo_of(main)
+    locked = {Path(item).resolve() for item in probes.locked_paths(main)}
     check = runtime.running_check()
     pending = _pending_branches(trees, root)
     found = [
@@ -185,7 +185,7 @@ def plan(
         for tree in trees
     ]
     tree_paths = {Path(tree.path).resolve() for tree in trees if Path(tree.path).is_dir()}
-    gitdir = paths.git_dir(main or directory) or paths.git_dir(directory)
+    gitdir = paths.git_dir(main) or paths.git_dir(directory)
     current_common = str(paths.common_dir(gitdir)) if gitdir is not None else ""
     stale: list[tuple[Any, guard.Attachments, str, dict[str, Any] | None]] = []
     for entry in host.workstreams:
@@ -228,7 +228,7 @@ def plan(
                     branch, skip="stale record: run `fovea worktree prune --cleanup --yes` first"
                 )
             else:
-                proof = _proof(Path(main or directory), branch, "")
+                proof = _proof(Path(main), branch, "")
             found.append(proof)
     active_env = env if env is not None else LifecycleEnv()
     for entry, attached, session_repo, record in stale:
@@ -268,7 +268,7 @@ def plan(
                 ))
                 branch = str(record.get("branch") or "") if isinstance(record, dict) else ""
                 if branch and branch != base and branch not in held:
-                    proof = _proof(Path(main or directory), branch, "")
+                    proof = _proof(Path(main), branch, "")
                     if not proof.skip:
                         found.append(replace(proof, workstream_id=entry.id))
         else:
@@ -380,7 +380,7 @@ def _remove_clean(
         return f"session {stopped} could not be stopped"
 
     session_records = [record for record, _ in candidate.sessions]
-    main = git.main_worktree(directory) or str(directory)
+    main = git.main_worktree(directory)
     head = candidate.head or (
         git.head_sha(main, f"refs/heads/{candidate.branch}") if candidate.branch else ""
     )
@@ -568,7 +568,7 @@ def _refresh_candidate(
     host = query.load_host(env.state_root)
     attached = guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root)
     main = git.main_worktree(directory)
-    locked = {Path(item).resolve() for item in probes.locked_paths(main or directory)}
+    locked = {Path(item).resolve() for item in probes.locked_paths(main)}
     guards = guard.collect_guards(attached, changed=git.changed_paths(path), locked=path.resolve() in locked)
     fresh = replace(
         candidate,
