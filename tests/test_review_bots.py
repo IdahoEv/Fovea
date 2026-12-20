@@ -150,6 +150,9 @@ def test_no_bot_name_or_login_is_hardcoded_outside_providers() -> None:
             "missing ['signoff_patterns']",
         ),
         ('author_pattern: "^[Cc]opilot"', 'author_pattern: "["', "invalid author_pattern"),
+        ('  - "merge recommended"\n', '  - "["\n', "invalid signoff_patterns"),
+        ('unavailable_patterns:\n  - "job was not started because"\n',
+         'unavailable_patterns:\n  - "("\n', "invalid unavailable_patterns"),
         ("rounds:\n", "trigger: request\nrounds:\n", "unknown ['trigger']"),
         ("method: reviewer", "method: pigeon", "request.method must be one of"),
     ],
@@ -159,6 +162,97 @@ def test_provider_frontmatter_is_validated(old: str, new: str, message: str) -> 
     assert old in text
     with pytest.raises(review_bots.ProviderError, match=re.escape(message)):
         review_bots.parse_provider("copilot", text.replace(old, new, 1))
+
+
+def test_malformed_provider_module_fails_commands(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_root = assets.clone_root()
+    root = tmp_path / "assets-root"
+    shutil.copytree(real_root / "assets", root / "assets")
+    broken = FIXTURE_BOT.replace('unavailable_patterns:\n  - "quota exceeded"\n', "")
+    (root / "assets" / "prompts" / "providers" / "bot" / "gemini.md").write_text(broken, encoding="utf-8")
+    monkeypatch.setattr(assets, "clone_root", lambda: root)
+    user_config(tmp_path, "reviews:\n  github:\n    reviewer: gemini\n")
+
+    code, out, err = run(capsys, "review-bots", "--dir", str(worktree))
+    assert code == 1 and "missing ['unavailable_patterns']" in err
+
+    trigger_world(worktree)
+    gh.write_text(json.dumps({"prs": [], "comments": [], "reviewers": {}}), encoding="utf-8")
+    code, out, err = run(capsys, "open-pr", "--no-push", "--dir", str(worktree))
+    assert code == 1 and "missing ['unavailable_patterns']" in err
+    assert json.loads(gh.read_text())["prs"] == []
+
+    code, out, err = run(capsys, "request-review", "--dir", str(worktree))
+    assert code == 1 and "missing ['unavailable_patterns']" in err
+
+
+def test_unknown_configured_provider_fails_loudly(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_config(tmp_path, "reviews:\n  github:\n    reviewer: ghost\n")
+
+    code, out, err = run(capsys, "review-bots", "--dir", str(worktree))
+
+    assert code == 1 and "unknown review-bot provider 'ghost'" in err
+
+
+def test_review_bots_outside_a_worktree_fails_cleanly(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, err = run(capsys, "review-bots", "--dir", str(tmp_path))
+
+    assert code == 1 and "not inside a git worktree" in err
+
+
+def test_request_review_uses_each_enabled_review_entry(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_config(tmp_path, "reviews:\n  github:\n    enabled: false\n  rabbit:\n    source: github\n    reviewer: coderabbit\n")
+
+    code, out, err = run(capsys, "request-review", "--dir", str(worktree))
+
+    assert code == 0, err
+    assert "review_requested=coderabbit" in out
+    assert json.loads(gh.read_text())["pr_comments"] == [{"pr": "7", "body": "@coderabbitai review"}]
+
+
+def test_prompt_prints_settings_for_custom_github_review_entries(
+    worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_config(tmp_path, "reviews:\n  rabbit:\n    source: github\n    reviewer: coderabbit\n    trigger: push\n")
+    ws = workstream_lc.create(
+        worktree, slug="add widget", tickets=[{"provider": "github", "id": "7"}],
+        branch="Is7-add-widget", origin="ticket", env=ENV,
+    )
+    sid = str(
+        session_lc.start(
+            AgentSessionFacts(tool="claude", native_id="c-settings", cwd=str(worktree)),
+            env=ENV,
+            declaration={"workstream_id": ws["id"], "role": "lead", "purpose_source": "launcher"},
+        ).record["id"]
+    )
+
+    code, out, err = run(capsys, "prompt", "github-review-comments", "--session", sid, "--dir", str(worktree))
+
+    assert code == 0, err
+    assert "- `reviews.rabbit.reviewer`: coderabbit" in out
+    assert "- `reviews.rabbit.trigger`: push" in out
+    assert "- `reviews.local.max_rounds`" not in out
+    assert "# Review bot: CodeRabbit" in out and "# Review bot: GitHub Copilot" in out
+
+
+def test_open_pr_rejects_an_unconfigured_provider(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_config(tmp_path, "reviews:\n  github:\n    reviewer: coderabbit\n")
+    gh.write_text(json.dumps({"prs": [], "comments": [], "reviewers": {}}), encoding="utf-8")
+    trigger_world(worktree)
+
+    code, out, err = run(capsys, "open-pr", "--no-push", "--review", "copilot", "--dir", str(worktree))
+
+    assert code == 1 and "not enabled in reviews settings" in err
+    assert json.loads(gh.read_text())["prs"] == []
 
 
 def test_review_bots_command_lists_enabled_providers(

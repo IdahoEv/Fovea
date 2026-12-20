@@ -82,6 +82,14 @@ def _format(value: Any) -> str:
 
 
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+_REVIEW_KEY = re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.")
+
+
+def _review_source(name: str, values: dict[str, Any]) -> str:
+    key = f"reviews.{name}.source"
+    if key in values:
+        return str(values[key])
+    return name if name in ("local", "github", "human") else ""
 
 
 def provider_sections(spec: dict[str, Any], values: dict[str, Any]) -> list[str]:
@@ -188,12 +196,22 @@ def handle(args: argparse.Namespace) -> int:
         out.extend(_workstream_lines(directory))
     out.extend(notices)
     out += ["", assets.read_prompt("session-rules.md").strip()]
-    for section in provider_sections(spec, values):
+    try:
+        sections = provider_sections(spec, values)
+    except review_bots.ProviderError as exc:
+        return runtime.fail(str(exc))
+    for section in sections:
         out += ["", section]
     for fragment in spec.get("defaults", []):
         out += ["", assets.read_prompt("defaults", f"{fragment}.md").strip()]
     prefixes = [str(p) for p in spec.get("settings", [])]
     shown = {k: v for k, v in sorted(values.items()) if _matches(k, prefixes)}
+    if "bot" in spec.get("providers", []):
+        for key, value in values.items():
+            match = _REVIEW_KEY.match(key)
+            if match is not None and _review_source(match.group(1), values) == "github":
+                shown[key] = value
+        shown = dict(sorted(shown.items()))
     if shown:
         out += ["", f"## Settings for /{name}", ""]
         out += [f"- `{k}`: {_format(v)}" for k, v in shown.items()]

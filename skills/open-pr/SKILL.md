@@ -36,7 +36,7 @@ Summary says what changed and why; "Needs your judgment" lists decisions a revie
 
 ### 3. Ship
 
-Run `fovea open-pr --session <id>` (plus `--draft --issue <a,b>` for an early-stopped chain, `--review none` when asked). It pushes the branch, opens the PR (title from the naming settings and the workstream title) or updates the body of the open one, records the PR in `prs[]`, plans the GitHub review in `reviews[]`, and requests the first bot review on a new PR when `reviews.github.request` is true and the provider's `reviews.<name>.trigger` is `request` (provider module: "Request a review"). When the trigger is `open` or `push`, no request is sent; the bot reviews on its own.
+Run `fovea open-pr --session <id>` (plus `--draft --issue <a,b>` for an early-stopped chain, `--review none` when asked). It pushes the branch, opens the PR (title from the naming settings and the workstream title) or updates the body of the open one, records the PR in `prs[]`, plans the GitHub review in `reviews[]`, and requests the first bot review on a new PR when the review entry's `reviews.<name>.request` is not false and `reviews.<name>.trigger` is `request` (provider module: "Request a review"). When the trigger is `open` or `push`, no request is sent; the bot reviews on its own. `--review <provider>` names an enabled provider.
 
 A push or `gh` failure stops: report the error and how to fix it (for example `gh auth login`), then `fovea phase --attn --cause auth --request "Sign in: <the login command>" --session <id>` if sign-in is needed. Never force-push.
 

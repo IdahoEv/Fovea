@@ -149,9 +149,9 @@ def test_a_branch_cannot_drop_a_condition_its_base_requires(
 ) -> None:
     commit_config(repo, CHECKS_REQUIRED)
     wt = workstream(repo, tmp_path, 1, pr=True)
-    for source in ("local", "github"):
-        reviews.transition(wt, source, "start", env=ENV)
-        reviews.transition(wt, source, "accept", env=ENV)
+    for source, reviewer in (("local", ""), ("github", "copilot")):
+        reviews.transition(wt, source, "start", env=ENV, reviewer=reviewer)
+        reviews.transition(wt, source, "accept", env=ENV, reviewer=reviewer)
     (wt / ".fovea" / "config.yaml").write_text(CHECKS_REQUIRED.replace("true", "false"), encoding="utf-8")
     checks = {"value": "failing"}
     monkeypatch.setattr(

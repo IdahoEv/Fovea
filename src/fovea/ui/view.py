@@ -331,7 +331,7 @@ def _reviews_remaining(record: Mapping[str, Any], values: Mapping[str, Any]) -> 
     for source, reviewer in enabled:
         matches = [
             r for r in reviews
-            if r.get("source") == source and (not reviewer or not r.get("reviewer") or r.get("reviewer") == reviewer)
+            if r.get("source") == source and (not reviewer or r.get("reviewer") == reviewer)
         ]
         if not matches or any(r.get("status") != "accepted" for r in matches):
             missing.append(f"{source}{'/' + reviewer if reviewer else ''} review")

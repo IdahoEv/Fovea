@@ -29,13 +29,15 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail(f"{cwd} is not inside a git worktree")
     try:
         values = resolve_all(runtime.settings_for(worktree))
-    except git.GitError as exc:
+        configs = review_bots.enabled_reviews(values)
+    except (git.GitError, review_bots.ProviderError) as exc:
         return runtime.fail(str(exc))
-    if values.get("reviews.github.enabled", True) is False or values.get("reviews.github.request", True) is False:
-        return runtime.fail("blocked: reviews.github.enabled or reviews.github.request is false")
-    providers = review_bots.enabled_providers(values)
-    if not providers:
+    if not configs:
         return runtime.fail("blocked: no enabled review-bot provider")
+    requestable = [config for config in configs if config.request and config.trigger != "push"]
+    if not requestable and all(not config.request for config in configs):
+        keys = ", ".join(f"reviews.{config.name}.request" for config in configs if not config.request)
+        return runtime.fail(f"blocked: {keys} is false")
     repo = git.repo_slug(worktree)
     requested: list[str] = []
     try:
@@ -49,11 +51,10 @@ def handle(args: argparse.Namespace) -> int:
             if found is None or found.state != "open":
                 return runtime.fail(f"no open PR for branch {branch}; pass --pr")
             number = found.number
-        for provider, trigger in providers:
-            if trigger == "push":
-                continue
-            if review_bots.request_provider(repo, number, provider, cwd=str(worktree)):
-                requested.append(provider.name)
+        for config in requestable:
+            assert config.provider is not None
+            if review_bots.request_provider(repo, number, config.provider, cwd=str(worktree)):
+                requested.append(config.provider.name)
         if args.level == "bots+claude":
             forge.dispatch_review_workflow(repo, args.workflow, number, cwd=str(worktree))
     except forge.ForgeError as exc:

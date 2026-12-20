@@ -31,7 +31,7 @@ AGENT_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("open-pr", help="Push this branch and open (or update) its PR")
     p.add_argument("--draft", action="store_true", help="Open as a draft")
-    p.add_argument("--review", default="", help="Review-bot provider to request on a new PR, or none (default: settings)")
+    p.add_argument("--review", default="", help="Enabled review-bot provider to request on a new PR, or none (default: settings)")
     p.add_argument("--issue", default="", help="Comma list of ticket ids this PR closes (default: all)")
     p.add_argument("--base", default="", help="Base branch (default: the repo's default branch)")
     p.add_argument("--no-push", action="store_true", help="Skip the push (the branch is already up to date)")
@@ -118,11 +118,21 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail(str(exc))
     values = resolve_all(ctx)
     issues = [i.strip().removeprefix("#") for i in args.issue.split(",") if i.strip()]
+    try:
+        github_reviews = review_bots.github_reviews(values)
+    except review_bots.ProviderError as exc:
+        return runtime.fail(str(exc))
     override_provider = None
     if args.review and args.review != "none":
-        override_provider = review_bots.load_provider(args.review)
+        try:
+            override_provider = review_bots.load_provider(args.review)
+        except review_bots.ProviderError as exc:
+            return runtime.fail(str(exc))
         if override_provider is None:
             return runtime.fail(f"unknown review-bot provider {args.review!r}")
+        if not any(config.provider is not None and config.provider.name == override_provider.name
+                   for config in github_reviews):
+            return runtime.fail(f"review-bot provider {args.review!r} is not enabled in reviews settings")
 
     try:
         if not args.no_push:
@@ -157,7 +167,6 @@ def handle(args: argparse.Namespace) -> int:
 
     pr_lc.record_pr(worktree, number=pr.number, state=pr.state or "open", url=pr.url, title=pr.title,
                     head=head, head_source="push", env=env)
-    github_reviews = review_bots.github_reviews(values)
     if github_reviews:
         reviews_lc.plan(worktree, [("github", config.reviewer) for config in github_reviews], env=env)
     requested: list[str] = []
@@ -166,11 +175,12 @@ def handle(args: argparse.Namespace) -> int:
         requestable = []
     elif override_provider is not None:
         requestable = [override_provider]
-    elif values.get("reviews.github.request", True) is not False:
+    else:
         for config in github_reviews:
             provider = config.provider
             if (
-                config.trigger == "request"
+                config.request
+                and config.trigger == "request"
                 and provider is not None
                 and provider.request_method != "none"
                 and all(existing.name != provider.name for existing in requestable)

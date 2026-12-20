@@ -547,6 +547,32 @@ def test_review_poll_reads_signoff_and_unavailable_patterns_from_providers(tmp_p
     assert _poll_with_review(third, "Quota exceeded", providers=custom).returncode == 4
 
 
+def test_review_poll_escapes_provider_patterns_before_inserting_them_in_jq(tmp_path: Path) -> None:
+    import json
+
+    custom = json.dumps([{"signoff_patterns": ["\\d+ issues"], "unavailable_patterns": ["quota \"exceeded\""]}])
+    signoff = tmp_path / "signoff"
+    signoff.mkdir()
+    assert _poll_with_review(signoff, "12 issues", providers=custom).returncode == 3
+    unavailable = tmp_path / "unavailable"
+    unavailable.mkdir()
+    assert _poll_with_review(unavailable, 'quota "exceeded"', providers=custom).returncode == 4
+
+
+def test_review_poll_requires_jq(tmp_path: Path) -> None:
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash not installed")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "bash").symlink_to(bash)
+    script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
+
+    res = subprocess.run([str(script), "1"], env={"PATH": str(bin_dir)}, capture_output=True, text=True, timeout=30)
+
+    assert res.returncode == 2 and "jq is required" in res.stderr
+
+
 def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> None:
     procedure = (PROC_SKILLS / "local-review-cycle-procedure" / "SKILL.md").read_text(encoding="utf-8")
     calls = re.findall(r"`(fovea phase [^`]*)`", procedure)

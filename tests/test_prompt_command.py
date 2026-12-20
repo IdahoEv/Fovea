@@ -249,8 +249,11 @@ def test_unknown_command_and_unidentifiable_caller(
 
 def test_provider_names_cannot_escape_providers_directory() -> None:
     from fovea.commands import prompt as prompt_cmd
+    from fovea.commands import review_bots
 
     spec = {"providers": ["tracker", "bot"]}
     values = {"tracker.provider": "../../../README", "reviews.x.source": "github", "reviews.x.reviewer": "../../LICENSE"}
-    sections = prompt_cmd.provider_sections(spec, values)
-    assert len(sections) == 1 and sections[0].startswith("# Tracker: GitHub")
+    with pytest.raises(review_bots.ProviderError, match="unknown review-bot provider"):
+        prompt_cmd.provider_sections(spec, values)
+    safe = prompt_cmd.provider_sections({"providers": ["tracker"]}, {"tracker.provider": "../../../README"})
+    assert len(safe) == 1 and safe[0].startswith("# Tracker: GitHub")

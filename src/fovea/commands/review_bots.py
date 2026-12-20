@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from fovea.adapters.forge import github as forge
+from fovea.adapters.worktree import git
 from fovea.commands import runtime
 from fovea.install import assets
 from fovea.settings.resolve import resolve_all
@@ -77,6 +78,7 @@ class ReviewConfig:
     name: str
     reviewer: str
     trigger: str
+    request: bool
     provider: BotProvider | None
 
 
@@ -85,6 +87,16 @@ def _string_list(data: dict[str, Any], field: str, name: str) -> tuple[str, ...]
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ProviderError(f"{name}: {field} must be a list of strings")
     return tuple(value)
+
+
+def _pattern_list(data: dict[str, Any], field: str, name: str) -> tuple[str, ...]:
+    patterns = _string_list(data, field, name)
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise ProviderError(f"{name}: invalid {field}: {exc}") from exc
+    return patterns
 
 
 def _nonempty_str(data: dict[str, Any], field: str, name: str) -> str:
@@ -120,8 +132,8 @@ def parse_provider(name: str, text: str) -> BotProvider:
         re.compile(author_pattern)
     except re.error as exc:
         raise ProviderError(f"{name}: invalid author_pattern: {exc}") from exc
-    signoff = _string_list(data, "signoff_patterns", name)
-    unavailable = _string_list(data, "unavailable_patterns", name)
+    signoff = _pattern_list(data, "signoff_patterns", name)
+    unavailable = _pattern_list(data, "unavailable_patterns", name)
     request = data.get("request")
     if not isinstance(request, dict):
         raise ProviderError(f"{name}: request must be a mapping")
@@ -175,9 +187,10 @@ def load_provider(name: str) -> BotProvider | None:
     if path is None:
         return None
     try:
-        return parse_provider(name, path.read_text(encoding="utf-8"))
-    except (OSError, ProviderError):
-        return None
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ProviderError(f"{name}: cannot read provider module: {exc}") from exc
+    return parse_provider(name, text)
 
 
 def github_reviews(values: dict[str, Any]) -> list[ReviewConfig]:
@@ -190,19 +203,33 @@ def github_reviews(values: dict[str, Any]) -> list[ReviewConfig]:
             continue
         reviewer = str(values.get(f"reviews.{name}.reviewer", "") or "")
         trigger = str(values.get(f"reviews.{name}.trigger", "request") or "request")
-        reviews.append(ReviewConfig(name, reviewer, trigger, load_provider(reviewer) if reviewer else None))
+        request = values.get(f"reviews.{name}.request", True) is not False
+        provider = None
+        if reviewer:
+            provider = load_provider(reviewer)
+            if provider is None:
+                raise ProviderError(f"{name}: unknown review-bot provider {reviewer!r}")
+        reviews.append(ReviewConfig(name, reviewer, trigger, request, provider))
     return reviews
 
 
-def enabled_providers(values: dict[str, Any]) -> list[tuple[BotProvider, str]]:
-    selected: list[tuple[BotProvider, str]] = []
+def enabled_reviews(values: dict[str, Any]) -> list[ReviewConfig]:
+    selected: list[ReviewConfig] = []
     seen: set[str] = set()
     for config in github_reviews(values):
         provider = config.provider
         if provider is not None and provider.name not in seen:
             seen.add(provider.name)
-            selected.append((provider, config.trigger))
+            selected.append(config)
     return selected
+
+
+def enabled_providers(values: dict[str, Any]) -> list[tuple[BotProvider, str]]:
+    out: list[tuple[BotProvider, str]] = []
+    for config in enabled_reviews(values):
+        if config.provider is not None:
+            out.append((config.provider, config.trigger))
+    return out
 
 
 def request_provider(repo: str, number: int, provider: BotProvider, *, cwd: str | None = None) -> bool:
@@ -222,9 +249,12 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 def handle(args: argparse.Namespace) -> int:
     cwd = Path(args.dir).resolve()
+    if runtime.worktree_of(cwd) is None:
+        return runtime.fail(f"{cwd} is not inside a git worktree")
     try:
         values = resolve_all(runtime.settings_for(cwd))
-    except runtime.BaseRefError as exc:
+        payload = [provider.payload(trigger) for provider, trigger in enabled_providers(values)]
+    except (runtime.BaseRefError, git.GitError, ProviderError) as exc:
         return runtime.fail(str(exc))
-    print(json.dumps([provider.payload(trigger) for provider, trigger in enabled_providers(values)]))
+    print(json.dumps(payload))
     return 0

@@ -32,6 +32,11 @@
 # 2 on setup error; 3 when AI reviewers have signed off (all-clear, no
 # unresolved threads); 4 when a reviewer reported it could not run.
 
+command -v jq >/dev/null 2>&1 || {
+  echo "github-review-poll: jq is required to read review-bot provider patterns" >&2
+  exit 2
+}
+
 INTERVAL=${POLL_INTERVAL:-45}
 TIMEOUT=${POLL_TIMEOUT:-7200}  # 2 hours
 
@@ -57,7 +62,7 @@ SIGNOFF_PHRASES='ready to merge'
 if [ -n "$PROVIDER_SIGNOFF" ]; then
   SIGNOFF_PHRASES="$SIGNOFF_PHRASES|$PROVIDER_SIGNOFF"
 fi
-DEFAULT_SIGNOFF='(\\A|\\n)[ \\t#*_+\\p{So}\\p{M}-]*('"$SIGNOFF_PHRASES"')[ \\t\\r*_.!\\p{So}\\p{M}]*(\\n|\\z)|\\A[ \\t]*(#+[ \\t]*)?[*_]*lgtm[ \\t\\r*_.!]*(\\n|\\z)'
+DEFAULT_SIGNOFF='(\A|\n)[ \t#*_+\p{So}\p{M}-]*('"$SIGNOFF_PHRASES"')[ \t\r*_.!\p{So}\p{M}]*(\n|\z)|\A[ \t]*(#+[ \t]*)?[*_]*lgtm[ \t\r*_.!]*(\n|\z)'
 if [ -n "${POLL_SIGNOFF_PATTERNS:-}" ]; then
   SIGNOFF_RE="${DEFAULT_SIGNOFF}|${POLL_SIGNOFF_PATTERNS}"
 else
@@ -66,6 +71,8 @@ fi
 
 # Review bodies that mean "the reviewer could not run", not "the reviewer found nothing".
 UNAVAILABLE_RE=${PROVIDER_UNAVAILABLE:-'a^'}
+SIGNOFF_RE_JSON=$(jq -Rn --arg v "$SIGNOFF_RE" '$v')
+UNAVAILABLE_RE_JSON=$(jq -Rn --arg v "$UNAVAILABLE_RE" '$v')
 
 # One query for everything we care about.
 read -r -d '' QUERY <<'GQL'
@@ -95,7 +102,7 @@ snapshot() {
     .data.repository.pullRequest as $pr
     | ($pr.author.login) as $me
     | [
-        ($pr.reviews.nodes[]  | select(.author.login != $me and ((.body // "") | test("'"$UNAVAILABLE_RE"'"; "i") | not)) | {ts: .submittedAt, kind: "review", state: .state, body: (.body // "")}),
+        ($pr.reviews.nodes[]  | select(.author.login != $me and ((.body // "") | test('"$UNAVAILABLE_RE_JSON"'; "i") | not)) | {ts: .submittedAt, kind: "review", state: .state, body: (.body // "")}),
         ($pr.comments.nodes[] | select(.author.login != $me) | {ts: .createdAt, kind: "comment"}),
         ($pr.reviewThreads.nodes[].comments.nodes[] | select(.author.login != $me) | {ts: .createdAt, kind: "thread"})
       ]
@@ -104,9 +111,9 @@ snapshot() {
     | ([$pr.reviewThreads.nodes[] | select(.isResolved == false)] | length) as $unresolved
     | (if $latest.kind == "review" and ($latest.state == "APPROVED") then 1
        elif $latest.kind == "review"
-         and ($latest.body | test("'"$SIGNOFF_RE"'"; "i"))
+         and ($latest.body | test('"$SIGNOFF_RE_JSON"'; "i"))
        then 1 else 0 end) as $signoff
-    | ([$pr.reviews.nodes[] | select(.author.login != $me and ((.body // "") | test("'"$UNAVAILABLE_RE"'"; "i"))) | .submittedAt] | max // "") as $unavail
+    | ([$pr.reviews.nodes[] | select(.author.login != $me and ((.body // "") | test('"$UNAVAILABLE_RE_JSON"'; "i"))) | .submittedAt] | max // "") as $unavail
     | "\(if $latest.ts == "" then "-" else $latest.ts end) \($unresolved) \($signoff) \(if $unavail == "" then "-" else $unavail end)"
   ' 2>/dev/null
 }

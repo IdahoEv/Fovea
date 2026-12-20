@@ -36,7 +36,7 @@ The Markdown body carries the same `##` sections in every module: Request a revi
 ### How code and prompts use it
 
 - `commands/prompt.py` prints enabled provider prose for commands that declare `providers: [bot]`.
-- `commands/open_pr.py` requests the first review when `reviews.github.request` is not false and the provider's trigger is `request`, or when `--review <provider>` names it; `--review none` suppresses.
+- `commands/open_pr.py` requests the first review when the review entry's `reviews.<name>.request` is not false and its `reviews.<name>.trigger` is `request`, or when `--review <provider>` names an enabled provider; `--review none` suppresses.
 - `commands/request_review.py` dispatches each enabled provider by `request.method` through the forge primitives `request_reviewer` and `post_pr_comment`.
 - `/github-review-comments` passes the enabled provider names to the repair agent in its `Bots:` kickoff line. The procedure reads each named module for review-body findings and reply tips.
 - `github-review-poll.sh` reads `signoff_patterns` and `unavailable_patterns`; `github-review-state.sh` reads `author_pattern`, `unavailable_patterns`, `label`, and `rounds.in_flight`.

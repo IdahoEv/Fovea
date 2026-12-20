@@ -133,7 +133,7 @@ def _review_failure(
             continue
         if str(entry.get("source", "")) != source:
             continue
-        if reviewer and entry.get("reviewer") and str(entry.get("reviewer")) != reviewer:
+        if reviewer and str(entry.get("reviewer", "")) != reviewer:
             continue
         matches.append(entry)
     if not matches:
