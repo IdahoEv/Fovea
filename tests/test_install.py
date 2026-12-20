@@ -21,12 +21,12 @@ from fovea.install import assets, shims
 ROOT = assets.clone_root()
 
 CODEX_COMMANDS = {
-    "governor", "pick", "groom", "start", "discuss", "local-review-cycle", "open-pr",
-    "github-review-comments", "merge", "sync", "finalize", "land",
+    "governor", "pick", "groom", "remind", "start", "implement", "discuss", "talk", "local-review-cycle",
+    "open-pr", "github-review-comments", "merge", "sync", "finalize", "land",
 }
 AGY_COMMANDS = {
-    "governor", "pick", "remind", "start", "discuss", "local-review-cycle", "open-pr",
-    "github-review-comments", "merge", "finalize", "land",
+    "governor", "pick", "groom", "remind", "start", "implement", "discuss", "talk", "local-review-cycle",
+    "open-pr", "github-review-comments", "merge", "sync", "finalize", "land",
 }
 
 
