@@ -62,10 +62,22 @@ printf '%s' "$PROVIDERS_JSON" | jq -e 'type == "array"' >/dev/null 2>&1 || {
 bot_parts=""
 
 if [ -n "$pr" ]; then
-  owner="$(gh repo view --json owner --jq .owner.login)"
-  repo="$(gh repo view --json name --jq .name)"
-  reviews_raw="$(gh api "repos/$owner/$repo/pulls/$pr/reviews" --paginate --slurp)"
-  head_at="$(gh pr view "$pr" --json commits --jq '.commits[-1].committedDate')"
+  owner="$(gh repo view --json owner --jq .owner.login)" || {
+    echo "github-review-state: failed to read the repository owner from gh" >&2
+    exit 5
+  }
+  repo="$(gh repo view --json name --jq .name)" || {
+    echo "github-review-state: failed to read the repository name from gh" >&2
+    exit 5
+  }
+  reviews_raw="$(gh api "repos/$owner/$repo/pulls/$pr/reviews" --paginate --slurp)" || {
+    echo "github-review-state: failed to fetch PR reviews from gh" >&2
+    exit 5
+  }
+  head_at="$(gh pr view "$pr" --json commits --jq '.commits[-1].committedDate')" || {
+    echo "github-review-state: failed to read the PR head commit from gh" >&2
+    exit 5
+  }
   timeline_json="$(gh api graphql -f query='
     query($o: String!, $r: String!, $n: Int!) {
       repository(owner: $o, name: $r) { pullRequest(number: $n) {
@@ -74,7 +86,10 @@ if [ -n "$pr" ]; then
             ... on ReviewRequestedEvent { requestedReviewer { ... on Bot { login } } }
             ... on ReviewRequestRemovedEvent { requestedReviewer { ... on Bot { login } } } } } } } }' \
     -f o="$owner" -f r="$repo" -F n="$pr" \
-    --jq '.data.repository.pullRequest.timelineItems.nodes')"
+    --jq '.data.repository.pullRequest.timelineItems.nodes')" || {
+    echo "github-review-state: failed to fetch the review-request timeline from gh" >&2
+    exit 5
+  }
   bot_parts="$(jq -nr --argjson providers "$PROVIDERS_JSON" --argjson reviews "$reviews_raw" \
     --argjson timeline "$timeline_json" --arg head "$head_at" '
     def list: if length > 0 and (.[0] | type) == "array" then add // [] else . end;

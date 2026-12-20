@@ -14,7 +14,7 @@ Review-bot knowledge lives in one provider module per bot: `assets/prompts/provi
 | Provider name | `reviews.<name>.reviewer`; layers `URPW`; D sets `reviews.github.reviewer: copilot` |
 | Enabled | review entry has `source: github` and `enabled` not `false`; duplicate reviewer names print once |
 | Prompt | `fovea prompt` prints the prose (frontmatter stripped) of each enabled provider only |
-| Scripts | `fovea review-bots` prints the enabled providers' data as a JSON array; scripts call it and fall back to no providers when it fails |
+| Scripts | `fovea review-bots` prints the enabled providers' data as a JSON array; scripts call it and exit 5 with a diagnostic when it fails or prints a non-array |
 | Trigger | `reviews.<name>.trigger`, values `open` (bot reviews when the PR opens), `push` (on every push), or `request` (only on request); layers `URPW`; D sets `request` for `github`. This is per-review settings, not provider data. |
 
 ### Frontmatter fields

@@ -133,6 +133,8 @@ def handle(args: argparse.Namespace) -> int:
         if not any(config.provider is not None and config.provider.name == override_provider.name
                    for config in github_reviews):
             return runtime.fail(f"review-bot provider {args.review!r} is not enabled in reviews settings")
+        if override_provider.request_method == "none":
+            return runtime.fail(f"review-bot provider {args.review!r} has no request action")
 
     try:
         if not args.no_push:

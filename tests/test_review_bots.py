@@ -169,6 +169,7 @@ def test_no_bot_name_or_login_is_hardcoded_outside_providers() -> None:
         ),
         ('author_pattern: "^[Cc]opilot"', 'author_pattern: "["', "invalid author_pattern"),
         ('  - "merge recommended"\n', '  - "["\n', "invalid signoff_patterns"),
+        ('  - "no issues found"\n', '  - ""\n', "signoff_patterns must not contain empty strings"),
         ('unavailable_patterns:\n  - "job was not started because"\n',
          'unavailable_patterns:\n  - "("\n', "invalid unavailable_patterns"),
         ("rounds:\n", "trigger: request\nrounds:\n", "unknown ['trigger']"),
@@ -316,16 +317,43 @@ def test_request_review_dispatches_each_providers_request_method(
     assert state["pr_comments"] == [{"pr": "7", "body": "@coderabbitai review"}]
 
 
-def test_request_review_skips_a_provider_whose_trigger_is_push(
+def test_request_review_blocks_a_push_triggered_provider(
     gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     user_config(tmp_path, "reviews:\n  github:\n    trigger: push\n")
 
     code, out, err = run(capsys, "request-review", "--dir", str(worktree))
 
-    assert code == 0, err
-    assert "review_requested=\n" in out
+    assert code == 1 and "reviews.github.trigger is push" in err
     assert json.loads(gh.read_text())["reviewers"] == {}
+
+
+def test_request_review_and_open_pr_block_a_provider_with_no_request_action(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_root = assets.clone_root()
+    root = tmp_path / "assets-root"
+    shutil.copytree(real_root / "assets", root / "assets")
+    none_bot = FIXTURE_BOT.replace(
+        "request:\n  method: pr_comment\n  body: \"@gemini review\"",
+        "request:\n  method: none",
+    )
+    (root / "assets" / "prompts" / "providers" / "bot" / "gemini.md").write_text(none_bot, encoding="utf-8")
+    monkeypatch.setattr(assets, "clone_root", lambda: root)
+    user_config(tmp_path, "reviews:\n  github:\n    reviewer: gemini\n")
+
+    code, out, err = run(capsys, "request-review", "--dir", str(worktree))
+
+    assert code == 1 and "no enabled review provider has a request action" in err
+    assert json.loads(gh.read_text())["reviewers"] == {}
+
+    trigger_world(worktree)
+    gh.write_text(json.dumps({"prs": [], "comments": [], "reviewers": {}}), encoding="utf-8")
+    code, out, err = run(capsys, "open-pr", "--no-push", "--review", "gemini", "--dir", str(worktree))
+
+    assert code == 1 and "has no request action" in err
+    assert json.loads(gh.read_text())["prs"] == []
 
 
 def test_third_bot_needs_only_a_provider_module_and_config(
@@ -526,3 +554,25 @@ def test_state_script_fails_on_provider_lookup_error(tmp_path: Path) -> None:
 
     assert res.returncode == 5
     assert "bad provider" in res.stderr and "review-bots" in res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_state_script_reports_gh_failures_as_setup_errors(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fovea = bin_dir / "fovea"
+    fovea.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
+    fovea.chmod(0o755)
+    gh = bin_dir / "gh"
+    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    gh.chmod(0o755)
+    script = ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-state.sh"
+    env = {
+        "PATH": f"{bin_dir}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin",
+        "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "xdg-state"),
+    }
+
+    res = subprocess.run([str(script), "--bare", "--pr", "7"], cwd=tmp_path, env=env, capture_output=True, text=True)
+
+    assert res.returncode == 5
+    assert "github-review-state:" in res.stderr

@@ -34,10 +34,19 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail(str(exc))
     if not configs:
         return runtime.fail("blocked: no enabled review-bot provider")
-    requestable = [config for config in configs if config.request and config.trigger != "push"]
-    if not requestable and all(not config.request for config in configs):
-        keys = ", ".join(f"reviews.{config.name}.request" for config in configs if not config.request)
-        return runtime.fail(f"blocked: {keys} is false")
+    requestable = [
+        config for config in configs
+        if config.request and config.trigger != "push"
+        and config.provider is not None and config.provider.request_method != "none"
+    ]
+    if not requestable:
+        if all(not config.request for config in configs):
+            keys = ", ".join(f"reviews.{config.name}.request" for config in configs if not config.request)
+            return runtime.fail(f"blocked: {keys} is false")
+        if all(config.provider is None or config.provider.request_method == "none" for config in configs):
+            return runtime.fail("blocked: no enabled review provider has a request action")
+        keys = ", ".join(f"reviews.{config.name}.trigger" for config in configs if config.request and config.trigger == "push")
+        return runtime.fail(f"blocked: {keys} is push; the review runs on every push")
     repo = git.repo_slug(worktree)
     requested: list[str] = []
     try:

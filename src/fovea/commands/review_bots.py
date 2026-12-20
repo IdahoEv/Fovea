@@ -92,6 +92,8 @@ def _string_list(data: dict[str, Any], field: str, name: str) -> tuple[str, ...]
 def _pattern_list(data: dict[str, Any], field: str, name: str) -> tuple[str, ...]:
     patterns = _string_list(data, field, name)
     for pattern in patterns:
+        if not pattern:
+            raise ProviderError(f"{name}: {field} must not contain empty strings")
         try:
             re.compile(pattern)
         except re.error as exc:

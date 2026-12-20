@@ -81,7 +81,7 @@ A typed `execute` commits with the proposed message; `execute <text>` uses `<tex
 ## 6. Commit, push, post
 
 1. `git add` exactly the paths the agent listed, commit, and `git push`. If either fails, post nothing, report the error, and stop (unattended: the stop procedure, reason "commit or push failed").
-2. **After the push succeeds**, run the planned actions in order using the `gh api` snippets in the `github-review-procedure` skill's §4d (reactions, Reply, Mark Resolved) and each provider module's `## Findings outside inline threads` section (the review-body `[RESOLVED]` edit); `pr-comment` rows go through `gh pr comment`. Skip 4d's conversational steps — the bodies are already final. Post each body exactly as planned. Confirm each resolution through the API. Report every action that fails, and keep going.
+2. **After the push succeeds**, run the planned actions in order using the `gh api` snippets in the `github-review-procedure` skill's §4d (reactions, Reply, Mark Resolved) and each provider module's `## Findings outside inline threads` section (each module's resolution workaround); `pr-comment` rows go through `gh pr comment`. Skip 4d's conversational steps — the bodies are already final. Post each body exactly as planned. Confirm each resolution through the API. Report every action that fails, and keep going.
 
 If no files changed but there are planned actions (for example, rejections only), post them directly. There's no commit to gate them on. Then run `fovea phase --review G ok --session <id>`, say polling has stopped because nothing was pushed to trigger a new review, and stop (unattended: use the stop procedure instead, reason "no valid fixes", which records the round accepted). Skip steps 7 and 8.
 
