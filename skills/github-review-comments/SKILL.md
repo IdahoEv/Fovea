@@ -64,7 +64,7 @@ Print the agent's report **unaltered, at top level** (session rules: tables). If
 
 ## 5. Approve the commit
 
-**Unattended mode:** this explicitly overrides the skill's no-commit-without-approval rule, for this mode only. Don't ask. Commit with the proposed message plus this session's attribution trailer and go to step 6.
+**Unattended mode or `reviews.github.confirm_commits: false`:** this explicitly overrides the skill's no-commit-without-approval rule. Don't ask. Commit with the proposed message plus this session's attribution trailer and go to step 6.
 
 Otherwise, if files changed, ask one `AskUserQuestion`. Write it as if the printed report were never shown, because background sessions often don't show it.
 

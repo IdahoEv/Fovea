@@ -94,6 +94,7 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.required$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.max_rounds$"), _layers("URPW"), "int_ge_1"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.request$"), _layers("URPW"), "bool"),
+    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.confirm_commits$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.unattended$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^review\.independent$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^warnings\.dismissed_checks$"), _layers("P"), "dismissed_checks"),

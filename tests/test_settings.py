@@ -85,6 +85,73 @@ def test_five_layer_precedence_and_telemetry_pool(tmp_path: Path) -> None:
     assert [o.value for o in overridden] == [2, 4, 3, 3]
 
 
+def test_review_commit_confirmation_defaults(tmp_path: Path) -> None:
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    ctx = load_context(worktree=wt, xdg_config_home=tmp_path / "xdg")
+
+    assert resolve("reviews.github.confirm_commits", ctx) is True
+    assert resolve("reviews.local.confirm_commits", ctx) is False
+    assert resolve("reviews.github.unattended", ctx) is False
+
+
+@pytest.mark.parametrize("layer", ["U", "R", "P", "W"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("reviews.github.confirm_commits", False), ("reviews.local.confirm_commits", True)],
+)
+def test_confirm_commits_can_be_overridden_in_every_allowed_layer(
+    tmp_path: Path, layer: str, key: str, value: bool
+) -> None:
+    xdg = tmp_path / "xdg"
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    section, name, leaf = key.split(".")
+    body = f"{section}:\n  {name}:\n    {leaf}: {str(value).lower()}\n"
+    workspace_settings: dict[str, object] | None = None
+    if layer == "U":
+        path = xdg / "fovea" / "config.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(body, encoding="utf-8")
+    elif layer == "R":
+        path = wt / ".fovea" / "config.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(body, encoding="utf-8")
+    elif layer == "P":
+        path = xdg / "fovea" / "projects" / "acme" / "widget" / "config.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(body, encoding="utf-8")
+    else:
+        workspace_settings = {section: {name: {leaf: value}}}
+
+    ctx = load_context(
+        worktree=wt,
+        repo_slug="acme/widget",
+        xdg_config_home=xdg,
+        workstream_settings=workspace_settings,
+        workstream_file=str(wt / ".workstream.json"),
+    )
+
+    assert validate_context(ctx) == ()
+    assert resolve(key, ctx) is value
+    winner, _ = explain_key(key, ctx)
+    assert winner is not None and winner.layer == layer
+
+
+def test_confirm_commits_must_be_boolean(tmp_path: Path) -> None:
+    user = tmp_path / "xdg" / "fovea" / "config.yaml"
+    user.parent.mkdir(parents=True)
+    user.write_text("reviews:\n  local:\n    confirm_commits: 'yes'\n", encoding="utf-8")
+    wt = tmp_path / "wt"
+    wt.mkdir()
+
+    ctx = load_context(worktree=wt, xdg_config_home=tmp_path / "xdg")
+    issues = [i for i in validate_context(ctx) if i.key == "reviews.local.confirm_commits"]
+
+    assert issues and issues[0].severity == "error"
+    assert "expected boolean" in issues[0].message
+
+
 def test_install_repos_is_user_layer_only(tmp_path: Path) -> None:
     xdg = tmp_path / "xdg"
     user = xdg / "fovea" / "config.yaml"
