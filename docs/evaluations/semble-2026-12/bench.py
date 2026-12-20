@@ -99,10 +99,13 @@ def task_prompt(repo_path: str, question: str, instructions: str, semble: bool) 
 def write_configs(bench_dir: Path) -> dict[str, Path]:
     configs = bench_dir / "configs"
     configs.mkdir(parents=True, exist_ok=True)
+    opencode_home = configs / "opencode-home"
+    opencode_home.mkdir(exist_ok=True)
     paths = {
         "claude_semble": configs / "claude-semble.json",
         "opencode_grep": configs / "opencode-grep.json",
         "opencode_semble": configs / "opencode-semble.json",
+        "opencode_home": opencode_home,
     }
     paths["claude_semble"].write_text(
         json.dumps({"mcpServers": {"semble": MCP_SERVER}}, indent=2) + "\n", encoding="utf-8"
@@ -185,6 +188,12 @@ def run_claude(prompt: str, repo_path: str, semble: bool, configs: dict[str, Pat
         error = "timeout"
     elif returncode != 0:
         error = f"exit {returncode}"
+    elif result.get("is_error"):
+        error = "result error"
+    elif result.get("subtype") not in (None, "success"):
+        error = f"result {result.get('subtype')}"
+    elif not answer:
+        error = "no answer"
     return {
         "raw_stdout": stdout,
         "raw_stderr": stderr,
@@ -211,6 +220,8 @@ def run_opencode(
     env = os.environ.copy()
     env["OPENCODE_CONFIG"] = str(configs["opencode_semble" if semble else "opencode_grep"])
     env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
+    # OPENCODE_CONFIG merges with the host global config, so keep the config home empty.
+    env["XDG_CONFIG_HOME"] = str(configs["opencode_home"])
     argv = [
         "opencode",
         "run",

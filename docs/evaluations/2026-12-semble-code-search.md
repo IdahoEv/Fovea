@@ -18,7 +18,7 @@
 
 Fovea F10 was re-graded after review (`sample_memory` → `sample_footprint`). One Claude semble run (F3) answered without calling semble.
 
-Recorded runs were not isolated from host user config: 13 of 96 answers begin with the persona line from the host `~/.claude/CLAUDE.md`, across both agents and both arms. `bench.py` now sets `OPENCODE_DISABLE_CLAUDE_CODE=1` and limits Claude Code to project setting sources. Recorded runs stamp the `model` column from the configured IDs rather than observed output, and Claude was invoked through the `haiku` alias; `bench.py` now passes pinned IDs and records the model each agent reports when present.
+Recorded runs were not isolated from host user config: 13 of 96 answers begin with the persona line from the host `~/.claude/CLAUDE.md`, across both agents and both arms. `bench.py` now sets `OPENCODE_DISABLE_CLAUDE_CODE=1`, points OpenCode at an isolated `XDG_CONFIG_HOME`, and limits Claude Code to project setting sources. Recorded runs stamp the `model` column from the configured IDs rather than observed output, and Claude was invoked through the `haiku` alias; `bench.py` now passes pinned IDs and records the model each agent reports when present.
 
 ## Results
 

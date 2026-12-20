@@ -350,12 +350,16 @@ def _probe_worktrees(root: Path, cache_root: Path) -> dict[str, Any]:
         ["semble", "search", "ignored_symbol", str(main), "--format", "json"],
         env,
     )
+    if _run_error(build_index):
+        steps["gitignore"] = _search_meta(build_index)
+        steps["aborted"] = "gitignore search failed"
+        return steps
     meta = json.loads((cache_dir / key_for(main) / "index" / "metadata.json").read_text(encoding="utf-8"))
     steps["gitignore"] = {
-        "exit_code": build_index["exit_code"],
         "indexed_files": sorted(meta["files"].keys()),
         "ignored_present": "ignored/x.py" in meta["files"],
         "readme_in_code_index": "readme.md" in meta["files"],
+        **_search_meta(build_index),
     }
 
     (main / "b.py").unlink()
@@ -399,12 +403,16 @@ def _probe_worktrees(root: Path, cache_root: Path) -> dict[str, Any]:
         ["semble", "search", "readme", str(main), "--content", "docs", "--format", "json"],
         env,
     )
+    if _run_error(docs):
+        steps["content_docs"] = _search_meta(docs)
+        steps["aborted"] = "content_docs search failed"
+        return steps
     docs_entry = cache_stats(cache_dir)["entries"].get(key_for(main), {})
     steps["content_docs"] = {
-        "exit_code": docs["exit_code"],
         "initial_content_type": docs_initial,
         "main_key_index_children": docs_entry.get("index_children"),
         "main_key_bytes": docs_entry.get("bytes"),
+        **_search_meta(docs),
     }
 
     moved = root / "wt-renamed"
@@ -431,20 +439,24 @@ def _probe_worktrees(root: Path, cache_root: Path) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--repo", action="append", required=True, help="name=/absolute/path")
-    parser.add_argument("--queries", required=True, type=Path)
+    parser.add_argument("--repo", action="append", default=[], help="name=/absolute/path")
+    parser.add_argument("--queries", default=None, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--cache-root", required=True, type=Path)
     parser.add_argument("--worktree-probe", action="store_true")
     parser.add_argument("--skip-repos", action="store_true")
     args = parser.parse_args()
-    queries_data = json.loads(args.queries.read_text(encoding="utf-8"))
     repos = {}
     for spec in args.repo:
         name, _, path = spec.partition("=")
         repos[name] = str(Path(path).expanduser().resolve())
     output: dict[str, Any] = {"repos": {}}
     if not args.skip_repos:
+        if not repos:
+            parser.error("--repo is required unless --skip-repos is used")
+        if args.queries is None:
+            parser.error("--queries is required unless --skip-repos is used")
+        queries_data = json.loads(args.queries.read_text(encoding="utf-8"))
         for name, repo in repos.items():
             print(f"probe {name}", flush=True)
             output["repos"][name] = probe_repo(name, repo, queries_data[name], args.cache_root / "repos")

@@ -11,7 +11,7 @@ Supporting data for [the 2026-12-20 evaluation](../2026-12-semble-code-search.md
 - `index-probe.json` — cold/warm cache measurements for Fovea and Kardashev plus the worktree probe.
 - `index-probe-linux.json` — Linux clone (`5c47761b`, 97,280 files) cold probe: timed out at 900 s with a 3.9 GB partial cache and 1.7M semantic vectors; warm queries and the Linux agent matrix were not run.
 
-Reproduce from a clone with `uv` and Claude Code/OpenCode on `PATH`:
+Reproduce from a clone with `uv`, Claude Code and OpenCode on `PATH`, and the `claude-haiku-5-5` (Claude Code) and `opencode-go/claude-haiku-5-5` (OpenCode) models available:
 
 ```sh
 uv tool install "semble[mcp]==0.9.2"
