@@ -257,3 +257,54 @@ def test_provider_names_cannot_escape_providers_directory() -> None:
         prompt_cmd.provider_sections(spec, values)
     safe = prompt_cmd.provider_sections({"providers": ["tracker"]}, {"tracker.provider": "../../../README"})
     assert len(safe) == 1 and safe[0].startswith("# Tracker: GitHub")
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+def test_m1b_agent_runs_command_without_required_features(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str
+) -> None:
+    sid = session(tool, f"{tool}-pick", worktree)
+    rc, _, err = prompt(capsys, "pick", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+def test_m1b_agent_listed_in_agents_m1b_is_not_refused_for_agent(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str
+) -> None:
+    sid = session(tool, f"{tool}-start", worktree)
+    rc, _, err = prompt(capsys, "start", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+
+
+def test_agent_outside_both_lists_is_refused_naming_supported_agents(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session("agy", "agy-groom", worktree)
+    rc, _, err = prompt(capsys, "prompt-audit", "--session", sid, "--dir", str(worktree))
+    assert rc == 2
+    assert "/prompt-audit is not available on agy (supported: claude)" in err
+    assert "milestone" not in err
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+@pytest.mark.parametrize("command", ["local-review-cycle", "github-review-comments"])
+def test_review_commands_run_on_codex_and_agy_once_subagents_are_verified(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str, command: str
+) -> None:
+    sid = session(tool, f"{tool}-{command}", worktree)
+    rc, out, err = prompt(capsys, command, "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    for feature in ("subagent", "nested-subagent", "parallel-subagents"):
+        assert f"`{feature}` is unavailable" not in out + err
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+@pytest.mark.parametrize("command", ["open-pr", "github-review-comments"])
+def test_background_wait_fallback_is_printed_only_where_unverified(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str, command: str
+) -> None:
+    sid = session(tool, f"{tool}-{command}-bw", worktree)
+    rc, out, err = prompt(capsys, command, "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert ("`background-wait` is unavailable" in out) == (tool == "codex")

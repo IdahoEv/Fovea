@@ -1,0 +1,36 @@
+{
+  "repos": {
+    "linux": {
+      "repo": "linux",
+      "path": "/Users/evan/Documents/Development/linux",
+      "commit": "5c47761b404470f779cf524b06adf402d7754fe2",
+      "branch": "master",
+      "files_on_disk": 97280,
+      "modified_tracked_files_at_probe": 13,
+      "cold": {
+        "wall_s": 900.3,
+        "exit_code": 124,
+        "timed_out": true,
+        "timeout_s": 900,
+        "stdout_nonempty": false,
+        "max_rss_mb": null,
+        "partial_cache": {
+          "key": "f4100aa842d40a90e9bc3b8189bd2c9fc178a9f3f166ce80cd8fa8fb29f3633d",
+          "bytes": 3892362888,
+          "files": {
+            "semantic_index/vectors.npy": 1745352832,
+            "sparse_index/index.npz": 2147009933,
+            "semantic_index/arguments.json": 20,
+            "savings.jsonl": 103
+          },
+          "semantic_vectors_shape": [1704446, 256]
+        },
+        "savings_last_entry_ts": 1797797694.417209,
+        "note": "The cold search did not finish within the 900 s probe timeout. The partial cache had no metadata.json or chunks.json; it was deleted after recording these sizes."
+      },
+      "warm": null,
+      "aborted": "cold index build exceeded the 15-minute probe cap",
+      "decision": "Full Linux agent matrix (option B) not run: the scale probe shows a multi-gigabyte index and >15-minute cold build per repo path."
+    }
+  }
+}

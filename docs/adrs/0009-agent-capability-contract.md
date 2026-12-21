@@ -38,19 +38,21 @@ Subagents on Claude Code and OpenCode cannot prompt the user directly. When a su
 | Commands | Required | Optional | M1a `agents` | M1b additional `agents` ([roadmap §Commands][roadmap-cmd], B13) |
 |---|---|---|---|---|
 | `/governor`, `/pick` | — | `session-list` (`+ phase-display` on `/governor`) | `claude`, `opencode` | `codex`, `agy` |
-| `/remind` | — | `session-list` | `claude`, `opencode` | `agy` (`codex` deferred to M2) |
-| `/groom` | — | `ask-user`, `session-launch` | `claude`, `opencode` | `codex` (not on `agy`) |
+| `/remind` | — | `session-list` | `claude`, `opencode` | `codex`, `agy` |
+| `/groom` | — | `ask-user`, `session-launch` | `claude`, `opencode` | `codex`, `agy` |
 | `/start`, `/discuss` | — | `session-launch`, `plan-gate`, `phase-display` | `claude`, `opencode` (B1, B2) | `codex`, `agy` |
-| `/implement`, `/talk` | — | `session-launch`, `plan-gate`, `phase-display` | `claude`, `opencode` (fixed skills) | — |
+| `/implement`, `/talk` | — | `session-launch`, `plan-gate`, `phase-display` | `claude`, `opencode` (fixed skills) | `codex`, `agy` |
 | `/local-review-cycle` | `subagent`, `nested-subagent` | `parallel-subagents`, `ask-user`, `phase-display` | `claude`, `opencode` (B3, B5) | `codex`, `agy` |
 | `/open-pr` | — | `background-wait`, `session-launch`, `phase-display` | `claude`, `opencode` | `codex`, `agy` |
 | `/github-review-comments` | `subagent` (Automatic mode) | `ask-user`, `background-wait`, `phase-display` | `claude`, `opencode` | `codex`, `agy` |
 | `/merge` | — | — | `claude`, `opencode` | `codex`, `agy` |
-| `/sync` | — | — | `claude`, `opencode` | `codex` (not on `agy`) |
+| `/sync` | — | — | `claude`, `opencode` | `codex`, `agy` |
 | `/finalize`, `/land` | — | `session-close`, `phase-display`, `ask-user` | `claude`, `opencode` (B4, B8) | `codex`, `agy` |
 | `/project-review`, `/project-review-apply` | `subagent`, `nested-subagent` | `parallel-subagents` | `claude` (Claude-only in M1) | — |
 | `/prompt-audit` | `subagent` | — | `claude` (Claude-only in M1, B6) | — |
 | `/iterate` | — | — | Excluded from M1 (B7) | Excluded from M1 (B7) |
+
+Remaining gaps: the three Claude-only commands stay so by the roadmap (M2). Codex and agy lack verified `ask-user`, `session-list`, `session-launch`, `plan-gate`, `session-close` and `phase-display`, so those commands use their fallbacks; Codex also lacks `background-wait`. Evidence: `docs/agent-feature-spike.md`.
 
 ## Consequences
 
@@ -60,7 +62,7 @@ Subagents on Claude Code and OpenCode cannot prompt the user directly. When a su
 ## Deferred
 
 - Native pre-launch memory guard (`adapters/host/memory.py`, `B14`, `E10`): built in M1b with hard-coded M1 thresholds and `opencode` added to default `mem_agent_names` (`claude,agy,codex,opencode`), attributing per-session `{memory}` where a distinct client/child process tree exists and showing `NA` when shared-server RSS cannot be split. During M1a, `fovea start` and `fovea discuss` call `mem-guard.sh` via `adapters/exec.py` when present on `PATH` (preserving exit-3 block parity fixtures and `--force`/`MEM_GUARD_OVERRIDE` handling) until `adapters/host/memory.py` replaces it in M1b.
-- Codex (12 M1 commands in `${CODEX_HOME:-~/.codex}/skills/<name>/SKILL.md`, B13) and agy (11 M1 commands in `~/.gemini/config/skills/`) wrapper installation, sandbox allowlisting + bypass retry (`EPERM`/`EROFS` in `backends/codex.md`; `EPERM`/`EROFS`/`ENOENT` in `backends/agy.md`; B9), and runtime verification in M1b; full Codex command parity (`/remind`, `/iterate`, `/project-review`) in M2 ([roadmap §M2][roadmap-m2]). M1b `herdr` runtime rules verified by B9: launch Codex inside `hc` with `--no-daemon` (daemon mode runs hooks/tools outside `hc` and shares the daemon's lock PID); `hc` CLI is blocked inside both Codex and `agy` sandboxes so `hc label` belongs strictly to unsandboxed launcher, `SessionStart` hook, or collector code; `codex 0.177.3` surfaces startup folder-trust dialogs in child `records["startup/trust"]` while root `status` is `null`.
+- Codex (15 M1 commands in `${CODEX_HOME:-~/.codex}/skills/<name>/SKILL.md`, B13) and agy (15 M1 commands in `~/.gemini/config/skills/`) wrapper installation, sandbox allowlisting + bypass retry (`EPERM`/`EROFS` in `backends/codex.md`; `EPERM`/`EROFS`/`ENOENT` in `backends/agy.md`; B9), and runtime verification in M1b; the review commands run on both agents because `subagent`, `nested-subagent` and `parallel-subagents` were verified in real runs (`docs/agent-feature-spike.md`); `/project-review`, `/project-review-apply` and `/prompt-audit` stay Claude-only, with `/iterate` and any unverified features (`ask-user`, `session-list`, `session-launch`, `plan-gate`, `session-close`, `phase-display`, and `background-wait` on Codex) in M2 ([roadmap §M2][roadmap-m2]). M1b `herdr` runtime rules verified by B9: launch Codex inside `hc` with `--no-daemon` (daemon mode runs hooks/tools outside `hc` and shares the daemon's lock PID); `hc` CLI is blocked inside both Codex and `agy` sandboxes so `hc label` belongs strictly to unsandboxed launcher, `SessionStart` hook, or collector code; `codex 0.177.3` surfaces startup folder-trust dialogs in child `records["startup/trust"]` while root `status` is `null`.
 
 [i289]: https://github.com/IdahoEv/dotfiles/issues/289
 [agents-feat]: https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-agents.md#missing-features

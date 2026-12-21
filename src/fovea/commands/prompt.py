@@ -52,8 +52,9 @@ def available_features(tool: str) -> tuple[set[str], dict[str, str]]:
 
 def capability_report(name: str, spec: dict[str, Any], tool: str) -> tuple[list[str], list[str]]:
     """(errors that stop the command, notices for optional fallbacks)."""
-    if tool not in spec.get("agents", []):
-        return [f"/{name} is not available on {tool} in this milestone (agents: {', '.join(spec.get('agents', []))})"], []
+    supported = [*spec.get("agents", []), *spec.get("agents_m1b", [])]
+    if tool not in supported:
+        return [f"/{name} is not available on {tool} (supported: {', '.join(supported)})"], []
     have, reasons = available_features(tool)
     features = assets.features()
     errors = [

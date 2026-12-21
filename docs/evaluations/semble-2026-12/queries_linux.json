@@ -1,0 +1,88 @@
+{
+  "linux": [
+    {
+      "id": "L1",
+      "query": "How are new processes created with fork and clone in the kernel?",
+      "expected_path": "kernel/fork.c",
+      "expected_symbol": "kernel_clone",
+      "grep_terms": ["kernel_clone", "copy_process"]
+    },
+    {
+      "id": "L2",
+      "query": "How does the scheduler choose and switch to the next task?",
+      "expected_path": "kernel/sched/core.c",
+      "expected_symbol": "__schedule",
+      "grep_terms": ["__schedule", "context_switch"]
+    },
+    {
+      "id": "L3",
+      "query": "How does TCP retransmit packets when a timer expires?",
+      "expected_path": "net/ipv4/tcp_timer.c",
+      "expected_symbol": "tcp_retransmit_timer",
+      "grep_terms": ["tcp_retransmit_timer"]
+    },
+    {
+      "id": "L4",
+      "query": "How does ext4 allocate a new inode?",
+      "expected_path": "fs/ext4/ialloc.c",
+      "expected_symbol": "__ext4_new_inode",
+      "grep_terms": ["__ext4_new_inode"]
+    },
+    {
+      "id": "L5",
+      "query": "How is a 64-bit system call dispatched from userspace entry?",
+      "expected_path": "arch/x86/entry/syscall_64.c",
+      "expected_symbol": "do_syscall_64",
+      "grep_terms": ["do_syscall_64"]
+    },
+    {
+      "id": "L6",
+      "query": "How does the page cache read file data for the VFS?",
+      "expected_path": "mm/filemap.c",
+      "expected_symbol": "filemap_read",
+      "grep_terms": ["filemap_read", "generic_file_read_iter"]
+    },
+    {
+      "id": "L7",
+      "query": "How does the block layer dispatch requests from the multiqueue scheduler?",
+      "expected_path": "block/blk-mq.c",
+      "expected_symbol": "blk_mq_sched_dispatch_requests",
+      "grep_terms": ["blk_mq_sched_dispatch_requests", "blk_mq_run_hw_queue"]
+    },
+    {
+      "id": "L8",
+      "query": "How does jbd2 commit a filesystem journal transaction?",
+      "expected_path": "fs/jbd2/commit.c",
+      "expected_symbol": "jbd2_journal_commit_transaction",
+      "grep_terms": ["jbd2_journal_commit_transaction"]
+    },
+    {
+      "id": "L9",
+      "query": "How does mmap map a file or anonymous region into a process address space?",
+      "expected_path": "mm/mmap.c",
+      "expected_symbol": "do_mmap",
+      "grep_terms": ["do_mmap", "vm_mmap_pgoff"]
+    },
+    {
+      "id": "L10",
+      "query": "How does epoll wait for events on monitored file descriptors?",
+      "expected_path": "fs/eventpoll.c",
+      "expected_symbol": "ep_poll",
+      "grep_terms": ["ep_poll", "eventpoll"]
+    },
+    {
+      "id": "L11",
+      "query": "How does the kernel transmit a packet from the IP layer to a network device?",
+      "expected_path": "net/core/dev.c",
+      "expected_symbol": "__dev_queue_xmit",
+      "grep_terms": ["__dev_queue_xmit", "dev_hard_start_xmit"]
+    },
+    {
+      "id": "L12",
+      "query": "How is an anonymous page fault handled?",
+      "expected_path": "mm/memory.c",
+      "expected_symbol": "do_anonymous_page",
+      "grep_terms": ["do_anonymous_page"]
+    }
+  ]
+}
