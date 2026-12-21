@@ -385,6 +385,26 @@ def load_queries(path: Path, wanted_repos: list[str]) -> list[Query]:
     return queries
 
 
+def warm_index(name: str, repo: str, term: str) -> bool:
+    # One CLI search against the default cache builds the index the agent runs use;
+    # probe.py warms only its own isolated cache, so it cannot do this.
+    print(f"warm {name}", flush=True)
+    try:
+        proc = subprocess.run(
+            ["semble", "search", term, repo, "--top-k", "1", "--format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=1800,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"warning: warm search timed out for {name}; agent runs may hit the run timeout", file=sys.stderr)
+        return False
+    if proc.returncode != 0:
+        print(f"warning: warm search failed for {name} (exit {proc.returncode})", file=sys.stderr)
+        return False
+    return True
+
+
 def write_aggregates(bench_dir: Path) -> None:
     records = []
     for meta_path in sorted((bench_dir / "runs").glob("*/*/*/*/meta.json")):
@@ -415,6 +435,7 @@ def main() -> int:
     parser.add_argument("--only-repo", action="append", default=[])
     parser.add_argument("--only-query", action="append", default=[])
     parser.add_argument("--timeout", default=240, type=int)
+    parser.add_argument("--warm-indexes", action="store_true", help="warm each repo's default semble cache with one CLI search before the matrix")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--aggregate-only", action="store_true")
     args = parser.parse_args()
@@ -443,6 +464,10 @@ def main() -> int:
         queries = [q for q in queries if q.repo in args.only_repo]
     if args.only_query:
         queries = [q for q in queries if q.id in args.only_query]
+    if args.warm_indexes and "semble" in approaches:
+        for name in repos:
+            term = next((q.query for q in queries if q.repo == name), "readme")
+            warm_index(name, repos[name], term)
     for query in queries:
         arms = [(agent, approach) for agent in agents for approach in approaches]
         random.Random(f"{query.repo}:{query.id}").shuffle(arms)

@@ -15,11 +15,13 @@ Reproduce from a clone with `uv`, Claude Code and OpenCode on `PATH`, and the `c
 
 ```sh
 uv tool install "semble[mcp]==0.9.2"
-python3 bench.py --bench-dir <dir> --repo fovea=<fovea> --repo kardashev=<kardashev-main>
-python3 bench.py --bench-dir <dir> --queries queries_linux.json --repo linux=<linux> --only-repo linux
+python3 bench.py --bench-dir <dir> --warm-indexes --repo fovea=<fovea> --repo kardashev=<kardashev-main>
+python3 bench.py --bench-dir --warm-indexes --queries queries_linux.json --repo linux=<linux> --only-repo linux
 python3 probe.py --repo fovea=<fovea> --repo kardashev=<kardashev-main> --queries queries.json \
   --out index-probe.json --cache-root <cache> --worktree-probe
 python3 probe.py --repo linux=<linux> --queries queries_linux.json --out index-probe-linux.json --cache-root <cache>
 ```
+
+The recorded runs had warm indexes, warmed outside the committed scripts. `--warm-indexes` reproduces that condition with one CLI search per repo against the default cache; without it, the first semble-arm run per repo builds the index in-session, which on a large repo (97k files took over 15 minutes in the Linux probe) exceeds the 240 s run timeout.
 
 `index-probe-linux.json` is hand-augmented: its git metadata, `partial_cache` breakdown, `note`, and `decision` fields were collected manually from the timeout run. `probe.py` emits a narrower `cold` schema on timeout and does not delete the partial cache.
