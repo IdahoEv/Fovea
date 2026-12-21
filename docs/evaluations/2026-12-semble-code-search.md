@@ -1,7 +1,7 @@
 # Evaluating semble for Fovea code search
 
 - **Issue:** [#7](https://github.com/IdahoEv/Fovea/issues/7) · **Date:** 2026-12-20 · **Branch:** `Is7-evaluate-semble-code-search-fovea`
-- **Verdict: adopt optionally, not a default dependency.** OpenCode: `semble[mcp]==0.9.2` cut median tokens 33% (Fovea) and 35% (Kardashev) and wall time 10% on both, all answers correct. Claude Code: neutral on Fovea (+4% tokens, +16% wall), worse on Kardashev (+26% tokens, +17% wall; up to 3.7× tokens from extra MCP turns). Linux cold index exceeded 15 minutes (3.9 GB partial cache, 1.7M semantic vectors). Quality was 96/96.
+- **Verdict: adopt optionally, not a default dependency.** Measured for the `semble[mcp]==0.9.2` MCP mode only. OpenCode: median total tokens −33% (Fovea) and −35% (Kardashev), paired median wall −10% and −11%; all 48 answers graded correct. Claude Code: no reliable token gain (total tokens +4% Fovea, +26% Kardashev; uncached input+output −9% and −8%) and slower (paired median wall +16% and +17%; up to 3.7× tokens from extra MCP turns). Linux cold index exceeded 15 minutes (3.9 GB partial cache, 1.7M semantic vectors). Quality was 96/96 under lenient substring grading.
 
 ## Method
 
@@ -14,11 +14,11 @@
 | Queries | 12 per repo, pre-registered path and symbol ground truth, mixed natural-language and symbol queries ([queries.json](semble-2026-12/queries.json), [queries_linux.json](semble-2026-12/queries_linux.json)) |
 | Arms | `semble`: installed MCP server plus the installer's verbatim instruction block appended to the prompt; `grep`: same prompt with native Read/Grep/Glob only. Both arms denied Edit/Write/Bash; Claude Code used `--strict-mcp-config --permission-mode dontAsk`, OpenCode used an isolated config denying edit/write/bash |
 | Controls | 96 agent runs (2 repos × 12 queries × 2 arms × 2 agents), warm indexes, arm order shuffled per query with a fixed seed, same prompts per agent, 240 s timeout |
-| Metrics | Tokens are the agent-reported total summed over turns (input + output + cache read/write; OpenCode adds reasoning); wall time is subprocess wall time including MCP/model startup; correct = answer names expected file and symbol, auto-graded then reviewed by hand |
+| Metrics | Tokens are the agent-reported total summed over turns (input + output + cache read/write; OpenCode adds reasoning). Cache reads are about 85% of the total, so the verdict uses totals and the uncached input+output medians are stated beside them; they differ in sign for Claude. Wall time is subprocess wall time including MCP/model startup. Correct = answer contains the expected path basename and a case-insensitive substring of the expected symbol |
 
-Fovea F10 was re-graded after review (`sample_memory` → `sample_footprint`). One Claude semble run (F3) answered without calling semble.
+Fovea F10 was re-graded after review (`sample_memory` → `sample_footprint`). One Claude semble run (F3) answered without calling semble. Grading is lenient string matching and no per-run hand review was recorded, so 96/96 is an upper bound on answer quality.
 
-Recorded runs were not isolated from host user config: 13 of 96 answers begin with the persona line from the host `~/.claude/CLAUDE.md`, across both agents and both arms. `bench.py` now sets `OPENCODE_DISABLE_CLAUDE_CODE=1`, points OpenCode at an isolated `XDG_CONFIG_HOME`, and limits Claude Code to project setting sources. Recorded runs stamp the `model` column from the configured IDs rather than observed output, and Claude was invoked through the `haiku` alias; `bench.py` now passes pinned IDs and records the model each agent reports when present. The `warm indexes` control was warmed outside the committed scripts; `bench.py` now offers `--warm-indexes` (one CLI search per repo against the default cache before the matrix), and the artifact README reproduces with it.
+Recorded runs were not isolated from host user config: 13 of 96 answers begin with the persona line from the host `~/.claude/CLAUDE.md`, across both agents and both arms. `bench.py` now sets `OPENCODE_DISABLE_CLAUDE_CODE=1`, points OpenCode at an isolated `XDG_CONFIG_HOME`, and limits Claude Code to project setting sources. Recorded runs stamp the `model` column from the configured IDs rather than observed output, and Claude was invoked through the `haiku` alias; `bench.py` now passes pinned IDs and records the model each agent reports when present. The `warm indexes` control was warmed outside the committed scripts; `bench.py` now offers `--warm-indexes` (one CLI search per repo against the default cache before the matrix). The committed matrix and probe artifacts predate these fixes and have not been rerun with the committed scripts.
 
 ## Results
 
@@ -125,14 +125,14 @@ Fovea's `fovea install` plans owned actions, refuses unowned-file overwrites, re
 | Cold index + first search | 1.40 s, 243 MB peak RSS | 1.53 s, 322 MB peak RSS | timed out at 900 s; no result |
 | `code` index size | 12.0 MB | 32.3 MB | 3.9 GB partial (semantic vectors 1,704,446 × 256) |
 | Warm CLI search median | 0.52 s | 0.60 s (0.58–0.71) | not run |
-| First-hit path rank / hit@5 | 6/12 / 12/12 | 5/12 / 11/12 | not run |
+| hit@1 / hit@5 | 6/12 / 12/12 | 5/12 / 11/12 | not run |
 | CLI output for 12 queries | 11.8k approx tokens | 12.4k approx tokens | not run |
 
 - **Location:** macOS `~/Library/Caches/semble/`; Linux `${XDG_CACHE_HOME:-~/.cache}/semble`; Windows `%LOCALAPPDATA%\semble\Cache`. Absolute `SEMBLE_CACHE_LOCATION` overrides; grammars sit under `~/.cache/semble/grammars/<version>/<platform>/`.
 - **Keying:** one directory per `sha256(resolved absolute repo path)`, with `index/` for `code` and sibling `index-<scope>` full indexes for `docs`, `config`, `all`.
 - **Files:** `metadata.json` (models, content type, chunk size 750, cache version 3, per-file `mtime_ns` and chunk ranges), `chunks.json`, `semantic_index/`, `sparse_index/`. Kardashev warned `Language nginx/gdshader not found, falling back to line chunking`.
 - **Refresh:** each search walks non-ignored files and compares `mtime_ns` and file set against metadata; changes rebuild incrementally, settings/model/version changes rebuild fully. Files over 1 MB skipped; `.gitignore`/`.sembleignore` apply.
-- **Git worktrees:** key is resolved path, no git awareness. Temporary repo: `main` and linked `wt` each built separate 252 KB full indexes; editing `main` updated in place (0.50 s) without touching `wt`; delete and touch/mtime worked; ignored files and Markdown stayed out of `code`; `--content docs` added sibling `index-docs/`. Renaming `wt` created a third key and orphaned both old keys (`semble clear orphans`).
+- **Git worktrees:** key is resolved path, no git awareness. Temporary repo: `main` and linked `wt` each built separate 252 KB full indexes; editing `main` updated in place (0.50 s); the `wt` key was not re-checked after the edit; delete and touch/mtime worked; ignored files and Markdown stayed out of `code`; `--content docs` added sibling `index-docs/`. Renaming `wt` created a third key and left the old `wt` key stale (`semble clear orphans`); the main repo's key was unaffected.
 - **Linux scale limit:** cold search hit the 15-minute cap; partial cache 3.9 GB (no `metadata.json`/`chunks.json`) with 1.7M vectors and a 2.1 GB sparse index. Warm queries and the agent matrix were not run.
 
 ## Fit with Fovea
@@ -140,9 +140,10 @@ Fovea's `fovea install` plans owned actions, refuses unowned-file overwrites, re
 | Principle / ADR | Effect |
 |---|---|
 | ADR-0007 prompt ownership | Fovea ships no global/project instruction files and never edits a user's `CLAUDE.md`/`AGENTS.md`. Semble's installer and documented path write marked blocks to global `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`. Fovea cannot adopt that installer path without violating prompt ownership. |
-| ADR-0008 delivery and composition | Fovea loads Claude as a plugin and thin wrappers on other agents; prompts "never rely on plugin-agent `permissionMode`, `hooks`, or `mcpServers`." Semble's MCP mode requires per-agent `mcpServers` config, global sub-agent/skill files and instruction blocks; its installer overwrites same-name files, does not reverse exactly, deletes the shared skill for other agents, and uses conflicting config paths. CLI mode avoids MCP config but still writes global instruction blocks unless Fovea owns the wrapper. |
+| ADR-0008 delivery and composition | Fovea loads Claude as a plugin and thin wrappers on other agents. `fovea install` never overwrites unowned files and records all writes for exact `fovea uninstall` reversal. Semble's MCP mode requires per-agent `mcpServers` config, global sub-agent/skill files and instruction blocks; its installer overwrites same-name files, does not reverse exactly, deletes the shared skill for other agents, and uses conflicting config paths. CLI mode avoids MCP config but still writes global instruction blocks unless Fovea owns the wrapper. |
 | ADR-0009 capability contract | `commands.yaml` has no `mcp` feature or fallback; M1a targets Claude/OpenCode, Codex/agy are M1b. A default dependency would add a required/optional capability, support matrix, sandbox implications (external process, network/HF downloads) and install paths for four agents. An optional CLI-only wrapper would need an availability check with grep fallback and Claude + OpenCode manual prompt testing. |
 | Agent neutrality / token principle | Semble supports Claude, OpenCode, Codex and Antigravity through both MCP and CLI; CLI mode is agent-neutral. The measured OpenCode gains and Claude variance support only an opt-in path, not a default. |
+| ADR-0013 worktree removal | `fovea worktree remove --cleanup` closes Fovea state only. Semble keeps a per-path index in its own cache (`~/Library/Caches/semble/`, 12–32 MB per repo here) that Fovea does not track, so a removed or renamed worktree leaves it orphaned. A Fovea-owned wrapper must clean it or document it. |
 | Scope | Investigation only; no Fovea prompts, source or install code changed; M1 tickets F1–F5 untouched. |
 
 ## Maintenance risk
@@ -157,12 +158,12 @@ Fovea's `fovea install` plans owned actions, refuses unowned-file overwrites, re
 
 ## Recommendation
 
-**Adopt optionally — not a default or Fovea-installed integration.** OpenCode gains are repeatable; Claude is neutral or worse; Linux hits a 15-minute/3.9 GB cold-start cliff. The installer conflicts with ADR-0007/0008/0009; users install `semble` themselves outside Fovea.
+**Adopt optionally — not a default or Fovea-installed integration.** The OpenCode MCP gain held across all 24 OpenCode pairs in this one run (one model, one run per pair). Claude shows no reliable token gain and is 16–17% slower in wall time. Linux hits a 15-minute/3.9 GB cold-start cliff. The installer conflicts with ADR-0007/0008/0009; users install `semble` themselves outside Fovea.
 
 Proposed follow-up tickets (not created):
 
-1. Optional Fovea-owned `semble` CLI skill/sub-agent: detect `semble` on `PATH`, use `semble search` (no global instruction/MCP edits), fall back to Grep/Read, test Claude + OpenCode.
-2. Document opt-in semble caveats: per-worktree indexes, cache cleanup, monorepo cold build, version pinning.
+1. Optional Fovea-owned `semble` CLI skill/sub-agent: detect `semble` on `PATH`, use `semble search` (no global instruction/MCP edits), fall back to Grep/Read, test Claude + OpenCode. The CLI path is unmeasured; its own Claude + OpenCode bench is required before adoption.
+2. Document opt-in semble caveats: per-worktree indexes, cache cleanup on worktree removal (ADR-0013), monorepo cold build, version pinning.
 
 ## Artifacts
 
