@@ -89,7 +89,7 @@ In unattended mode, if this is the last round (`last=1`) and files were pushed, 
 
 ## 7. Re-request review
 
-Unless an enabled review entry's printed `reviews.<name>.trigger` setting is `push`, a later push gets no new pass until one is requested (provider module: "Request a review"). Skip this step when every enabled review entry has `reviews.<name>.request` set to `false` or `reviews.<name>.trigger` set to `push` (the bot reviews every push), or no enabled provider has a request action. In unattended mode, don't ask: run `fovea request-review` (below) and go to step 8. Otherwise ask:
+Skip this step when every enabled review entry has `reviews.<name>.request` set to `false`, or its printed `reviews.<name>.trigger` is `push` (the bot reviews every push) or `open` (a pass runs only when the PR opens, so `fovea request-review` refuses), or no enabled provider has a request action. Otherwise a later push gets no new pass until one is requested (provider module: "Request a review"). In unattended mode, don't ask: run `fovea request-review` (below) and go to step 8. Otherwise ask:
 
 ```text
 Question: "Request another <provider> review round for this push?"
@@ -116,7 +116,7 @@ It polls every 45 s for up to 2 h. Exit codes:
 - **1**: timeout. Say "No new bot activity after 2 hours. Polling stopped." and run `fovea phase --attn --cause question --request "No bot review after 2 hours on PR #<n>; re-request or finish?" --session <id>`.
 - **2**: no PR found. Say so, run `fovea phase --attn --cause question --request "No PR found for this branch; how to proceed?" --session <id>`, and stop.
 - **4**: a reviewer couldn't run (see the provider module's `## Unavailable` section). Name it, run `fovea phase --attn --cause question --request "<reviewer> couldn't run on PR #<n>; fix it or finish?" --session <id>`, and don't re-poll.
-- **5**: setup error (missing `jq`, failing `fovea review-bots`, or a failed snapshot query). Report its stderr message and stop; fix the environment or provider configuration before polling again.
+- **5**: setup error (missing `jq`, failing `fovea review-bots`, a failed baseline snapshot, or three failed snapshots in a row). Report its stderr message and stop; fix the environment or provider configuration before polling again.
 
 In unattended mode, every exit other than 0 ends with the stop procedure, naming the reason: 3 is "reviewer sign-off", 1 "poll timeout", 2 "no PR", 4 "reviewer unavailable", 5 "setup error". Exit 0 re-invokes (repeat any `--max-rounds <N>` you were given), and `next-round` in step 0 enforces the round cap.
 

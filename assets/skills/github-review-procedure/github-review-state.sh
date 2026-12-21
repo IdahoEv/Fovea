@@ -99,13 +99,13 @@ if [ -n "$pr" ]; then
     (. | list) as $all
     | ($timeline // []) as $tl
     | [ $providers[] as $p
-        | ($all | map(select((.user.login // "") | test($p.author_pattern)))) as $authored
+        | ($all | map(select((.user.login // "") | test($p.author_pattern; "i")))) as $authored
         | ($authored | map(select(unavailable($p) | not))) as $real
         | ($authored | map(select(unavailable($p)))) as $notices
         | ($real | length) as $count
         | ($real | map(.submitted_at // "") | max // "") as $last
         | (($real + $notices) | map(.submitted_at // "") | max // "") as $answered
-        | ([ $tl[] | select((.requestedReviewer.login // "") | test($p.author_pattern)) ] | last) as $event
+        | ([ $tl[] | select((.requestedReviewer.login // "") | test($p.author_pattern; "i")) ] | last) as $event
         | (if $event != null and $event.__typename == "ReviewRequestedEvent" then ($event.createdAt // "") else "" end) as $requested
         | (if ($p.rounds.in_flight // "request") == "request"
              then (if $requested != "" and $requested > $answered then "*" else "" end)

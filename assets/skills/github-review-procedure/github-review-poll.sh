@@ -31,7 +31,8 @@
 # Exits 0 when new activity (possible complaints) is found; 1 on timeout;
 # 2 when no PR is found; 3 when AI reviewers have signed off (all-clear, no
 # unresolved threads); 4 when a reviewer reported it could not run; 5 on a setup
-# error (missing jq, failing provider lookup, or a failed snapshot query).
+# error (missing jq, failing provider lookup, a failed baseline snapshot, or three
+# failed snapshots in a row). A single failed snapshot mid-wait is retried.
 
 command -v jq >/dev/null 2>&1 || {
   echo "github-review-poll: jq is required to read review-bot provider patterns" >&2
@@ -174,12 +175,16 @@ newer_than_baseline() {
 }
 
 end=$((SECONDS + TIMEOUT))
+failures=0
 while [ $SECONDS -lt $end ]; do
   sleep $INTERVAL
-  cur=$(snapshot) || {
-    echo "github-review-poll: snapshot query failed" >&2
-    exit 5
-  }
+  if ! cur=$(snapshot); then
+    failures=$((failures + 1))
+    echo "github-review-poll: snapshot query failed ($failures in a row)" >&2
+    [ $failures -ge 3 ] && exit 5
+    continue
+  fi
+  failures=0
   cur_ts=$(echo "$cur" | awk '{print $1}')
   unresolved=$(echo "$cur" | awk '{print $2}')
   signoff=$(echo "$cur" | awk '{print $3}')

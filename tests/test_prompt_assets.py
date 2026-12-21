@@ -462,10 +462,10 @@ def _fake_fovea(tmp_path: Path, providers: str, path: Path | None = None) -> Pat
 
 
 def _poll_with_review(
-    tmp_path: Path, body: str, providers: str | None = None, author: str = "bot",
+    tmp_path: Path, body: str, providers: str | None = None, author: str = "bot", gh_script: str = FAKE_GH,
 ) -> subprocess.CompletedProcess[str]:
     gh = tmp_path / "gh"
-    gh.write_text(FAKE_GH, encoding="utf-8")
+    gh.write_text(gh_script, encoding="utf-8")
     gh.chmod(0o755)
     _fake_fovea(tmp_path, providers if providers is not None else _providers_json("copilot", "coderabbit"))
     (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
@@ -588,6 +588,22 @@ def test_review_poll_escapes_provider_patterns_before_inserting_them_in_jq(tmp_p
     unavailable = tmp_path / "unavailable"
     unavailable.mkdir()
     assert _poll_with_review(unavailable, 'quota "exceeded"', providers=custom).returncode == 4
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_survives_a_transient_snapshot_failure(tmp_path: Path) -> None:
+    flaky = FAKE_GH.replace('jq -r "$filter"', 'if [ "$n" -eq 1 ]; then exit 1; fi\njq -r "$filter"')
+    res = _poll_with_review(tmp_path, "LGTM", gh_script=flaky)
+
+    assert res.returncode == 3, res.stdout + res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_gives_up_after_three_failed_snapshots_in_a_row(tmp_path: Path) -> None:
+    broken = FAKE_GH.replace('jq -r "$filter"', 'if [ "$n" -ge 1 ]; then exit 1; fi\njq -r "$filter"')
+    res = _poll_with_review(tmp_path, "LGTM", gh_script=broken)
+
+    assert res.returncode == 5 and "snapshot query failed" in res.stderr
 
 
 def test_review_poll_requires_jq(tmp_path: Path) -> None:
