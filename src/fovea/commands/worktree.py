@@ -135,10 +135,10 @@ def handle(args: argparse.Namespace) -> int:
 
 
 def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> int:
+    main = git.main_worktree(directory)
     env = runtime.lifecycle_env(directory)
     host = query.load_host(env.state_root)
     attached = guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root)
-    main = git.main_worktree(directory)
     locked = {Path(item).resolve() for item in probes.locked_paths(main)}
     changed = git.changed_paths(path) if path.is_dir() else None
     guards = guard.collect_guards(attached, changed=changed, locked=path.resolve() in locked)

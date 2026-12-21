@@ -166,13 +166,14 @@ def classify(
 
 
 def plan(
-    directory: Path, *, cleanup_mode: bool = False, force: bool = False, env: LifecycleEnv | None = None
+    directory: Path, *, cleanup_mode: bool = False, force: bool = False, env: LifecycleEnv | None = None,
+    main: str | None = None,
 ) -> list[Candidate]:
+    main = main if main is not None else git.main_worktree(directory)
     root = env.state_root if env is not None else None
     host = query.load_host(root)
     base = git.default_branch(directory)
     trees = git.list_worktrees(directory, git_dirs=False)
-    main = git.main_worktree(directory)
     repo_of_directory = workstream_lc.repo_of(main)
     locked = {Path(item).resolve() for item in probes.locked_paths(main)}
     check = runtime.running_check()
@@ -619,8 +620,9 @@ def _run_candidate(
 def handle(args: argparse.Namespace) -> int:
     directory = Path(args.dir).resolve()
     try:
+        main = git.main_worktree(directory)
         env = runtime.lifecycle_env(directory)
-        candidates = plan(directory, cleanup_mode=args.cleanup, force=args.force, env=env)
+        candidates = plan(directory, cleanup_mode=args.cleanup, force=args.force, env=env, main=main)
     except git.GitError as exc:
         return runtime.fail(str(exc))
     caller_id = runtime.env_caller_session_id()
