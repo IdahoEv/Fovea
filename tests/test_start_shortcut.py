@@ -93,7 +93,7 @@ def test_start_fetches_the_story_and_names_the_branch_from_it(
     rc, out, err = start(repo, capsys, ref)
 
     assert rc == 0, err
-    assert value(out, "branch") == "sc-74618-build-widget-export-feature"
+    assert value(out, "branch") == "sc74618-build-widget-export-feature"
     record = query.read_workstream(Path(value(out, "worktree")))
     assert record is not None
     assert record.record["tickets"] == [{
@@ -101,7 +101,7 @@ def test_start_fetches_the_story_and_names_the_branch_from_it(
         "url": "https://app.shortcut.example/acme/story/74618",
     }]
     kickoff = Path(value(out, "kickoff")).read_text(encoding="utf-8")
-    assert "Shortcut story sc-74618" in kickoff
+    assert "Shortcut story sc74618" in kickoff
     assert "Export the widgets." in kickoff
     assert {token for _, _, token, _ in fake.calls} == {"test-token"}
 
@@ -122,7 +122,7 @@ def test_start_marks_every_story_of_a_chain_in_progress(
 
     assert rc == 0, err
     assert "warning" not in out
-    assert "Shortcut stories sc-74618, sc-74619" in Path(value(out, "kickoff")).read_text(encoding="utf-8")
+    assert "Shortcut stories sc74618, sc74619" in Path(value(out, "kickoff")).read_text(encoding="utf-8")
     assert [story["workflow_state_id"] for story in fake.stories.values()] == [STARTED, STARTED]
 
 

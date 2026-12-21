@@ -87,20 +87,26 @@ naming:
     template: "{provider}{chain}"
     ticket_separator: "+"
   chain:
-    mode: all
+    # count: Is234+(2); all: Is234+235+255; first; last
+    mode: count
   provider:
     github:
       brief: "Is"
       full: "Issue"
     shortcut:
-      brief: "sc-"
+      brief: "sc"
       full: "shortcut"
   branch:
     form: kebab
     template: "{base}"
+    key:
+      # Parentheses from `count` need shell quoting in branch and worktree names.
+      template: "{provider}{chain:all}"
   worktree:
     form: kebab
     template: "{base}"
+    key:
+      template: "{provider}{chain:all}"
   session:
     form: words
     template: "{phase} {base}"

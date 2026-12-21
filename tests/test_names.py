@@ -29,7 +29,7 @@ def test_surface_names_single_ticket_and_chain(tmp_path: Path) -> None:
         tags="[WIP]",
     )
 
-    assert derive_key(naming_ctx, settings_ctx) == "Is274+275"
+    assert derive_key(naming_ctx, settings_ctx) == "Is274+(1)"
     assert surface_name("branch", naming_ctx, settings_ctx) == (
         "Is274+275-session-workstream-record-lifecycles"
     )
@@ -37,10 +37,10 @@ def test_surface_names_single_ticket_and_chain(tmp_path: Path) -> None:
         "Is274+275-session-workstream-record-lifecycles"
     )
     assert surface_name("session", naming_ctx, settings_ctx) == (
-        "[WIP] Is274+275 session workstream record lifecycles"
+        "[WIP] Is274+(1) session workstream record lifecycles"
     )
     assert surface_name("pr", naming_ctx, settings_ctx) == (
-        "Is274+275: session workstream record lifecycles"
+        "Is274+(1): session workstream record lifecycles"
     )
     assert surface_name("commit", naming_ctx, settings_ctx) == (
         "session workstream record lifecycles"
@@ -76,4 +76,55 @@ def test_custom_surface_templates_and_provider_tokens(tmp_path: Path) -> None:
     assert surface_name("branch", naming_ctx, settings_ctx) == "bug/shortcut-101-fix-billing-export"
     # Worktree inherits custom branch template and replaces '/' with '-'
     assert surface_name("worktree", naming_ctx, settings_ctx) == "bug-shortcut-101-fix-billing-export"
-    assert surface_name("commit", naming_ctx, settings_ctx) == "sc-101: Fix Billing Export"
+    assert surface_name("commit", naming_ctx, settings_ctx) == "sc101: Fix Billing Export"
+
+
+def _ctx(tmp_path: Path, config: str = ""):
+    wt = tmp_path / "wt"
+    (wt / ".fovea").mkdir(parents=True)
+    (wt / ".fovea" / "config.yaml").write_text(config, encoding="utf-8")
+    return load_context(worktree=wt, xdg_config_home=tmp_path / "xdg")
+
+
+def _tickets(provider: str, *ids: str) -> NamingContext:
+    return NamingContext(
+        tickets=tuple(TicketFact(provider=provider, id=i) for i in ids), slug="do thing"
+    )
+
+
+def test_count_mode_is_default(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    assert derive_key(_tickets("github", "234"), ctx) == "Is234"
+    assert derive_key(_tickets("github", "234", "235"), ctx) == "Is234+(1)"
+    assert derive_key(_tickets("github", "234", "235", "255"), ctx) == "Is234+(2)"
+    assert derive_key(_tickets("github", "1", "2", "3", "4", "5", "6"), ctx) == "Is1+(5)"
+
+
+def test_each_chain_mode_via_setting(tmp_path: Path) -> None:
+    naming_ctx = _tickets("github", "234", "235", "255")
+    expected = {"count": "Is234+(2)", "all": "Is234+235+255", "first": "Is234", "last": "Is255"}
+    for mode, key in expected.items():
+        ctx = _ctx(tmp_path / mode, f"naming:\n  chain:\n    mode: {mode}\n")
+        assert derive_key(naming_ctx, ctx) == key
+
+
+def test_chain_token_option_overrides_mode(tmp_path: Path) -> None:
+    naming_ctx = _tickets("github", "234", "235", "255")
+    for opt, key in {"count": "Is234+(2)", "all": "Is234+235+255", "first": "Is234", "last": "Is255"}.items():
+        ctx = _ctx(tmp_path / opt, f"naming:\n  key:\n    template: '{{provider}}{{chain:{opt}}}'\n  chain:\n    mode: last\n")
+        assert derive_key(naming_ctx, ctx) == key
+
+
+def test_branch_and_worktree_keep_full_chain_other_surfaces_count(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    naming_ctx = _tickets("github", "234", "235", "255")
+    assert surface_name("branch", naming_ctx, ctx) == "Is234+235+255-do-thing"
+    assert surface_name("worktree", naming_ctx, ctx) == "Is234+235+255-do-thing"
+    assert surface_name("pr", naming_ctx, ctx) == "Is234+(2): do thing"
+    assert surface_name("session", naming_ctx, ctx).startswith("Is234+(2) ")
+
+
+def test_shortcut_prefix_default_and_override(tmp_path: Path) -> None:
+    assert derive_key(_tickets("shortcut", "74618"), _ctx(tmp_path / "a")) == "sc74618"
+    ctx = _ctx(tmp_path / "b", "naming:\n  provider:\n    shortcut:\n      brief: 'sc-'\n")
+    assert derive_key(_tickets("shortcut", "74618"), ctx) == "sc-74618"

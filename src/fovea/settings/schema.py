@@ -16,7 +16,7 @@ VALID_TRACKER_PROVIDERS = ("github", "shortcut", "github-mcp")
 VALID_FORGE_PROVIDERS = ("github",)
 VALID_SYNC_METHODS = ("merge", "rebase")
 VALID_MERGE_METHODS = ("merge", "squash", "rebase")
-VALID_CHAIN_MODES = ("all", "first", "last")
+VALID_CHAIN_MODES = ("count", "all", "first", "last")
 
 RENAMED_KEYS: dict[str, str] = {
     "provider": "tracker.provider",

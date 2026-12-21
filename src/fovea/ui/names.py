@@ -9,6 +9,7 @@ from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import explain_key, resolve
 
 VALID_FORMS = ("kebab", "words", "Title", "snake")
+CHAIN_MODES = ("count", "all", "first", "last")
 SURFACES = ("key", "base", "branch", "worktree", "session", "pr", "commit")
 
 DEFAULT_SURFACE_FORMS: dict[str, str] = {
@@ -21,7 +22,7 @@ DEFAULT_SURFACE_FORMS: dict[str, str] = {
 
 DEFAULT_PROVIDER_TOKENS: dict[str, dict[str, str]] = {
     "github": {"brief": "Is", "full": "Issue"},
-    "shortcut": {"brief": "sc-", "full": "shortcut"},
+    "shortcut": {"brief": "sc", "full": "shortcut"},
 }
 
 
@@ -102,13 +103,15 @@ def _chain_token(
         sep = str(resolve(f"naming.{surface}.key.ticket_separator", settings_ctx, default="") or "")
     if not sep:
         sep = str(resolve("naming.key.ticket_separator", settings_ctx, default="+") or "+")
-    mode = option if option in ("all", "first", "last") else str(
-        resolve("naming.chain.mode", settings_ctx, default="all") or "all"
+    mode = option if option in CHAIN_MODES else str(
+        resolve("naming.chain.mode", settings_ctx, default="count") or "count"
     )
     if mode == "first":
         return ids[0]
     if mode == "last":
         return ids[-1]
+    if mode == "count":
+        return ids[0] if len(ids) == 1 else f"{ids[0]}{sep}({len(ids) - 1})"
     return sep.join(ids)
 
 

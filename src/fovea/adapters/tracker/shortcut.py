@@ -116,7 +116,7 @@ def mark_in_progress(
 
 def describe_refs(ids: Sequence[str]) -> str:
     noun = "stories" if len(ids) > 1 else "story"
-    return f"Shortcut {noun} {', '.join('sc-' + i for i in ids)}"
+    return f"Shortcut {noun} {', '.join('sc' + i for i in ids)}"
 
 
 def _no_listing() -> NoReturn:

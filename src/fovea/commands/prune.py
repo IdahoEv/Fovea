@@ -355,7 +355,7 @@ def _finish_candidate(
         shortcut = next((ticket for ticket in tickets if ticket["provider"] == "shortcut"), None)
         if shortcut is not None:
             return (
-                f"handoff=shortcut detail=close sc-{shortcut['id']} via the Shortcut MCP tools, "
+                f"handoff=shortcut detail=close sc{shortcut['id']} via the Shortcut MCP tools, "
                 "then re-run with --ticket-closed"
             )
         stopped = cleanup.stop_sessions(candidate.sessions, caller_id=caller_id)

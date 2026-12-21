@@ -151,7 +151,7 @@ def test_chain_uses_head_ticket_slug_line_and_ignores_later_lines(
     assert record["slug"] == "head chosen slug"
     assert record["branch"] == "Is10+11-head-chosen-slug"
     assert worktree.name == "Is10+11-head-chosen-slug"
-    assert record["_label"] == "[PLAN] Is10+11 head chosen slug"
+    assert record["_label"] == "[PLAN] Is10+(1) head chosen slug"
 
 
 def test_chain_ignores_later_ticket_line_when_head_has_none(

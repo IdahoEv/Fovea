@@ -2,7 +2,7 @@
 
 ## Ticket references
 
-Story IDs (`74618`). The key prefix is the `naming.provider.shortcut.brief` setting (default `sc-`: `sc-74618`); chains join IDs with `naming.key.ticket_separator` (default `+`: `sc-74618+74619`). `fovea config explain <key>` shows a value the prompt didn't print.
+Story IDs (`74618`). The key prefix is the `naming.provider.shortcut.brief` setting (default `sc`: `sc74618`); chains render per `naming.chain.mode` (default `count`: `sc74618+(1)`; `all`: `sc74618+74619`) joined by `naming.key.ticket_separator` (default `+`); branch and worktree names keep `all` so they need no shell quoting. `fovea config explain <key>` shows a value the prompt didn't print.
 
 ## Fetch a ticket
 
