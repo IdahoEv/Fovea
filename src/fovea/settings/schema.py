@@ -146,6 +146,12 @@ KEY_SPECS: tuple[KeySpec, ...] = (
         "str",
     ),
     KeySpec(re.compile(r"^naming\.chain\.mode$"), _layers("URPW"), "enum", VALID_CHAIN_MODES),
+    KeySpec(
+        re.compile(r"^naming\.(branch|worktree|session|pr|commit)\.chain\.mode$"),
+        _layers("URPW"),
+        "enum",
+        VALID_CHAIN_MODES,
+    ),
     KeySpec(re.compile(r"^naming\.provider\.([A-Za-z0-9_-]+)\.(brief|full)$"), _layers("URP"), "str"),
     KeySpec(re.compile(r"^ui\.templates\.([A-Za-z0-9_-]+)$"), _layers("URP"), "template_spec"),
     KeySpec(re.compile(r"^ui\.width\.([A-Za-z0-9_-]+)$"), _layers("UP"), "int_ge_1"),

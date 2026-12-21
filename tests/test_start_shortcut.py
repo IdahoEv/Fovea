@@ -84,7 +84,7 @@ def assert_no_worktree(repo: Path) -> None:
     assert not list(repo.parent.glob("**/sc-*"))
 
 
-@pytest.mark.parametrize("ref", ["74618", "sc-74618", "SC-74618"])
+@pytest.mark.parametrize("ref", ["74618", "sc-74618", "SC-74618", "sc74618"])
 def test_start_fetches_the_story_and_names_the_branch_from_it(
     state_root: Path, repo: Path, fake: FakeShortcut, capsys: pytest.CaptureFixture[str], ref: str
 ) -> None:

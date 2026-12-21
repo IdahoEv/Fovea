@@ -124,6 +124,37 @@ def test_branch_and_worktree_keep_full_chain_other_surfaces_count(tmp_path: Path
     assert surface_name("session", naming_ctx, ctx).startswith("Is234+(2) ")
 
 
+def test_user_global_chain_mode_reaches_branch_and_surface_mode_overrides(tmp_path: Path) -> None:
+    naming_ctx = _tickets("github", "234", "235", "255")
+    first = _ctx(tmp_path / "a", "naming:\n  chain:\n    mode: first\n")
+    assert surface_name("branch", naming_ctx, first) == "Is234-do-thing"
+    assert surface_name("pr", naming_ctx, first) == "Is234: do thing"
+    mixed = _ctx(tmp_path / "c", "naming:\n  chain:\n    mode: first\n  branch:\n    chain:\n      mode: last\n")
+    assert surface_name("branch", naming_ctx, mixed) == "Is255-do-thing"
+    assert surface_name("worktree", naming_ctx, mixed) == "Is234-do-thing"
+    own = _ctx(tmp_path / "b", "naming:\n  worktree:\n    chain:\n      mode: first\n")
+    assert surface_name("worktree", naming_ctx, own) == "Is234-do-thing"
+    assert surface_name("branch", naming_ctx, own) == "Is234+235+255-do-thing"
+
+
+def test_user_global_key_template_reaches_branch(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, "naming:\n  key:\n    template: '{provider}-{chain}'\n")
+    naming_ctx = _tickets("github", "234", "235", "255")
+    assert derive_key(naming_ctx, ctx, surface="branch") == "Is-234+235+255"
+    assert derive_key(naming_ctx, ctx, surface="pr") == "Is-234+(2)"
+
+
+def test_chain_count_option_in_surface_template_and_custom_separator(tmp_path: Path) -> None:
+    config = (
+        "naming:\n  key:\n    ticket_separator: '-'\n"
+        "  branch:\n    key:\n      template: '{provider}{chain:count}'\n"
+    )
+    ctx = _ctx(tmp_path, config)
+    naming_ctx = _tickets("github", "234", "235", "255")
+    assert derive_key(naming_ctx, ctx, surface="branch") == "Is234-(2)"
+    assert derive_key(naming_ctx, ctx, surface="pr") == "Is234-(2)"
+
+
 def test_shortcut_prefix_default_and_override(tmp_path: Path) -> None:
     assert derive_key(_tickets("shortcut", "74618"), _ctx(tmp_path / "a")) == "sc74618"
     ctx = _ctx(tmp_path / "b", "naming:\n  provider:\n    shortcut:\n      brief: 'sc-'\n")

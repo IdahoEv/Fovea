@@ -7,9 +7,9 @@ import re
 from fovea.contracts import NamingContext
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import explain_key, resolve
+from fovea.settings.schema import VALID_CHAIN_MODES as CHAIN_MODES
 
 VALID_FORMS = ("kebab", "words", "Title", "snake")
-CHAIN_MODES = ("count", "all", "first", "last")
 SURFACES = ("key", "base", "branch", "worktree", "session", "pr", "commit")
 
 DEFAULT_SURFACE_FORMS: dict[str, str] = {
@@ -89,6 +89,23 @@ def _provider_token(naming_ctx: NamingContext, style: str, settings_ctx: Setting
     return str(custom) if custom else defaults[mode]
 
 
+def _user_mode(key: str, settings_ctx: SettingsContext) -> str:
+    winner, _ = explain_key(key, settings_ctx)
+    if winner is None or winner.layer == "D":
+        return ""
+    return str(winner.value or "")
+
+
+def _surface_mode(surface: str, settings_ctx: SettingsContext) -> str:
+    own = _user_mode(f"naming.{surface}.chain.mode", settings_ctx) if surface else ""
+    if own:
+        return own
+    if surface in ("branch", "worktree"):
+        # `count` adds parentheses that need shell quoting; only an explicit user mode overrides `all`.
+        return _user_mode("naming.chain.mode", settings_ctx) or "all"
+    return str(resolve("naming.chain.mode", settings_ctx, default="count") or "count")
+
+
 def _chain_token(
     naming_ctx: NamingContext,
     option: str,
@@ -103,9 +120,7 @@ def _chain_token(
         sep = str(resolve(f"naming.{surface}.key.ticket_separator", settings_ctx, default="") or "")
     if not sep:
         sep = str(resolve("naming.key.ticket_separator", settings_ctx, default="+") or "+")
-    mode = option if option in CHAIN_MODES else str(
-        resolve("naming.chain.mode", settings_ctx, default="count") or "count"
-    )
+    mode = option if option in CHAIN_MODES else _surface_mode(surface, settings_ctx)
     if mode == "first":
         return ids[0]
     if mode == "last":
