@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -106,8 +107,6 @@ def test_main_worktree_raises_for_a_bare_repo_without_a_default_checkout(
     for directory in directories:
         with pytest.raises(NoMainCheckoutError) as raised:
             main_worktree(directory)
-        assert raised.value.bare == str(bare.resolve())
-        assert raised.value.branch == "main"
         message = str(raised.value)
         assert "no checkout of the default branch (main)" in message
         assert f"git -C {bare.resolve()}" in message
@@ -119,6 +118,35 @@ def test_main_worktree_raises_outside_a_git_repository(tmp_path: Path) -> None:
         main_worktree(tmp_path)
 
 
+def test_main_worktree_suggests_a_tracked_command_for_a_remote_only_bare_repo(tmp_path: Path) -> None:
+    source = _repo(tmp_path / "source", commit=True)
+    bare = tmp_path / "widget.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
+    _git(bare, "remote", "add", "origin", str(source))
+    _git(bare, "fetch", "-q", "origin")
+    with pytest.raises(NoMainCheckoutError) as raised:
+        main_worktree(bare)
+    message = str(raised.value)
+    assert "no checkout of the default branch (main)" in message
+    assert "--track -b main" in message and "origin/main" in message
+    command = message.split("`")[1]
+    subprocess.run(shlex.split(command), check=True, capture_output=True)
+    assert main_worktree(bare) == str((bare.parent / bare.name.removesuffix(".git") / "main").resolve())
+
+
+def test_main_worktree_names_the_missing_default_branch_for_a_bare_repo_without_refs(
+    tmp_path: Path,
+) -> None:
+    bare = tmp_path / "widget.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
+    with pytest.raises(NoMainCheckoutError) as raised:
+        main_worktree(bare)
+    message = str(raised.value)
+    assert "no default branch (main)" in message
+    assert "push or fetch" in message
+    assert "worktree add" not in message
+
+
 def test_main_worktree_uses_a_non_main_default_branch_in_a_bare_repo(tmp_path: Path) -> None:
     source = _repo(tmp_path / "source", commit=True)
     _git(source, "branch", "-m", "trunk")
@@ -128,7 +156,6 @@ def test_main_worktree_uses_a_non_main_default_branch_in_a_bare_repo(tmp_path: P
     )
     with pytest.raises(NoMainCheckoutError) as raised:
         main_worktree(project)
-    assert raised.value.branch == "trunk"
     assert "worktree add" in str(raised.value) and " trunk" in str(raised.value)
 
     trunk = project / "trunk"

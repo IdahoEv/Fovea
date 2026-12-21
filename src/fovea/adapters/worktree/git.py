@@ -240,11 +240,6 @@ class BaseRefError(GitError):
 class NoMainCheckoutError(GitError):
     """No main checkout to anchor settings, placement, or sessions; the message gives setup steps."""
 
-    def __init__(self, message: str, *, bare: str = "", branch: str = "") -> None:
-        super().__init__(message)
-        self.bare = bare
-        self.branch = branch
-
 
 def main_worktree(cwd: str | Path) -> str:
     """Path of the repository's main checkout; new worktrees go beside it, so a bare-repo layout
@@ -266,12 +261,22 @@ def main_worktree(cwd: str | Path) -> str:
     else:
         project = bare_path
     target = project / branch
-    command = f"git -C {shlex.quote(bare)} worktree add {shlex.quote(str(target))} {shlex.quote(branch)}"
+    remote_ref = f"refs/remotes/origin/{branch}"
+    if branch_exists(bare, branch):
+        command = f"git -C {shlex.quote(bare)} worktree add {shlex.quote(str(target))} {shlex.quote(branch)}"
+    elif _git(bare, "rev-parse", "--verify", "--quiet", f"{remote_ref}^{{commit}}").returncode == 0:
+        command = (
+            f"git -C {shlex.quote(bare)} worktree add --track -b {shlex.quote(branch)} "
+            f"{shlex.quote(str(target))} {shlex.quote(remote_ref)}"
+        )
+    else:
+        raise NoMainCheckoutError(
+            f"{bare} is a bare repository with no default branch ({branch}); "
+            "push or fetch one into it before running Fovea"
+        )
     raise NoMainCheckoutError(
         f"{bare} is a bare repository with no checkout of the default branch ({branch}); "
-        f"create one before running Fovea: `{command}`",
-        bare=bare,
-        branch=branch,
+        f"create one before running Fovea: `{command}`"
     )
 
 
