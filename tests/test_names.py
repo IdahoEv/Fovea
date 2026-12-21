@@ -159,3 +159,10 @@ def test_shortcut_prefix_default_and_override(tmp_path: Path) -> None:
     assert derive_key(_tickets("shortcut", "74618"), _ctx(tmp_path / "a")) == "sc74618"
     ctx = _ctx(tmp_path / "b", "naming:\n  provider:\n    shortcut:\n      brief: 'sc-'\n")
     assert derive_key(_tickets("shortcut", "74618"), ctx) == "sc-74618"
+
+
+def test_surface_chain_mode_override_on_pr_leaves_session_count(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, "naming:\n  pr:\n    chain:\n      mode: first\n")
+    naming_ctx = _tickets("github", "234", "235", "255")
+    assert surface_name("pr", naming_ctx, ctx) == "Is234: do thing"
+    assert surface_name("session", naming_ctx, ctx).startswith("Is234+(2) ")

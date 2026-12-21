@@ -102,7 +102,8 @@ naming:
     chain:
       # `count` adds parentheses that need shell quoting, so branch and worktree
       # default to `all`. A mode you set yourself in naming.chain.mode applies to them
-      # too; this key overrides per surface.
+      # too; this key overrides per surface. The code ignores this default-layer
+      # value and falls back to `all` itself.
       mode: all
   worktree:
     form: kebab
