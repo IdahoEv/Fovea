@@ -259,7 +259,10 @@ def main_worktree(cwd: str | Path) -> str:
     elif bare_path.name.endswith(".git"):
         project = bare_path.parent / bare_path.name.removesuffix(".git")
     else:
-        project = bare_path
+        raise NoMainCheckoutError(
+            f"{bare} is a bare repository with no checkout of the default branch ({branch}); "
+            "Fovea places checkouts only beside a bare repository named .git, .bare, or *.git"
+        )
     target = project / branch
     remote_ref = f"refs/remotes/origin/{branch}"
     if branch_exists(bare, branch):
