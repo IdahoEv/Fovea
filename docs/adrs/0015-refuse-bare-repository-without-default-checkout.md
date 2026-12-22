@@ -1,4 +1,4 @@
-# ADR-0014: Refuse a bare repository with no default-branch checkout
+# ADR-0015: Refuse a bare repository with no default-branch checkout
 
 - **Status:** Accepted (2026-12-20)
 - **Milestone:** M1b
