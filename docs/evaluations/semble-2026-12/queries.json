@@ -1,0 +1,150 @@
+{
+  "fovea": [
+    {
+      "id": "F1",
+      "query": "How does Fovea load and order its layered configuration files from most specific to default?",
+      "expected_path": "src/fovea/settings/layers.py",
+      "expected_symbol": "load_context"
+    },
+    {
+      "id": "F2",
+      "query": "Where does `fovea prompt` check that the calling agent supports a command's required features?",
+      "expected_path": "src/fovea/commands/prompt.py",
+      "expected_symbol": "capability_report"
+    },
+    {
+      "id": "F3",
+      "query": "How does `fovea install` generate the OpenCode command wrapper files that point at Fovea's skills?",
+      "expected_path": "src/fovea/install/opencode.py",
+      "expected_symbol": "wrapper_text"
+    },
+    {
+      "id": "F4",
+      "query": "How does Fovea mark open attention entries as cleared in a session record?",
+      "expected_path": "src/fovea/lifecycle/attention.py",
+      "expected_symbol": "clear_entries"
+    },
+    {
+      "id": "F5",
+      "query": "How does Fovea create a new git worktree for a workstream and seed its sync rules?",
+      "expected_path": "src/fovea/commands/worktree.py",
+      "expected_symbol": "create"
+    },
+    {
+      "id": "F6",
+      "query": "Where does Fovea evaluate required review and condition checks before a merge?",
+      "expected_path": "src/fovea/lifecycle/merge.py",
+      "expected_symbol": "evaluate_required_checks"
+    },
+    {
+      "id": "F7",
+      "query": "How does Fovea write session records atomically and lock record files?",
+      "expected_path": "src/fovea/record/files.py",
+      "expected_symbol": "atomic_write_text"
+    },
+    {
+      "id": "F8",
+      "query": "How does Fovea normalize SSH and HTTPS remote URLs into one repository key?",
+      "expected_path": "src/fovea/remote_url.py",
+      "expected_symbol": "repo_key"
+    },
+    {
+      "id": "F9",
+      "query": "How does Fovea pass a pending launch declaration to a newly started agent session?",
+      "expected_path": "src/fovea/record/write.py",
+      "expected_symbol": "write_pending_launch"
+    },
+    {
+      "id": "F10",
+      "query": "How does Fovea sample per-session memory usage on macOS?",
+      "expected_path": "src/fovea/adapters/host/memory.py",
+      "expected_symbol": "sample_footprint"
+    },
+    {
+      "id": "F11",
+      "query": "How does Fovea build the command line and kickoff message for launching a headless OpenCode session?",
+      "expected_path": "src/fovea/adapters/launcher/opencode.py",
+      "expected_symbol": "argv"
+    },
+    {
+      "id": "F12",
+      "query": "How does the herdr footer turn statusline ANSI escapes into styled text spans?",
+      "expected_path": "src/fovea/ui/footer.py",
+      "expected_symbol": "spans"
+    }
+  ],
+  "kardashev": [
+    {
+      "id": "K1",
+      "query": "How does the orbit camera controller handle mouse drag and zoom input?",
+      "expected_path": "src/Kardashev.GodotEngine/ui/OrbitCameraController.cs",
+      "expected_symbol": "OrbitCameraController"
+    },
+    {
+      "id": "K2",
+      "query": "How does the game decide whether a moon is suitable for a lunar outpost?",
+      "expected_path": "src/Kardashev.Core/worldgen/MoonSuitability.cs",
+      "expected_symbol": "MoonSuitability"
+    },
+    {
+      "id": "K3",
+      "query": "How are Lagrange point slots arranged around a body?",
+      "expected_path": "src/Kardashev.Core/universe/LagrangeSlots.cs",
+      "expected_symbol": "LagrangeSlots"
+    },
+    {
+      "id": "K4",
+      "query": "How does a mass driver launch ships during a simulation phase?",
+      "expected_path": "src/Kardashev.Core/entities/MassDriverPhase.cs",
+      "expected_symbol": "MassDriverPhase"
+    },
+    {
+      "id": "K5",
+      "query": "How does the goal tracker evaluate task completion and decide a goal is complete?",
+      "expected_path": "src/Kardashev.Core/goals/GoalTracker.cs",
+      "expected_symbol": "GoalTracker"
+    },
+    {
+      "id": "K6",
+      "query": "How does the installation building funder choose which building to fund?",
+      "expected_path": "src/Kardashev.Core/entities/InstallationBuildingFunder.cs",
+      "expected_symbol": "InstallationBuildingFunder"
+    },
+    {
+      "id": "K7",
+      "query": "How are player settings stored and loaded from disk?",
+      "expected_path": "src/Kardashev.Core/settings/SettingsStore.cs",
+      "expected_symbol": "SettingsStore"
+    },
+    {
+      "id": "K8",
+      "query": "How does the simulation phase manager order and run the per-tick simulation phases?",
+      "expected_path": "src/Kardashev.Core/simulation/SimulationPhaseManager.cs",
+      "expected_symbol": "SimulationPhaseManager"
+    },
+    {
+      "id": "K9",
+      "query": "How does the mini system diagram compute satellite positions and draw orbits?",
+      "expected_path": "src/Kardashev.Core/ui/MiniSystemDiagram.cs",
+      "expected_symbol": "MiniSystemDiagram"
+    },
+    {
+      "id": "K10",
+      "query": "How does the build menu decide which buildings are unlocked and visible?",
+      "expected_path": "src/Kardashev.Core/ui/BuildMenuRules.cs",
+      "expected_symbol": "BuildMenuRules"
+    },
+    {
+      "id": "K11",
+      "query": "How are telemetry events filtered by user consent before being written to disk?",
+      "expected_path": "src/Kardashev.Core/telemetry/ConsentGatedTelemetrySink.cs",
+      "expected_symbol": "ConsentGatedTelemetrySink"
+    },
+    {
+      "id": "K12",
+      "query": "How are orbital positions computed from Keplerian elements over time?",
+      "expected_path": "src/Kardashev.Core/universe/orbital/KeplerianOrbitalMechanics.cs",
+      "expected_symbol": "KeplerianOrbitalMechanics"
+    }
+  ]
+}

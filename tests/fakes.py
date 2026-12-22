@@ -46,6 +46,9 @@ elif args[:2] == ["pr", "edit"]:
             if str(p["number"]) == number:
                 p["body"] = open(opt("--body-file")).read()
     save()
+elif args[:2] == ["pr", "comment"]:
+    state.setdefault("pr_comments", []).append({"pr": args[2], "body": opt("--body")})
+    save()
 elif args[:2] == ["workflow", "view"]:
     if os.environ.get("FAKE_GH_WORKFLOW_ERROR"):
         sys.exit("HTTP 401: Bad credentials")

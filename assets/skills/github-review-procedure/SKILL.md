@@ -90,80 +90,15 @@ gh api graphql -f query='
 
 **IMPORTANT**: Remember to paginate. There may be many pages of review comments.
 
-### 3. Fetch Reviews from `@coderabbitai` with "Outside diff range comments"
+### 3. Fetch review-body findings
 
-`@coderabbitai` sometimes leaves reviews with "Outside diff range comments" **embedded in the review body itself** (not as separate inline comments). These are comments that couldn't be added inline because of GitHub limitations.
-
-**IMPORTANT**: These comments are NOT in the inline review comments API. They are in the **review body** (`body` field of a review object). You must fetch the reviews separately:
+Review bots sometimes leave findings in the review body instead of inline threads. Fetch all reviews on the PR:
 
 ```bash
-# Fetch all reviews on the PR
 gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews --paginate
 ```
 
-Look for reviews where:
-
-- `user.login` is `coderabbitai[bot]` (note the `[bot]` suffix)
-- `body` contains the text "Outside diff range"
-
-**Structure of "Outside diff range comments" in the review body:**
-
-The review body contains nested `<details>` blocks with this structure:
-
-```html
-<details>
-<summary>⚠️ <strong>Outside diff range</strong> comments (N)</summary>
-<blockquote>
-
-<details>
-<summary>app/src/main/java/com/example/Foo.kt (1)</summary>
-<blockquote>
-`185-210`: _🧹 Nitpick_ | _🔵 Trivial_
-
-The actual comment content here...
-
-</blockquote>
-</details>
-
-<details>
-<summary>app/src/main/java/com/example/Bar.kt (1)</summary>
-<blockquote>
-
-`45`: _⚠️ Potential issue_ | _🟠 Major_
-
-Another comment...
-
-</blockquote>
-</details>
-
-</blockquote>
-</details>
-```
-
-**Parsing these comments:**
-
-1. Find all `<details>` blocks inside the outer "Outside diff range" block
-2. Each inner `<details>` block contains one or more comments for a single file:
-   - The `<summary>` tag contains the filename and number of comments on that file: `{file_path} ({n})`
-   - The `<blockquote>` contains the comment(s). For files with more than 1 comment, each comment is separated by `---`.
-   - Each comment usually starts with the line number(s) and severity.
-3. Extract the line number(s) from patterns "`45`:" or "`199-210`:" for each
-
-**Tracking resolved status:**
-
-These comments can't be formally marked "Resolved" via API, so we use a workaround:
-
-- If the `<summary>` tag is prefixed with `[RESOLVED]`, skip that comment
-- Example resolved: `<summary>[RESOLVED] app/src/main/Foo.kt (1)</summary>`
-- Example unresolved: `<summary>app/src/main/Foo.kt (1)</summary>`
-
-Add all unresolved "Outside diff range" comments to the list of comments to process, treating them like regular inline comments but noting their special handling for resolution. For files with more than 1 comment, only add the `[RESOLVED]` prefix once all of the comments on that file are resolved.
-
-### 3b. Fetch Copilot review-body findings ("Suppressed comments")
-
-GitHub Copilot's PR reviewer (`copilot-pull-request-reviewer[bot]`) frequently posts a review whose findings are **only in the review body**, not as inline threads — under a `<summary>Suppressed comments (N)</summary>` / `Previously missed` block, one bolded `**path:line**` per finding. These create **no review thread**, so anything that only watches `reviewThreads` will miss them entirely.
-
-Always also fetch reviews (`gh api repos/{owner}/{repo}/pulls/{pr}/reviews --paginate`) and, for any `copilot-pull-request-reviewer[bot]` review, parse `**path:line**` bullets out of the body and add them to the processing list. There is no API to mark these resolved; after handling them, post a short PR comment summarising what changed (and, if the review said so, a new push will trigger another Copilot pass).
+For each review-bot provider in the kickoff's `Bots:` line (or every enabled provider module `fovea prompt` printed when no line is given), read the provider module at `${CLAUDE_PLUGIN_ROOT}/assets/prompts/providers/bot/<name>.md` and follow its `## Findings outside inline threads` section: fetch the review-body findings it describes, parse them, add them to the processing list, and note its resolution workaround. Findings that appear only in a review body have no review thread, so watching threads alone misses them.
 
 ### 4. Process Each Unresolved Comment
 
@@ -206,10 +141,10 @@ Analyze this comment. Read the comment, the suggested fix (if any), the code con
 
 Use the **AskUserQuestion** tool with options based on the comment author.
 
-**For comments from `@coderabbitai` or Copilot** (author login is `coderabbitai`, `coderabbitai[bot]`, or Copilot):
+**For review-bot comments** (the author login matches an enabled provider module's `authors` or `author_pattern`):
 
 ```text
-Question: "How would you like to handle this coderabbit comment?"
+Question: "How would you like to handle this review-bot comment?"
 Header: "Action"
 Options:
   1. **Fix** - "Implement the suggestion (auto 👍 reaction)"
@@ -242,7 +177,7 @@ Based on your informed opinion from the previous step and the actions that have 
 3. Propose a fix based on the reviewer's feedback. If the reviewer left a suggestion, first ask the user if they want to accept the suggestion. Otherwise, propose your own fix.
 4. Run validation and formatting tools on the changed file(s) (see **Validation & Formatting** below) and resolve anything they surface before continuing.
 5. If any changes were applied, use the **AskUserQuestion** tool to ask if they want to commit this change. The prompt itself must contain the comment, the diff/description of the fix, the validation status and the proposed commit message (preceding prose may not be shown). If the user answers Yes, then use the `/commit` skill to commit the change.
-6. **For coderabbit and Copilot comments only:** After successfully implementing the fix, automatically add a 👍 reaction:
+6. **For review-bot comments:** follow the provider module's `## Prompt tips` (reactions, reply tagging). When it calls for a reaction, add a 👍 reaction:
 
    ```bash
    gh api repos/{owner}/{repo}/pulls/comments/{comment_id}/reactions \
@@ -252,11 +187,11 @@ Based on your informed opinion from the previous step and the actions that have 
 
 7. **Return to the same menu** so the user can Reply, Mark Resolved, or Skip
 
-##### Option: 👎 Disagree (coderabbit/Copilot comments only)
+##### Option: 👎 Disagree (review-bot comments only)
 
-This option is for when coderabbit's suggestion is incorrect, overly pedantic, or not applicable.
+This option is for when a review-bot's suggestion is incorrect, overly pedantic, or not applicable.
 
-1. Add a 👎 reaction to provide feedback to coderabbit:
+1. Follow the provider module's `## Prompt tips`; when it calls for a reaction, add a 👎 reaction:
 
    ```bash
    gh api repos/{owner}/{repo}/pulls/comments/{comment_id}/reactions \
@@ -264,7 +199,7 @@ This option is for when coderabbit's suggestion is incorrect, overly pedantic, o
      -f content="-1"
    ```
 
-2. Based on your earlier analysis, draft a brief reply explaining why the comment is being dismissed. **Always tag `@coderabbitai` in replies to coderabbit comments** so the bot receives the feedback (e.g., "@coderabbitai This is a false positive - the table name comes from a hardcoded enum switch, not user input."). Append the `🤖 Claude-generated comment` disclosure line (see Guardrails) before posting.
+2. Based on your earlier analysis, draft a brief reply explaining why the comment is being dismissed. Follow the provider module's `## Prompt tips` for reply etiquette, such as tagging the bot so it receives the feedback (for example, "This is a false positive: the table name comes from a hardcoded enum switch, not user input."). Append the `🤖 Claude-generated comment` disclosure line (see Guardrails) before posting.
 
 3. Ask the user how to handle the reply using AskUserQuestion:
 
@@ -323,27 +258,7 @@ This option is for when coderabbit's suggestion is incorrect, overly pedantic, o
       ' -f threadId="{thread_id}"
       ```
 
-   - For "Outside of diff range" comments from `@coderabbitai`, these cannot be resolved via the API because they're embedded in the **review body**, not as separate comments. Instead, edit the review to mark the specific sub-comment as resolved.
-
-     **Important:** Use the reviews API endpoint, not the comments endpoint:
-
-     ```bash
-     # Get the current review body (note: reviews endpoint, not comments)
-     current_body=$(gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews/{review_id} --jq '.body')
-
-     # Mark the specific sub-comment as resolved by file path and number
-     # Example: file_path="app/src/main/Foo.kt", comment_num="1"
-     # Escape regex metacharacters for the search pattern only
-     escaped_path=$(echo "{file_path}" | sed 's/[][\/.^$*+?|(){}]/\\&/g')
-     updated_body=$(echo "$current_body" | sed "s/<summary>${escaped_path} ({comment_num})<\/summary>/<summary>[RESOLVED] {file_path} ({comment_num})<\/summary>/")
-
-     # Update the review body
-     gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews/{review_id} \
-       -X PUT \
-       -f body="$updated_body"
-     ```
-
-     The `{review_id}` comes from the review object's `id` field when you fetched the reviews in step 3.
+   - For a review-body finding, follow the provider module's `## Findings outside inline threads` section for its resolution workaround (no thread to resolve).
 2. Confirm the thread was resolved (or comment was updated)
 3. **Continue to the next comment**
 
@@ -387,8 +302,8 @@ After processing all comments, show a summary using the **structured findings ta
 
 ```text
 Total unresolved comments: N
-- Fixed: X (👍 reactions added for coderabbit)
-- Disagreed: Y (👎 reactions added for coderabbit)
+- Fixed: X (👍 reactions added for review-bot comments when the provider asks)
+- Disagreed: Y (👎 reactions added for review-bot comments when the provider asks)
 - Replied: Z
 - Resolved: W
 - Skipped: V
@@ -407,7 +322,7 @@ Per-finding bot telemetry is deferred past M1a. The round was started at the top
 Every findings summary — the per-round Automatic Mode summary, the Quick Mode up-front summary, and the final report at the end of a run — uses this format:
 
 - Open with a horizontal rule (`---`) immediately before the heading, and close with another horizontal rule (`---`) immediately after the table, so the block is visually separated from surrounding narration.
-- A one-line heading naming the round/batch and a source breakdown, e.g. `### Round 12 — 4 findings, all CodeRabbit` or `### Findings — 6 total (4 CodeRabbit, 2 Copilot)`.
+- A one-line heading naming the round/batch and a source breakdown, e.g. `### Round 12 — 4 findings, all one bot` or `### Findings — 6 total (4 bot A, 2 bot B)`.
 - A single Markdown table with these columns, in this order:
 
 | # | File : Line | Finding | Verdict |
@@ -421,7 +336,7 @@ Verdict column rules:
 - Always lead with one of these exact glyphs, bolded: `✅ **Valid**`, `❌ **Rejected**`, `⚠️ **Partially valid**`, or `⏭️ **Skipped**` (low confidence / deferred to the user).
 - Follow the glyph with an em-dash and a terse clause — `— fixed`, `— disagreed, replied`, `— already handled elsewhere`, `— verified against the model, claim doesn't hold`. Keep it to a few words; the full reasoning belongs in prose above or below the table, not crammed into the cell.
 - The **File : Line** column always cites the file the finding is anchored to, even when the actual fix landed in a different file (note that in the Finding cell or in surrounding prose).
-- For a comment that "Affects N files" (CodeRabbit's own cross-file annotation) or where you additionally fixed a parallel/duplicate issue you noticed elsewhere, give it its own row rather than folding it into one cell — one row per file:line touched, not one row per source comment.
+- For a comment that "Affects N files" (a provider's own cross-file annotation) or where you additionally fixed a parallel/duplicate issue you noticed elsewhere, give it its own row rather than folding it into one cell — one row per file:line touched, not one row per source comment.
 - Keep rows in the order the comments were processed (typically file, then line), matching the rest of this skill's ordering convention.
 
 ## Modes
@@ -441,7 +356,7 @@ Return this report:
 
 1. The findings summary in the **structured findings table format** above: one row per file:line touched, verdict glyph plus terse reason. Put fuller rationale for non-obvious verdicts in a sentence or two outside the table. Put validation status (lint/typecheck/tests) on a line beneath the table, separating pre-existing failures from regressions.
 2. One line per fix: `file:line` — what changed.
-3. **Planned GitHub actions**, one numbered row each: kind (`react +1` / `react -1` / `reply` / `resolve-thread` / `review-body-resolve` / `pr-comment`), everything needed to post it without re-reading the PR — comment `databaseId` (react, threaded reply), thread node `id` (resolve-thread), review `id` plus file path and comment number (review-body-resolve) — and for replies and comments the exact body, with the disclosure line already appended. Bodies for coderabbit replies tag `@coderabbitai`. `pr-comment` is a PR-level comment posted with `gh pr comment`; use it for the Copilot review-body summary from §3b and for replying to a comment that has no thread.
+3. **Planned GitHub actions**, one numbered row each: kind (`react +1` / `react -1` / `reply` / `resolve-thread` / `review-body-resolve` / `pr-comment`), everything needed to post it without re-reading the PR — comment `databaseId` (react, threaded reply), thread node `id` (resolve-thread), review `id` plus file path and comment number (review-body-resolve) — and for replies and comments the exact body, with the disclosure line already appended. Reply bodies follow the provider module's `## Prompt tips` for any required tag. `pr-comment` is a PR-level comment posted with `gh pr comment`; use it for a provider's review-body summary from §3 and for replying to a comment that has no thread.
 4. `Files changed: yes|no`, followed by every path you modified, including formatter edits. The command stages exactly these paths.
 5. If files changed, a proposed commit message: a subject line and a short body, with no trailer — the command appends it.
 

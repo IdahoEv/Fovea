@@ -15,7 +15,7 @@ argument-hint: "[base] [--confirm-commits] [--rounds N]"
 
 **Step 1 — load Fovea context.** Run `fovea prompt local-review-cycle` (add `--session <id>` when a `session_id:` line is already in this conversation). If it exits non-zero, stop and report its message. Follow the session rules, provider modules, and settings it prints; settings it prints override numbers written below.
 
-This session is the launcher. It never reads the diff under review or triages findings — a fresh `local-review-cycle-manager` agent runs the whole cycle, so implementation history stays out of the orchestration. The manager commits each round locally by default and never pushes. `--confirm-commits` holds each round for the skill's approval question instead.
+This session is the launcher. It never reads the diff under review or triages findings — a fresh `local-review-cycle-manager` agent runs the whole cycle, so implementation history stays out of the orchestration. The manager commits each round locally and never pushes. Set `Confirm commits: yes` when `--confirm-commits` is passed or the printed `reviews.local.confirm_commits` setting is `true`; otherwise `no`. `yes` holds each round for the skill's approval question.
 
 ## 1. Preconditions
 
@@ -33,7 +33,7 @@ BASE: <ref>
 Session: <session_id fovea prompt printed>
 Working directory: <absolute cwd>
 Ticket: <ticket ref and one-line acceptance criteria | "none — <one-line change summary>">
-Flags: --confirm-commits | (none)
+Confirm commits: <yes | no>
 Rounds: <N from --rounds when given, else the reviews.local.max_rounds setting fovea prompt printed>
 Design context: <1–3 lines: the implementer's reasoning behind the diff's shape | omit the line entirely>
 ```

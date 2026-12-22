@@ -426,12 +426,18 @@ def edit_body(repo: str, number: int, body_file: Path, *, run: Runner = ex.run, 
         raise ForgeError(f"gh pr edit failed: {res.stderr.strip()}")
 
 
-def request_review(repo: str, number: int, reviewer: str, *, run: Runner = ex.run, cwd: str | None = None) -> None:
-    """Request (or re-request) a bot's review; raises `ForgeError` with the reason when it is blocked."""
-    handle = "@copilot" if reviewer == "copilot" else reviewer
+def request_reviewer(repo: str, number: int, handle: str, *, run: Runner = ex.run, cwd: str | None = None) -> None:
+    """Request (or re-request) a reviewer; raises `ForgeError` with the reason when it is blocked."""
     res = run(["gh", "pr", "edit", str(number), *_repo_args(repo), "--add-reviewer", handle], cwd=cwd, timeout=60)
     if res.returncode != 0:
-        raise ForgeError(f"{reviewer} review request failed: {res.stderr.strip() or res.stdout.strip() or 'unknown error'}")
+        raise ForgeError(f"review request failed: {res.stderr.strip() or res.stdout.strip() or 'unknown error'}")
+
+
+def post_pr_comment(repo: str, number: int, body: str, *, run: Runner = ex.run, cwd: str | None = None) -> None:
+    """Post a PR comment; raises `ForgeError` with the reason when it fails."""
+    res = run(["gh", "pr", "comment", str(number), *_repo_args(repo), "--body", body], cwd=cwd, timeout=60)
+    if res.returncode != 0:
+        raise ForgeError(f"review request comment failed: {res.stderr.strip() or res.stdout.strip() or 'unknown error'}")
 
 
 def dispatch_review_workflow(

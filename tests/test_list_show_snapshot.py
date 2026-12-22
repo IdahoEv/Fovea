@@ -230,9 +230,9 @@ def github_open_and_clean(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def accepted_with_pr(wt: Path) -> None:
-    for source in ("local", "github"):
-        reviews.transition(wt, source, "start", env=ENV)
-        reviews.transition(wt, source, "accept", env=ENV)
+    for source, reviewer in (("local", ""), ("github", "copilot")):
+        reviews.transition(wt, source, "start", env=ENV, reviewer=reviewer)
+        reviews.transition(wt, source, "accept", env=ENV, reviewer=reviewer)
     pr_lc.record_pr(wt, number=11, state="open", env=ENV)
 
 
@@ -281,9 +281,9 @@ def test_urgency_groups_and_ready_to_merge(
 ) -> None:
     github_open_and_clean(monkeypatch)
     wt_a, wt_b = two_agents["wt_a"], two_agents["wt_b"]
-    for source in ("local", "github"):
-        reviews.transition(wt_a, source, "start", env=ENV)
-        reviews.transition(wt_a, source, "accept", env=ENV)
+    for source, reviewer in (("local", ""), ("github", "copilot")):
+        reviews.transition(wt_a, source, "start", env=ENV, reviewer=reviewer)
+        reviews.transition(wt_a, source, "accept", env=ENV, reviewer=reviewer)
     pr_lc.record_pr(wt_a, number=11, state="open", env=ENV)
     attention.raise_workstream(wt_b, cause="review-stalled", request="bot silent", env=ENV)
     attention.raise_session(two_agents["sid_a"], cause="permission", request="Allow Bash?", env=ENV)
@@ -301,9 +301,9 @@ def test_required_condition_without_cached_result_is_not_ready(
     two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     wt_a = two_agents["wt_a"]
-    for source in ("local", "github"):
-        reviews.transition(wt_a, source, "start", env=ENV)
-        reviews.transition(wt_a, source, "accept", env=ENV)
+    for source, reviewer in (("local", ""), ("github", "copilot")):
+        reviews.transition(wt_a, source, "start", env=ENV, reviewer=reviewer)
+        reviews.transition(wt_a, source, "accept", env=ENV, reviewer=reviewer)
     pr_lc.record_pr(wt_a, number=11, state="open", env=ENV)
     (wt_a / ".fovea").mkdir()
     (wt_a / ".fovea" / "config.yaml").write_text("merge:\n  conditions:\n    checks:\n      required: true\n")

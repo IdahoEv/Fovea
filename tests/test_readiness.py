@@ -46,6 +46,12 @@ def test_unaccepted_review_remains() -> None:
     assert readiness(record(reviews=[planned]), cache()).remaining == ("local review",)
 
 
+def test_named_reviewer_requirement_ignores_an_unnamed_entry() -> None:
+    values = {"reviews.local.source": "local", "reviews.local.reviewer": "security-audit",
+              "reviews.local.enabled": True}
+    assert readiness(record(), cache(), values).remaining == ("local/security-audit review",)
+
+
 @pytest.mark.parametrize(
     ("entry", "reason"),
     [
