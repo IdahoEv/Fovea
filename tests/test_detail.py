@@ -331,3 +331,10 @@ def test_workstream_group_is_shown() -> None:
     entry = WorkstreamEntry("ws-000000000001", "/x", "ok", {"slug": "widget", "group": "auth-rework"})
     found = detail.workstream_detail(entry, [], {}, None, NOW, resume)
     assert found["group"] == "auth-rework" and "group: auth-rework" in detail.render_workstream_detail(found)
+
+
+@pytest.mark.parametrize("ident", ["sc74618", "sc-74618", "74618"])
+def test_shortcut_ticket_ids_match_with_or_without_the_dash(ident: str) -> None:
+    record = {"slug": "widget", "tickets": [{"provider": "shortcut", "id": "74618"}]}
+    entry = WorkstreamEntry("ws-000000000001", "/x", "ok", record, "")
+    assert targets._ticket_matches(entry, ident)
