@@ -24,8 +24,13 @@ def run_hook(
     return capsys.readouterr().out
 
 
-def title_of(out: str) -> str | None:
-    return json.loads(out)["hookSpecificOutput"].get("sessionTitle") if out else None
+def title_of(out: str, event: str | None = None) -> str | None:
+    if not out:
+        return None
+    reply = json.loads(out)["hookSpecificOutput"]
+    if event:
+        assert reply["hookEventName"] == event
+    return reply.get("sessionTitle")
 
 
 @pytest.fixture
@@ -61,7 +66,7 @@ def test_stop_hook_title_follows_stage(
     linked: Any, worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _, base = linked
-    assert title_of(run_hook("Stop", base, capsys)) == "[PLAN] Is7 add widget"
+    assert title_of(run_hook("Stop", base, capsys), "Stop") == "[PLAN] Is7 add widget"
     phase(worktree, "WIP")
     capsys.readouterr()
     assert title_of(run_hook("Stop", base, capsys)) == "[WIP] Is7 add widget"
@@ -75,7 +80,7 @@ def test_user_prompt_submit_title_shows_review_tags(
     phase(worktree, "REVIEW")
     phase(worktree, "--review", "local", "1")
     capsys.readouterr()
-    assert title_of(run_hook("UserPromptSubmit", base, capsys)) == "[L1 G-] Is7 add widget"
+    assert title_of(run_hook("UserPromptSubmit", base, capsys), "UserPromptSubmit") == "[L1 G-] Is7 add widget"
 
 
 def test_title_shows_attention_marker(
@@ -85,6 +90,15 @@ def test_title_shows_attention_marker(
     phase(worktree, "--attn", "--request", "ok?")
     capsys.readouterr()
     assert title_of(run_hook("Stop", base, capsys)).startswith("[!]")  # type: ignore[union-attr]
+
+
+def test_prompt_submit_clears_attention_before_title(
+    linked: Any, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, base = linked
+    phase(worktree, "--attn", "--request", "ok?")
+    capsys.readouterr()
+    assert not title_of(run_hook("UserPromptSubmit", base, capsys)).startswith("[!]")  # type: ignore[union-attr]
 
 
 def test_session_without_workstream_gets_no_title(
