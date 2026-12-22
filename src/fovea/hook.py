@@ -16,6 +16,7 @@ from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import attention, projects
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
+from fovea.lifecycle.session_title import current_title
 
 EVENTS = {
     "sessionstart": "session-start",
@@ -92,6 +93,20 @@ def _permission(record: dict[str, Any], payload: Mapping[str, Any], env: Lifecyc
     attention.raise_session(record["id"], cause="permission", request=f"Allow {tool_name}?", env=env)
 
 
+_TITLE_EVENTS = {"user-prompt-submit": "UserPromptSubmit", "stop": "Stop"}
+
+
+def _title_output(event: str, sid: str, tool: str, cwd: str) -> str:
+    """Claude applies a hook's `sessionTitle`; nothing else pushes phase changes into its session name."""
+    name = _TITLE_EVENTS.get(event)
+    if tool != claude.TOOL or not name:
+        return ""
+    title = current_title(sid, cwd)
+    if not title:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": name, "sessionTitle": title}})
+
+
 def dispatch(
     event: str, payload: Mapping[str, Any], env: LifecycleEnv, os_env: Mapping[str, str], tool: str = claude.TOOL
 ) -> str:
@@ -128,7 +143,7 @@ def dispatch(
         _capture(facts, env, os_env)
     elif event == "stop":
         session_lc.set_activity(sid, "idle", env=env)
-    return ""
+    return _title_output(event, sid, tool, facts.cwd)
 
 
 def dispatch_agy(event_name: str, payload: Mapping[str, Any], env: LifecycleEnv, os_env: Mapping[str, str]) -> str:

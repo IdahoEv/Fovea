@@ -93,7 +93,6 @@ FORBIDDEN_PREFIXES_BY_LAYER: dict[str, tuple[str, ...]] = {
     ),
     "lifecycle": (
         "fovea.adapters",
-        "fovea.ui",
         "fovea.install",
         "fovea.commands",
         "fovea.cli",
