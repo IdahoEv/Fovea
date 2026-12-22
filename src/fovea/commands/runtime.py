@@ -35,6 +35,7 @@ class SessionArgs(Protocol):
 
 KNOWN_TOOLS = ("claude", "opencode", "codex", "agy")
 BaseRefError = git.BaseRefError
+NoMainCheckoutError = git.NoMainCheckoutError
 
 
 def lifecycle_env(cwd: str | Path) -> LifecycleEnv:

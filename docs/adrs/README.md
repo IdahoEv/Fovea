@@ -22,6 +22,7 @@ Provenance: drafted from the owner-local `fovea-m1-decision-map.md`, [`fovea-roa
 | [ADR-0012](0012-herdr-surfaces.md) | herdr panel, footer and jump | `B9`, `B14` | `Fovea#132` |
 | [ADR-0013](0013-worktree-removal-keeps-fovea-state-consistent.md) | Worktree removal keeps Fovea state consistent | — | Fovea smoke run |
 | [ADR-0014](0014-review-bot-providers.md) | Review-bot providers | — | `Fovea#8` |
+| [ADR-0015](0015-refuse-bare-repository-without-default-checkout.md) | Refuse a bare repository with no default-branch checkout | — | Fovea#11 |
 
 ## Shared Terminology
 

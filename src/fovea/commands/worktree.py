@@ -89,10 +89,7 @@ def seed(main: Path, worktree: Path, rules: dict[str, Any]) -> list[str]:
 
 
 def create(directory: Path, branch: str, *, name: str = "", base: str = "") -> tuple[Path, list[str]]:
-    main_str = git.main_worktree(directory)
-    if not main_str:
-        raise git.GitError(f"{directory} is not inside a git repository")
-    main = Path(main_str)
+    main = Path(git.main_worktree(directory))
     existing = next((w for w in git.list_worktrees(main) if w.branch == branch), None)
     if existing is not None:
         return Path(existing.path), []
@@ -138,10 +135,10 @@ def handle(args: argparse.Namespace) -> int:
 
 
 def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> int:
+    main = git.main_worktree(directory)
     env = runtime.lifecycle_env(directory)
     host = query.load_host(env.state_root)
     attached = guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root)
-    main = git.main_worktree(directory) or str(directory)
     locked = {Path(item).resolve() for item in probes.locked_paths(main)}
     changed = git.changed_paths(path) if path.is_dir() else None
     guards = guard.collect_guards(attached, changed=changed, locked=path.resolve() in locked)
@@ -228,7 +225,7 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
                 handler="close",
                 record=record if isinstance(record, dict) else {},
                 repo=repo,
-                base_worktree=git.main_worktree(directory) or str(directory),
+                base_worktree=git.main_worktree(directory),
                 branch=pending_branch,
                 head=head,
                 pr_state=decision.pr_state,

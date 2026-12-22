@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 from dataclasses import replace
@@ -65,7 +66,25 @@ def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
     return ""
 
 
+def _bare_default_branch(cwd: str | Path, remote: str = "origin") -> str:
+    if _git_out(cwd, "config", "--type=bool", "--get", "core.bare") != "true":
+        return ""
+    common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        return ""
+    branch = _git_out(common, "symbolic-ref", "--short", "HEAD")
+    if not branch:
+        return ""
+    refs = (f"refs/heads/{branch}", f"refs/remotes/{remote}/{branch}")
+    if not any(_git(cwd, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode == 0 for ref in refs):
+        return ""
+    return branch
+
+
 def default_branch(cwd: str | Path, remote: str = "origin") -> str:
+    bare = _bare_default_branch(cwd, remote)
+    if bare:
+        return bare
     ref = _git_out(cwd, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD")
     if ref.startswith(f"{remote}/"):
         return ref.removeprefix(f"{remote}/")
@@ -188,8 +207,7 @@ def _primary(entries: list[tuple[str, str, bool]], cwd: str | Path, default: str
     if entries[0][2]:
         branch = default or default_branch(cwd)
         on_default = [i for i in checkouts if entries[i][1] == branch]
-        if on_default:
-            return on_default[0]
+        return on_default[0] if on_default else None
     return checkouts[0]
 
 
@@ -219,14 +237,50 @@ class BaseRefError(GitError):
     pass
 
 
+class NoMainCheckoutError(GitError):
+    """No main checkout to anchor settings, placement, or sessions; the message gives setup steps."""
+
+
 def main_worktree(cwd: str | Path) -> str:
     """Path of the repository's main checkout; new worktrees go beside it, so a bare-repo layout
-    (`<project>/.git` plus `<project>/main`) keeps them inside `<project>`."""
+    (`<project>/.git` plus `<project>/main`) keeps them inside `<project>`. Raises
+    NoMainCheckoutError when there is no default-branch checkout to anchor the work."""
     entries = _worktree_entries(cwd)
+    if not entries:
+        raise NoMainCheckoutError(f"{cwd} is not inside a git repository")
     primary = _primary(entries, cwd)
     if primary is not None:
         return entries[primary][0]
-    return entries[0][0] if entries else ""
+    bare = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") or entries[0][0]
+    branch = default_branch(bare) or "main"
+    bare_path = Path(bare)
+    if bare_path.name in (".git", ".bare"):
+        project = bare_path.parent
+    elif bare_path.name.endswith(".git"):
+        project = bare_path.parent / bare_path.name.removesuffix(".git")
+    else:
+        raise NoMainCheckoutError(
+            f"{bare} is a bare repository with no checkout of the default branch ({branch}); "
+            "Fovea places checkouts only beside a bare repository named .git, .bare, or *.git"
+        )
+    target = project / branch
+    remote_ref = f"refs/remotes/origin/{branch}"
+    if branch_exists(bare, branch):
+        command = f"git -C {shlex.quote(bare)} worktree add {shlex.quote(str(target))} {shlex.quote(branch)}"
+    elif _git(bare, "rev-parse", "--verify", "--quiet", f"{remote_ref}^{{commit}}").returncode == 0:
+        command = (
+            f"git -C {shlex.quote(bare)} worktree add --track -b {shlex.quote(branch)} "
+            f"{shlex.quote(str(target))} {shlex.quote(remote_ref)}"
+        )
+    else:
+        raise NoMainCheckoutError(
+            f"{bare} is a bare repository with no default branch ({branch}); "
+            "push or fetch one into it before running Fovea"
+        )
+    raise NoMainCheckoutError(
+        f"{bare} is a bare repository with no checkout of the default branch ({branch}); "
+        f"create one before running Fovea: `{command}`"
+    )
 
 
 def fetch(cwd: str | Path, remote: str = "origin") -> bool:
