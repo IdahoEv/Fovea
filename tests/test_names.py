@@ -131,7 +131,7 @@ def test_user_global_chain_mode_reaches_branch_and_surface_mode_overrides(tmp_pa
     assert surface_name("pr", naming_ctx, first) == "Is234: do thing"
     mixed = _ctx(tmp_path / "c", "naming:\n  chain:\n    mode: first\n  branch:\n    chain:\n      mode: last\n")
     assert surface_name("branch", naming_ctx, mixed) == "Is255-do-thing"
-    assert surface_name("worktree", naming_ctx, mixed) == "Is234-do-thing"
+    assert surface_name("worktree", naming_ctx, mixed) == "Is255-do-thing"
     own = _ctx(tmp_path / "b", "naming:\n  worktree:\n    chain:\n      mode: first\n")
     assert surface_name("worktree", naming_ctx, own) == "Is234-do-thing"
     assert surface_name("branch", naming_ctx, own) == "Is234+235+255-do-thing"
@@ -166,3 +166,30 @@ def test_surface_chain_mode_override_on_pr_leaves_session_count(tmp_path: Path) 
     naming_ctx = _tickets("github", "234", "235", "255")
     assert surface_name("pr", naming_ctx, ctx) == "Is234: do thing"
     assert surface_name("session", naming_ctx, ctx).startswith("Is234+(2) ")
+
+
+def test_user_count_mode_reaches_branch_and_worktree(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, "naming:\n  chain:\n    mode: count\n")
+    naming_ctx = _tickets("github", "234", "235", "255")
+    assert surface_name("branch", naming_ctx, ctx) == "Is234+(2)-do-thing"
+    assert surface_name("worktree", naming_ctx, ctx) == "Is234+(2)-do-thing"
+
+
+def test_worktree_follows_branch_chain_mode(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, "naming:\n  branch:\n    chain:\n      mode: last\n")
+    naming_ctx = _tickets("github", "234", "235", "255")
+    assert surface_name("branch", naming_ctx, ctx) == "Is255-do-thing"
+    assert surface_name("worktree", naming_ctx, ctx) == "Is255-do-thing"
+
+
+def test_session_and_commit_chain_mode_overrides(tmp_path: Path) -> None:
+    ctx = _ctx(
+        tmp_path,
+        "naming:\n  session:\n    chain:\n      mode: first\n  commit:\n    chain:\n      mode: all\n"
+        "    template: '{key}: {desc}'\n",
+    )
+    naming_ctx = NamingContext(
+        tickets=_tickets("github", "234", "235", "255").tickets, slug="do thing", tags="[WIP]"
+    )
+    assert surface_name("session", naming_ctx, ctx).startswith("[WIP] Is234 ")
+    assert surface_name("commit", naming_ctx, ctx) == "Is234+235+255: do thing"

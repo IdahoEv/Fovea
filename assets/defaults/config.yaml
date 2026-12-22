@@ -96,20 +96,15 @@ naming:
     shortcut:
       brief: "sc"
       full: "shortcut"
+  # Branch and worktree keys default to chain mode `all` (`count` adds parentheses that
+  # need shell quoting). Set naming.chain.mode or naming.<surface>.chain.mode to change it;
+  # worktree follows branch unless set itself.
   branch:
     form: kebab
     template: "{base}"
-    chain:
-      # `count` adds parentheses that need shell quoting, so branch and worktree
-      # default to `all`. A mode you set yourself in naming.chain.mode applies to them
-      # too; this key overrides per surface. The code ignores this default-layer
-      # value and falls back to `all` itself.
-      mode: all
   worktree:
     form: kebab
     template: "{base}"
-    chain:
-      mode: all
   session:
     form: words
     template: "{phase} {base}"

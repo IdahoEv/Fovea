@@ -98,6 +98,8 @@ def _user_mode(key: str, settings_ctx: SettingsContext) -> str:
 
 def _surface_mode(surface: str, settings_ctx: SettingsContext) -> str:
     own = _user_mode(f"naming.{surface}.chain.mode", settings_ctx) if surface else ""
+    if not own and surface == "worktree":
+        own = _user_mode("naming.branch.chain.mode", settings_ctx)
     if own:
         return own
     if surface in ("branch", "worktree"):
