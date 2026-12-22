@@ -6,12 +6,17 @@ reviews:
     required: false
     max_rounds: 3
     request: true
+    confirm_commits: false
   github:
     source: github
     enabled: true
     required: false
     max_rounds: 3
     request: true
+    confirm_commits: true
+    unattended: false
+    reviewer: copilot
+    trigger: request
 
 review:
   independent: true

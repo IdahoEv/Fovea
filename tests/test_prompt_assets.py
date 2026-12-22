@@ -379,6 +379,9 @@ def _state_script_rounds(tmp_path: Path, events: list[dict[str, Any]], *extra: s
     gh.parent.mkdir(parents=True)
     gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     gh.chmod(0o755)
+    fovea = tmp_path / "bin" / "fovea"
+    fovea.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
+    fovea.chmod(0o755)
     script = PROC_SKILLS / "github-review-procedure" / "github-review-state.sh"
     env = {"PATH": f"{gh.parent}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
            "XDG_STATE_HOME": str(tmp_path / "state")}
@@ -438,12 +441,35 @@ def _pr(reviews: list[dict[str, Any]]) -> str:
     return json.dumps({"data": {"repository": {"pullRequest": pr}}})
 
 
-def _poll_with_review(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:
+def _providers_json(*names: str) -> str:
+    import json
+
+    from fovea.commands.review_bots import parse_provider
+
+    payloads = []
+    for name in names:
+        text = (PROMPTS / "providers" / "bot" / f"{name}.md").read_text(encoding="utf-8")
+        payloads.append(parse_provider(name, text).payload("request"))
+    return json.dumps(payloads)
+
+
+def _fake_fovea(tmp_path: Path, providers: str, path: Path | None = None) -> Path:
+    fovea = path or tmp_path / "fovea"
+    fovea.write_text(f'#!/bin/sh\ncat "{tmp_path / "providers.json"}"\n', encoding="utf-8")
+    fovea.chmod(0o755)
+    (tmp_path / "providers.json").write_text(providers, encoding="utf-8")
+    return fovea
+
+
+def _poll_with_review(
+    tmp_path: Path, body: str, providers: str | None = None, author: str = "bot", gh_script: str = FAKE_GH,
+) -> subprocess.CompletedProcess[str]:
     gh = tmp_path / "gh"
-    gh.write_text(FAKE_GH, encoding="utf-8")
+    gh.write_text(gh_script, encoding="utf-8")
     gh.chmod(0o755)
+    _fake_fovea(tmp_path, providers if providers is not None else _providers_json("copilot", "coderabbit"))
     (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
-    review = {"author": {"login": "bot"}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
+    review = {"author": {"login": author}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
     (tmp_path / "review.json").write_text(_pr([review]), encoding="utf-8")
     script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
     env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
@@ -485,30 +511,144 @@ COPILOT_CLOSER_LOOK = (
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-@pytest.mark.parametrize(("body", "exit_code"), [
-    (COPILOT_ALL_CLEAR, 3),
-    ("### 🟢 Merge recommended\n\nNothing to flag.", 3),
-    ("**No issues found** 🎉", 3),
-    ("Summary of the diff.\n\n- ✅️ Verified successful.\n", 3),
-    ("Merge approved", 3),
-    ("Ready to merge.\r\nThanks!", 3),
-    ("Summary of the diff.\n\n+ Ready to merge\n", 3),
-    (COPILOT_CLOSER_LOOK, 0),
-    ("This is not ready to merge: the parser still drops input.", 0),
-    ("Not ready to merge", 0),
-    ("> Ready to merge\n\nQuoting the earlier note; the new commit breaks it.", 0),
-    ('"Ready to merge"', 0),
-    ('You said "no issues found" but the tests fail.', 0),
-    ("Ready to merge once CI passes.", 0),
-    ("Ready to merge?", 0),
-    ("Approval recommended only after the null check is fixed.", 0),
-    ("I would not call this merge recommended.", 0),
+@pytest.mark.parametrize(("author", "body", "exit_code"), [
+    ("copilot-pull-request-reviewer[bot]", COPILOT_ALL_CLEAR, 3),
+    ("Copilot", "### 🟢 Merge recommended\n\nNothing to flag.", 3),
+    ("copilot-pull-request-reviewer[bot]", "**No issues found** 🎉", 3),
+    ("coderabbitai[bot]", "Summary of the diff.\n\n- ✅️ Verified successful.\n", 3),
+    ("coderabbitai[bot]", "Merge approved", 3),
+    ("human-reviewer", "Ready to merge.\r\nThanks!", 3),
+    ("human-reviewer", "Summary of the diff.\n\n+ Ready to merge\n", 3),
+    ("copilot-pull-request-reviewer[bot]", COPILOT_CLOSER_LOOK, 0),
+    ("human-reviewer", "This is not ready to merge: the parser still drops input.", 0),
+    ("human-reviewer", "Not ready to merge", 0),
+    ("human-reviewer", "> Ready to merge\n\nQuoting the earlier note; the new commit breaks it.", 0),
+    ("human-reviewer", '"Ready to merge"', 0),
+    ("copilot-pull-request-reviewer[bot]", 'You said "no issues found" but the tests fail.', 0),
+    ("human-reviewer", "Ready to merge once CI passes.", 0),
+    ("human-reviewer", "Ready to merge?", 0),
+    ("copilot-pull-request-reviewer[bot]", "Approval recommended only after the null check is fixed.", 0),
+    ("copilot-pull-request-reviewer[bot]", "I would not call this merge recommended.", 0),
 ])
 def test_review_poll_counts_only_a_standalone_marker_line_as_sign_off(
-        tmp_path: Path, body: str, exit_code: int) -> None:
-    res = _poll_with_review(tmp_path, body)
+        tmp_path: Path, author: str, body: str, exit_code: int) -> None:
+    res = _poll_with_review(tmp_path, body, author=author)
 
     assert res.returncode == exit_code, res.stdout + res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_matches_provider_patterns_only_for_reviews_that_provider_authored(tmp_path: Path) -> None:
+    cases = [
+        ("human-signoff", "human-reviewer", "Merge approved", 0),
+        ("copilot-signoff", "Copilot", "Merge recommended", 3),
+        ("coderabbit-copilot-marker", "coderabbitai[bot]", "Approval recommended", 0),
+        ("human-unavailable", "human-reviewer", "job was not started because Actions is disabled", 0),
+        ("copilot-unavailable", "copilot-pull-request-reviewer[bot]", "job was not started because Actions is disabled", 4),
+        ("coderabbit-copilot-unavailable", "coderabbitai[bot]", "job was not started because Actions is disabled", 0),
+        ("coderabbit-unavailable", "coderabbitai[bot]", "Review paused while rate-limited", 4),
+    ]
+    for name, author, body, exit_code in cases:
+        case = tmp_path / name
+        case.mkdir()
+        res = _poll_with_review(case, body, author=author)
+        assert res.returncode == exit_code, (name, res.stdout + res.stderr)
+
+
+def test_review_poll_reads_signoff_and_unavailable_patterns_from_providers(tmp_path: Path) -> None:
+    import json
+
+    custom = json.dumps([{
+        "author_pattern": "^bot$",
+        "signoff_patterns": ["ship it"],
+        "unavailable_patterns": ["quota exceeded"],
+    }])
+    first = tmp_path / "signoff"
+    first.mkdir()
+    assert _poll_with_review(first, "Ship it", providers=custom).returncode == 3
+    second = tmp_path / "not-a-marker"
+    second.mkdir()
+    assert _poll_with_review(second, "Approval recommended", providers=custom).returncode == 0
+    third = tmp_path / "unavailable"
+    third.mkdir()
+    assert _poll_with_review(third, "Quota exceeded", providers=custom).returncode == 4
+
+
+def test_review_poll_escapes_provider_patterns_before_inserting_them_in_jq(tmp_path: Path) -> None:
+    import json
+
+    custom = json.dumps([{
+        "author_pattern": "^bot$",
+        "signoff_patterns": ["\\d+ issues"],
+        "unavailable_patterns": ["quota \"exceeded\""],
+    }])
+    signoff = tmp_path / "signoff"
+    signoff.mkdir()
+    assert _poll_with_review(signoff, "12 issues", providers=custom).returncode == 3
+    unavailable = tmp_path / "unavailable"
+    unavailable.mkdir()
+    assert _poll_with_review(unavailable, 'quota "exceeded"', providers=custom).returncode == 4
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_survives_a_transient_snapshot_failure(tmp_path: Path) -> None:
+    flaky = FAKE_GH.replace('jq -r "$filter"', 'if [ "$n" -eq 1 ]; then exit 1; fi\njq -r "$filter"')
+    res = _poll_with_review(tmp_path, "LGTM", gh_script=flaky)
+
+    assert res.returncode == 3, res.stdout + res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_gives_up_after_three_failed_snapshots_in_a_row(tmp_path: Path) -> None:
+    broken = FAKE_GH.replace('jq -r "$filter"', 'if [ "$n" -ge 1 ]; then exit 1; fi\njq -r "$filter"')
+    res = _poll_with_review(tmp_path, "LGTM", gh_script=broken)
+
+    assert res.returncode == 5 and "snapshot query failed" in res.stderr
+
+
+def test_review_poll_requires_jq(tmp_path: Path) -> None:
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash not installed")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "bash").symlink_to(bash)
+    script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
+
+    res = subprocess.run([str(script), "1"], env={"PATH": str(bin_dir)}, capture_output=True, text=True, timeout=30)
+
+    assert res.returncode == 5 and "jq is required" in res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_fails_on_provider_lookup_error(tmp_path: Path) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\ncase \"$1 $2\" in\n"
+        "  'repo view') [[ \"$*\" == *owner* ]] && echo o || echo r ;;\n"
+        "  *) echo 1 ;;\nesac\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    fovea = tmp_path / "fovea"
+    fovea.write_text("#!/bin/sh\necho 'bad provider' >&2\nexit 1\n", encoding="utf-8")
+    fovea.chmod(0o755)
+    script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
+    env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path)}
+
+    res = subprocess.run([str(script), "7"], env=env, capture_output=True, text=True, timeout=30)
+
+    assert res.returncode == 5
+    assert "bad provider" in res.stderr and "review-bots" in res.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_review_poll_does_not_treat_ordinary_paused_prose_as_unavailable(tmp_path: Path) -> None:
+    res = _poll_with_review(
+        tmp_path, "The parser flag is never paused while the loop runs.", author="coderabbitai[bot]",
+    )
+
+    assert res.returncode == 0, res.stdout + res.stderr
 
 
 def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> None:
