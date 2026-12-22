@@ -18,14 +18,14 @@ from fovea.ui import tags as tag_rules
 from fovea.ui import view
 
 WORKSTREAM_ID_RE = re.compile(r"^ws-[0-9a-f]{12}$")
-TICKET_RE = re.compile(r"^(?:(?P<prefix>Is|sc-|#)|(?P<provider>[a-z-]+)#)?(?P<id>[0-9]+)$")
+TICKET_RE = re.compile(r"^(?:(?P<prefix>Is|sc-?|#)|(?P<provider>[a-z-]+)#)?(?P<id>[0-9]+)$")
 
 
 def _ticket_matches(entry: WorkstreamEntry, ident: str) -> bool:
     m = TICKET_RE.match(ident)
     if m is None or entry.status != "ok" or entry.record is None:
         return False
-    provider = {"Is": "github", "sc-": "shortcut", "#": ""}.get(m.group("prefix") or "", "") or (m.group("provider") or "")
+    provider = {"Is": "github", "sc-": "shortcut", "sc": "shortcut", "#": ""}.get(m.group("prefix") or "", "") or (m.group("provider") or "")
     return any(
         str(t.get("id")) == m.group("id") and (not provider or t.get("provider") == provider)
         for t in entry.record.get("tickets", [])

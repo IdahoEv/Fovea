@@ -18,7 +18,7 @@ PROVIDER = "shortcut"
 API_ROOT = "https://api.app.shortcut.com/api/v3"
 TOKEN_VAR = "SHORTCUT_API_TOKEN"
 STATE_SETTING = "tracker.shortcut.in_progress_state"
-_REF_RE = re.compile(r"(?:sc-)?([0-9]+)", re.IGNORECASE)
+_REF_RE = re.compile(r"(?:sc-?)?([0-9]+)", re.IGNORECASE)
 
 Sender = Callable[..., tuple[int, str]]
 
@@ -63,7 +63,7 @@ def _call(method: str, path: str, *, send: Sender | None, body: Any = None) -> d
 def _story_id(ref: str) -> str:
     match = _REF_RE.fullmatch(ref)
     if not match:
-        raise TrackerError(f"{ref!r} is not a Shortcut story id (74618 or sc-74618)")
+        raise TrackerError(f"{ref!r} is not a Shortcut story id (74618, sc74618 or sc-74618)")
     return match.group(1)
 
 
@@ -116,7 +116,7 @@ def mark_in_progress(
 
 def describe_refs(ids: Sequence[str]) -> str:
     noun = "stories" if len(ids) > 1 else "story"
-    return f"Shortcut {noun} {', '.join('sc-' + i for i in ids)}"
+    return f"Shortcut {noun} {', '.join('sc' + i for i in ids)}"
 
 
 def _no_listing() -> NoReturn:

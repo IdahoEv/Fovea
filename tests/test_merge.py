@@ -345,6 +345,14 @@ def test_required_review_accepted_passes_and_planned_fails(tmp_path: Path) -> No
     assert failure.location == f"{cfg}:5"
 
 
+def test_unnamed_review_entry_does_not_satisfy_named_required_review(tmp_path: Path) -> None:
+    ctx, _ = _required_context(tmp_path)
+    unnamed = {"reviews": [{"source": "local", "status": "accepted", "round": 1}]}
+    failures = merge_lc.evaluate_required_checks(ctx, unnamed, conditions={"checks": "passing"})
+    assert [f.key for f in failures] == ["reviews.audit.required"]
+    assert failures[0].state == "no local/security-audit review recorded"
+
+
 def test_required_review_unknown_when_record_or_condition_state_missing(tmp_path: Path) -> None:
     ctx, _ = _required_context(tmp_path)
     failures = merge_lc.evaluate_required_checks(ctx, None, conditions={"checks": "passing"})

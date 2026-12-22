@@ -64,6 +64,31 @@ def test_prints_identity_rules_providers_defaults_and_settings(
     assert rec is not None and attention.open_entries(rec) == [] and rec["activity"]["value"] == "working"
 
 
+def test_review_commands_print_confirm_commits_setting(
+    ws: dict[str, Any], worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sid = session("claude", "c-confirm", worktree)
+    rc, out, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert "- `reviews.local.confirm_commits`: false" in out
+    rc, out, err = prompt(capsys, "github-review-comments", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert "- `reviews.github.confirm_commits`: true" in out
+
+    config = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    config.parent.mkdir(parents=True)
+    config.write_text(
+        "reviews:\n  local:\n    confirm_commits: true\n  github:\n    confirm_commits: false\n",
+        encoding="utf-8",
+    )
+    rc, out, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert "- `reviews.local.confirm_commits`: true" in out
+    rc, out, err = prompt(capsys, "github-review-comments", "--session", sid, "--dir", str(worktree))
+    assert rc == 0, err
+    assert "- `reviews.github.confirm_commits`: false" in out
+
+
 def test_kickoff_consumes_pending_launch_on_opencode(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -224,11 +249,14 @@ def test_unknown_command_and_unidentifiable_caller(
 
 def test_provider_names_cannot_escape_providers_directory() -> None:
     from fovea.commands import prompt as prompt_cmd
+    from fovea.commands import review_bots
 
     spec = {"providers": ["tracker", "bot"]}
     values = {"tracker.provider": "../../../README", "reviews.x.source": "github", "reviews.x.reviewer": "../../LICENSE"}
-    sections = prompt_cmd.provider_sections(spec, values)
-    assert len(sections) == 1 and sections[0].startswith("# Tracker: GitHub")
+    with pytest.raises(review_bots.ProviderError, match="unknown review-bot provider"):
+        prompt_cmd.provider_sections(spec, values)
+    safe = prompt_cmd.provider_sections({"providers": ["tracker"]}, {"tracker.provider": "../../../README"})
+    assert len(safe) == 1 and safe[0].startswith("# Tracker: GitHub")
 
 
 @pytest.mark.parametrize("tool", ["codex", "agy"])

@@ -7,29 +7,19 @@ from pathlib import Path
 
 from fovea.adapters.forge import github as forge
 from fovea.adapters.worktree import git
-from fovea.commands import runtime
+from fovea.commands import review_bots, runtime
 from fovea.record import paths
 from fovea.settings.resolve import resolve_all
 
-LEVELS = ("copilot", "copilot+claude")
+LEVELS = ("bots", "bots+claude")
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("request-review", help="(Re-)request the configured bot review on this branch's PR")
     p.add_argument("--pr", type=int, default=None, help="PR number (default: the current branch's PR)")
-    p.add_argument("--level", choices=LEVELS, default="copilot", help="copilot+claude also dispatches --workflow")
-    p.add_argument("--workflow", default="claude.yml", help="Review workflow for --level copilot+claude")
+    p.add_argument("--level", choices=LEVELS, default="bots", help="bots+claude also dispatches --workflow")
+    p.add_argument("--workflow", default="claude.yml", help="Review workflow for --level bots+claude")
     p.add_argument("--dir", default=".", help="Working directory (default: current)")
-
-
-def _bots(values: dict[str, object]) -> list[str]:
-    names = sorted({k.split(".")[1] for k in values if k.startswith("reviews.") and k.count(".") == 2})
-    bots = [
-        str(values.get(f"reviews.{n}.reviewer", "") or "copilot")
-        for n in names
-        if values.get(f"reviews.{n}.source", n) == "github" and values.get(f"reviews.{n}.enabled", True) is not False
-    ]
-    return bots or ["copilot"]
 
 
 def handle(args: argparse.Namespace) -> int:
@@ -39,10 +29,44 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail(f"{cwd} is not inside a git worktree")
     try:
         values = resolve_all(runtime.settings_for(worktree))
-    except git.GitError as exc:
+        configs = review_bots.enabled_reviews(values)
+        all_configs = review_bots.github_reviews(values)
+    except (git.GitError, review_bots.ProviderError) as exc:
         return runtime.fail(str(exc))
-    if values.get("reviews.github.enabled", True) is False or values.get("reviews.github.request", True) is False:
-        return runtime.fail("blocked: reviews.github.enabled or reviews.github.request is false")
+    if not configs:
+        return runtime.fail("blocked: no enabled review-bot provider")
+    requestable: list[review_bots.ReviewConfig] = []
+    seen: set[str] = set()
+    for config in all_configs:
+        provider = config.provider
+        if (
+            config.request
+            and config.trigger == "request"
+            and provider is not None
+            and provider.request_method != "none"
+            and provider.name not in seen
+        ):
+            seen.add(provider.name)
+            requestable.append(config)
+    if not requestable:
+        if all(not config.request for config in all_configs):
+            keys = ", ".join(f"reviews.{config.name}.request" for config in all_configs if not config.request)
+            return runtime.fail(f"blocked: {keys} is false")
+        if all(config.provider is None or config.provider.request_method == "none" for config in all_configs):
+            return runtime.fail("blocked: no enabled review provider has a request action")
+        reasons: list[str] = []
+        for config in all_configs:
+            if not config.request:
+                reasons.append(f"reviews.{config.name}.request is false")
+            elif config.trigger == "push":
+                reasons.append(f"reviews.{config.name}.trigger is push; the review runs on every push")
+            elif config.trigger == "open":
+                reasons.append(f"reviews.{config.name}.trigger is open; the review runs when the PR opens")
+            elif config.provider is None:
+                reasons.append(f"reviews.{config.name}.reviewer is empty")
+            else:
+                reasons.append(f"reviews.{config.name}.reviewer has no request action")
+        return runtime.fail("blocked: " + "; ".join(reasons))
     repo = git.repo_slug(worktree)
     requested: list[str] = []
     try:
@@ -56,10 +80,11 @@ def handle(args: argparse.Namespace) -> int:
             if found is None or found.state != "open":
                 return runtime.fail(f"no open PR for branch {branch}; pass --pr")
             number = found.number
-        for bot in _bots(values):
-            forge.request_review(repo, number, bot, cwd=str(worktree))
-            requested.append(bot)
-        if args.level == "copilot+claude":
+        for config in requestable:
+            assert config.provider is not None
+            if review_bots.request_provider(repo, number, config.provider, cwd=str(worktree)):
+                requested.append(config.provider.name)
+        if args.level == "bots+claude":
             forge.dispatch_review_workflow(repo, args.workflow, number, cwd=str(worktree))
     except forge.ForgeError as exc:
         if requested:

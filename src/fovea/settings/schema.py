@@ -10,13 +10,14 @@ VALID_LAYERS = ("D", "U", "R", "P", "W")
 VALID_SURFACES = ("branch", "worktree", "session", "pr", "commit")
 VALID_FORMS = ("kebab", "words", "Title", "snake")
 VALID_REVIEW_SOURCES = ("local", "github", "human")
+VALID_REVIEW_TRIGGERS = ("open", "push", "request")
 VALID_MERGE_CONDITIONS = ("checks", "approval", "clean")
 VALID_COLORS = ("red", "green", "blue", "yellow", "magenta", "cyan", "orange", "purple")
 VALID_TRACKER_PROVIDERS = ("github", "shortcut", "github-mcp")
 VALID_FORGE_PROVIDERS = ("github",)
 VALID_SYNC_METHODS = ("merge", "rebase")
 VALID_MERGE_METHODS = ("merge", "squash", "rebase")
-VALID_CHAIN_MODES = ("all", "first", "last")
+VALID_CHAIN_MODES = ("count", "all", "first", "last")
 
 RENAMED_KEYS: dict[str, str] = {
     "provider": "tracker.provider",
@@ -90,10 +91,12 @@ def _layers(chars: str) -> frozenset[str]:
 KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.source$"), _layers("URPW"), "enum", VALID_REVIEW_SOURCES),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.reviewer$"), _layers("URPW"), "str"),
+    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.trigger$"), _layers("URPW"), "enum", VALID_REVIEW_TRIGGERS),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.enabled$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.required$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.max_rounds$"), _layers("URPW"), "int_ge_1"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.request$"), _layers("URPW"), "bool"),
+    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.confirm_commits$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.unattended$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^review\.independent$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^warnings\.dismissed_checks$"), _layers("P"), "dismissed_checks"),
@@ -146,6 +149,12 @@ KEY_SPECS: tuple[KeySpec, ...] = (
         "str",
     ),
     KeySpec(re.compile(r"^naming\.chain\.mode$"), _layers("URPW"), "enum", VALID_CHAIN_MODES),
+    KeySpec(
+        re.compile(r"^naming\.(branch|worktree|session|pr|commit)\.chain\.mode$"),
+        _layers("URPW"),
+        "enum",
+        VALID_CHAIN_MODES,
+    ),
     KeySpec(re.compile(r"^naming\.provider\.([A-Za-z0-9_-]+)\.(brief|full)$"), _layers("URP"), "str"),
     KeySpec(re.compile(r"^ui\.templates\.([A-Za-z0-9_-]+)$"), _layers("URP"), "template_spec"),
     KeySpec(re.compile(r"^ui\.width\.([A-Za-z0-9_-]+)$"), _layers("UP"), "int_ge_1"),

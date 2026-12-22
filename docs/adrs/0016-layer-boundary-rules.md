@@ -1,4 +1,4 @@
-# ADR-0014: Layer boundary rules and their purpose
+# ADR-0016: Layer boundary rules and their purpose
 
 - **Status:** Accepted (2026-12-22)
 - **Milestone:** M1b

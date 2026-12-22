@@ -123,10 +123,7 @@ def handle_start(args: argparse.Namespace) -> int:
     if not ids:
         return runtime.fail("give a ticket id")
     directory = Path(args.dir).resolve()
-    main_str = git.main_worktree(directory)
-    if not main_str:
-        return runtime.fail(f"{directory} is not inside a git repository")
-    main = Path(main_str)
+    main = Path(git.main_worktree(directory))
     try:
         ctx = runtime.settings_for(main)
     except git.GitError as exc:
@@ -240,10 +237,7 @@ def _ensure_workstream(
 
 def handle_discuss(args: argparse.Namespace) -> int:
     directory = Path(args.dir).resolve()
-    main_str = git.main_worktree(directory)
-    if not main_str:
-        return runtime.fail(f"{directory} is not inside a git repository")
-    main = Path(main_str)
+    main = Path(git.main_worktree(directory))
     ctx = runtime.settings_for(main)
     naming = NamingContext(slug=args.topic.lower(), tags="[TALK]")
     label = surface_name("session", naming, ctx)

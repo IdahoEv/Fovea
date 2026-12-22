@@ -39,6 +39,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "open-pr": ("open_pr", "handle"),
     "request-review": ("request_review", "handle"),
     "review-unattended": ("review_unattended", "handle"),
+    "review-bots": ("review_bots", "handle"),
     "merge": ("merge", "handle"),
     "worktree": ("worktree", "handle"),
     "statusline": ("statusline", "handle"),
@@ -96,6 +97,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     runtime.register_project_here(getattr(args, "dir", None))
     try:
         return handler(args)
+    except runtime.NoMainCheckoutError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     except runtime.BaseRefError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

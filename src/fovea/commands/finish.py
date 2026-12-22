@@ -208,7 +208,7 @@ def _close_tickets(
     for ticket in tickets:
         if ticket["provider"] == "shortcut":
             if not ticket_closed:
-                raise shared.Handoff("shortcut", f"close sc-{ticket['id']} via the Shortcut MCP tools, then re-run with --ticket-closed")
+                raise shared.Handoff("shortcut", f"close sc{ticket['id']} via the Shortcut MCP tools, then re-run with --ticket-closed")
             continue
         if ticket["provider"] != "github":
             continue

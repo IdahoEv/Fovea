@@ -48,6 +48,7 @@ Repo: <owner>/<repo>
 PR: #<n> <url>
 Branch: <branch>
 Working directory: <absolute cwd>
+Bots: <enabled review-bot provider names from the printed `reviews.<name>.reviewer` settings where source is `github` and `enabled` is not `false`, comma-separated | none>
 ```
 
 Add nothing else: no prior verdicts, no framing of specific comments, no priorities. This session may already hold opinions about the PR, and the agent's value is not inheriting them. The agent reads CLAUDE.md, so standing user preferences reach it anyway.
@@ -64,7 +65,7 @@ Print the agent's report **unaltered, at top level** (session rules: tables). If
 
 ## 5. Approve the commit
 
-**Unattended mode:** this explicitly overrides the skill's no-commit-without-approval rule, for this mode only. Don't ask. Commit with the proposed message plus this session's attribution trailer and go to step 6.
+**Unattended mode, or every enabled GitHub review entry prints `reviews.<name>.confirm_commits: false`:** this explicitly overrides the skill's no-commit-without-approval rule. Don't ask. Commit with the proposed message plus this session's attribution trailer and go to step 6.
 
 Otherwise, if files changed, ask one `AskUserQuestion`. Write it as if the printed report were never shown, because background sessions often don't show it.
 
@@ -80,7 +81,7 @@ A typed `execute` commits with the proposed message; `execute <text>` uses `<tex
 ## 6. Commit, push, post
 
 1. `git add` exactly the paths the agent listed, commit, and `git push`. If either fails, post nothing, report the error, and stop (unattended: the stop procedure, reason "commit or push failed").
-2. **After the push succeeds**, run the planned actions in order using the `gh api` snippets in the `github-review-procedure` skill's §4d (reactions, Reply, Mark Resolved, including the review-body `[RESOLVED]` edit); `pr-comment` rows go through `gh pr comment`. Skip 4d's conversational steps — the bodies are already final. Post each body exactly as planned. Confirm each resolution through the API. Report every action that fails, and keep going.
+2. **After the push succeeds**, run the planned actions in order using the `gh api` snippets in the `github-review-procedure` skill's §4d (reactions, Reply, Mark Resolved) and each provider module's `## Findings outside inline threads` section (each module's resolution workaround); `pr-comment` rows go through `gh pr comment`. Skip 4d's conversational steps — the bodies are already final. Post each body exactly as planned. Confirm each resolution through the API. Report every action that fails, and keep going.
 
 If no files changed but there are planned actions (for example, rejections only), post them directly. There's no commit to gate them on. Then run `fovea phase --review G ok --session <id>`, say polling has stopped because nothing was pushed to trigger a new review, and stop (unattended: use the stop procedure instead, reason "no valid fixes", which records the round accepted). Skip steps 7 and 8.
 
@@ -88,17 +89,17 @@ In unattended mode, if this is the last round (`last=1`) and files were pushed, 
 
 ## 7. Re-request review
 
-Unless the repository has its review bots review every push, a later push gets no new pass until one is requested (provider module: "Request a review"). Skip this step when the printed `reviews.github.request` setting is `false`. In unattended mode, don't ask: run `fovea request-review` (below) and go to step 8. Otherwise ask:
+Skip this step when every enabled review entry has `reviews.<name>.request` set to `false`, or its printed `reviews.<name>.trigger` is `push` (the bot reviews every push) or `open` (a pass runs only when the PR opens, so `fovea request-review` refuses), or no enabled provider has a request action. Otherwise a later push gets no new pass until one is requested (provider module: "Request a review"). In unattended mode, don't ask: run `fovea request-review` (below) and go to step 8. Otherwise ask:
 
 ```text
-Question: "Request another Copilot review round for this push?"
+Question: "Request another <provider> review round for this push?"
 Header: "Re-review"
 Options:
-  1. **Request Copilot review** - "Fire another Copilot pass on the new commit(s)" (recommended on round 1; later rounds only if the fixes were substantial)
+  1. **Request <provider> review** - "Fire another <provider> pass on the new commit(s)" (recommended on round 1; later rounds only if the fixes were substantial)
   2. **Skip this round** - "One pass was enough, or you're handling the rest manually" (recommended on round 2+)
 ```
 
-On request, run `fovea request-review`. Pass `--pr <N>` if needed, or `--level copilot+claude` to add the `claude.yml` smoke-test review. A non-zero exit means the request was blocked: report its message and do not count the round as requested.
+Use the enabled provider module's name for `<provider>`. On request, run `fovea request-review`. Pass `--pr <N>` if needed, or `--level bots+claude` to add the `claude.yml` smoke-test review. A non-zero exit means the request was blocked: report its message and do not count the round as requested.
 
 ## 8. Poll
 
@@ -111,11 +112,12 @@ ${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.s
 It polls every 45 s for up to 2 h. Exit codes:
 
 - **0**: new review activity. Re-invoke `/github-review-comments` immediately, without waiting for the user. Each round gets a fresh agent.
-- **3**: reviewers signed off and there are no unresolved threads. Announce it, e.g. "✅ Reviewers signed off (Copilot, 14:32) — no unresolved threads. PR looks ready to merge." In interactive mode run `fovea phase --review G ok --session <id>` and stop; in unattended mode use the stop procedure, reason "reviewer sign-off".
+- **3**: reviewers signed off and there are no unresolved threads. Announce it, e.g. "✅ Reviewers signed off (<provider>, 14:32) — no unresolved threads. PR looks ready to merge." In interactive mode run `fovea phase --review G ok --session <id>` and stop; in unattended mode use the stop procedure, reason "reviewer sign-off".
 - **1**: timeout. Say "No new bot activity after 2 hours. Polling stopped." and run `fovea phase --attn --cause question --request "No bot review after 2 hours on PR #<n>; re-request or finish?" --session <id>`.
 - **2**: no PR found. Say so, run `fovea phase --attn --cause question --request "No PR found for this branch; how to proceed?" --session <id>`, and stop.
-- **4**: a reviewer couldn't run (Actions billing or spending limit). Name it, run `fovea phase --attn --cause question --request "<reviewer> couldn't run on PR #<n>; fix it or finish?" --session <id>`, and don't re-poll.
+- **4**: a reviewer couldn't run (see the provider module's `## Unavailable` section). Name it, run `fovea phase --attn --cause question --request "<reviewer> couldn't run on PR #<n>; fix it or finish?" --session <id>`, and don't re-poll.
+- **5**: setup error (missing `jq`, failing `fovea review-bots`, a failed baseline snapshot, or three failed snapshots in a row). Report its stderr message and stop; fix the environment or provider configuration before polling again.
 
-In unattended mode, every exit other than 0 ends with the stop procedure, naming the reason: 3 is "reviewer sign-off", 1 "poll timeout", 2 "no PR", 4 "reviewer unavailable". Exit 0 re-invokes (repeat any `--max-rounds <N>` you were given), and `next-round` in step 0 enforces the round cap.
+In unattended mode, every exit other than 0 ends with the stop procedure, naming the reason: 3 is "reviewer sign-off", 1 "poll timeout", 2 "no PR", 4 "reviewer unavailable", 5 "setup error". Exit 0 re-invokes (repeat any `--max-rounds <N>` you were given), and `next-round` in step 0 enforces the round cap.
 
-A review with findings only in its body (Copilot Suppressed comments, CodeRabbit Outside-diff-range) doesn't match a sign-off marker, so it correctly exits 0.
+A review with findings only in its body (see each provider module's `## Findings outside inline threads`) doesn't match a sign-off marker, so it correctly exits 0.
