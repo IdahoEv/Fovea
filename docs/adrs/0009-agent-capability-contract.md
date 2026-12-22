@@ -27,7 +27,7 @@
 | `plan-gate` | `--permission-mode plan` at launch | None; uses fallback | Ask for plan approval via blocking `question` with a notice that the gate rests on written rules |
 | `session-list` | `claude agents --json` + worktrees, PRs, Fovea records | `opencode session list --format json` per worktree + worktrees, PRs, Fovea records | Inspect worktrees and PRs only, and report that sessions weren't checked |
 | `session-close` | `claude rm` in background sessions; fallback in interactive sessions | None; uses fallback | Print the session ID and how to close or delete it (`opencode session delete <native_id>` / `fovea dismiss <id>`) |
-| `phase-display` | Claude agent view and statusline | Session title prefix via `session_rename` | Fovea records still update |
+| `phase-display` | Claude agent view and statusline; `fovea-hook` returns the current templated name as `sessionTitle` on `UserPromptSubmit` and `Stop`, so `--bg` and interactive sessions update at the next turn boundary, not mid-turn | Session title prefix via `session_rename` | Fovea records still update |
 
 ### Subagent question routing (B3)
 

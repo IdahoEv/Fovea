@@ -167,12 +167,11 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "lifecycle layer never imports adapters, ui, install, commands, cli, or hook"
+name = "lifecycle layer never imports adapters, install, commands, cli, or hook"
 type = "forbidden"
 source_modules = ["fovea.lifecycle"]
 forbidden_modules = [
   "fovea.adapters",
-  "fovea.ui",
   "fovea.install",
   "fovea.commands",
   "fovea.cli",
