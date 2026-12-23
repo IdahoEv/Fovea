@@ -147,11 +147,11 @@ test("losing the keyboard ends list mode, except to the dialog or detail text", 
   assert.equal(mode.sync(true), true);
   assert.equal(mode.lost(false), true);
   assert.equal(mode.lost(true), false);
-  for (const cover of ["detail", "confirmation"]) {
-    panel[cover] = {};
+  for (const [cover, up, down] of [["detail", [], null], ["confirmation", {}, null], ["showing", true, false]]) {
+    panel[cover] = up;
     assert.deepEqual([mode.sync(false), mode.active], [false, true]);
     assert.equal(mode.lost(false), false);
-    panel[cover] = null;
+    panel[cover] = down;
   }
   assert.deepEqual([mode.sync(false), mode.active], [false, false]);
   assert.equal(mode.lost(false), false);

@@ -49,13 +49,18 @@ export class ListMode {
   sync(focused) {
     const listing = this.active && focused;
     // Selecting text in the detail moves focus inside the UI, where Esc must still work.
-    if (!listing && this.panel.detail === null && this.panel.confirmation === null) this.active = false;
+    if (!listing && !this.covered()) this.active = false;
     return listing;
   }
 
   // True when a redraw is due to notice that the keyboard has gone.
   lost(focused) {
-    return this.active && !focused && this.panel.detail === null && this.panel.confirmation === null;
+    return this.active && !focused && !this.covered();
+  }
+
+  // Whether the dialog or the detail, read or still loading, is over the list.
+  covered() {
+    return this.panel.confirmation !== null || this.panel.detailOpen();
   }
 
   reveal() {
@@ -68,7 +73,7 @@ export class ListMode {
     const action = listAction(keystroke);
     if (!action) return false;
     // The dialog and the detail cover the list, so only Esc acts there.
-    if (this.panel.confirmation !== null || this.panel.detailOpen()) {
+    if (this.covered()) {
       if (action === "leave") this.uncover();
     } else this.act(action, context);
     return true;
