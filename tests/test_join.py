@@ -176,3 +176,21 @@ def test_a_terminal_that_moved_to_another_session_drops_the_old_claim(claim: dic
     found = run([session("a", "opencode", **claim), session("b", "opencode")], [terminal])
 
     assert list(found) == ["opencode-b"] and found["opencode-b"].terminal == "t1"
+
+
+def opened(native: str, **extra: Any) -> TerminalFacts:
+    return TerminalFacts(terminal="t1", tool="opencode", pid=7, argv=("opencode", "--session", native),
+                         started_at=BEFORE, **extra)
+
+
+def test_the_tab_opened_for_an_opencode_session_joins_it_by_its_arguments() -> None:
+    found = run([session("a", "opencode"), session("b", "opencode")], [opened("a")])
+
+    assert list(found) == ["opencode-a"] and found["opencode-a"].terminal == "t1"
+
+
+def test_opencode_arguments_stop_counting_once_the_terminal_moved_to_another_session() -> None:
+    found = run([session("a", "opencode"), session("b", "opencode")],
+                [opened("a", children={"b": ("working", CAPTURED)})])
+
+    assert list(found) == ["opencode-b"] and found["opencode-b"].terminal == "t1"

@@ -55,7 +55,7 @@ export class ListMode {
 
   // True when a redraw is due to notice that the keyboard has gone.
   lost(focused) {
-    return this.active && !focused;
+    return this.active && !focused && this.panel.detail === null && this.panel.confirmation === null;
   }
 
   reveal() {

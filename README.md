@@ -111,7 +111,7 @@ To show Codex, Antigravity and OpenCode statuslines under their panes, clone you
 "lone": true
 ```
 
-It replaces the pane's title header. Then turn the footer on in `~/.config/fovea/config.yaml`:
+It replaces the pane's title header. The statusline scales with herdr's font size, so raise `height` if you use one above 14. Then turn the footer on in `~/.config/fovea/config.yaml`:
 
 ```yaml
 ui:

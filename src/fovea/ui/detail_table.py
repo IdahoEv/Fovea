@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 # Review labels carry a source/reviewer name; every other label is Fovea's own lowercase words.
-PAIR = re.compile(r"(review \S+|[a-z][a-z0-9 ]*): (.*)")
+PAIR = re.compile(r"(review \S+|[a-z][a-z0-9_ ]*): (.*)")
 
 
 def table_rows(text: str) -> list[dict[str, str]]:
