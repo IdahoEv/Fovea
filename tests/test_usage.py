@@ -147,6 +147,18 @@ def test_a_missing_codex_source_says_nothing(tmp_path: Path) -> None:
     assert codex_usage.status_input("c1", tmp_path) == StatusInput(tool="codex", native_id="c1")
 
 
+@pytest.mark.parametrize("columns", ["id TEXT, rollout_path TEXT", "id TEXT, rollout_path TEXT, model TEXT"])
+def test_codex_reads_the_rollout_without_the_optional_columns(tmp_path: Path, columns: str) -> None:
+    rollout = jsonl(tmp_path / "rollout.jsonl", token_count(2000))
+    conn = sqlite3.connect(tmp_path / "state_5.sqlite")
+    conn.execute(f"CREATE TABLE threads ({columns})")
+    conn.execute("INSERT INTO threads (id, rollout_path) VALUES ('c1', ?)", (str(rollout),))
+    conn.commit()
+    conn.close()
+
+    assert codex_usage.status_input("c1", tmp_path, now=1000).context_percent == 25.0
+
+
 def opencode_db(tmp_path: Path, provider: str = "opencode-go", cost: float = 0.0) -> Path:
     model = {"id": "m1", "providerID": provider, "variant": "high"}
     path = tmp_path / "opencode.db"

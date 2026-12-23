@@ -143,6 +143,8 @@ def _footer_lines(host: HostState, sid: str, *, local: bool) -> list[list[dict[s
     worktree = paths.find_worktree_root(cwd) if local and cwd else None
     reading = (readings.pulled(session) if local else None) or host.readings.get(sid, {})
     entry = next((w for w in host.workstreams if w.id == session.get("workstream_id")), None)
+    if view.usage_fields(reading, utc_now()).get("quota_stale"):
+        reading = {name: value for name, value in reading.items() if name != "quota"}
     facts = statusline.StatusFacts(
         status=readings.from_reading(session, reading, str(session.get("repo", "")).rpartition("/")[2]),
         session=session,

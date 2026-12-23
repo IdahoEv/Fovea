@@ -12,9 +12,10 @@ from fovea import cli
 from fovea.adapters.agent import claude, codex_usage
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
-from fovea.commands import panel, snapshot
+from fovea.commands import panel, readings, snapshot
 from fovea.commands import terminals as terminal_join
 from fovea.contracts import StatusInput
+from fovea.record.schema import utc_now
 from fovea.ui import footer
 from fovea.ui.join import Join
 from test_terminals import CORE, SID, FakeHc, hc, output, terminal
@@ -162,6 +163,23 @@ def test_a_codex_footer_and_snapshot_read_usage_on_demand(
 
     assert "Pulled-Model" in " ".join(span["text"] for line in lines for span in line)
     assert snap["readings"]["codex-x"]["model"] == {"name": "Pulled-Model"}
+
+
+@pytest.mark.parametrize(("read_at", "shown"), [(None, True), ("2000-01-01T00:00:00Z", False)])
+def test_a_footer_leaves_out_a_quota_the_list_would_call_stale(
+    hc: FakeHc, state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], read_at: str | None, shown: bool,
+) -> None:
+    record = {**remote_session("x"), "id": "codex-x", "tool": "codex", "cwd": str(tmp_path)}
+    (state_root / "sessions" / "codex-x.json").write_text(json.dumps(record), encoding="utf-8")
+    local = terminal_join.LocalJoin(CORE, (Join("codex-x", "t1"),))
+    monkeypatch.setattr(panel, "_local_joins", lambda *a: local.to_dicts())
+    reading = {"quota": {"5h": {"used_percentage": 37}}, "read_at": read_at or utc_now()}
+    monkeypatch.setattr(readings, "pulled", lambda session: reading)
+
+    lines = output(capsys, "footer", "--terminal", "t1")["lines"]
+
+    assert ("37%" in " ".join(span["text"] for line in lines for span in line)) is shown
 
 
 def test_claude_panes_and_a_disabled_footer_get_nothing(

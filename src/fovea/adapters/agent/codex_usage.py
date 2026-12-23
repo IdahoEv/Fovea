@@ -23,15 +23,16 @@ def _thread(native_id: str, config: Path) -> tuple[str, str, str]:
         return "", "", ""
     try:
         conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=0.5)
+        conn.row_factory = sqlite3.Row
         try:
-            row = conn.execute(
-                "SELECT rollout_path, model, reasoning_effort FROM threads WHERE id = ?", (native_id,)
-            ).fetchone()
+            row = conn.execute("SELECT * FROM threads WHERE id = ?", (native_id,)).fetchone()
         finally:
             conn.close()
     except sqlite3.Error:
         return "", "", ""
-    return (str(row[0] or ""), str(row[1] or ""), str(row[2] or "")) if row else ("", "", "")
+    found = dict(row) if row else {}
+    rollout, model, effort = (str(found.get(key) or "") for key in ("rollout_path", "model", "reasoning_effort"))
+    return rollout, model, effort
 
 
 def _display_name(model_id: str, config: Path) -> str:

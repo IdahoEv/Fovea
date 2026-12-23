@@ -473,6 +473,17 @@ def test_statusline_registers_no_project(
     assert not (state_root / "projects.json").exists()
 
 
+def test_statusline_with_a_tool_flag_registers_no_project(
+    state_root: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"conversation_id": "a1", "cwd": str(repo)})))
+
+    assert cli.main(["statusline", "--tool", "agy"]) == 0
+
+    assert not (state_root / "projects.json").exists()
+
+
 def test_statusline_is_listed_in_help(capsys: pytest.CaptureFixture[str]) -> None:
     cli.main([])
 
@@ -521,6 +532,23 @@ def test_a_disabled_footer_leaves_claude_drawing(
     monkeypatch.setenv("HC_TERMINAL_ID", "t1")
 
     assert run_statusline(captured(tmp_path), monkeypatch, capsys)
+
+
+@pytest.mark.parametrize(("placement", "drawn"), [("native", True), ("herdr-footer", False)])
+def test_the_herdr_footer_placement_silences_agy(
+    tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    placement: str, drawn: bool,
+) -> None:
+    config = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f"ui:\n  herdr:\n    agy-statusline: {placement}\n")
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"conversation_id": "a1", "cwd": str(tmp_path)})))
+
+    assert cli.main(["statusline", "--tool", "agy"]) == 0
+
+    assert bool(capsys.readouterr().out) is drawn
+    assert (state_root / "readings" / "agy-a1.json").is_file()
 
 
 def test_agy_input_renders_and_is_saved(
