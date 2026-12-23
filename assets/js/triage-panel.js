@@ -173,6 +173,7 @@ export class TriagePanel {
 
   selectChoice(action) {
     const confirmation = this.confirmation;
+    if (confirmation?.busy) return false;
     const found = confirmation?.plan?.choices.find((c) => c.action === action && c.runnable);
     if (!found) return false;
     confirmation.choice = action;

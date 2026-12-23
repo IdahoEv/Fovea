@@ -268,14 +268,16 @@ def test_a_worktree_without_a_record_offers_hide_then_drop(
 ) -> None:
     wt = make_worktree(repo, tmp_path, "loose")
     projects.register_quietly(repo, ENV)
+    entry = next(e for e in panel_entries(capsys) if e["kind"] == "worktree")
+    assert entry["remove_id"] == str(wt)
 
-    found = plan(capsys, str(wt))
+    found = plan(capsys, entry["remove_id"])
     drop = choice(found, "drop")
 
     assert found["kind"] == "worktree" and found["default"] == "hide"
     assert actions(found) == ["hide", "drop"]
     assert f"worktree: {wt}" in drop["summary"] and "branch: loose" in drop["summary"]
-    rc, out, err = run_cli(capsys, "remove", str(wt), "--action", "drop", "--confirm", drop["confirm"])
+    rc, out, err = run_cli(capsys, "remove", entry["remove_id"], "--action", "drop", "--confirm", drop["confirm"])
 
     assert rc == 0, err and out
     assert not wt.exists() and not git_adapter.branch_exists(repo, "loose")

@@ -90,6 +90,24 @@ def test_going_stale_does_not_bring_a_hidden_row_back() -> None:
     assert hidden.is_hidden(stale, store)
 
 
+def test_a_transient_unknown_probe_status_does_not_bring_a_hidden_row_back() -> None:
+    idle = row(status="idle")
+    unknown = row(status="unknown")
+
+    assert hidden.is_hidden(unknown, hide(idle))
+    assert hidden.is_hidden(idle, hide(unknown))
+    assert not hidden.is_hidden(row(status="working"), hide(idle))
+
+
+def test_the_hidden_baseline_keys_are_pinned_as_the_hidden_file_format() -> None:
+    pinned = {
+        "host", "kind", "name", "project", "revision", "alerts", "status", "status_since", "summary",
+        "tags", "pr", "done", "ready_to_merge", "remaining", "waiting_on_teammate", "note", "helpers",
+    }
+
+    assert set(hidden.baseline(row())) == pinned
+
+
 def test_visible_rows_drop_hidden_rows_and_hidden_helpers_but_judge_parents_before_filtering() -> None:
     first = row(session_id="claude-1")
     second = row(session_id="claude-2")

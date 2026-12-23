@@ -54,15 +54,22 @@ def baseline(row: Row) -> dict[str, Any]:
     }
 
 
+def _same(stored: Mapping[str, Any], current: Mapping[str, Any], *, ignore: tuple[str, ...] = ()) -> bool:
+    """Ignoring unverifiable `unknown`: a running probe that can't confirm is not new activity."""
+    left = {k: v for k, v in stored.items() if k not in ignore}
+    right = {k: v for k, v in current.items() if k not in ignore}
+    if left.get("status") == "unknown" or right.get("status") == "unknown":
+        left = {k: v for k, v in left.items() if k != "status"}
+        right = {k: v for k, v in right.items() if k != "status"}
+    return left == right
+
+
 def _same_after_role_flip(row: Row, stored: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
     if row.kind not in ("helper", "standalone") or stored.get("kind") not in ("helper", "standalone"):
         return False
     if stored.get("kind") == row.kind:
         return False
-    ignored = ("kind", "revision")
-    return {k: v for k, v in stored.items() if k not in ignored} == {
-        k: v for k, v in current.items() if k not in ignored
-    }
+    return _same(stored, current, ignore=("kind", "revision"))
 
 
 def is_hidden(row: Row, hidden: Mapping[str, Mapping[str, Any]]) -> bool:
@@ -76,7 +83,7 @@ def is_hidden(row: Row, hidden: Mapping[str, Mapping[str, Any]]) -> bool:
         # Going stale is not activity; a fresh report returns the row only by changing its baseline.
         return True
     current = baseline(row)
-    return current == stored or _same_after_role_flip(row, stored, current)
+    return _same(stored, current) or _same_after_role_flip(row, stored, current)
 
 
 def visible_rows(rows: list[Row], hidden: Mapping[str, Mapping[str, Any]]) -> list[Row]:

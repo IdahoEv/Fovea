@@ -254,6 +254,25 @@ test("a non-runnable choice cannot be selected or confirmed", async () => {
   assert.deepEqual(seen, ["remove a --host h1 --plan"]);
 });
 
+test("a choice cannot be switched while its action is running", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const opened = panel.openRemove(removable("a"));
+  calls[0].resolve(ok({
+    id: "a", default: "dismiss",
+    choices: [choice("dismiss", { default: true }), choice("hide")],
+  }));
+  await opened;
+  const running = panel.confirmRemove();
+  assert.equal(panel.confirmation.busy, true);
+  assert.equal(panel.selectChoice("hide"), false);
+  assert.equal(panel.confirmation.choice, "dismiss");
+  calls[1].resolve({ code: 1, stdout: "", stderr: "error: no session record a\n" });
+  assert.equal(await running, false);
+  assert.equal(panel.confirmation.choice, "dismiss");
+  assert.match(panel.confirmation.error, /no session record/);
+});
+
 test("a refused drop shows its error and plans again with the fresh digest", async () => {
   const seen = [];
   const replies = [

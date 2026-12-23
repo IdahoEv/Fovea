@@ -86,6 +86,7 @@ Each row has a gray × (red on hover) to the right of ⓘ that opens a confirmat
 | --- | --- | --- |
 | Standalone or helper session | Dismiss | Hide |
 | Workstream, PR merged | Finish | Hide |
+| Workstream, PR merged with a Shortcut ticket | Finish (ticket closed) | Finish, Hide |
 | Workstream, unfinished | Hide | Drop |
 | Workstream on the main checkout | Forget (record and index entry only) | Hide |
 | Worktree with no record | Hide | Drop |
@@ -94,7 +95,8 @@ Each row has a gray × (red on hover) to the right of ⓘ that opens a confirmat
 - **Hide** deletes nothing; the row leaves the panel and `fovea list` and returns on new activity, including a new `[!]`. The `show hidden` toolbar toggle lists hidden rows and lets you unhide them.
 - **Dismiss** says in the confirmation whether the session is or may still be running.
 - **Drop** shows the full `fovea drop` summary and its confirmation digest, so it refuses if facts changed after the summary was shown.
-- **Finish**, **Forget**, and remote rows behave as the table says; remote rows are never mutated from this machine, only shown the command to run there. **Forget** deletes the workstream record and index entry only: linked session records are kept but unlinked, and files and branches are untouched.
+- **Finish** runs `fovea finish` on the merged workstream. **Finish (ticket closed)** is the default when the workstream has a Shortcut ticket: close that ticket by hand first; plain **Finish** and **Hide** are also offered.
+- **Forget** and remote rows behave as the table says; remote rows are never mutated from this machine, only shown the command to run there. **Forget** deletes the workstream record and index entry only: linked session records are kept but unlinked, and files and branches are untouched.
 
 To show Codex, Antigravity and OpenCode statuslines under their panes, clone your herdr-app layout and give its terminal panes this header:
 

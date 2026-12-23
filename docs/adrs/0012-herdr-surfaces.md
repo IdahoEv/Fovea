@@ -24,6 +24,7 @@ Every row gets a gray × (red on hover) to the right of ⓘ. It opens a confirma
 |---|---|---|
 | Standalone or helper session | Dismiss (stops it if needed, then deletes Fovea's record) | Hide |
 | Workstream, PR merged | Finish | Hide |
+| Workstream, PR merged with a Shortcut ticket | Finish (ticket closed) | Finish, Hide |
 | Workstream, unfinished | Hide | Drop |
 | Workstream on the main checkout | Forget (deletes the record and index entry only) | Hide |
 | Worktree with no record | Hide | Drop |
@@ -32,7 +33,7 @@ Every row gets a gray × (red on hover) to the right of ⓘ. It opens a confirma
 - **Hide** deletes nothing. Hidden rows are recorded in `<state-root>/hidden.json` on this machine and absent from the panel and `fovea list`. A hidden row returns on new activity, including a new `[!]`; going stale does not bring it back. The toolbar's `show hidden` toggle lists hidden rows (`fovea panel --show-hidden`) and unhides them.
 - **Dismiss** warns in the confirmation when the session is or may still be running.
 - **Drop** shows the full `fovea drop` summary (worktree, branches, PR, uncommitted and unpushed work) and sends its `--confirm <digest>`, so it refuses if the facts changed after the panel showed them; the panel then shows the fresh summary.
-- **Finish** runs `fovea finish` on the merged workstream.
+- **Finish** runs `fovea finish` on the merged workstream. **Finish (ticket closed)** is the default when the workstream has a Shortcut ticket; close that ticket by hand first. **Finish** and **Hide** are also offered.
 - **Forget** is refused anywhere but the main checkout and leaves files, branches and PRs untouched; linked session records are kept but unlinked from the deleted workstream.
 - **Another host's row** offers no mutation: the panel hides the row locally and prints the owning-host command, never runs it. Remote mutations stay off.
 
