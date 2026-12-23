@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TriagePanel, detailHtml, listAction, sectionsOf, startKey, stepKey, tagChars, visibleRows } from "../../assets/js/triage-panel.js";
+import { TriagePanel, detailHtml, sectionsOf, tagChars, visibleRows } from "../../assets/js/triage-panel.js";
 
 const entry = (id, extra = {}) => ({
   key: id, session_id: id, detail_id: id, name: id, host: "h1", project: "acme/a", stale: false, ...extra,
@@ -253,28 +253,6 @@ test("visible rows follow the drawn order, counting section titles and only the 
   assert.deepEqual(places(visibleRows(sections, new Set())), [["a", 1], ["alert", 2], ["b", 4]]);
   assert.deepEqual(places(visibleRows(sections, new Set(["a"]))), [["a", 1], ["quiet", 2], ["alert", 3], ["b", 5]]);
   assert.deepEqual(places(visibleRows([{ title: "", entries: [entry("a")] }], new Set())), [["a", 0]]);
-});
-
-test("the list opens on the focused terminal's row, else the last row used, else the first", () => {
-  const rows = visibleRows([{ title: "", entries: [entry("a"), entry("b", { terminal: "t2" }), entry("c")] }], new Set());
-  assert.equal(startKey(rows, "t2", "c"), "b");
-  assert.equal(startKey(rows, "t9", "c"), "c");
-  assert.equal(startKey(rows, null, "gone"), "a");
-  assert.equal(startKey([], "t2", "c"), "");
-});
-
-test("moving stops at either end, and a row that has gone restarts at the top", () => {
-  const rows = visibleRows([{ title: "", entries: [entry("a"), entry("b")] }], new Set());
-  assert.deepEqual([stepKey(rows, "a", 1), stepKey(rows, "b", 1), stepKey(rows, "a", -1)], ["b", "b", "a"]);
-  assert.equal(stepKey(rows, "gone", 1), "a");
-  assert.equal(stepKey([], "a", 1), "");
-});
-
-test("list keys take arrows or j and k, and leave other keys alone", () => {
-  assert.deepEqual(
-    ["up", "k", "down", "j", "enter", "right", "left", "escape", "x", "i", "q", "cmd-j"].map(listAction),
-    ["up", "up", "down", "down", "open", "more", "less", "leave", "remove", "detail", null, null],
-  );
 });
 
 const removable = (id, extra = {}) => entry(id, { remove_id: id, ...extra });

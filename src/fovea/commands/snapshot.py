@@ -529,20 +529,12 @@ def _list(args: argparse.Namespace) -> int:
 
 
 def _panel_texts(listing: Listing, screen: str) -> dict[str, str]:
-    flat = [_panel_row(r) for row in listing.rows for r in (row, *row.helpers)]
+    flat = [panel.named_row(r) for row in listing.rows for r in (row, *row.helpers)]
     texts = triage.row_texts(
         flat, screen, listing.data.settings, listing.default_settings, settings_for=listing.data.resolver.display,
         local_host=listing.host_id, now=listing.data.now,
     )
     return {panel.key_of(r): text for r, text in zip(flat, texts, strict=False)}
-
-
-def _panel_row(row: view.Row) -> view.Row:
-    """A governor has no goal of its own, so it is named for its project."""
-    if row.role != "governor":
-        return row
-    project = row.project.rpartition("/")[2]
-    return replace(row, goal=f"{project} Governor".strip())
 
 
 def panel_names(listing: Listing) -> dict[str, str]:

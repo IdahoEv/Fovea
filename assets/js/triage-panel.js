@@ -42,22 +42,6 @@ export function visibleRows(sections, expanded) {
   return rows;
 }
 
-// Where the keyboard starts: the session on screen, else where it was left.
-export function startKey(rows, terminal, previous) {
-  const at = (test) => rows.find(({ entry }) => test(entry))?.entry.key;
-  return at((e) => terminal && e.terminal === terminal) ?? at((e) => e.key === previous) ?? rows[0]?.entry.key ?? "";
-}
-
-export function stepKey(rows, key, delta) {
-  const from = rows.findIndex(({ entry }) => entry.key === key);
-  const to = from < 0 ? 0 : Math.min(Math.max(from + delta, 0), rows.length - 1);
-  return rows[to]?.entry.key ?? "";
-}
-
-const LIST_KEYS = { up: "up", k: "up", down: "down", j: "down", enter: "open", right: "more", left: "less", escape: "leave", x: "remove", i: "detail" };
-
-export const listAction = (keystroke) => LIST_KEYS[keystroke] ?? null;
-
 // In characters: each row lays out alone, so a shared column needs its width worked out here.
 export function tagChars(sections) {
   const widest = (entries) =>
@@ -276,27 +260,19 @@ export class TriagePanel {
     if (!current || !selected || !selected.runnable || current.busy) return false;
     current.busy = true;
     current.error = "";
-    const args = ["remove", current.entry.remove_id, "--host", current.entry.host, "--action", selected.action];
-    if (selected.confirm) args.push("--confirm", selected.confirm);
-    let result;
-    try {
-      result = await this.run(args);
-    } catch (e) {
-      result = { code: 1, stdout: "", stderr: String(e.message ?? e) };
-    }
+    const confirm = selected.confirm ? ["--confirm", selected.confirm] : [];
+    const result = await this.remove(current.entry, selected.action, ...confirm);
     if (this.confirmation !== current) return false;
     current.busy = false;
-    const lines = `${result.stderr ?? ""}\n${result.stdout ?? ""}`.trim().split("\n").filter(Boolean);
-    if (result.code === 0) {
-      const output = String(result.stdout ?? "").trim().split("\n").filter(Boolean);
+    if (result.ok) {
       this.confirmation = null;
       this.confirms++;
-      this.notice = { title: `${selected.label}: ${current.entry.name}`, lines: output.length ? output : [selected.label] };
+      this.notice = { title: `${selected.label}: ${current.entry.name}`, lines: result.output.length ? result.output : [selected.label] };
       await this.reload();
       return true;
     }
-    current.error = lines.join("\n") || `fovea remove failed (${result.code})`;
-    this.notice = { title: current.entry.name, lines: lines.length ? lines : [current.error] };
+    current.error = result.lines.join("\n");
+    this.notice = { title: current.entry.name, lines: result.lines };
     // Facts changed under a drop: show the fresh summary and its new digest instead.
     if (selected.action === "drop") {
       await this.loadPlan(this.confirms, current.entry, "drop");
@@ -305,21 +281,31 @@ export class TriagePanel {
     return false;
   }
 
-  async unhide(entry) {
+  // One `fovea remove` action: its stdout lines, and every line it printed for when it failed.
+  async remove(entry, action, ...extra) {
     let result;
     try {
-      result = await this.run(["remove", entry.remove_id, "--host", entry.host, "--action", "unhide"]);
+      result = await this.run(["remove", entry.remove_id, "--host", entry.host, "--action", action, ...extra]);
     } catch (e) {
       result = { code: 1, stdout: "", stderr: String(e.message ?? e) };
     }
-    const lines = `${result.stderr ?? ""}\n${result.stdout ?? ""}`.trim().split("\n").filter(Boolean);
-    if (result.code === 0) {
-      const output = String(result.stdout ?? "").trim().split("\n").filter(Boolean);
-      this.notice = { title: entry.name, lines: output.length ? output : ["unhidden"] };
-      await this.reload();
-      return true;
+    const split = (text) => text.trim().split("\n").filter(Boolean);
+    const lines = split(`${result.stderr ?? ""}\n${result.stdout ?? ""}`);
+    return {
+      ok: result.code === 0,
+      output: split(String(result.stdout ?? "")),
+      lines: lines.length ? lines : [`fovea remove failed (${result.code})`],
+    };
+  }
+
+  async unhide(entry) {
+    const result = await this.remove(entry, "unhide");
+    if (!result.ok) {
+      this.notice = { title: entry.name, lines: result.lines };
+      return false;
     }
-    this.notice = { title: entry.name, lines: lines.length ? lines : [`fovea remove failed (${result.code})`] };
-    return false;
+    this.notice = { title: entry.name, lines: result.output.length ? result.output : ["unhidden"] };
+    await this.reload();
+    return true;
   }
 }

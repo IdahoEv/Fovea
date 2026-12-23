@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from fovea.ui import hidden as ui_hidden
@@ -24,6 +25,14 @@ def _detail_id(row: Row, local_host: str) -> str:
     if row.kind == "helper":
         return row.session_id
     return row.workstream_id or row.session_id
+
+
+def named_row(row: Row) -> Row:
+    """A governor has no goal of its own, so it is named for its project."""
+    if row.role != "governor":
+        return row
+    project = row.project.rpartition("/")[2]
+    return replace(row, goal=f"{project} Governor".strip())
 
 
 def _tags(row: Row) -> list[str]:
