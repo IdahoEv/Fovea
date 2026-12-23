@@ -490,11 +490,34 @@ def test_finish_forwards_session_and_tool(
     monkeypatch.setattr("fovea.commands.remove.finish_cmd.finish_worktree", fake)
 
     rc, _, err = run_cli(
-        capsys, "remove", str(ws["id"]), "--action", "finish", "--session", "claude-abc", "--tool", "claude"
+        capsys, "remove", str(ws["id"]), "--action", "finish", "--session", "claude-abc", "--tool", "claude",
+        "--branch", BRANCH, "--ticket-closed",
     )
 
     assert rc == 0, err
     assert seen["path"] == wt and seen["session"] == "claude-abc" and seen["tool"] == "claude"
+    assert seen["branch"] == BRANCH and seen["ticket_closed"] is True
+
+
+def test_a_shortcut_ticketed_workstream_finishes_with_ticket_closed(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, states: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = make_worktree(repo, tmp_path)
+    ws = workstream_lc.create(
+        wt, slug="add widget", tickets=[{"provider": "shortcut", "id": "123", "title": "Add widget"}],
+        branch=BRANCH, origin="ticket", env=ENV,
+    )
+    workstream_lc.update(wt, lambda rec: {**rec, "stage": "done"}, env=ENV)
+    states[str(ws["id"])] = "not_running"
+    stub_landing(monkeypatch)
+
+    rc, out, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "finish")
+    assert rc == 3 and wt.is_dir()
+
+    rc, out, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "finish", "--ticket-closed")
+    assert rc == 0, err and out
+    assert not wt.exists()
 
 
 def test_a_row_that_returned_on_activity_does_not_hide_again_when_activity_clears(
@@ -516,9 +539,17 @@ def test_a_row_that_returned_on_activity_does_not_hide_again_when_activity_clear
 
     attention.raise_workstream(wt, cause="review-stalled", request="stuck", env=ENV)
     assert wsid in listed()
-    assert query.read_hidden() == {}
+    assert len(query.read_hidden()) == 1
 
     attention.clear_workstream(wt, cleared_by="human", resolution="dismissed", env=ENV)
+    assert wsid in listed()
+
+    other = add_session(repo, "a")
+    states[other] = "unknown"
+    rc, out, err = run_cli(capsys, "remove", other, "--action", "hide")
+    assert rc == 0, err and out
+    remaining = query.read_hidden()
+    assert all(not key.endswith(f":workstream:{wsid}") for key in remaining)
     assert wsid in listed()
 
 
@@ -526,16 +557,76 @@ def test_remote_commands_quote_paths_with_spaces(
     states: dict[str, str], capsys: pytest.CaptureFixture[str]
 ) -> None:
     done = "ws-000000000003"
+    main = "ws-000000000004"
     path = "/home/e/My Project/wt"
     store.write_cache_host(REMOTE, {
         "schema_version": 0, "host_id": REMOTE, "sessions": [], "running_checks": [],
-        "workstreams": [remote_workstream(done, "done", path)],
+        "workstreams": [
+            remote_workstream(done, "done", path),
+            remote_workstream(main, "wip", "/home/e/repo") | {"common_dir": "/home/e/repo/.git"},
+        ],
         "unlinked_worktrees": [{"path": "/home/e/My Project/loose", "branch": "loose", "repo": "/home/e/repo"}],
         "joins": [],
     })
 
     finished = plan(capsys, done, "--host", REMOTE[:8])
     dropped = plan(capsys, "/home/e/My Project/loose", "--host", REMOTE[:8])
+    main_checkout = plan(capsys, main, "--host", REMOTE[:8])
 
     assert choice(finished, "command")["command"] == "fovea finish --dir '/home/e/My Project/wt'"
     assert choice(dropped, "command")["command"] == "fovea drop '/home/e/My Project/loose'"
+    assert choice(main_checkout, "command")["command"] == f"fovea remove {main} --action forget"
+
+
+def test_hiding_a_helper_keeps_it_hidden_when_forget_unlinks_it(
+    repo: Path, states: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws = workstream_lc.create(
+        repo, slug="on main", tickets=[], branch="main", origin="request", env=ENV
+    )
+    helper = session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="h", cwd=str(repo)), env=ENV
+    ).record
+    sid = str(helper["id"])
+    session_lc.link(sid, str(ws["id"]), "helper", reason="created", env=ENV)
+    states[sid] = "unknown"
+
+    rc, out, err = run_cli(capsys, "remove", sid, "--action", "hide")
+    assert rc == 0, err and out
+    rc, out, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "forget")
+    assert rc == 0, err and out
+    assert "workstream_id" not in (query.read_session(sid) or {})
+
+    rc, out, err = run_cli(capsys, "list", "--no-refresh", "--json")
+    assert rc == 0, err
+    assert sid not in {str(e["session_id"]) for e in json.loads(out)["entries"]}
+
+    rc, out, err = run_cli(capsys, "remove", sid, "--action", "unhide")
+    assert rc == 0, err and out
+    rc, out, err = run_cli(capsys, "list", "--no-refresh", "--json")
+    assert rc == 0, err
+    assert sid in {str(e["session_id"]) for e in json.loads(out)["entries"]}
+
+
+def test_dropping_a_hidden_worktree_clears_its_hidden_entry_and_a_new_one_shows(
+    repo: Path, tmp_path: Path, no_github: None, states: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = make_worktree(repo, tmp_path, "loose")
+    projects.register_quietly(repo, ENV)
+
+    rc, out, err = run_cli(capsys, "remove", str(wt), "--action", "hide")
+    assert rc == 0, err and out
+    assert len(query.read_hidden()) == 1
+
+    found = plan(capsys, str(wt))
+    drop = choice(found, "drop")
+    rc, out, err = run_cli(capsys, "remove", str(wt), "--action", "drop", "--confirm", drop["confirm"])
+    assert rc == 0, err and out
+    assert query.read_hidden() == {}
+
+    git(repo, "worktree", "add", "-q", "-b", "fresh", str(wt))
+    projects.register_quietly(repo, ENV)
+    rc, out, err = run_cli(capsys, "list", "--no-refresh", "--json")
+    assert rc == 0, err
+    assert str(wt) in {str(e["path"]) for e in json.loads(out)["entries"] if e["kind"] == "worktree"}

@@ -176,3 +176,54 @@ def test_record_write_refuses_a_corrupt_hidden_file(state_root: Path) -> None:
 
     with pytest.raises(RecordError):
         write.set_hidden("h1:standalone:s", {"baseline": {}})
+
+
+def test_a_returned_row_stays_visible_after_its_activity_fields_revert() -> None:
+    value = row(revision="t1")
+    store = hide(value)
+    raised = row(
+        alerts=(alert(),), tags=("!",), status="waiting", status_since="2026-12-22T10:01:00Z", revision="t2"
+    )
+
+    assert not hidden.is_hidden(raised, store)
+    assert not hidden.is_hidden(row(revision="t2"), store)
+
+
+def test_a_hidden_row_stays_hidden_when_a_stale_host_returns_fresh_unchanged() -> None:
+    value = row()
+    store = hide(value)
+    stale = row(stale=True, read_at=NOW, status="unknown", last_activity="last seen idle")
+
+    assert hidden.is_hidden(stale, store)
+    assert hidden.is_hidden(value, store)
+
+
+def test_a_hidden_helper_stays_hidden_when_unlink_makes_it_standalone() -> None:
+    helper = row(kind="helper", session_id="claude-h", workstream_id="ws-0123456789ab", revision="t1")
+    store = hide(helper)
+    standalone = row(kind="standalone", session_id="claude-h", revision="t2")
+
+    assert hidden.row_key(helper) == hidden.row_key(standalone)
+    assert hidden.is_hidden(standalone, store)
+
+
+def test_a_different_branch_worktree_at_the_same_path_is_not_hidden() -> None:
+    first = row(kind="worktree", name="one", project="acme/a", path="/w/x", status="none")
+    store = hide(first)
+    second = row(kind="worktree", name="two", project="acme/a", path="/w/x", status="none")
+
+    assert not hidden.is_hidden(second, store)
+
+
+def test_clear_if_leaves_a_newer_hide_alone(state_root: Path) -> None:
+    value = row()
+    key = hidden.row_key(value)
+    hidden_lc.hide(key, hidden.baseline(value), env=ENV)
+    old = query.read_hidden()[key]
+    newer = hidden.baseline(row(summary="second"))
+    hidden_lc.hide(key, newer, env=ENV)
+
+    assert hidden_lc.clear_if(key, old, env=ENV) is False
+    assert query.read_hidden()[key]["baseline"] == newer
+    assert hidden_lc.clear_if(key, query.read_hidden()[key], env=ENV) is True
+    assert query.read_hidden() == {}

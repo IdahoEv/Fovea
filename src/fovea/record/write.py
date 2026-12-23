@@ -380,6 +380,20 @@ def clear_hidden(key: str, *, root: Path | None = None) -> bool:
     return True
 
 
+def clear_hidden_if(key: str, expected: Any, *, root: Path | None = None) -> bool:
+    """Clear one hidden row only if its stored entry is still the one a reader saw."""
+    target = paths.hidden_path(root)
+    if not target.exists():
+        return False
+    with file_lock(target.with_name(target.name + ".lock"), root=root):
+        data = _read_hidden_strict(target)
+        if data["hidden"].get(key) != expected:
+            return False
+        del data["hidden"][key]
+        atomic_write_json(target, data, root=root)
+    return True
+
+
 def write_pending_launch(worktree: str | Path, declaration: Record, *, root: Path | None = None) -> Path:
     """Write `<state-root>/worktrees/<hash>/fovea-pending-launch.json` under the worktree lock."""
     for key in ("tool", "created_at", "purpose_source"):

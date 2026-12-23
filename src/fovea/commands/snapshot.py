@@ -23,9 +23,7 @@ from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
 from fovea.contracts import AgentSessionFacts, TreeState
-from fovea.lifecycle import hidden as hidden_lc
 from fovea.lifecycle import session as session_lc
-from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
@@ -496,16 +494,7 @@ def build_listing(*, refresh: bool) -> Listing:
     )
     data = replace(data, memory=_memory_values(data))
     rows = _attach_list_memory(rows, data.memory, triage.host_label(host_id))
-    hidden = query.read_hidden()
-    flat = [r for row in rows for r in (row, *row.helpers)]
-    by_key = {ui_hidden.row_key(r): r for r in flat}
-    env = LifecycleEnv()
-    for key, entry in list(hidden.items()):
-        row = by_key.get(key)
-        if row is not None and not ui_hidden.is_hidden(row, {key: entry}):
-            hidden_lc.unhide(key, env=env)
-            del hidden[key]
-    return Listing(rows, data, host_id, default_settings, hidden)
+    return Listing(rows, data, host_id, default_settings, query.read_hidden())
 
 
 def _list(args: argparse.Namespace) -> int:

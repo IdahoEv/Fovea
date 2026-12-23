@@ -14,3 +14,7 @@ def hide(key: str, baseline: dict[str, Any], *, env: LifecycleEnv) -> None:
 
 def unhide(key: str, *, env: LifecycleEnv) -> bool:
     return record_write.clear_hidden(key, root=env.state_root)
+
+
+def clear_if(key: str, expected: Any, *, env: LifecycleEnv) -> bool:
+    return record_write.clear_hidden_if(key, expected, root=env.state_root)

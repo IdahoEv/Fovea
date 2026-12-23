@@ -29,7 +29,7 @@ Every row gets a gray × (red on hover) to the right of ⓘ. It opens a confirma
 | Worktree with no record | Hide | Drop |
 | Another host's row | Hide (on this machine only) | The command to run on that host |
 
-- **Hide** deletes nothing. Hidden rows are recorded in `<state-root>/hidden.json` on this machine and absent from the panel and `fovea list`. A hidden row returns on new activity, including a new `[!]`, or when the host goes from stale to fresh. The toolbar's `show hidden` toggle lists hidden rows (`fovea panel --show-hidden`) and unhides them.
+- **Hide** deletes nothing. Hidden rows are recorded in `<state-root>/hidden.json` on this machine and absent from the panel and `fovea list`. A hidden row returns on new activity, including a new `[!]`; going stale does not bring it back. The toolbar's `show hidden` toggle lists hidden rows (`fovea panel --show-hidden`) and unhides them.
 - **Dismiss** warns in the confirmation when the session is or may still be running.
 - **Drop** shows the full `fovea drop` summary (worktree, branches, PR, uncommitted and unpushed work) and sends its `--confirm <digest>`, so it refuses if the facts changed after the panel showed them; the panel then shows the fresh summary.
 - **Finish** runs `fovea finish` on the merged workstream.

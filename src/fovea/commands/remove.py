@@ -42,6 +42,8 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     )
     p.add_argument("--action", default="", help="hide, unhide, dismiss, drop, finish or forget")
     p.add_argument("--confirm", default="", metavar="DIGEST", help="The digest of a drop summary you approved")
+    p.add_argument("--branch", default="", help="Assert the checked-out branch is this one before finishing")
+    p.add_argument("--ticket-closed", action="store_true", help="Re-run finish after closing a Shortcut ticket by hand")
     runtime.add_session_args(p)
 
 
@@ -109,6 +111,11 @@ def _commands(row: Row) -> list[tuple[str, str]]:
     if row.kind in ("helper", "standalone") and row.session_id:
         return [("Dismiss on that host", f"fovea dismiss {shlex.quote(row.session_id)}")]
     if row.kind == "workstream":
+        if row.main_checkout and row.workstream_id:
+            return [(
+                "Forget on that host",
+                f"fovea remove {shlex.quote(row.workstream_id)} --action forget",
+            )]
         if row.done and row.path:
             return [("Finish on that host", f"fovea finish --dir {shlex.quote(row.path)}")]
         if row.workstream_id:
@@ -260,6 +267,17 @@ def _plan(row: Row, *, hidden: bool, local: bool, env: LifecycleEnv, caller: str
     }
 
 
+def _prune_hidden(listing: snapshot.Listing, env: LifecycleEnv) -> None:
+    flat = [r for row in listing.rows for r in (row, *row.helpers)]
+    by_key = {ui_hidden.row_key(r): r for r in flat}
+    local = f"{triage.host_label(listing.host_id)}:"
+    for key, entry in listing.hidden.items():
+        row = by_key.get(key)
+        diverged = row is not None and not ui_hidden.is_hidden(row, {key: entry})
+        if diverged or (row is None and key.startswith(local)):
+            hidden_lc.clear_if(key, entry, env=env)
+
+
 def _dismiss(row: Row, caller: str) -> int:
     record = query.read_session(row.session_id)
     if record is None:
@@ -315,7 +333,8 @@ def _finish(row: Row, args: argparse.Namespace) -> int:
         return runtime.fail(f"refusing to finish {row.workstream_id}: {problem}", REFUSED)
     out, err = io.StringIO(), io.StringIO()
     result = finish_cmd.finish_worktree(
-        Path(row.path), env=env, session=args.session, tool=args.tool,
+        Path(row.path), branch=args.branch, ticket_closed=args.ticket_closed, env=env,
+        session=args.session, tool=args.tool,
         reporter=finish_shared.Reporter(out, err),
     )
     stdout, stderr = out.getvalue().rstrip(), err.getvalue().rstrip()
@@ -384,20 +403,26 @@ def _remove(args: argparse.Namespace) -> int:
     env = runtime.lifecycle_env(args.dir)
     caller = str(args.session or runtime.env_caller_session_id())
     action = args.action
+    key = ui_hidden.row_key(row)
+    _prune_hidden(listing, env)
     if action == "hide":
-        hidden_lc.hide(ui_hidden.row_key(row), ui_hidden.baseline(row), env=env)
+        hidden_lc.hide(key, ui_hidden.baseline(row), env=env)
         print(f"hidden: {remove_id(row)}")
         return 0
     if action == "unhide":
-        removed = hidden_lc.unhide(ui_hidden.row_key(row), env=env)
+        removed = hidden_lc.unhide(key, env=env)
         print(f"unhidden: {remove_id(row)}" if removed else f"not hidden: {remove_id(row)}")
         return 0
     if action == "dismiss":
-        return _dismiss(row, caller)
-    if action == "drop":
-        return _drop(row, args)
-    if action == "finish":
-        return _finish(row, args)
-    if action == "forget":
-        return _forget(row, env)
-    return runtime.fail(f"unknown action {action}", REFUSED)
+        rc = _dismiss(row, caller)
+    elif action == "drop":
+        rc = _drop(row, args)
+    elif action == "finish":
+        rc = _finish(row, args)
+    elif action == "forget":
+        rc = _forget(row, env)
+    else:
+        return runtime.fail(f"unknown action {action}", REFUSED)
+    if rc == 0:
+        hidden_lc.unhide(key, env=env)
+    return rc

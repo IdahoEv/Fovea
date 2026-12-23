@@ -154,12 +154,13 @@ export class TriagePanel {
     return await this.loadPlan(asked, entry);
   }
 
-  async loadPlan(asked, entry) {
+  async loadPlan(asked, entry, preferred = "") {
     const args = ["remove", entry.remove_id, "--host", entry.host, "--plan"];
     try {
       const plan = JSON.parse(await this.fovea(args));
       if (asked !== this.confirms) return false;
-      const chosen = plan.choices.find((c) => c.default) ?? plan.choices[0];
+      const wanted = preferred ? plan.choices.find((c) => c.action === preferred && c.runnable) : null;
+      const chosen = wanted ?? plan.choices.find((c) => c.default) ?? plan.choices[0];
       this.confirmation = { entry, plan, choice: chosen ? chosen.action : "", error: "", busy: false };
       return true;
     } catch (e) {
@@ -185,8 +186,10 @@ export class TriagePanel {
   }
 
   closeRemove() {
+    if (this.confirmation?.busy) return false;
     this.confirms++;
     this.confirmation = null;
+    return true;
   }
 
   // A read already running may have missed a result; wait for it, then refresh after the action.
@@ -224,7 +227,7 @@ export class TriagePanel {
     this.notice = { title: current.entry.name, lines: lines.length ? lines : [current.error] };
     // Facts changed under a drop: show the fresh summary and its new digest instead.
     if (selected.action === "drop") {
-      await this.loadPlan(this.confirms, current.entry);
+      await this.loadPlan(this.confirms, current.entry, "drop");
       if (this.confirmation) this.confirmation.error = current.error;
     }
     return false;

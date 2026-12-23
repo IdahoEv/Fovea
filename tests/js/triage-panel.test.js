@@ -257,18 +257,47 @@ test("a non-runnable choice cannot be selected or confirmed", async () => {
 test("a refused drop shows its error and plans again with the fresh digest", async () => {
   const seen = [];
   const replies = [
-    ok({ id: "a", default: "drop", choices: [choice("drop", { default: true, confirm: "old123" })] }),
+    ok({
+      id: "a", default: "hide",
+      choices: [choice("hide", { default: true }), choice("drop", { confirm: "old123" })],
+    }),
     { code: 3, stdout: "", stderr: "refused: the summary above replaces the one you approved. --confirm new456\n" },
-    ok({ id: "a", default: "drop", choices: [choice("drop", { default: true, confirm: "new456" })] }),
+    ok({
+      id: "a", default: "hide",
+      choices: [choice("hide", { default: true }), choice("drop", { confirm: "new456" })],
+    }),
   ];
   const panel = new TriagePanel(async (args) => (seen.push(args.join(" ")), replies.shift()));
   await panel.openRemove(removable("a"));
+  assert.equal(panel.selectChoice("drop"), true);
   assert.equal(await panel.confirmRemove(), false);
   assert.equal(seen[1], "remove a --host h1 --action drop --confirm old123");
   assert.equal(seen[2], "remove a --host h1 --plan");
+  assert.equal(panel.selectedChoice().action, "drop");
   assert.equal(panel.selectedChoice().confirm, "new456");
   assert.match(panel.confirmation.error, /new456/);
   assert.match(panel.notice.lines[0], /refused/);
+});
+
+test("closing the confirmation is ignored while an action is running", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const opening = panel.openRemove(removable("a"));
+  calls[0].resolve(ok({ id: "a", default: "dismiss", choices: [choice("dismiss", { default: true })] }));
+  await opening;
+  const confirming = panel.confirmRemove();
+  await settle();
+  assert.deepEqual(commands(calls), ["remove a --host h1 --plan", "remove a --host h1 --action dismiss"]);
+  assert.equal(panel.closeRemove(), false);
+  assert.notEqual(panel.confirmation, null);
+  calls[1].resolve(ok("dismissed: a\n"));
+  await settle();
+  assert.equal(calls.length, 3);
+  assert.equal(commands(calls)[2], READ);
+  calls[2].resolve(ok(payload(removable("b"))));
+  assert.equal(await confirming, true);
+  assert.equal(panel.confirmation, null);
+  assert.deepEqual(panel.notice, { title: "Dismiss: a", lines: ["dismissed: a"] });
 });
 
 test("a failed non-drop action keeps the confirmation open with its error", async () => {
