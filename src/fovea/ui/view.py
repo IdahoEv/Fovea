@@ -442,6 +442,12 @@ def row_id(row: Row) -> str:
     return row.workstream_id or row.session_id
 
 
+def remove_id(row: Row) -> str:
+    if row.kind == "host":
+        return f"host:{row.host}"
+    return row_id(row)
+
+
 def disposition(row: Row, now: str) -> str:
     if row.status in ("working", "waiting", "idle"):
         return ""

@@ -264,7 +264,11 @@ def _workstream_name(entry: WorkstreamEntry) -> str:
     return f"{entry.id} ({workstream_lc.closed_title(entry.record)})"
 
 
-def _gather_for(kind: str, obj: Any, env: LifecycleEnv, check: session_lc.RunningCheck) -> Facts:
+def worktree_facts(path: Path, env: LifecycleEnv, check: session_lc.RunningCheck) -> Facts:
+    return _worktree_facts("worktree", f"wt-{path.name}", path.name, path, None, check, env)
+
+
+def gather_facts(kind: str, obj: Any, env: LifecycleEnv, check: session_lc.RunningCheck) -> Facts:
     if kind == "session":
         return Facts(
             kind="session",
@@ -306,7 +310,7 @@ def _gather_for(kind: str, obj: Any, env: LifecycleEnv, check: session_lc.Runnin
     return _worktree_facts("worktree", f"wt-{path.name}", path.name, path, None, check, env)
 
 
-def _digest(facts: Facts) -> str:
+def digest(facts: Facts) -> str:
     material = {
         "kind": facts.kind,
         "key": facts.key,
@@ -399,25 +403,25 @@ def _ask() -> bool:
 def _confirmed(facts: Facts, gather: Callable[[], Facts], args: argparse.Namespace) -> Facts | None:
     """The facts that were approved, or None when nothing was; nothing has changed either way."""
     for _ in range(MAX_ASKS):
-        digest = _digest(facts)
+        seen = digest(facts)
         print(render(facts))
         if args.unattended or (not args.confirm and not sys.stdin.isatty()):
             print(
-                f"refused: nothing changed; this process cannot ask. To approve this summary: --confirm {digest}"
+                f"refused: nothing changed; this process cannot ask. To approve this summary: --confirm {seen}"
             )
             return None
         if args.confirm:
-            if args.confirm == digest:
+            if args.confirm == seen:
                 return facts
             print(
-                f"refused: nothing changed; the summary above replaces the one you approved. --confirm {digest}"
+                f"refused: nothing changed; the summary above replaces the one you approved. --confirm {seen}"
             )
             return None
         if not _ask():
             print("not dropped")
             return None
         fresh = gather()
-        if _digest(fresh) == digest:
+        if digest(fresh) == seen:
             return fresh
         print("What would be dropped changed while you were deciding.")
         facts = fresh
@@ -692,7 +696,7 @@ def _other_host(ident: str, args: argparse.Namespace) -> int | None:
     return None
 
 
-def _worktree_match(ident: str, directory: str) -> Any | None:
+def worktree_match(ident: str, directory: str) -> Any | None:
     try:
         trees = git.list_worktrees(directory)
     except git.GitError:
@@ -723,7 +727,7 @@ def _drop(args: argparse.Namespace) -> int:
     host = query.load_host(env.state_root)
     target: tuple[str, Any] | None = targets.resolve(args.id, host, {}, args)
     if target is None:
-        match = _worktree_match(args.id, args.dir)
+        match = worktree_match(args.id, args.dir)
         if match is not None:
             target = _worktree_target(host, match)
         else:
@@ -742,7 +746,7 @@ def _drop(args: argparse.Namespace) -> int:
         return runtime.fail(f"{obj.id}: {obj.reason}; nothing here can be positively identified")
 
     def gather() -> Facts:
-        return _gather_for(kind, obj, env, check)
+        return gather_facts(kind, obj, env, check)
 
     facts = gather()
     if (

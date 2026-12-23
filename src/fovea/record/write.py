@@ -341,6 +341,45 @@ def destroy_workstream(
 PENDING_LAUNCH_TTL_SECONDS = 60
 
 
+def _read_hidden_strict(path: Path) -> Record:
+    try:
+        data = read_json(path)
+    except FileNotFoundError:
+        return {"schema_version": 0, "hidden": {}}
+    except (OSError, ValueError) as exc:
+        raise RecordError(f"{path}: unreadable hidden-rows file: {exc}") from exc
+    if not isinstance(data, dict):
+        raise RecordError(f"{path}: hidden-rows file is not a JSON object")
+    check_schema_version(data, "hidden")
+    hidden = data.get("hidden", {})
+    if not isinstance(hidden, dict):
+        raise RecordError(f"{path}: hidden-rows file 'hidden' is not an object")
+    return {"schema_version": 0, "hidden": dict(hidden)}
+
+
+def set_hidden(key: str, entry: Record, *, root: Path | None = None, now: str | None = None) -> None:
+    if not key:
+        raise ValueError("hidden row key must not be empty")
+    target = paths.hidden_path(root)
+    with file_lock(target.with_name(target.name + ".lock"), root=root):
+        data = _read_hidden_strict(target)
+        data["hidden"][key] = {**entry, "hidden_at": now or utc_now()}
+        atomic_write_json(target, data, root=root)
+
+
+def clear_hidden(key: str, *, root: Path | None = None) -> bool:
+    target = paths.hidden_path(root)
+    if not target.exists():
+        return False
+    with file_lock(target.with_name(target.name + ".lock"), root=root):
+        data = _read_hidden_strict(target)
+        if key not in data["hidden"]:
+            return False
+        del data["hidden"][key]
+        atomic_write_json(target, data, root=root)
+    return True
+
+
 def write_pending_launch(worktree: str | Path, declaration: Record, *, root: Path | None = None) -> Path:
     """Write `<state-root>/worktrees/<hash>/fovea-pending-launch.json` under the worktree lock."""
     for key in ("tool", "created_at", "purpose_source"):

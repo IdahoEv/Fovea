@@ -11,13 +11,35 @@ Fovea ships two herdr-app mods that only draw what `fovea` returns. A non-Claude
 
 | Surface | Command behind it | Behavior |
 |---|---|---|
-| `fovea` mod (palette: "Fovea Triage") | `fovea panel`, `fovea refresh`, `fovea show`, `fovea jump` | Same rows, urgency, freshness and helpers as `fovea list`. Changes no records. |
+| `fovea` mod (palette: "Fovea Triage") | `fovea panel`, `fovea refresh`, `fovea show`, `fovea jump`, `fovea remove` | Same rows, urgency, freshness and helpers as `fovea list`. Changes local state only through `fovea remove`. |
 | `fovea-footer` mod | `fovea footer --terminal` | Renders the `claude_statusline` template. Blank for Claude, stale remote data, or unless `ui.herdr.footer` is `true`. |
 | Jump | `fovea jump <id>` | Re-verifies the join on the owning host. Without one verified terminal it prints a reason and the resume or attach command. |
+| Row actions | `fovea remove <id> --plan` | Returns the row's choices and warnings as JSON; `fovea remove <id> --action <action>` runs one. |
+
+## Row actions
+
+Every row gets a gray × (red on hover) to the right of ⓘ. It opens a confirmation drawn from `fovea remove <id> --plan`; the panel only draws what the command returns.
+
+| Row | Default | Also offered |
+|---|---|---|
+| Standalone or helper session | Dismiss (stops it if needed, then deletes Fovea's record) | Hide |
+| Workstream, PR merged | Finish | Hide |
+| Workstream, unfinished | Hide | Drop |
+| Workstream on the main checkout | Forget (deletes the record and index entry only) | Hide |
+| Worktree with no record | Hide | Drop |
+| Another host's row | Hide (on this machine only) | The command to run on that host |
+
+- **Hide** deletes nothing. Hidden rows are recorded in `<state-root>/hidden.json` on this machine and absent from the panel and `fovea list`. A hidden row returns on new activity, including a new `[!]`, or when the host goes from stale to fresh. The toolbar's `show hidden` toggle lists hidden rows (`fovea panel --show-hidden`) and unhides them.
+- **Dismiss** warns in the confirmation when the session is or may still be running.
+- **Drop** shows the full `fovea drop` summary (worktree, branches, PR, uncommitted and unpushed work) and sends its `--confirm <digest>`, so it refuses if the facts changed after the panel showed them; the panel then shows the fresh summary.
+- **Finish** runs `fovea finish` on the merged workstream.
+- **Forget** is refused anywhere but the main checkout and leaves files, branches, PRs and session records untouched.
+- **Another host's row** offers no mutation: the panel hides the row locally and prints the owning-host command, never runs it. Remote mutations stay off.
 
 ## Why
 
 - One view model in Python keeps the panel and the terminal list from disagreeing.
+- The command decides which actions a row may take and carries the warnings, so the panel cannot offer a mutation the CLI refuses.
 - The statusline describes the pane's own agent, so it belongs inside that pane.
 
 ## Consequences
@@ -25,5 +47,6 @@ Fovea ships two herdr-app mods that only draw what `fovea` returns. A non-Claude
 - A pane has one header slot. With the footer in it, the pane loses its title header, and the M2 most-urgent-item header has to be a separate pane.
 - `fovea install` writes the mods and leaves the herdr-app layout alone.
 - To jump, the panel focuses the terminal's pane, or peeks at a terminal that has none. `agent.focus` reports success without showing a remote one.
+- Hidden rows and their activity baselines live in per-machine state, so hiding on one host never changes another host's list or records.
 - Codex daemon-mode and idle OpenCode terminals stay unjoined, so they get no footer and no jump.
 - Nothing sets the `fovea_launch` terminal label yet, so joins rely on the captured ID or the process match.

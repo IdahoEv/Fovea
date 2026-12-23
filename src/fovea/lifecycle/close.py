@@ -178,6 +178,25 @@ def close_sessions(
         )
 
 
+def forget_workstream(workstream_id: str, worktree: str, *, env: LifecycleEnv) -> None:
+    """Delete a workstream's record and index entry only: its checkout, branches, PRs and sessions stay."""
+    path = Path(worktree)
+    closed = (
+        workstream_lc.close(path, outcome="dropped", drop_reason="forgotten", env=env)
+        if worktree and path.is_dir()
+        else None
+    )
+    if closed is None:
+        record = query.read_last_good_record(worktree, workstream_id, root=env.state_root)
+        repo = workstream_lc.repo_of(path) if worktree else ""
+        workstream_lc.close_removed(
+            workstream_id, record, repo=repo, env=env, outcome="dropped", drop_reason="forgotten"
+        )
+    for session in query.list_sessions(env.state_root):
+        if session.get("workstream_id") == workstream_id and session.get("id"):
+            session_lc.unlink(str(session["id"]), reason="gone", env=env)
+
+
 def close_workstream(
     workstream_id: str,
     record: Record | None,

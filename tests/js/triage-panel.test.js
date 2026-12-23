@@ -182,3 +182,140 @@ test("closing the detail drops a show that is still running", async () => {
   assert.equal(await late, false);
   assert.equal(panel.detail, null);
 });
+
+const removable = (id, extra = {}) => entry(id, { remove_id: id, ...extra });
+const choice = (action, extra = {}) => ({
+  action, label: action[0].toUpperCase() + action.slice(1), default: false, runnable: true,
+  summary: "", warnings: [], confirm: "", command: "", ...extra,
+});
+
+test("show hidden toggles the panel read and back", async () => {
+  const seen = [];
+  const replies = [
+    ok(payload(removable("a"))),
+    ok(payload(removable("a"), removable("b", { hidden: true }))),
+    ok(payload(removable("a"))),
+  ];
+  const panel = new TriagePanel(async (args) => (seen.push(args.join(" ")), replies.shift()));
+  await panel.read();
+  assert.equal(await panel.toggleShowHidden(), true);
+  assert.equal(seen[1], "panel --no-refresh --show-hidden");
+  assert.deepEqual(titles(panel.sections()), [["", ["a", "b"]]]);
+  await panel.toggleShowHidden();
+  assert.equal(seen[2], "panel --no-refresh");
+  assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
+});
+
+test("opening a remove confirmation plans choices and preselects the default", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const opened = panel.openRemove(removable("a"));
+  assert.deepEqual(calls[0].args, ["remove", "a", "--host", "h1", "--plan"]);
+  calls[0].resolve(ok({
+    id: "a", default: "drop",
+    choices: [choice("hide"), choice("drop", { default: true, confirm: "abc123" })],
+  }));
+  assert.equal(await opened, true);
+  assert.equal(panel.confirmation.choice, "drop");
+  assert.equal(panel.selectedChoice().confirm, "abc123");
+  assert.equal(panel.selectChoice("hide"), true);
+  assert.equal(panel.selectChoice("missing"), false);
+  assert.equal(panel.confirmation.choice, "hide");
+});
+
+test("confirming sends the plan digest, closes, notes output, and refreshes the list", async () => {
+  const seen = [];
+  const replies = [
+    ok({ id: "a", default: "drop", choices: [choice("drop", { default: true, confirm: "abc123" })] }),
+    ok("dropped: a\ncleaned up\n"),
+    ok(payload(removable("b"))),
+  ];
+  const panel = new TriagePanel(async (args) => (seen.push(args.join(" ")), replies.shift()));
+  await panel.openRemove(removable("a"));
+  assert.equal(await panel.confirmRemove(), true);
+  assert.equal(seen[1], "remove a --host h1 --action drop --confirm abc123");
+  assert.equal(panel.confirmation, null);
+  assert.deepEqual(panel.notice, { title: "Drop: a", lines: ["dropped: a", "cleaned up"] });
+  assert.deepEqual(titles(panel.sections()), [["", ["b"]]]);
+});
+
+test("a non-runnable choice cannot be selected or confirmed", async () => {
+  const seen = [];
+  const panel = new TriagePanel(async (args) => {
+    seen.push(args.join(" "));
+    return ok({
+      id: "a", default: "command",
+      choices: [choice("command", { default: true, runnable: false, command: "fovea dismiss a" })],
+    });
+  });
+  await panel.openRemove(removable("a"));
+  assert.equal(panel.selectChoice("command"), false);
+  assert.equal(await panel.confirmRemove(), false);
+  assert.deepEqual(seen, ["remove a --host h1 --plan"]);
+});
+
+test("a refused drop shows its error and plans again with the fresh digest", async () => {
+  const seen = [];
+  const replies = [
+    ok({ id: "a", default: "drop", choices: [choice("drop", { default: true, confirm: "old123" })] }),
+    { code: 3, stdout: "", stderr: "refused: the summary above replaces the one you approved. --confirm new456\n" },
+    ok({ id: "a", default: "drop", choices: [choice("drop", { default: true, confirm: "new456" })] }),
+  ];
+  const panel = new TriagePanel(async (args) => (seen.push(args.join(" ")), replies.shift()));
+  await panel.openRemove(removable("a"));
+  assert.equal(await panel.confirmRemove(), false);
+  assert.equal(seen[1], "remove a --host h1 --action drop --confirm old123");
+  assert.equal(seen[2], "remove a --host h1 --plan");
+  assert.equal(panel.selectedChoice().confirm, "new456");
+  assert.match(panel.confirmation.error, /new456/);
+  assert.match(panel.notice.lines[0], /refused/);
+});
+
+test("a failed non-drop action keeps the confirmation open with its error", async () => {
+  const replies = [
+    ok({ id: "a", default: "dismiss", choices: [choice("dismiss", { default: true })] }),
+    { code: 1, stdout: "", stderr: "error: no session record a\n" },
+  ];
+  const panel = new TriagePanel(async () => replies.shift());
+  await panel.openRemove(removable("a"));
+  assert.equal(await panel.confirmRemove(), false);
+  assert.equal(panel.confirmation.error, "error: no session record a");
+  assert.equal(panel.notice.lines[0], "error: no session record a");
+});
+
+test("a superseded or closed plan never replaces the current confirmation", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const first = panel.openRemove(removable("a"));
+  panel.closeRemove();
+  calls[0].resolve(ok({ id: "a", default: "hide", choices: [choice("hide", { default: true })] }));
+  assert.equal(await first, false);
+  assert.equal(panel.confirmation, null);
+
+  const second = panel.openRemove(removable("a"));
+  const third = panel.openRemove(removable("b"));
+  calls[2].resolve(ok({ id: "b", default: "hide", choices: [choice("hide", { default: true })] }));
+  assert.equal(await third, true);
+  calls[1].resolve(ok({ id: "a", default: "drop", choices: [choice("drop", { default: true })] }));
+  assert.equal(await second, false);
+  assert.equal(panel.confirmation.entry.key, "b");
+  assert.equal(panel.confirmation.choice, "hide");
+});
+
+test("a failed plan leaves the error in the confirmation", async () => {
+  const panel = new TriagePanel(async () => failed("no row found\n"));
+  assert.equal(await panel.openRemove(removable("gone")), false);
+  assert.equal(panel.confirmation.error, "no row found");
+  assert.equal(panel.confirmation.plan, null);
+});
+
+test("unhide runs the action and refreshes the list", async () => {
+  const seen = [];
+  const replies = [ok("unhidden: a\n"), ok(payload(removable("a")))];
+  const panel = new TriagePanel(async (args) => (seen.push(args.join(" ")), replies.shift()));
+  assert.equal(await panel.unhide(removable("a", { hidden: true })), true);
+  assert.equal(seen[0], "remove a --host h1 --action unhide");
+  assert.deepEqual(panel.notice, { title: "a", lines: ["unhidden: a"] });
+  assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
+  assert.equal(seen[1], "panel --no-refresh");
+});

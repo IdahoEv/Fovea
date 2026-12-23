@@ -137,6 +137,10 @@ def host_bindings_path(root: Path | None = None) -> Path:
     return (root or state_root()) / "host-bindings.json"
 
 
+def hidden_path(root: Path | None = None) -> Path:
+    return (root or state_root()) / "hidden.json"
+
+
 def cache_pr_path(owner: str, repo: str, number: int, root: Path | None = None) -> Path:
     name = f"{_component(owner, 'owner')}__{_component(repo, 'repo')}__{number}.json"
     return (root or state_root()) / "cache" / "prs" / name
