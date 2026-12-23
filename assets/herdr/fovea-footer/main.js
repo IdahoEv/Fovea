@@ -7,6 +7,8 @@ import { checking, exec, panes, props, settings, terminals, theme, window as app
 const REFRESH_MS = 10000;
 const WITHOUT_FOOTER = ["claude", "shell"];
 const DEFAULT_FONT_SIZE = 14;
+// The proportional UI font looks smaller than the terminal's monospace at the same size.
+const SCALE = 1.1;
 const LIFT = 0.35;
 
 // The statusline's colors are too faint here; pulling them toward the foreground works light and dark.
@@ -65,7 +67,9 @@ export default class Footer extends View {
 
   render() {
     const t = theme();
-    const root = v_flex().size_full().justify_center().px(8).text_size(settings().font_size ?? DEFAULT_FONT_SIZE).overflow_hidden();
+    const size = (settings().font_size ?? DEFAULT_FONT_SIZE) * SCALE;
+    // A tight line height keeps both statusline lines inside the header.
+    const root = v_flex().size_full().justify_center().px(8).text_size(size).line_height(`${Math.round(size * 1.3)}px`).overflow_hidden();
     if (!this.lines.length) {
       const pane = panes().find((p) => p.pane === props()?.pane);
       return root.child(div().truncate().text_color(t.dim).child(pane?.title ?? ""));
