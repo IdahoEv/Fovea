@@ -157,6 +157,16 @@ test("losing the keyboard ends list mode, except to the dialog or detail text", 
   assert.equal(mode.lost(false), false);
 });
 
+test("losing the keyboard while the detail loads still redraws, to drop the key hints", () => {
+  const { mode, panel } = setup();
+  mode.enter();
+  mode.sync(true);
+  panel.showing = true;
+  assert.equal(mode.lost(false), true);
+  mode.sync(false);
+  assert.deepEqual([mode.lost(false), mode.active], [false, true]);
+});
+
 test("jumping away ends list mode", () => {
   const { mode } = setup();
   mode.enter();

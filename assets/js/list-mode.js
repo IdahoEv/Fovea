@@ -25,6 +25,7 @@ export class ListMode {
     this.opened = opened;
     this.host = host;
     this.active = false;
+    this.listing = false;
     this.cursor = "";
     this.from = "";
   }
@@ -47,18 +48,18 @@ export class ListMode {
 
   // Whether the list is being driven right now, ending list mode if the keyboard went elsewhere.
   sync(focused) {
-    const listing = this.active && focused;
+    this.listing = this.active && focused;
     // Selecting text in the detail moves focus inside the UI, where Esc must still work.
-    if (!listing && !this.covered()) this.active = false;
-    return listing;
+    if (!this.listing && !this.covered()) this.active = false;
+    return this.listing;
   }
 
   // True when a redraw is due to notice that the keyboard has gone.
   lost(focused) {
-    return this.active && !focused && !this.covered();
+    return this.listing && !focused;
   }
 
-  // Whether the dialog or the detail, read or still loading, is over the list.
+  // Whether the dialog or the detail, read or still loading, holds the list's keys.
   covered() {
     return this.panel.confirmation !== null || this.panel.detailOpen();
   }
