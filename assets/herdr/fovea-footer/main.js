@@ -2,10 +2,19 @@
 // Use it as a layout's pane `header` at the bottom; other panes show their title.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, exec, panes, props, terminals, theme, window as appWindow } from "herdr";
+import { checking, exec, panes, props, settings, terminals, theme, window as appWindow } from "herdr";
 
 const REFRESH_MS = 10000;
 const WITHOUT_FOOTER = ["claude", "shell"];
+const DEFAULT_FONT_SIZE = 14;
+const LIFT = 0.35;
+
+// The statusline's colors are too faint here; pulling them toward the foreground works light and dark.
+function lift(color, toward) {
+  const channel = (hex, i) => parseInt(hex.slice(i, i + 2), 16);
+  const mix = (i) => Math.round(channel(color, i) * (1 - LIFT) + channel(toward, i) * LIFT);
+  return `#${[1, 3, 5].map((i) => mix(i).toString(16).padStart(2, "0")).join("")}`;
+}
 
 export default class Footer extends View {
   init(_props, cx) {
@@ -48,7 +57,7 @@ export default class Footer extends View {
   }
 
   span(t, span, id) {
-    const text = div().flex_none().text_color(span.color ?? t.muted).child(span.text);
+    const text = div().flex_none().text_color(span.color ? lift(span.color, t.foreground) : t.foreground).child(span.text);
     if (span.bold) text.font_semibold();
     if (!span.link) return text;
     return text.id(id).cursor_pointer().on_click((_e, cx) => cx.open_url(span.link));
@@ -56,7 +65,7 @@ export default class Footer extends View {
 
   render() {
     const t = theme();
-    const root = v_flex().size_full().justify_center().px(8).text_size(11).overflow_hidden();
+    const root = v_flex().size_full().justify_center().px(8).text_size(settings().font_size ?? DEFAULT_FONT_SIZE).overflow_hidden();
     if (!this.lines.length) {
       const pane = panes().find((p) => p.pane === props()?.pane);
       return root.child(div().truncate().text_color(t.dim).child(pane?.title ?? ""));

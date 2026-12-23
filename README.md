@@ -83,7 +83,7 @@ With herdr-app installed, `fovea install` also writes two mods. Open the Triage 
 To show Codex, Antigravity and OpenCode statuslines under their panes, clone your herdr-app layout and give its terminal panes this header:
 
 ```json
-"header": { "content": { "mod": "fovea-footer" }, "height": 36, "position": "bottom", "reveal": "always" },
+"header": { "content": { "mod": "fovea-footer" }, "height": 44, "position": "bottom", "reveal": "always" },
 "lone": true
 ```
 
