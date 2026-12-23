@@ -267,7 +267,7 @@ export default class Triage extends View {
             ]
           : [],
       )
-      .child(div().w(36).flex_none().text_right().text_size(11).text_color(t.dim).child(entry.last_seen ?? ""))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(entry.last_seen ?? ""))
       .child(
         div()
           .size(16)
@@ -522,12 +522,18 @@ export default class Triage extends View {
                 .border_t_1()
                 .border_color(t.border)
                 .text_size(11)
-                .on_click((_e, cx) => {
-                  this.panel.notice = null;
-                  cx.notify();
-                })
-                .child(div().font_semibold().child(`${notice.title} (click to close)`))
-                .children(notice.lines.map((line) => div().child(line))),
+                .child(
+                  h_flex()
+                    .items_start()
+                    .child(div().flex_1().min_w(0).font_semibold().child(notice.title))
+                    .child(
+                      this.button(t, "close-notice", "× close", (cx) => {
+                        this.panel.notice = null;
+                        cx.notify();
+                      }),
+                    ),
+                )
+                .child(TextView.html("notice-text", detailHtml(notice.lines.map((text) => ({ text })))).selectable(true)),
             ]
           : [],
       )
