@@ -143,6 +143,30 @@ def test_unlinked_worktrees_are_told_apart_by_host_and_only_local_ones_have_deta
     assert entries[LOCAL[:8]]["label"] == ""
 
 
+def test_entries_name_their_remove_id_and_hidden_rows_filter_in_the_model() -> None:
+    from fovea.ui import hidden as ui_hidden
+
+    linked = {"workstream_id": "ws-0123456789ab"}
+    snap = snapshot(
+        LOCAL, [session("lead", role="lead", **linked), session("h", role="helper", **linked)],
+        workstreams=[workstream("ws-0123456789ab")],
+    )
+    rows = triage.build([snap], now=NOW, dir_exists=lambda _: True)
+    helper = rows[0].helpers[0]
+    helper_hidden = {ui_hidden.row_key(helper): {"baseline": ui_hidden.baseline(helper)}}
+
+    omitted = panel.model(rows, NOW, hidden=helper_hidden)
+    assert omitted["sections"][0]["entries"][0]["helpers"] == []
+    shown = panel.model(rows, NOW, hidden=helper_hidden, show_hidden=True)
+    helper_entry = shown["sections"][0]["entries"][0]["helpers"][0]
+    assert (helper_entry["hidden"], helper_entry["remove_id"]) == (True, "claude-h")
+
+    row_hidden = {ui_hidden.row_key(rows[0]): {"baseline": ui_hidden.baseline(rows[0])}}
+    assert panel.model(rows, NOW, hidden=row_hidden)["sections"] == []
+    [entry] = panel.model(rows, NOW, hidden=row_hidden, show_hidden=True)["sections"][0]["entries"]
+    assert (entry["hidden"], entry["remove_id"]) == (True, "ws-0123456789ab")
+
+
 def test_stale_entries_form_their_own_section_without_a_terminal() -> None:
     joins = [{"session_id": "claude-b", "terminal": "t3", "status": "working", "status_at": NOW}]
     found = model(

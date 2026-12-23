@@ -237,30 +237,35 @@ def ensure_stopped(
     return 0
 
 
+def dismiss_session(record: dict[str, Any], *, caller_id: str = "", force: bool = False) -> int:
+    rc = ensure_stopped(record, caller_id=caller_id, force=force)
+    if rc != 0:
+        return rc
+    sid = str(record.get("id", ""))
+    rec_cwd = record.get("cwd")
+    cwd = rec_cwd if isinstance(rec_cwd, str) and rec_cwd and Path(rec_cwd).is_dir() else "."
+    env = runtime.lifecycle_env(cwd)
+    current = query.read_session(sid)
+    if current is None:
+        print(f"dismissed: {sid}")
+        return 0
+    cleared = attention.clear_session(sid, cleared_by="destroyed", resolution="cancelled", env=env)
+    if current.get("workstream_id"):
+        session_lc.unlink(sid, reason="gone", env=env)
+    session_lc.destroy(sid, env=env)
+    print(f"dismissed: {sid}" + (f" ({len(cleared)} alert(s) cleared)" if cleared else ""))
+    return 0
+
+
 def handle_dismiss(args: argparse.Namespace) -> int:
     record = query.read_session(args.id)
     if record is None:
         return runtime.fail(f"no session record {args.id}")
-    rc = ensure_stopped(
+    return dismiss_session(
         record,
         caller_id=str(args.session or runtime.env_caller_session_id()),
         force=args.force,
     )
-    if rc != 0:
-        return rc
-    rec_cwd = record.get("cwd")
-    cwd = rec_cwd if isinstance(rec_cwd, str) and rec_cwd and Path(rec_cwd).is_dir() else "."
-    env = runtime.lifecycle_env(cwd)
-    current = query.read_session(args.id)
-    if current is None:
-        print(f"dismissed: {args.id}")
-        return 0
-    cleared = attention.clear_session(args.id, cleared_by="destroyed", resolution="cancelled", env=env)
-    if current.get("workstream_id"):
-        session_lc.unlink(args.id, reason="gone", env=env)
-    session_lc.destroy(args.id, env=env)
-    print(f"dismissed: {args.id}" + (f" ({len(cleared)} alert(s) cleared)" if cleared else ""))
-    return 0
 
 
 def handle(args: argparse.Namespace) -> int:

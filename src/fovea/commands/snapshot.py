@@ -29,6 +29,7 @@ from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.settings.layers import SettingsContext, load_context
 from fovea.ui import detail, join, panel, screens, templates, triage, view
+from fovea.ui import hidden as ui_hidden
 from fovea.ui import snapshot as ui_snapshot
 
 SESSION_ID_RE = re.compile(r"^(?:claude|opencode|codex|agy)-[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
@@ -459,6 +460,7 @@ class Listing:
     data: Gathered
     host_id: str
     default_settings: SettingsContext | None
+    hidden: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def build_listing(*, refresh: bool) -> Listing:
@@ -492,13 +494,15 @@ def build_listing(*, refresh: bool) -> Listing:
     )
     data = replace(data, memory=_memory_values(data))
     rows = _attach_list_memory(rows, data.memory, triage.host_label(host_id))
-    return Listing(rows, data, host_id, default_settings)
+    return Listing(rows, data, host_id, default_settings, query.read_hidden())
 
 
 def _list(args: argparse.Namespace) -> int:
     listing = build_listing(refresh=not args.no_refresh)
     data, host_id, default_settings = listing.data, listing.host_id, listing.default_settings
-    rows = triage.filter_rows(listing.rows, project=args.project, host=args.host)
+    rows = triage.filter_rows(
+        ui_hidden.visible_rows(listing.rows, listing.hidden), project=args.project, host=args.host
+    )
     if args.json:
         print(json.dumps({"read_at": data.now, "entries": [r.to_dict() for r in rows]}, indent=2))
         return 0
