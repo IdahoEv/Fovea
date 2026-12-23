@@ -95,7 +95,10 @@ def _actions(row: Row, *, local: bool, hidden: bool, main: bool) -> list[str]:
         if main:
             actions = ["forget", "hide"]
         elif row.done:
-            actions = ["finish", "hide"]
+            if row.shortcut_tickets:
+                actions = ["finish-closed", "finish", "hide"]
+            else:
+                actions = ["finish", "hide"]
         else:
             actions = ["hide", "drop"]
     elif row.kind == "worktree":
@@ -117,7 +120,8 @@ def _commands(row: Row) -> list[tuple[str, str]]:
                 f"fovea remove {shlex.quote(row.workstream_id)} --action forget",
             )]
         if row.done and row.path:
-            return [("Finish on that host", f"fovea finish --dir {shlex.quote(row.path)}")]
+            flag = " --ticket-closed" if row.shortcut_tickets else ""
+            return [("Finish on that host", f"fovea finish --dir {shlex.quote(row.path)}{flag}")]
         if row.workstream_id:
             return [("Drop on that host", f"fovea drop {shlex.quote(row.workstream_id)}")]
     if row.kind == "worktree" and row.path:
@@ -215,8 +219,9 @@ def _choice(row: Row, action: str, *, env: LifecycleEnv, caller: str) -> dict[st
         choice["summary"] = drop_cmd.render(facts)
         choice["confirm"] = drop_cmd.digest(facts)
         return choice
-    if action == "finish":
-        choice = _choice_dict("finish", "Finish")
+    if action in ("finish", "finish-closed"):
+        progress = "Finish (ticket closed)" if action == "finish-closed" else "Finish"
+        choice = _choice_dict(action, progress)
         problem = _finish_problem(row, env)
         if problem:
             choice["runnable"] = False
@@ -226,6 +231,10 @@ def _choice(row: Row, action: str, *, env: LifecycleEnv, caller: str) -> dict[st
             f"Finish workstream {row.workstream_id}: close its tickets and record, pull the base, "
             "and remove its worktree and branch."
         )
+        if action == "finish-closed":
+            choice["warnings"] = [
+                "Close its Shortcut tickets by hand first; finishing does not close them from the panel."
+            ]
         return choice
     if action == "forget":
         choice = _choice_dict("forget", "Forget")
@@ -253,8 +262,9 @@ def _plan(row: Row, *, hidden: bool, local: bool, env: LifecycleEnv, caller: str
             choice["summary"] = f"Nothing changes on this machine; run this on host {row.host}:"
             choice["command"] = command
             choices.append(choice)
-    for index, choice in enumerate(choices):
-        choice["default"] = index == 0
+    default = next((choice for choice in choices if choice["runnable"]), choices[0] if choices else None)
+    for choice in choices:
+        choice["default"] = choice is default
     return {
         "id": remove_id(row),
         "host": row.host,
@@ -262,7 +272,7 @@ def _plan(row: Row, *, hidden: bool, local: bool, env: LifecycleEnv, caller: str
         "kind": row.kind,
         "name": row.name,
         "hidden": hidden,
-        "default": actions[0],
+        "default": default["action"] if default else "",
         "choices": choices,
     }
 
@@ -270,11 +280,11 @@ def _plan(row: Row, *, hidden: bool, local: bool, env: LifecycleEnv, caller: str
 def _prune_hidden(listing: snapshot.Listing, env: LifecycleEnv) -> None:
     flat = [r for row in listing.rows for r in (row, *row.helpers)]
     by_key = {ui_hidden.row_key(r): r for r in flat}
-    local = f"{triage.host_label(listing.host_id)}:"
+    local = triage.host_label(listing.host_id)
     for key, entry in listing.hidden.items():
         row = by_key.get(key)
         diverged = row is not None and not ui_hidden.is_hidden(row, {key: entry})
-        if diverged or (row is None and key.startswith(local)):
+        if diverged or (row is None and ui_hidden.owner_host(entry) == local):
             hidden_lc.clear_if(key, entry, env=env)
 
 
@@ -326,14 +336,14 @@ def _drop(row: Row, args: argparse.Namespace) -> int:
     return 0
 
 
-def _finish(row: Row, args: argparse.Namespace) -> int:
+def _finish(row: Row, args: argparse.Namespace, *, ticket_closed: bool = False) -> int:
     env = runtime.lifecycle_env(row.path or args.dir)
     problem = _finish_problem(row, env)
     if problem:
         return runtime.fail(f"refusing to finish {row.workstream_id}: {problem}", REFUSED)
     out, err = io.StringIO(), io.StringIO()
     result = finish_cmd.finish_worktree(
-        Path(row.path), branch=args.branch, ticket_closed=args.ticket_closed, env=env,
+        Path(row.path), branch=args.branch, ticket_closed=args.ticket_closed or ticket_closed, env=env,
         session=args.session, tool=args.tool,
         reporter=finish_shared.Reporter(out, err),
     )
@@ -419,6 +429,8 @@ def _remove(args: argparse.Namespace) -> int:
         rc = _drop(row, args)
     elif action == "finish":
         rc = _finish(row, args)
+    elif action == "finish-closed":
+        rc = _finish(row, args, ticket_closed=True)
     elif action == "forget":
         rc = _forget(row, env)
     else:

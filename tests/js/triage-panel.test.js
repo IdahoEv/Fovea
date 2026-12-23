@@ -300,6 +300,37 @@ test("closing the confirmation is ignored while an action is running", async () 
   assert.deepEqual(panel.notice, { title: "Dismiss: a", lines: ["dismissed: a"] });
 });
 
+test("a non-runnable default is skipped for the first runnable choice", async () => {
+  const panel = new TriagePanel(async () => ok({
+    id: "a", default: "finish",
+    choices: [choice("finish", { default: true, runnable: false }), choice("hide")],
+  }));
+  await panel.openRemove(removable("a"));
+  assert.equal(panel.confirmation.choice, "hide");
+  assert.equal(panel.selectedChoice().runnable, true);
+});
+
+test("a shortcut-ticketed workstream finishes with the finish-closed choice", async () => {
+  const seen = [];
+  const replies = [
+    ok({
+      id: "a", default: "finish-closed",
+      choices: [
+        choice("finish-closed", { default: true, label: "Finish (ticket closed)" }),
+        choice("finish"),
+        choice("hide"),
+      ],
+    }),
+    ok("Finished\n"),
+    ok(payload(removable("b"))),
+  ];
+  const panel = new TriagePanel(async (args) => (seen.push(args.join(" ")), replies.shift()));
+  await panel.openRemove(removable("a"));
+  assert.equal(await panel.confirmRemove(), true);
+  assert.equal(seen[1], "remove a --host h1 --action finish-closed");
+  assert.deepEqual(titles(panel.sections()), [["", ["b"]]]);
+});
+
 test("a failed non-drop action keeps the confirmation open with its error", async () => {
   const replies = [
     ok({ id: "a", default: "dismiss", choices: [choice("dismiss", { default: true })] }),

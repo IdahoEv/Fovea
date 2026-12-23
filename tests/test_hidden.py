@@ -227,3 +227,10 @@ def test_clear_if_leaves_a_newer_hide_alone(state_root: Path) -> None:
     assert query.read_hidden()[key]["baseline"] == newer
     assert hidden_lc.clear_if(key, query.read_hidden()[key], env=ENV) is True
     assert query.read_hidden() == {}
+
+
+def test_baseline_records_the_owning_host_for_local_pruning() -> None:
+    value = row(host="h1")
+
+    assert hidden.owner_host({"baseline": hidden.baseline(value)}) == "h1"
+    assert hidden.owner_host({}) == ""

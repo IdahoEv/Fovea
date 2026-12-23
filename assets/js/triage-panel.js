@@ -160,7 +160,8 @@ export class TriagePanel {
       const plan = JSON.parse(await this.fovea(args));
       if (asked !== this.confirms) return false;
       const wanted = preferred ? plan.choices.find((c) => c.action === preferred && c.runnable) : null;
-      const chosen = wanted ?? plan.choices.find((c) => c.default) ?? plan.choices[0];
+      const chosen = wanted ?? plan.choices.find((c) => c.default && c.runnable)
+        ?? plan.choices.find((c) => c.runnable) ?? plan.choices.find((c) => c.default) ?? plan.choices[0];
       this.confirmation = { entry, plan, choice: chosen ? chosen.action : "", error: "", busy: false };
       return true;
     } catch (e) {

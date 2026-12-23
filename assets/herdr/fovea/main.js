@@ -266,7 +266,9 @@ export default class Triage extends View {
       h_flex().gap(6).items_center().children(
         plan.choices.map((option) => {
           if (!option.runnable) {
-            return div().px(6).py(3).rounded(4).text_color(t.dim).child(option.label);
+            const warnings = (option.warnings ?? []).join(" ");
+            const text = warnings ? `${option.label}: ${warnings}` : option.label;
+            return div().px(6).py(3).rounded(4).text_color(t.dim).child(text);
           }
           const active = selected?.action === option.action;
           return div()

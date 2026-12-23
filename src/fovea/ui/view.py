@@ -108,6 +108,7 @@ class Row:
     helpers: tuple[Row, ...] = field(default_factory=tuple)
     revision: str = ""
     main_checkout: bool = False
+    shortcut_tickets: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -602,6 +603,11 @@ def workstream_row(
     if lead_purpose:
         row_tags.append(lead_purpose)
     helpers = [s for s in linked if s is not lead]
+    raw_tickets = record.get("tickets")
+    tickets: list[Any] = raw_tickets if isinstance(raw_tickets, list) else []
+    shortcut_tickets = any(
+        isinstance(t, dict) and str(t.get("provider", "")) == "shortcut" for t in tickets
+    )
     helper_rows = tuple(
         helper_row(
             h, running.get(str(h.get("id")), UNKNOWN), now,
@@ -641,6 +647,7 @@ def workstream_row(
         helpers=helper_rows,
         revision=record_revision(record) if record else "",
         main_checkout=_main_checkout(entry.path, entry.common_dir),
+        shortcut_tickets=shortcut_tickets,
         **usage,
     )
 

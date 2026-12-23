@@ -464,7 +464,8 @@ def test_a_finish_that_would_do_nothing_is_unavailable_and_refused(
     found = plan(capsys, str(ws["id"]))
     finish = choice(found, "finish")
 
-    assert found["default"] == "finish" and finish["runnable"] is False
+    assert found["default"] == "hide" and finish["runnable"] is False
+    assert choice(found, "hide")["default"] is True
     assert "Finish unavailable" in finish["warnings"][0]
     rc, _, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "finish")
     assert rc == 3 and "not a git worktree" in err
@@ -512,10 +513,15 @@ def test_a_shortcut_ticketed_workstream_finishes_with_ticket_closed(
     states[str(ws["id"])] = "not_running"
     stub_landing(monkeypatch)
 
+    found = plan(capsys, str(ws["id"]))
+    assert found["default"] == "finish-closed"
+    assert actions(found) == ["finish-closed", "finish", "hide"]
+    assert "Close its Shortcut tickets" in choice(found, "finish-closed")["warnings"][0]
+
     rc, out, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "finish")
     assert rc == 3 and wt.is_dir()
 
-    rc, out, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "finish", "--ticket-closed")
+    rc, out, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "finish-closed")
     assert rc == 0, err and out
     assert not wt.exists()
 

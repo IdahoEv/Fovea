@@ -20,6 +20,11 @@ def row_key(row: Row) -> str:
     return f"{row.host}:session:{row.session_id}"
 
 
+def owner_host(entry: Mapping[str, Any]) -> str:
+    base = entry.get("baseline")
+    return str(base.get("host", "")) if isinstance(base, Mapping) else ""
+
+
 def _alert_fact(alert: Alert) -> list[str]:
     return [alert.wait_id, alert.cause, alert.request, alert.since]
 
@@ -27,6 +32,7 @@ def _alert_fact(alert: Alert) -> list[str]:
 def baseline(row: Row) -> dict[str, Any]:
     """What the row showed when it was hidden; any later change counts as new activity."""
     return {
+        "host": row.host,
         "kind": row.kind,
         "name": row.name,
         "project": row.project,
