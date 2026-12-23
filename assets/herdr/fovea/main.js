@@ -1,5 +1,5 @@
 // The Fovea Triage List in herdr. `fovea panel` decides rows, order and text, `triage-panel.js` keeps the
-// state, and this draws it. It changes no work and no records.
+// state, and this draws it. Rows can be hidden; the × writes only through `fovea remove`.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, ScrollHandle, TextView, v_flex } from "gpui-base";
 import { checking, exec, focused, nextCommand, panes, props, run, settings, spaces, theme, window as appWindow } from "herdr";
@@ -96,6 +96,7 @@ export default class Triage extends View {
     const now = focused();
     if (now?.pane) this.from = now.pane;
     this.panel.closeDetail();
+    this.panel.closeRemove();
     this.cursor = startKey(this.rows(), now?.terminal, this.cursor);
     this.reveal();
     this.handle.focus();
@@ -114,6 +115,11 @@ export default class Triage extends View {
     const action = listAction(keystroke);
     if (!action) return;
     cx.stop_propagation();
+    if (this.panel.confirmation !== null) {
+      if (action === "leave") this.panel.closeRemove();
+      cx.notify();
+      return;
+    }
     const rows = this.rows();
     const entry = rows.find((r) => r.entry.key === this.cursor)?.entry;
     if (action === "up" || action === "down") {
@@ -147,6 +153,20 @@ export default class Triage extends View {
     });
   }
 
+  openRemove(entry, cx) {
+    cx.spawn(async (cx) => {
+      await this.panel.openRemove(entry);
+      cx.notify();
+    });
+  }
+
+  unhide(entry, cx) {
+    cx.spawn(async (cx) => {
+      await this.panel.unhide(entry);
+      cx.notify();
+    });
+  }
+
   button(t, id, label, onClick) {
     return div()
       .id(id)
@@ -162,6 +182,21 @@ export default class Triage extends View {
       .child(label);
   }
 
+  removeButton(t, id, onClick) {
+    return div()
+      .id(id)
+      .px(4)
+      .rounded(4)
+      .text_color(t.dim)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.blocked))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        onClick(cx);
+      })
+      .child("×");
+  }
+
   statusGlyph(t, state) {
     if (state === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
     if (state === "waiting" || state === "blocked") return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
@@ -174,7 +209,7 @@ export default class Triage extends View {
     const helpers = entry.helpers ?? [];
     const open = this.expanded.has(entry.key);
     const shown = shownHelpers(entry, this.expanded);
-    const color = entry.needs_you ? t.blocked : entry.stale || entry.done ? t.dim : t.foreground;
+    const color = entry.needs_you ? t.blocked : entry.stale || entry.done || entry.hidden ? t.dim : t.foreground;
     const id = `${path}:${entry.key}`;
     const pic = agentIcon(entry, 16, t.foreground);
     const glyphIcon = GLYPH_ICONS[entry.kind];
@@ -225,7 +260,13 @@ export default class Triage extends View {
           .when(Boolean(entry.status), (el) => el.tooltip(entry.status))
           .child(this.statusGlyph(t, entry.state)),
       )
-      .children(entry.detail_id ? [this.button(t, `d-${id}`, "ⓘ", (cx) => this.show(entry, cx))] : []);
+      .children(
+        entry.hidden
+          ? [this.button(t, `un-${id}`, "unhide", (cx) => this.unhide(entry, cx))]
+          : [],
+      )
+      .children(entry.detail_id ? [this.button(t, `d-${id}`, "ⓘ", (cx) => this.show(entry, cx))] : [])
+      .children(entry.remove_id ? [this.removeButton(t, `rm-${id}`, (cx) => this.openRemove(entry, cx))] : []);
     const detail = entry.detail ?? "";
     const row = v_flex()
       .id(`e-${id}`)
@@ -267,7 +308,117 @@ export default class Triage extends View {
           this.showDetail = !this.showDetail;
           cx.notify();
         }),
+      )
+      .child(
+        this.button(t, "hidden", `show hidden: ${this.panel.showHidden ? "on" : "off"}`, (cx) => {
+          cx.spawn(async (cx) => {
+            await this.panel.toggleShowHidden();
+            cx.notify();
+          });
+        }),
       );
+  }
+
+  removeHeader(t) {
+    const { entry } = this.panel.confirmation;
+    return h_flex()
+      .px(8)
+      .py(4)
+      .gap(6)
+      .items_center()
+      .child(
+        this.button(t, "rm-back", "← list", (cx) => {
+          this.panel.closeRemove();
+          cx.notify();
+        }),
+      )
+      .child(div().font_semibold().child(entry.name ?? ""));
+  }
+
+  removeBody(t) {
+    const confirmation = this.panel.confirmation;
+    const plan = confirmation.plan;
+    const body = v_flex().id("remove").flex_1().min_h(0).overflow_y_scroll().px(10).py(6).gap(6).text_size(12);
+    if (!plan) {
+      return body.child(div().text_color(t.blocked).child(confirmation.error || "Reading…"));
+    }
+    const selected = this.panel.selectedChoice();
+    body.child(
+      h_flex().gap(6).items_center().children(
+        plan.choices.map((option) => {
+          if (!option.runnable) {
+            const warnings = (option.warnings ?? []).join(" ");
+            const text = warnings ? `${option.label}: ${warnings}` : option.label;
+            return div().px(6).py(3).rounded(4).text_color(t.dim).child(text);
+          }
+          const active = selected?.action === option.action;
+          return div()
+            .id(`rm-choice-${option.action}`)
+            .px(8)
+            .py(3)
+            .rounded(4)
+            .cursor_pointer()
+            .text_color(active ? t.foreground : t.muted)
+            .when(active, (el) => el.bg(t.hover).font_semibold())
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => {
+              this.panel.selectChoice(option.action);
+              cx.notify();
+            })
+            .child(option.label);
+        }),
+      ),
+    );
+    for (const option of plan.choices.filter((c) => !c.runnable && c.command)) {
+      body.child(div().text_color(t.muted).child(`${option.summary} ${option.command}`));
+    }
+    if (confirmation.error) {
+      body.children(
+        confirmation.error.split("\n").map((line) => div().text_color(t.blocked).child(line)),
+      );
+    }
+    if (selected) {
+      body.children((selected.warnings ?? []).map((line) => div().text_color(t.blocked).child(line)));
+      if (selected.summary) {
+        body.child(
+          v_flex()
+            .gap(1)
+            .border_t_1()
+            .border_color(t.border)
+            .pt(4)
+            .children(selected.summary.split("\n").map((line) => div().child(line || " "))),
+        );
+      }
+    }
+    const actions = h_flex().gap(6).items_center();
+    if (selected?.runnable) {
+      actions.child(
+        div()
+          .id("rm-confirm")
+          .px(10)
+          .py(4)
+          .rounded(4)
+          .cursor_pointer()
+          .bg(t.hover)
+          .font_semibold()
+          .text_color(t.foreground)
+          .hover((s) => s.bg(t.blocked).text_color(t.foreground))
+          .on_click((_e, cx) => {
+            cx.spawn(async (cx) => {
+              await this.panel.confirmRemove();
+              cx.notify();
+            });
+          })
+          .child(confirmation.busy ? "Working…" : `Confirm ${selected.label}`),
+      );
+    }
+    actions.child(
+      this.button(t, "rm-cancel", "Cancel", (cx) => {
+        this.panel.closeRemove();
+        cx.notify();
+      }),
+    );
+    return body.child(actions);
   }
 
   body(t) {
@@ -307,6 +458,9 @@ export default class Triage extends View {
     if (this.rail) return root;
     const { detail, notice } = this.panel;
     const error = this.panel.error || this.panel.refreshError;
+    if (this.panel.confirmation !== null) {
+      return root.child(this.removeHeader(t)).child(this.removeBody(t));
+    }
     if (detail !== null) {
       return root
         .child(

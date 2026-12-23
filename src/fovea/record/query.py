@@ -175,6 +175,20 @@ def list_readings(root: Path | None = None) -> dict[str, dict[str, Any]]:
     return out
 
 
+def read_hidden(root: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Rows hidden on this machine, keyed by the row's stable key. Unreadable entries count as nothing hidden."""
+    try:
+        data = _read_object(paths.hidden_path(root))
+    except UnreadableRecord:
+        return {}
+    if data is None or data.get("schema_version") != SCHEMA_VERSION:
+        return {}
+    raw = data.get("hidden")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): v for k, v in raw.items() if isinstance(v, dict) and k}
+
+
 def read_cache_host(host_id: str, root: Path | None = None) -> dict[str, Any] | None:
     return _read_optional(paths.cache_host_path(host_id, root))
 
