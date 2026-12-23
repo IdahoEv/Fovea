@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TriagePanel, detailHtml, sectionsOf } from "../../assets/js/triage-panel.js";
+import { TriagePanel, detailHtml, sectionsOf, tagChars } from "../../assets/js/triage-panel.js";
 
 const entry = (id, extra = {}) => ({
   key: id, session_id: id, detail_id: id, name: id, host: "h1", project: "acme/a", stale: false, ...extra,
@@ -209,4 +209,14 @@ test("detail HTML puts neighbouring pairs in one table and escapes every value",
       "<p>session s</p>" +
       "<table><tr><td>id</td><td>s</td></tr></table>",
   );
+});
+
+test("the tags column is as wide as the longest tags of any row, helpers included", () => {
+  const sections = [
+    { entries: [entry("a", { tags: "[WIP]" }), entry("b", { helpers: [entry("h", { tags: "[L2✓ G1][PR]" })] })] },
+    { entries: [entry("c", { tags: "" })] },
+  ];
+
+  assert.equal(tagChars(sections), 12);
+  assert.equal(tagChars([]), 0);
 });

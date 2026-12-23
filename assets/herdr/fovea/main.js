@@ -2,13 +2,18 @@
 // state, and this draws it. It changes no work and no records.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, TextView, v_flex } from "gpui-base";
-import { checking, exec, panes, run, theme, window as appWindow } from "herdr";
-import { detailHtml, TriagePanel } from "./triage-panel.js";
+import { checking, exec, panes, props, run, settings, theme, window as appWindow } from "herdr";
+import { detailHtml, tagChars, TriagePanel } from "./triage-panel.js";
 
 const READ_MS = 10000;
 const REFRESH_MS = 60000;
 const COLUMN_GAP = 6;
-const NAME_OFFSET = 12 + 16 + 16 + 72 + 110 + COLUMN_GAP * 5;
+const TEXT_SIZE = 13;
+// Monospace, so the tags column can be sized from its character count.
+const TAG_FONT = "JetBrains Mono";
+const TAG_CHAR_WIDTH = TEXT_SIZE * 0.6;
+// Narrower than this, the sidebar has folded to a rail.
+const RAIL_WIDTH = 160;
 const AGENT_ICONS = {
   claude: { icon: "icons/claude.svg", tint: false },
   codex: { icon: "icons/codex.svg", tint: false },
@@ -129,8 +134,7 @@ export default class Triage extends View {
           .justify_center()
           .when(Boolean(pic), (el) => el.child(pic)),
       )
-      .child(div().w(72).flex_none().truncate().text_color(color).child(entry.label ?? ""))
-      .child(div().w(110).flex_none().truncate().text_color(color).child(entry.tags ?? ""))
+      .child(div().w(this.tagsWidth).flex_none().truncate().font_family(TAG_FONT).text_color(color).child(entry.tags ?? ""))
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(color).child(entry.name ?? ""))
       .children(
         helpers.length
@@ -167,7 +171,7 @@ export default class Triage extends View {
       .on_click((_e, cx) => this.jump(entry, cx))
       .child(head)
       .when(this.showDetail && Boolean(detail), (el) =>
-        el.child(div().pl(NAME_OFFSET).truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(detail)),
+        el.child(div().pl(12 + 16 + 16 + this.tagsWidth + COLUMN_GAP * 4).truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(detail)),
       );
     return [row, ...shown.flatMap((h) => this.entry(t, h, depth + 1, id))];
   }
@@ -180,6 +184,7 @@ export default class Triage extends View {
         cx.notify();
       });
     return h_flex()
+      .flex_wrap()
       .gap(4)
       .px(8)
       .py(4)
@@ -200,6 +205,7 @@ export default class Triage extends View {
     const muted = (text) => [div().px(8).text_color(t.muted).child(text)];
     if (!data) return error ? [] : muted("Reading…");
     const sections = this.panel.sections();
+    this.tagsWidth = Math.ceil(tagChars(sections) * TAG_CHAR_WIDTH);
     if (!sections.length) return muted("Nothing open.");
     return sections.flatMap((section, i) => [
       ...(section.title
@@ -211,7 +217,20 @@ export default class Triage extends View {
 
   render() {
     const t = theme();
-    const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground);
+    const bare = props()?.bare === true;
+    const root = v_flex()
+      .id("root")
+      .size_full()
+      .when(!bare, (el) => el.bg(t.surface))
+      .text_size(TEXT_SIZE)
+      .text_color(t.foreground)
+      .on_size_change((size, cx) => {
+        const rail = size.width / (settings().zoom ?? 1) < RAIL_WIDTH;
+        if (rail === this.rail) return;
+        this.rail = rail;
+        cx.notify();
+      });
+    if (this.rail) return root;
     const { detail, notice } = this.panel;
     const error = this.panel.error || this.panel.refreshError;
     if (detail !== null) {

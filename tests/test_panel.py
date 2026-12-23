@@ -57,17 +57,23 @@ def test_entries_carry_attention_and_non_alert_tags_separately() -> None:
     assert (entry["attention"], entry["tags"], entry["tool"], entry["kind"]) == ("[!]", "[TALK]", "claude", "standalone")
 
 
-def test_role_carries_session_purpose_and_label_prefers_ticket() -> None:
+def test_a_governor_session_is_tagged_in_the_panel() -> None:
     found = model(snapshot(LOCAL, [session("a", purpose="governor")]))
-    [session_entry] = found["sections"][0]["entries"]
-    row = Row(kind="workstream", glyph="≋", agent="claude", name="add widget", tags=(), status="working", group=6,
-              role="implement", ticket="Is7")
-    [workstream_entry] = panel.model([row], NOW)["sections"][0]["entries"]
 
-    assert (session_entry["role"], session_entry["ticket"], session_entry["label"]) == ("governor", "", "Governor")
-    assert (workstream_entry["role"], workstream_entry["ticket"], workstream_entry["label"]) == (
-        "implement", "Is7", "Is7"
-    )
+    [entry] = found["sections"][0]["entries"]
+
+    assert (entry["role"], entry["tags"]) == ("governor", "[GOV]")
+
+
+def test_the_ticket_leads_the_name() -> None:
+    row = Row(kind="workstream", glyph="≋", agent="claude", name="add widget", tags=("WIP",), status="working",
+              group=6, ticket="Is7")
+
+    [bare] = panel.model([row], NOW)["sections"][0]["entries"]
+    [named] = panel.model([row], NOW, names={panel.key_of(row): "widget goal"})["sections"][0]["entries"]
+
+    assert (bare["name"], named["name"]) == ("Is7 add widget", "Is7 widget goal")
+    assert "label" not in bare
 
 
 def test_workstream_and_helper_roles_come_from_their_sessions() -> None:
@@ -140,7 +146,6 @@ def test_unlinked_worktrees_are_told_apart_by_host_and_only_local_ones_have_deta
     entries = {e["host"]: e for s in found["sections"] for e in s["entries"]}
     assert entries[LOCAL[:8]]["key"] != entries[REMOTE[:8]]["key"]
     assert (entries[LOCAL[:8]]["detail_id"], entries[REMOTE[:8]]["detail_id"]) == ("/w/loose", "")
-    assert entries[LOCAL[:8]]["label"] == ""
 
 
 def test_stale_entries_form_their_own_section_without_a_terminal() -> None:

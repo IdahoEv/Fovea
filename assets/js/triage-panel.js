@@ -24,6 +24,13 @@ export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
   return stale.length ? [...sections, { title: "Stale", stale: true, entries: stale }] : sections;
 }
 
+// In characters: each row lays out alone, so a shared column needs its width worked out here.
+export function tagChars(sections) {
+  const widest = (entries) =>
+    entries.reduce((most, e) => Math.max(most, [...(e.tags ?? "")].length, widest(e.helpers ?? [])), 0);
+  return widest(sections.flatMap((section) => section.entries));
+}
+
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 const escape = (value) => value.replace(/[&<>]/g, (c) => ESCAPES[c]);
 

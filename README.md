@@ -80,6 +80,12 @@ Each host needs at least one of these keys to be read. A host that can't be read
 
 With herdr-app installed, `fovea install` also writes two mods. Open the Triage List from the command palette ("Fovea Triage"). Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
 
+To keep the list in the sidebar, add this block to the `sidebar-lists` node of a cloned layout:
+
+```json
+{ "id": "fovea-side", "type": "block", "content": { "mod": "fovea", "props": { "bare": true } }, "size": { "weight": 1 }, "min": 90 }
+```
+
 To show Codex, Antigravity and OpenCode statuslines under their panes, clone your herdr-app layout and give its terminal panes this header:
 
 ```json

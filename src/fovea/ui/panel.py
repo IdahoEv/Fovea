@@ -25,12 +25,9 @@ def _detail_id(row: Row, local_host: str) -> str:
     return row.workstream_id or row.session_id
 
 
-def _label(row: Row) -> str:
-    if row.ticket:
-        return row.ticket
-    if not row.role or row.role == "implement":
-        return ""
-    return row.role.capitalize()
+def _tags(row: Row) -> list[str]:
+    tags = [t for t in row.tags if t != "!"]
+    return [*tags, "GOV"] if row.role == "governor" else tags
 
 
 def _last_seen(row: Row, now: str) -> str:
@@ -58,10 +55,9 @@ def _entry(
         "tool": row.tool,
         "role": row.role,
         "ticket": row.ticket,
-        "label": _label(row),
         "attention": tag_rules.format_tags([t for t in row.tags if t == "!"]),
-        "tags": tag_rules.format_tags([t for t in row.tags if t != "!"]),
-        "name": name or row.name,
+        "tags": tag_rules.format_tags(_tags(row)),
+        "name": " ".join(p for p in (row.ticket, name or row.name) if p),
         "detail": details.get(key, "").strip(),
         "state": row.status,
         "status": status_text(row, now),
