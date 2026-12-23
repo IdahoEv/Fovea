@@ -159,17 +159,24 @@ test("an earlier jump never takes focus from a later one", async () => {
   const slow = panel.jump(entry("slow"));
   const fast = panel.jump(entry("fast"));
   calls[1].resolve(ok({ terminal: "t2" }));
-  assert.equal(await fast, "t2");
+  assert.deepEqual(await fast, { terminal: "t2" });
   calls[0].resolve(ok({ terminal: "t1" }));
   assert.equal(await slow, null);
   assert.deepEqual(calls[0].args, ["jump", "slow", "--host", "h1", "--json"]);
 });
 
+test("a jump to a session with no pane asks for one to be opened", async () => {
+  const argv = ["claude", "attach", "j7"];
+  const panel = new TriagePanel(async () => ok({ terminal: "", argv, folder: "/w", reason: "none", command: "c" }));
+  assert.deepEqual(await panel.jump(entry("a")), { argv, folder: "/w", name: "a" });
+  assert.equal(panel.notice, null);
+});
+
 test("a jump without a terminal leaves a notice", async () => {
   const panel = new TriagePanel(async () => ok({ terminal: "", reason: "stopped", warning: "", command: "resume" }));
-  assert.equal(await panel.jump(entry("a")), "");
+  assert.deepEqual(await panel.jump(entry("a")), {});
   assert.deepEqual(panel.notice, { title: "a", lines: ["stopped", "resume"] });
-  assert.equal(await panel.jump(entry("b", { session_id: "" })), "");
+  assert.deepEqual(await panel.jump(entry("b", { session_id: "" })), {});
   assert.deepEqual(panel.notice.lines, ["no session to jump to"]);
 });
 

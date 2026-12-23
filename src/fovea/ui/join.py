@@ -107,7 +107,10 @@ def _process(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalF
         return False
     if evidence.job_id and tuple(terminal.argv[1:]) == ("attach", evidence.job_id):
         return True
-    if str(session.get("native_id", "")) in terminal.children:
+    native = str(session.get("native_id", ""))
+    if native in terminal.children:
+        return True
+    if terminal.tool == "opencode" and tuple(terminal.argv[1:]) == ("--session", native):
         return True
     return not evidence.background and not evidence.shared and terminal.pid in evidence.pids
 

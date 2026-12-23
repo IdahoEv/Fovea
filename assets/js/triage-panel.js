@@ -117,21 +117,23 @@ export class TriagePanel {
     this.filter[name] = next(values, this.filter[name]);
   }
 
-  // The terminal to open, "" when there is a notice to read instead, or null when a later click took over.
+  // `{terminal}` to focus, `{argv, folder, name}` to open, `{}` with a notice to read, or null when a later
+  // click took over.
   async jump(entry) {
     // A remote check is slow; an earlier click must not take focus from a later one.
     const asked = ++this.jumps;
     const note = (lines) => {
       this.notice = { title: entry.name, lines };
-      return "";
+      return {};
     };
     if (!entry.session_id) return note(["no session to jump to"]);
     try {
       const target = JSON.parse(await this.fovea(["jump", entry.session_id, "--host", entry.host, "--json"]));
       if (asked !== this.jumps) return null;
-      if (!target.terminal) return note([target.reason, target.warning, target.command].filter(Boolean));
+      const { terminal, argv, folder } = target;
+      if (!terminal && !argv?.length) return note([target.reason, target.warning, target.command].filter(Boolean));
       this.notice = null;
-      return target.terminal;
+      return terminal ? { terminal } : { argv, folder, name: entry.name };
     } catch (e) {
       return asked === this.jumps ? note([String(e.message ?? e)]) : null;
     }

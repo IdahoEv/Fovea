@@ -227,6 +227,33 @@ def test_a_background_session_on_this_host_attaches_by_job_id() -> None:
     assert resolve({"job": "j7"}).command == "claude attach j7"
 
 
+def test_a_background_session_on_this_host_opens_attached_to_its_job() -> None:
+    assert resolve({"job": "j7"}).argv == ("claude", "attach", "j7")
+
+
+def test_an_opencode_session_without_a_pane_opens_on_the_shared_server(tmp_path: Path) -> None:
+    opencode = {**session("a"), "tool": "opencode", "cwd": str(tmp_path)}
+    found = jump.resolve(opencode, None, resume=resume)
+
+    assert (found.argv, found.folder) == (("opencode", "--session", "a"), str(tmp_path))
+    assert jump.resolve({**opencode, "cwd": "/gone"}, None, resume=resume).folder == ""
+
+
+@pytest.mark.parametrize(("join", "options"), [
+    ({"terminal": "t3"}, {}),
+    ({"job": "j7"}, {"machine": "tower"}),
+    ({"ambiguous": "several terminals report this session"}, {}),
+    (None, {"stale": "old report"}),
+    (None, {"running": "removed"}),
+])
+def test_nothing_is_opened_when_a_second_copy_or_wrong_host_could_result(join: Any, options: dict[str, Any]) -> None:
+    assert jump.resolve({**session("a"), "tool": "opencode"}, join, resume=resume, **options).argv == ()
+
+
+def test_an_agent_that_would_have_to_resume_is_not_opened() -> None:
+    assert resolve(None, running="not_running").argv == ()
+
+
 def test_a_remote_command_names_the_host_and_folder_to_run_it_in() -> None:
     assert resolve({"job": "j7"}, machine="tower").command == "on tower: claude attach j7"
     assert resolve(None, machine="tower").command == "on tower: cd /w/repo && claude --resume a"

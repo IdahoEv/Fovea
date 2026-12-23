@@ -37,7 +37,11 @@ function agentIcon(entry, size, color) {
 }
 
 // A terminal without a pane, such as a sub-agent, can only be peeked at.
-function open(terminal) {
+function front({ terminal, argv, folder, name }) {
+  if (argv) {
+    run("terminal.open", { argv, name, ...(folder ? { folder } : {}) });
+    return;
+  }
   const pane = panes().find((p) => p.terminal === terminal);
   if (pane) run("pane.focus", { pane: pane.pane });
   else run("terminal.peek", { terminal });
@@ -67,9 +71,9 @@ export default class Triage extends View {
 
   jump(entry, cx) {
     cx.spawn(async (cx) => {
-      const terminal = await this.panel.jump(entry);
-      if (terminal === null) return;
-      if (terminal) open(terminal);
+      const target = await this.panel.jump(entry);
+      if (target === null) return;
+      if (target.terminal || target.argv) front(target);
       cx.notify();
     });
   }

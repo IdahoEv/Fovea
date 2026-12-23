@@ -5,6 +5,7 @@ from __future__ import annotations
 import shlex
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 from fovea.ui.view import STOPPED, ResumeCommand
@@ -19,6 +20,9 @@ class Target:
     reason: str = ""
     command: str = ""
     warning: str = ""
+    # A new terminal that shows the running session without starting a second copy.
+    argv: tuple[str, ...] = ()
+    folder: str = ""
 
     def to_dict(self) -> dict[str, str]:
         return asdict(self)
@@ -53,4 +57,18 @@ def resolve(
             command = f"cd {shlex.quote(cwd)} && {command}"
     if command and machine:
         command = f"on {machine}: {command}"
-    return Target(sid, reason=reason, command=command, warning=warning)
+    argv: tuple[str, ...] = ()
+    if not (machine or stale or found.get("ambiguous")):
+        argv = _view_of(session, job, running)
+    folder = cwd if argv and Path(cwd).is_dir() else ""
+    return Target(sid, reason=reason, command=command, warning=warning, argv=argv, folder=folder)
+
+
+def _view_of(session: Mapping[str, Any], job: str, running: str) -> tuple[str, ...]:
+    if job:
+        return ("claude", "attach", job)
+    native = str(session.get("native_id", ""))
+    # OpenCode's server holds the session; `--session` with a removed ID would create it again.
+    if session.get("tool") == "opencode" and native and running != "removed":
+        return ("opencode", "--session", native)
+    return ()
