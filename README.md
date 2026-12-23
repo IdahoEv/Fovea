@@ -80,7 +80,7 @@ Each host needs at least one of these keys to be read. A host that can't be read
 
 With herdr-app installed, `fovea install` also writes two mods. Open the Triage List from the command palette ("Fovea Triage"). Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
 
-To show Codex, Antigravity and OpenCode statuslines under their panes, clone your herdr-app layout and give its terminal panes this header:
+To show statuslines under panes, clone your herdr-app layout and give its terminal panes this header:
 
 ```json
 "header": { "content": { "mod": "fovea-footer" }, "height": 36, "position": "bottom", "reveal": "always" },
@@ -95,7 +95,35 @@ ui:
     footer: true
 ```
 
+Codex and OpenCode always use the footer. For Claude Code and Antigravity, which draw their own statusline, choose where it shows inside herdr (user or personal project config):
+
+```yaml
+ui:
+  herdr:
+    claude-statusline: native   # native | herdr-footer | both
+    agy-statusline: native
+```
+
+`native` (default) leaves the footer blank; `herdr-footer` makes the agent's own statusline print nothing; `both` shows both. With `herdr-footer`, a layout without the header above shows no statusline, as can a `claude --bg` session that inherited another terminal's ID. For remote panes set the key on both hosts. Rerun `fovea install` to update the mod.
+
 See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
+
+### Statusline values
+
+`fovea statusline` draws Claude Code's line. For Antigravity, set this in `~/.gemini/antigravity-cli/settings.json`; it replaces any statusline script of yours:
+
+```json
+"statusLine": { "type": "command", "command": "fovea statusline --tool agy", "enabled": true }
+```
+
+A value an agent does not expose shows as `NA` or is left out:
+
+| Agent | Gaps |
+| --- | --- |
+| Codex | No cost. A quota window that reset since the last turn is `NA`. |
+| OpenCode | No cost on the Go plan; quota only on the Go plan. The database and limits endpoint are internal to OpenCode and may change. |
+| Antigravity | Nothing without the setting above. |
+| Claude Code | `last` and `turn` are left out until the transcript records them. |
 
 ### Reading `fovea list`
 

@@ -57,7 +57,9 @@ def tower(hc: FakeHc, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tower:
     monkeypatch.setattr(herdr, "_run", fake)
     user = tmp_path / "xdg-config" / "fovea" / "config.yaml"
     user.parent.mkdir(parents=True)
-    user.write_text("hosts:\n  tower:\n    command: fovea\n", encoding="utf-8")
+    user.write_text(
+        "hosts:\n  tower:\n    command: fovea\nui:\n  herdr:\n    agy-statusline: herdr-footer\n", encoding="utf-8"
+    )
     return fake
 
 
@@ -119,6 +121,18 @@ def test_remote_detail_comes_from_that_hosts_report(tower: Tower, capsys: pytest
     assert "/home/e/repo" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("placement", "shown"), [("native", False), ("herdr-footer", True), ("both", True)])
+def test_a_claude_pane_gets_a_footer_only_when_asked(
+    tower: Tower, tmp_path: Path, capsys: pytest.CaptureFixture[str], placement: str, shown: bool
+) -> None:
+    with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
+        file.write(f"    claude-statusline: {placement}\n")
+
+    found = output(capsys, "footer", "--terminal", "t1")
+
+    assert bool(found["lines"]) is shown
+
+
 def test_the_footer_renders_the_statusline_of_a_non_claude_terminal(
     tower: Tower, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -137,7 +151,7 @@ def test_claude_panes_and_a_disabled_footer_get_nothing(
     assert output(capsys, "footer", "--terminal", "t1")["lines"] == []
 
     with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
-        file.write("ui:\n  herdr:\n    footer: false\n")
+        file.write("    footer: false\n")
     assert output(capsys, "footer", "--terminal", "tower/t3")["lines"] == []
 
 

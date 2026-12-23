@@ -124,6 +124,8 @@ ui:
   currency: USD
   herdr:
     footer: true
+    claude-statusline: native
+    agy-statusline: native
   templates:
     claude_statusline:
       separator: " | "

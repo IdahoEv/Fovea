@@ -1,11 +1,11 @@
-// The statusline of a pane's agent, for agents that can't draw one (Claude draws its own).
+// The statusline of a pane's agent; `fovea footer` decides which panes get one.
 // Use it as a layout's pane `header` at the bottom; other panes show their title.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, panes, props, terminals, theme, window as appWindow } from "herdr";
 
 const REFRESH_MS = 10000;
-const WITHOUT_FOOTER = ["claude", "shell"];
+const WITHOUT_FOOTER = ["shell"];
 
 export default class Footer extends View {
   init(_props, cx) {

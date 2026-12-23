@@ -19,6 +19,7 @@ from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
 from fovea.commands import collect, discovery, pr_cache, runtime, show_scope, targets
+from fovea.commands import readings as usage_readings
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
@@ -542,7 +543,10 @@ def _snapshot(args: argparse.Namespace) -> int:
         host_id=host_id,
         read_at=data.now,
         running=data.running,
-        readings=query.list_readings(),
+        readings={
+            **query.list_readings(),
+            **usage_readings.pulled_for(data.host.sessions, {j["session_id"] for j in local.to_dicts()}),
+        },
         unlinked_worktrees=discovery.unlinked_worktrees(data.host, default_branch=data.resolver.default_branch),
         projects=_projects(data.host),
         herdr_core_id=local.core_id or terminal_join.core_id(),

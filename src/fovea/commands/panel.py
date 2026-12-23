@@ -7,15 +7,13 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from fovea.adapters.agent import claude
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.ui import herdr
 from fovea.adapters.worktree import git
-from fovea.commands import collect, runtime, snapshot
+from fovea.commands import collect, placement, readings, runtime, snapshot
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
-from fovea.contracts import QuotaWindow, StatusInput
 from fovea.record import paths, query
 from fovea.record.query import HostState
 from fovea.record.schema import utc_now
@@ -128,46 +126,25 @@ def _jump(args: argparse.Namespace) -> int:
     return 0 if args.json or target.terminal else 1
 
 
-def _window(value: Any) -> QuotaWindow | None:
-    used = value.get("used_percentage") if isinstance(value, dict) else None
-    return QuotaWindow(float(used), value.get("resets_at")) if isinstance(used, (int, float)) else None
-
-
-def _status_input(session: dict[str, Any], reading: dict[str, Any], project: str) -> StatusInput:
-    model = reading.get("model") or {}
-    context = reading.get("context") or {}
-    quota = reading.get("quota") or {}
-    return StatusInput(
-        tool=str(session.get("tool", "")),
-        native_id=str(session.get("native_id", "")),
-        cwd=str(session.get("cwd", "")),
-        project=project,
-        model_id=str(model.get("id", "")),
-        model=str(model.get("name", "")),
-        effort=str(reading.get("effort", "")),
-        context_percent=context.get("used_percentage"),
-        context_tokens=context.get("input_tokens"),
-        cost_usd=reading.get("cost_usd"),
-        quota_5h=_window(quota.get("5h")),
-        quota_7d=_window(quota.get("7d")),
-    )
+def _footer_settings(resolver: SettingsResolver, session: Mapping[str, Any], *, local: bool) -> tuple[Any, dict[str, Any]]:
+    cwd = str(session.get("cwd", ""))
+    settings = resolver.settings_for((cwd if local else "") or ".", include_base=False)
+    return settings, resolve_all(settings)
 
 
 def _footer_lines(host: HostState, sid: str, *, local: bool) -> list[list[dict[str, object]]]:
     session = next((dict(s) for s in host.sessions if s.get("id") == sid), None)
-    # Claude draws its own statusline inside its pane.
-    if session is None or session.get("tool") == claude.TOOL:
+    if session is None:
         return []
-    cwd = str(session.get("cwd", ""))
+    tool, cwd = str(session.get("tool", "")), str(session.get("cwd", ""))
+    settings, values = _footer_settings(SettingsResolver(calling_tool=tool), session, local=local)
+    if not placement.footer_shows(tool, values):
+        return []
     worktree = paths.find_worktree_root(cwd) if local and cwd else None
-    resolver = SettingsResolver(calling_tool=str(session.get("tool", "")))
-    settings = resolver.settings_for((cwd if local else "") or ".", include_base=False)
-    values = resolve_all(settings)
-    if values.get("ui.herdr.footer") is not True:
-        return []
+    reading = (readings.pulled(session) if local else None) or host.readings.get(sid, {})
     entry = next((w for w in host.workstreams if w.id == session.get("workstream_id")), None)
     facts = statusline.StatusFacts(
-        status=_status_input(session, host.readings.get(sid, {}), str(session.get("repo", "")).rpartition("/")[2]),
+        status=readings.from_reading(session, reading, str(session.get("repo", "")).rpartition("/")[2]),
         session=session,
         workstream=entry.record if entry and entry.status == "ok" else None,
         workstream_unreadable=entry is not None and entry.status == "unreadable",
@@ -180,14 +157,25 @@ def _footer_lines(host: HostState, sid: str, *, local: bool) -> list[list[dict[s
     return footer.spans(rendered)
 
 
+def _could_show(host: HostState, tool: str) -> bool:
+    """Agents that draw their own statusline usually want no footer; learning that is cheaper than a join."""
+    if tool not in placement.KEYS:
+        return True
+    resolver = SettingsResolver(calling_tool=tool)
+    return any(
+        placement.footer_shows(tool, _footer_settings(resolver, s, local=True)[1])
+        for s in host.sessions if s.get("tool") == tool
+    )
+
+
 def _local_joins(host: HostState, terminal: str) -> list[dict[str, str]]:
-    """The joins that could name `terminal`. Most terminals are shells or Claude panes, which have no footer,
+    """The joins that could name `terminal`. Most terminals are shells, which have no footer,
     so the terminal itself is read before anything else."""
     try:
         facts = herdr.terminal(terminal)
     except herdr.HerdrError:
         return []
-    if facts is None or facts.tool in ("", claude.TOOL):
+    if facts is None or not facts.tool or not _could_show(host, facts.tool):
         return []
     locks = AgentLocks(host.sessions)
     return terminal_join.local_join(

@@ -275,6 +275,8 @@ class StatusInput:
     pr_number: int | None = None
     pr_url: str = ""
     pr_review_state: str = ""
+    last_output_at: float | None = None
+    turn_seconds: float | None = None
 
 
 @dataclass(frozen=True)

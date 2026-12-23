@@ -1,0 +1,27 @@
+"""Where a statusline shows in herdr: the agent's own line, the footer under its pane, or both."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+# Only agents with a statusline hook can draw their own.
+KEYS = {"claude": "ui.herdr.claude-statusline", "agy": "ui.herdr.agy-statusline"}
+NATIVE = "native"
+FOOTER = "herdr-footer"
+BOTH = "both"
+
+
+def footer_shows(tool: str, values: Mapping[str, Any]) -> bool:
+    if values.get("ui.herdr.footer") is not True:
+        return False
+    key = KEYS.get(tool)
+    return key is None or values.get(key) in (FOOTER, BOTH)
+
+
+def agent_draws(tool: str, values: Mapping[str, Any], env: Mapping[str, str]) -> bool:
+    """With the footer off, `herdr-footer` would leave no statusline at all, so the agent keeps drawing."""
+    if not env.get("HC_TERMINAL_ID", "").strip() or values.get("ui.herdr.footer") is not True:
+        return True
+    key = KEYS.get(tool)
+    return key is None or values.get(key) != FOOTER

@@ -227,6 +227,8 @@ def _guidance(clone: Path) -> None:
     print(f"  (or try it once with `claude --plugin-dir={clone}`). Commands appear as /fovea:<name>.")
     print('Claude Code statusline: add to ~/.claude/settings.json:')
     print('  "statusLine": {"type": "command", "command": "fovea statusline", "refreshInterval": 5}')
+    print("agy statusline: set in ~/.gemini/antigravity-cli/settings.json:")
+    print('  "statusLine": {"type": "command", "command": "fovea statusline --tool agy", "enabled": true}')
     print(f"Sandbox allowlist: Codex writable_roots and agy permission grants cover state root {state}")
     print(f"  and the git dirs of this clone and repos in install.repos ({config_root() / 'config.yaml'}) or --repo.")
     print("  agy launches also need `--add-dir` for those paths (terminal sandbox).")

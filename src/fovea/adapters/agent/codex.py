@@ -157,7 +157,7 @@ def is_per_thread_process(pid: int, run: Runner = ex.run) -> bool:
     return res.returncode == 0 and "--no-daemon" in res.stdout
 
 
-def _state_db(config: Path) -> Path | None:
+def state_db(config: Path) -> Path | None:
     versions = [
         (int(m.group(1)), p) for p in config.glob("state_*.sqlite") if (m := _STATE_DB.match(p.name))
     ]
@@ -166,7 +166,7 @@ def _state_db(config: Path) -> Path | None:
 
 def threads(config: Path) -> list[Thread] | None:
     """Unarchived threads, newest first; None when the state database is missing or unreadable."""
-    db = _state_db(config)
+    db = state_db(config)
     if db is None:
         return None
     try:
