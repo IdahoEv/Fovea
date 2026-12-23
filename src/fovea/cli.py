@@ -30,6 +30,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "project-config": ("project_config", "handle"),
     "prompt": ("prompt", "handle"),
     "drop": ("drop", "handle"),
+    "remove": ("remove", "handle"),
     "finish": ("finish", "handle"),
     "install": ("install", "handle_install"),
     "uninstall": ("install", "handle_uninstall"),

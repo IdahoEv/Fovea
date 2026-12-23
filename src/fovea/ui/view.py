@@ -38,6 +38,18 @@ def activity_since(session: Mapping[str, Any] | None) -> str:
     return str(activity.get("updated_at", "")) if isinstance(activity, dict) else ""
 
 
+def record_revision(record: Mapping[str, Any] | None) -> str:
+    """A monotonic-enough marker: cleared attention entries stay, so alerts cannot undo a return."""
+    if not record:
+        return ""
+    raw = record.get("attention")
+    entries: list[Any] = raw if isinstance(raw, list) else []
+    history = ",".join(
+        f"{e.get('wait_id', '')}:{e.get('cleared_at', '')}" for e in entries if isinstance(e, Mapping)
+    )
+    return f"{record.get('updated_at', '')}|{history}"
+
+
 @dataclass(frozen=True)
 class Alert:
     wait_id: str
@@ -94,6 +106,9 @@ class Row:
     cost_usd: float | None = None
     terminal: str = ""
     helpers: tuple[Row, ...] = field(default_factory=tuple)
+    revision: str = ""
+    main_checkout: bool = False
+    shortcut_tickets: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -442,6 +457,12 @@ def row_id(row: Row) -> str:
     return row.workstream_id or row.session_id
 
 
+def remove_id(row: Row) -> str:
+    if row.kind == "host":
+        return f"host:{row.host}"
+    return row_id(row)
+
+
 def disposition(row: Row, now: str) -> str:
     if row.status in ("working", "waiting", "idle"):
         return ""
@@ -518,6 +539,7 @@ def helper_row(
         workstream_id=str(session.get("workstream_id", "")),
         session_id=str(session.get("id", "")),
         path=str(session.get("cwd", "")),
+        revision=record_revision(session),
         **usage,
     )
 
@@ -581,6 +603,11 @@ def workstream_row(
     if lead_purpose:
         row_tags.append(lead_purpose)
     helpers = [s for s in linked if s is not lead]
+    raw_tickets = record.get("tickets")
+    tickets: list[Any] = raw_tickets if isinstance(raw_tickets, list) else []
+    shortcut_tickets = any(
+        isinstance(t, dict) and str(t.get("provider", "")) == "shortcut" for t in tickets
+    )
     helper_rows = tuple(
         helper_row(
             h, running.get(str(h.get("id")), UNKNOWN), now,
@@ -618,8 +645,20 @@ def workstream_row(
         pr_url=_current_pr_url(record),
         ticket_url=_ticket_url(record),
         helpers=helper_rows,
+        revision=record_revision(record) if record else "",
+        main_checkout=_main_checkout(entry.path, entry.common_dir),
+        shortcut_tickets=shortcut_tickets,
         **usage,
     )
+
+
+def _main_checkout(path: str, common_dir: str) -> bool:
+    if not path or not common_dir:
+        return False
+    try:
+        return Path(path).resolve() == Path(common_dir).resolve().parent
+    except OSError:
+        return False
 
 
 def is_left_behind(
@@ -668,6 +707,7 @@ def standalone_row(
         project=str(session.get("repo", "")),
         session_id=str(session.get("id", "")),
         path=str(session.get("cwd", "")),
+        revision=record_revision(session),
         **usage_fields(reading, now),
     )
 

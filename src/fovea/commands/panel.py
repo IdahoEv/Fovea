@@ -28,6 +28,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     pane.add_argument("--project", default="")
     pane.add_argument("--host", default="")
     pane.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
+    pane.add_argument("--show-hidden", action="store_true", help="Also list hidden rows, marked hidden")
 
     go = subparsers.add_parser("jump", help="The live terminal of a session, or how to resume it")
     go.add_argument("id", help="<tool>-<native_id> or ws-<id> (its lead), as in fovea list's id column")
@@ -43,7 +44,7 @@ def _panel(args: argparse.Namespace) -> int:
     found = panel.model(
         listing.rows, listing.data.now, group_by=args.group_by, project=args.project, host=args.host,
         names=snapshot.panel_names(listing), details=snapshot.panel_details(listing),
-        local_host=triage.host_label(listing.host_id),
+        local_host=triage.host_label(listing.host_id), hidden=listing.hidden, show_hidden=args.show_hidden,
     )
     print(json.dumps(found))
     return 0
