@@ -1,9 +1,9 @@
 // The Fovea Triage List in herdr. `fovea panel` decides rows, order and text, `triage-panel.js` keeps the
 // state, and this draws it. It changes no work and no records.
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, TextView, v_flex } from "gpui-base";
 import { checking, exec, panes, run, theme, window as appWindow } from "herdr";
-import { TriagePanel } from "./triage-panel.js";
+import { detailHtml, TriagePanel } from "./triage-panel.js";
 
 const READ_MS = 10000;
 const REFRESH_MS = 60000;
@@ -231,8 +231,9 @@ export default class Triage extends View {
             .min_h(0)
             .overflow_y_scroll()
             .px(8)
-            .text_size(12)
-            .children(detail.split("\n").map((line) => div().child(line || " "))),
+            .text_size(13)
+            .text_color(t.foreground)
+            .child(TextView.html("detail-text", detailHtml(detail)).selectable(true)),
         );
     }
     return root

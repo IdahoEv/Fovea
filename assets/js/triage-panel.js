@@ -24,6 +24,22 @@ export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
   return stale.length ? [...sections, { title: "Stale", stale: true, entries: stale }] : sections;
 }
 
+const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+const escape = (value) => value.replace(/[&<>]/g, (c) => ESCAPES[c]);
+
+// One document for the whole detail, so a selection can run across it.
+export function detailHtml(rows) {
+  let html = "";
+  let open = false;
+  for (const { label, value, text } of rows) {
+    const paired = label !== undefined;
+    if (paired !== open) html += paired ? "<table>" : "</table>";
+    open = paired;
+    html += paired ? `<tr><td>${escape(label)}</td><td>${escape(value)}</td></tr>` : `<p>${escape(text)}</p>`;
+  }
+  return open ? `${html}</table>` : html;
+}
+
 export class TriagePanel {
   constructor(run) {
     this.run = run;
@@ -119,9 +135,9 @@ export class TriagePanel {
     const asked = ++this.shows;
     let detail;
     try {
-      detail = await this.fovea(["show", entry.detail_id, "--host", entry.host]);
+      detail = JSON.parse(await this.fovea(["show", entry.detail_id, "--host", entry.host, "--table"]));
     } catch (e) {
-      detail = String(e.message ?? e);
+      detail = [{ text: String(e.message ?? e) }];
     }
     if (asked !== this.shows) return false;
     this.detail = detail;

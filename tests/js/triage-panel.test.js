@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TriagePanel, sectionsOf } from "../../assets/js/triage-panel.js";
+import { TriagePanel, detailHtml, sectionsOf } from "../../assets/js/triage-panel.js";
 
 const entry = (id, extra = {}) => ({
   key: id, session_id: id, detail_id: id, name: id, host: "h1", project: "acme/a", stale: false, ...extra,
@@ -178,7 +178,35 @@ test("closing the detail drops a show that is still running", async () => {
   const panel = new TriagePanel(run);
   const late = panel.show(entry("a"));
   panel.closeDetail();
-  calls[0].resolve(ok("text"));
+  calls[0].resolve(ok([{ text: "late" }]));
   assert.equal(await late, false);
   assert.equal(panel.detail, null);
+});
+
+test("a shown detail is the rows fovea gave, and a failure is one row of its message", async () => {
+  const replies = [ok([{ label: "status", value: "idle" }]), failed("no such entry\n")];
+  const calls = [];
+  const panel = new TriagePanel(async (args) => (calls.push(args), replies.shift()));
+  await panel.show(entry("a"));
+  assert.deepEqual(panel.detail, [{ label: "status", value: "idle" }]);
+  assert.deepEqual(calls[0], ["show", "a", "--host", "h1", "--table"]);
+  await panel.show(entry("a"));
+  assert.deepEqual(panel.detail, [{ text: "no such entry" }]);
+});
+
+test("detail HTML puts neighbouring pairs in one table and escapes every value", () => {
+  const html = detailHtml([
+    { text: "a <b> & c" },
+    { label: "goal", value: "<x>" },
+    { label: "cwd", value: "/tmp" },
+    { text: "session s" },
+    { label: "id", value: "s" },
+  ]);
+  assert.equal(
+    html,
+    "<p>a &lt;b&gt; &amp; c</p>" +
+      "<table><tr><td>goal</td><td>&lt;x&gt;</td></tr><tr><td>cwd</td><td>/tmp</td></tr></table>" +
+      "<p>session s</p>" +
+      "<table><tr><td>id</td><td>s</td></tr></table>",
+  );
 });
