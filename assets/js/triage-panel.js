@@ -54,7 +54,7 @@ export function stepKey(rows, key, delta) {
   return rows[to]?.entry.key ?? "";
 }
 
-const LIST_KEYS = { up: "up", k: "up", down: "down", j: "down", enter: "open", right: "more", left: "less", escape: "leave" };
+const LIST_KEYS = { up: "up", k: "up", down: "down", j: "down", enter: "open", right: "more", left: "less", escape: "leave", x: "remove", i: "detail" };
 
 export const listAction = (keystroke) => LIST_KEYS[keystroke] ?? null;
 
@@ -94,6 +94,7 @@ export class TriagePanel {
     this.refreshing = false;
     this.jumps = 0;
     this.shows = 0;
+    this.showing = false;
     this.showHidden = false;
     this.confirmation = null;
     this.confirms = 0;
@@ -192,6 +193,7 @@ export class TriagePanel {
   // False when a later request, or closing the detail, made this one moot.
   async show(entry) {
     const asked = ++this.shows;
+    this.showing = true;
     let detail;
     try {
       detail = JSON.parse(await this.fovea(["show", entry.detail_id, "--host", entry.host, "--table"]));
@@ -199,12 +201,19 @@ export class TriagePanel {
       detail = [{ text: String(e.message ?? e) }];
     }
     if (asked !== this.shows) return false;
+    this.showing = false;
     this.detail = detail;
     return true;
   }
 
+  // Also true while the detail is still being read.
+  detailOpen() {
+    return this.showing || this.detail !== null;
+  }
+
   closeDetail() {
     this.shows++;
+    this.showing = false;
     this.detail = null;
   }
 

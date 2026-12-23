@@ -7,6 +7,7 @@ import { detailHtml, listAction, shownHelpers, startKey, stepKey, tagChars, Tria
 
 const READ_MS = 10000;
 const REFRESH_MS = 60000;
+const FOCUS_MS = 250;
 const COLUMN_GAP = 6;
 const TEXT_SIZE = 13;
 // Monospace, so the tags column can be sized from its character count.
@@ -66,9 +67,13 @@ export default class Triage extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
-        if (command === "list" || command === "focus") this.enterList();
+        if (command === "list") this.enterList();
         cx.notify();
       }
+    });
+    // Clicking back into the same terminal redraws nothing, so list mode would look left on.
+    cx.timer.every(FOCUS_MS, (cx) => {
+      if (this.listMode && !this.handle.is_focused()) cx.notify();
     });
     this.keep(cx, READ_MS, () => this.panel.read());
     this.keep(cx, REFRESH_MS, () => this.panel.refresh());
@@ -99,6 +104,7 @@ export default class Triage extends View {
     this.panel.closeRemove();
     this.cursor = startKey(this.rows(), now?.terminal, this.cursor);
     this.reveal();
+    this.listMode = true;
     this.handle.focus();
   }
 
@@ -108,15 +114,22 @@ export default class Triage extends View {
   }
 
   leaveList() {
-    if (this.from) run("pane.focus", { pane: this.from });
+    if (!this.from) return;
+    this.listMode = false;
+    run("pane.focus", { pane: this.from });
   }
 
   press(keystroke, cx) {
     const action = listAction(keystroke);
     if (!action) return;
     cx.stop_propagation();
-    if (this.panel.confirmation !== null) {
-      if (action === "leave") this.panel.closeRemove();
+    // The dialog and the detail cover the list, so only Esc acts there.
+    if (this.panel.confirmation !== null || this.panel.detailOpen()) {
+      if (action === "leave") {
+        if (this.panel.confirmation !== null) this.panel.closeRemove();
+        else this.panel.closeDetail();
+        this.reveal();
+      }
       cx.notify();
       return;
     }
@@ -125,11 +138,13 @@ export default class Triage extends View {
     if (action === "up" || action === "down") {
       this.cursor = stepKey(rows, this.cursor, action === "up" ? -1 : 1);
       this.reveal();
-    } else if (action === "leave") {
-      if (this.panel.detail !== null) this.panel.closeDetail();
-      else this.leaveList();
-    } else if (entry && action === "open") this.jump(entry, cx);
-    else if (entry) {
+    } else if (action === "leave") this.leaveList();
+    else if (entry && action === "open") this.jump(entry, cx);
+    else if (action === "remove") {
+      if (entry?.remove_id) this.openRemove(entry, cx);
+    } else if (action === "detail") {
+      if (entry?.detail_id) this.show(entry, cx);
+    } else if (entry) {
       for (const set of [this.peeked, this.expanded]) {
         if (action === "more") set.add(entry.key);
         else set.delete(entry.key);
@@ -142,7 +157,10 @@ export default class Triage extends View {
     cx.spawn(async (cx) => {
       const target = await this.panel.jump(entry);
       if (target === null) return;
-      if (target.terminal || target.argv) front(target);
+      if (target.terminal || target.argv) {
+        this.listMode = false;
+        front(target);
+      }
       cx.notify();
     });
   }
@@ -265,8 +283,9 @@ export default class Triage extends View {
           ? [this.button(t, `un-${id}`, "unhide", (cx) => this.unhide(entry, cx))]
           : [],
       )
-      .children(entry.detail_id ? [this.button(t, `d-${id}`, "ⓘ", (cx) => this.show(entry, cx))] : [])
-      .children(entry.remove_id ? [this.removeButton(t, `rm-${id}`, (cx) => this.openRemove(entry, cx))] : []);
+      // The sidebar has no room for these; list mode's `i` and `x` do the same.
+      .children(!this.bare && entry.detail_id ? [this.button(t, `d-${id}`, "ⓘ", (cx) => this.show(entry, cx))] : [])
+      .children(!this.bare && entry.remove_id ? [this.removeButton(t, `rm-${id}`, (cx) => this.openRemove(entry, cx))] : []);
     const detail = entry.detail ?? "";
     const row = v_flex()
       .id(`e-${id}`)
@@ -438,15 +457,17 @@ export default class Triage extends View {
 
   render() {
     const t = theme();
-    this.listing = this.handle.is_focused();
+    this.listing = this.listMode && this.handle.is_focused();
+    // Selecting text in the detail moves focus inside the mod, where Esc must still work.
+    if (!this.listing && this.panel.detail === null && this.panel.confirmation === null) this.listMode = false;
     this.current = focused()?.terminal;
-    const bare = props()?.bare === true;
+    this.bare = props()?.bare === true;
     const root = v_flex()
       .id("root")
-      .track_focus(this.handle)
-      .on_key_down((e, cx) => this.press(e.keystroke, cx))
+      // Focusable only in list mode, so a click never takes the keyboard from the terminal.
+      .when(this.listMode, (el) => el.track_focus(this.handle).on_key_down((e, cx) => this.press(e.keystroke, cx)))
       .size_full()
-      .when(!bare, (el) => el.bg(t.surface))
+      .when(!this.bare, (el) => el.bg(t.surface))
       .text_size(TEXT_SIZE)
       .text_color(t.foreground)
       .on_size_change((size, cx) => {
@@ -456,6 +477,8 @@ export default class Triage extends View {
         cx.notify();
       });
     if (this.rail) return root;
+    // Like the sidebar's own lists, which each name themselves.
+    if (this.bare) root.child(div().px(12).pt(6).pb(2).flex_none().text_color(t.muted).child("Fovea"));
     const { detail, notice } = this.panel;
     const error = this.panel.error || this.panel.refreshError;
     if (this.panel.confirmation !== null) {
@@ -506,6 +529,11 @@ export default class Triage extends View {
                 .child(div().font_semibold().child(`${notice.title} (click to close)`))
                 .children(notice.lines.map((line) => div().child(line))),
             ]
+          : [],
+      )
+      .children(
+        this.listing
+          ? [div().px(8).py(3).border_t_1().border_color(t.border).truncate().text_size(11).text_color(t.muted).child("X: close  I: show info")]
           : [],
       );
   }

@@ -203,6 +203,18 @@ test("a shown detail is the rows fovea gave, and a failure is one row of its mes
   assert.deepEqual(panel.detail, [{ text: "no such entry" }]);
 });
 
+test("a detail still loading counts as open, so it can be backed out of", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const shown = panel.show(entry("a"));
+  assert.equal(panel.detailOpen(), true);
+  panel.closeDetail();
+  assert.equal(panel.detailOpen(), false);
+  calls[0].resolve(ok([{ text: "late" }]));
+  assert.equal(await shown, false);
+  assert.equal(panel.detailOpen(), false);
+});
+
 test("detail HTML puts neighbouring pairs in one table and escapes every value", () => {
   const html = detailHtml([
     { text: "a <b> & c" },
@@ -260,8 +272,8 @@ test("moving stops at either end, and a row that has gone restarts at the top", 
 
 test("list keys take arrows or j and k, and leave other keys alone", () => {
   assert.deepEqual(
-    ["up", "k", "down", "j", "enter", "right", "left", "escape", "x", "cmd-j"].map(listAction),
-    ["up", "up", "down", "down", "open", "more", "less", "leave", null, null],
+    ["up", "k", "down", "j", "enter", "right", "left", "escape", "x", "i", "q", "cmd-j"].map(listAction),
+    ["up", "up", "down", "down", "open", "more", "less", "leave", "remove", "detail", null, null],
   );
 });
 
