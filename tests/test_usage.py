@@ -1,17 +1,20 @@
-"""Usage values read from each agent's own records, from invented samples."""
+"""Usage values read from each agent's own records, from recorded and invented samples."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from fovea.adapters import exec as ex
 from fovea.adapters.agent import agy_usage, claude_usage, codex_usage, opencode_usage, tail
 from fovea.adapters.exec import CommandResult
-from fovea.commands import readings
+from fovea.commands import collect, readings
 from fovea.contracts import QuotaWindow, StatusInput
 
 AT = "2026-12-20T10:00:00+00:00"
@@ -246,6 +249,62 @@ def test_a_reading_round_trips() -> None:
     )
 
     assert readings.from_reading({"tool": "codex", "native_id": "c1"}, readings.to_reading(status), "") == status
+
+
+def test_agy_reads_a_recorded_transcript() -> None:
+    last, turn = agy_usage.turn_times(str(RECORDED / "agy-transcript.jsonl"), idle=True)
+
+    assert last == tail.epoch("2026-12-23T02:04:49Z") and turn == 32.0
+
+
+def test_opencode_takes_the_model_from_the_messages_when_the_session_has_none(tmp_path: Path) -> None:
+    db = opencode_db(tmp_path)
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE session_v2 SET model = NULL")
+    conn.commit()
+    conn.close()
+
+    found = opencode_usage.status_input("s1", server, db)
+
+    assert (found.model, found.effort, found.context_percent, found.turn_seconds) == ("Model One", "high", 10.0, 65.0)
+
+
+def test_a_reading_keeps_the_pr_and_session_name() -> None:
+    status = StatusInput(
+        tool="claude", native_id="c1", session_name="n", pr_number=7, pr_url="https://x/7", pr_review_state="approved",
+    )
+
+    assert readings.from_reading({"tool": "claude", "native_id": "c1"}, readings.to_reading(status), "") == status
+
+
+def test_a_pulled_reading_is_dated_by_its_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex_usage, "status_input", lambda native: StatusInput("codex", native, last_output_at=EPOCH))
+
+    found = readings.pulled({"tool": "codex", "native_id": "c1"})
+
+    assert found is not None and found["read_at"] == "2026-12-20T10:00:00Z"
+
+
+def test_a_hung_opencode_server_is_asked_once_within_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = opencode_db(tmp_path)
+    monkeypatch.setattr(opencode_usage, "db_path", lambda: db)
+    clock, calls = [0.0], []
+
+    def hung(argv: list[str], **kwargs: Any) -> CommandResult:
+        calls.append(argv[-1])
+        clock[0] += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(ex, "run", hung)
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    sessions = [{"id": f"o{n}", "tool": "opencode", "native_id": "s1"} for n in range(5)]
+
+    found = readings.pulled_for(sessions, {s["id"] for s in sessions})
+
+    assert calls and len(calls) == len(set(calls)) and clock[0] <= collect.DEFAULT_TIMEOUT / 2
+    assert [r["context"]["input_tokens"] for r in found.values()] == [10000] * 5
 
 
 def test_a_reader_that_breaks_gives_no_reading(monkeypatch: pytest.MonkeyPatch) -> None:

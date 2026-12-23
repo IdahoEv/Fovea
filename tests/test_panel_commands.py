@@ -9,11 +9,14 @@ from typing import Any
 import pytest
 
 from fovea import cli
-from fovea.adapters.agent import claude
+from fovea.adapters.agent import claude, codex_usage
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
-from fovea.commands import snapshot
+from fovea.commands import panel, snapshot
+from fovea.commands import terminals as terminal_join
+from fovea.contracts import StatusInput
 from fovea.ui import footer
+from fovea.ui.join import Join
 from test_terminals import CORE, SID, FakeHc, hc, output, terminal
 
 __all__ = ["hc"]
@@ -142,6 +145,23 @@ def test_the_footer_renders_the_statusline_of_a_non_claude_terminal(
 
     text = " ".join(span["text"] for line in found["lines"] for span in line)
     assert found["session_id"] == "agy-r1" and "widget" in text and "Gemini" in text
+
+
+def test_a_codex_footer_and_snapshot_read_usage_on_demand(
+    hc: FakeHc, state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = {**remote_session("x"), "id": "codex-x", "tool": "codex", "cwd": str(tmp_path)}
+    (state_root / "sessions" / "codex-x.json").write_text(json.dumps(record), encoding="utf-8")
+    local = terminal_join.LocalJoin(CORE, (Join("codex-x", "t1"),))
+    monkeypatch.setattr(panel, "_local_joins", lambda *a: local.to_dicts())
+    monkeypatch.setattr(terminal_join, "local_join", lambda *a, **k: local)
+    monkeypatch.setattr(codex_usage, "status_input", lambda native: StatusInput("codex", native, model="Pulled-Model"))
+
+    lines = output(capsys, "footer", "--terminal", "t1")["lines"]
+    snap = output(capsys, "snapshot", "--host-json")
+
+    assert "Pulled-Model" in " ".join(span["text"] for line in lines for span in line)
+    assert snap["readings"]["codex-x"]["model"] == {"name": "Pulled-Model"}
 
 
 def test_claude_panes_and_a_disabled_footer_get_nothing(

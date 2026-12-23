@@ -121,8 +121,8 @@ A value an agent does not expose shows as `NA` or is left out:
 | Agent | Gaps |
 | --- | --- |
 | Codex | No cost. A quota window that reset since the last turn is `NA`. |
-| OpenCode | No cost on the Go plan; quota only on the Go plan. The database and limits endpoint are internal to OpenCode and may change. |
-| Antigravity | Nothing without the setting above. |
+| OpenCode | No cost on the Go plan; quota only on the Go plan. No effort on the default variant. If `opencode api` does not answer in time: no context percent or quota, and the model shows as its ID. The database and limits endpoint are internal to OpenCode and may change. |
+| Antigravity | Nothing without the setting above. No effort when neither the payload nor the model name gives one. |
 | Claude Code | `last` and `turn` are left out until the transcript records them. |
 
 ### Reading `fovea list`

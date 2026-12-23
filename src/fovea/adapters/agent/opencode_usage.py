@@ -34,8 +34,11 @@ def _json(raw: Any) -> Mapping[str, Any]:
         return {}
 
 
-def _read(native_id: str, db: Path) -> tuple[Mapping[str, Any], float | None, list[tuple[str, Mapping[str, Any]]]]:
-    """(session model, cost, newest messages first); empty when unreadable."""
+Messages = list[tuple[str, Mapping[str, Any]]]
+
+
+def _read(native_id: str, db: Path) -> tuple[Mapping[str, Any], float | None, Messages] | None:
+    """(session model, cost, newest messages first); None when unreadable or unknown."""
     try:
         conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=0.5)
         try:
@@ -48,10 +51,17 @@ def _read(native_id: str, db: Path) -> tuple[Mapping[str, Any], float | None, li
         finally:
             conn.close()
     except (sqlite3.Error, ValueError):
-        return {}, None, []
+        return None
     if row is None:
-        return {}, None, []
-    return _json(row[0]), values.number(row[1]), [(str(kind), _json(data)) for kind, data in rows]
+        return None
+    messages = [(str(kind), _json(data)) for kind, data in rows]
+    return _json(row[0]) or _answering(messages), values.number(row[1]), messages
+
+
+def _answering(messages: Messages) -> Mapping[str, Any]:
+    """The model of the newest answer, for sessions whose row names none."""
+    found = (values.obj(data.get("model")) for kind, data in messages if kind == "assistant")
+    return next((model for model in found if model), {})
 
 
 def _api(path: str, run: opencode.Runner) -> Any:
@@ -115,9 +125,10 @@ def _quota(window: Any) -> QuotaWindow | None:
 
 def status_input(native_id: str, run: opencode.Runner = ex.run, db: Path | None = None) -> StatusInput:
     status = StatusInput(tool=opencode.TOOL, native_id=native_id)
-    chosen, cost, messages = _read(native_id, db or db_path())
-    if not chosen:
+    found = _read(native_id, db or db_path())
+    if found is None:
         return status
+    chosen, cost, messages = found
     models = _api("/api/model", run)
     provider, model_id = chosen.get("providerID"), values.text(chosen.get("id"))
     variant = values.text(chosen.get("variant"))
