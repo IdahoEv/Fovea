@@ -94,7 +94,7 @@ Each row has a gray × (red on hover) to the right of ⓘ that opens a confirmat
 - **Hide** deletes nothing; the row leaves the panel and `fovea list` and returns on new activity, including a new `[!]`. The `show hidden` toolbar toggle lists hidden rows and lets you unhide them.
 - **Dismiss** says in the confirmation whether the session is or may still be running.
 - **Drop** shows the full `fovea drop` summary and its confirmation digest, so it refuses if facts changed after the summary was shown.
-- **Finish**, **Forget**, and remote rows behave as the table says; remote rows are never mutated from this machine, only shown the command to run there.
+- **Finish**, **Forget**, and remote rows behave as the table says; remote rows are never mutated from this machine, only shown the command to run there. **Forget** deletes the workstream record and index entry only: linked session records are kept but unlinked, and files and branches are untouched.
 
 To show Codex, Antigravity and OpenCode statuslines under their panes, clone your herdr-app layout and give its terminal panes this header:
 

@@ -33,7 +33,7 @@ Every row gets a gray × (red on hover) to the right of ⓘ. It opens a confirma
 - **Dismiss** warns in the confirmation when the session is or may still be running.
 - **Drop** shows the full `fovea drop` summary (worktree, branches, PR, uncommitted and unpushed work) and sends its `--confirm <digest>`, so it refuses if the facts changed after the panel showed them; the panel then shows the fresh summary.
 - **Finish** runs `fovea finish` on the merged workstream.
-- **Forget** is refused anywhere but the main checkout and leaves files, branches, PRs and session records untouched.
+- **Forget** is refused anywhere but the main checkout and leaves files, branches and PRs untouched; linked session records are kept but unlinked from the deleted workstream.
 - **Another host's row** offers no mutation: the panel hides the row locally and prints the owning-host command, never runs it. Remote mutations stay off.
 
 ## Why

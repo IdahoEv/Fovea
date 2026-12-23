@@ -179,7 +179,8 @@ def close_sessions(
 
 
 def forget_workstream(workstream_id: str, worktree: str, *, env: LifecycleEnv) -> None:
-    """Delete a workstream's record and index entry only: its checkout, branches, PRs and sessions stay."""
+    """Delete a workstream's record and index entry only: its checkout, branches and PRs stay, and
+    linked session records stay but are unlinked."""
     path = Path(worktree)
     closed = (
         workstream_lc.close(path, outcome="dropped", drop_reason="forgotten", env=env)

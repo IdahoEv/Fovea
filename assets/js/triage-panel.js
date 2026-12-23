@@ -189,6 +189,12 @@ export class TriagePanel {
     this.confirmation = null;
   }
 
+  // A read already running may have missed a result; wait for it, then refresh after the action.
+  async reload() {
+    await this.reading;
+    await this.read();
+  }
+
   async confirmRemove() {
     const current = this.confirmation;
     const selected = this.selectedChoice();
@@ -211,7 +217,7 @@ export class TriagePanel {
       this.confirmation = null;
       this.confirms++;
       this.notice = { title: `${selected.label}: ${current.entry.name}`, lines: output.length ? output : [selected.label] };
-      await this.read();
+      await this.reload();
       return true;
     }
     current.error = lines.join("\n") || `fovea remove failed (${result.code})`;
@@ -235,7 +241,7 @@ export class TriagePanel {
     if (result.code === 0) {
       const output = String(result.stdout ?? "").trim().split("\n").filter(Boolean);
       this.notice = { title: entry.name, lines: output.length ? output : ["unhidden"] };
-      await this.read();
+      await this.reload();
       return true;
     }
     this.notice = { title: entry.name, lines: lines.length ? lines : [`fovea remove failed (${result.code})`] };

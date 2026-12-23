@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import shlex
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -106,14 +107,14 @@ def _actions(row: Row, *, local: bool, hidden: bool, main: bool) -> list[str]:
 
 def _commands(row: Row) -> list[tuple[str, str]]:
     if row.kind in ("helper", "standalone") and row.session_id:
-        return [("Dismiss on that host", f"fovea dismiss {row.session_id}")]
+        return [("Dismiss on that host", f"fovea dismiss {shlex.quote(row.session_id)}")]
     if row.kind == "workstream":
         if row.done and row.path:
-            return [("Finish on that host", f"fovea finish --dir {row.path}")]
+            return [("Finish on that host", f"fovea finish --dir {shlex.quote(row.path)}")]
         if row.workstream_id:
-            return [("Drop on that host", f"fovea drop {row.workstream_id}")]
+            return [("Drop on that host", f"fovea drop {shlex.quote(row.workstream_id)}")]
     if row.kind == "worktree" and row.path:
-        return [("Drop on that host", f"fovea drop {row.path}")]
+        return [("Drop on that host", f"fovea drop {shlex.quote(row.path)}")]
     return []
 
 
@@ -167,6 +168,21 @@ def _drop_facts(row: Row, env: LifecycleEnv, caller: str) -> drop_cmd.Facts:
     raise ValueError(f"drop is not offered for a {row.kind} row")
 
 
+def _finish_problem(row: Row, env: LifecycleEnv) -> str:
+    path = Path(row.path) if row.path else None
+    if path is None or not path.is_dir():
+        return f"worktree {row.path or '(none)'} is missing"
+    if runtime.worktree_of(path) is None:
+        return f"{row.path} is not a git worktree"
+    try:
+        record = query.read_workstream(path, root=env.state_root)
+    except query.UnreadableRecord as exc:
+        return exc.reason
+    if record is None:
+        return f"no workstream record at {row.path}"
+    return ""
+
+
 def _choice(row: Row, action: str, *, env: LifecycleEnv, caller: str) -> dict[str, Any]:
     if action == "unhide":
         choice = _choice_dict("unhide", "Unhide")
@@ -194,6 +210,11 @@ def _choice(row: Row, action: str, *, env: LifecycleEnv, caller: str) -> dict[st
         return choice
     if action == "finish":
         choice = _choice_dict("finish", "Finish")
+        problem = _finish_problem(row, env)
+        if problem:
+            choice["runnable"] = False
+            choice["warnings"] = [f"Finish unavailable: {problem}"]
+            return choice
         choice["summary"] = (
             f"Finish workstream {row.workstream_id}: close its tickets and record, pull the base, "
             "and remove its worktree and branch."
@@ -203,9 +224,11 @@ def _choice(row: Row, action: str, *, env: LifecycleEnv, caller: str) -> dict[st
         choice = _choice_dict("forget", "Forget")
         choice["summary"] = (
             f"Forget workstream {row.workstream_id}: delete its Fovea record and index entry. "
-            "Its checkout, files, branches, PRs and sessions are left alone."
+            "Its checkout, files, branches, PRs and session records are kept; linked session records are unlinked."
         )
-        choice["warnings"] = ["Record only: nothing in the checkout, branches or PRs is touched."]
+        choice["warnings"] = [
+            "Record only: nothing in the checkout, branches or PRs is touched; linked session records are kept and unlinked."
+        ]
         return choice
     choice = _choice_dict(action, action.capitalize())
     choice["runnable"] = False
@@ -258,11 +281,16 @@ def _dismiss(row: Row, caller: str) -> int:
 
 
 def _drop(row: Row, args: argparse.Namespace) -> int:
+    if not args.confirm:
+        return runtime.fail(
+            "refusing: drop needs --confirm <digest> from `fovea remove <id> --plan`; nothing changed",
+            REFUSED,
+        )
     target_id = remove_id(row)
     directory = row.path if row.kind == "worktree" else args.dir
     ns = argparse.Namespace(
-        id=target_id, confirm=args.confirm, unattended=False, session=args.session, tool=args.tool,
-        dir=directory,
+        id=target_id, confirm=args.confirm, unattended=False, noninteractive=True,
+        session=args.session, tool=args.tool, dir=directory,
     )
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
@@ -280,11 +308,15 @@ def _drop(row: Row, args: argparse.Namespace) -> int:
     return 0
 
 
-def _finish(row: Row) -> int:
-    env = runtime.lifecycle_env(row.path)
+def _finish(row: Row, args: argparse.Namespace) -> int:
+    env = runtime.lifecycle_env(row.path or args.dir)
+    problem = _finish_problem(row, env)
+    if problem:
+        return runtime.fail(f"refusing to finish {row.workstream_id}: {problem}", REFUSED)
     out, err = io.StringIO(), io.StringIO()
     result = finish_cmd.finish_worktree(
-        Path(row.path), env=env, reporter=finish_shared.Reporter(out, err)
+        Path(row.path), env=env, session=args.session, tool=args.tool,
+        reporter=finish_shared.Reporter(out, err),
     )
     stdout, stderr = out.getvalue().rstrip(), err.getvalue().rstrip()
     if result.code != 0:
@@ -365,7 +397,7 @@ def _remove(args: argparse.Namespace) -> int:
     if action == "drop":
         return _drop(row, args)
     if action == "finish":
-        return _finish(row)
+        return _finish(row, args)
     if action == "forget":
         return _forget(row, env)
     return runtime.fail(f"unknown action {action}", REFUSED)

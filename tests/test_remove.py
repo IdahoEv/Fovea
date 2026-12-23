@@ -423,3 +423,119 @@ def test_an_ambiguous_id_needs_the_host_flag(
     for entry in entries:
         found = plan(capsys, str(wt), "--host", entry["host"])
         assert found["id"] == str(wt)
+
+
+def test_drop_requires_confirm_and_never_prompts_even_on_a_tty(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, states: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wt = make_worktree(repo, tmp_path)
+    ws = make_ws(wt)
+    states[str(ws["id"])] = "not_running"
+    reads: list[str] = []
+
+    class FakeTty:
+        def isatty(self) -> bool:
+            return True
+
+        def readline(self) -> str:
+            reads.append("read")
+            return "y\n"
+
+    monkeypatch.setattr("sys.stdin", FakeTty())
+
+    rc, _, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "drop")
+
+    assert rc == 3 and "--confirm" in err and "plan" in err
+    assert reads == []
+    assert wt.is_dir() and query.read_workstream(wt) is not None
+
+
+def test_a_finish_that_would_do_nothing_is_unavailable_and_refused(
+    tmp_path: Path, states: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    ws = workstream_lc.create(
+        plain, slug="plain", tickets=[], branch="main", origin="request", env=ENV
+    )
+    workstream_lc.update(plain, lambda rec: {**rec, "stage": "done"}, env=ENV)
+
+    found = plan(capsys, str(ws["id"]))
+    finish = choice(found, "finish")
+
+    assert found["default"] == "finish" and finish["runnable"] is False
+    assert "Finish unavailable" in finish["warnings"][0]
+    rc, _, err = run_cli(capsys, "remove", str(ws["id"]), "--action", "finish")
+    assert rc == 3 and "not a git worktree" in err
+    assert query.read_workstream(plain) is not None and query.read_index(str(ws["id"])) is not None
+
+
+def test_finish_forwards_session_and_tool(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, states: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fovea.commands import finish_shared
+
+    wt = make_worktree(repo, tmp_path)
+    ws = make_ws(wt)
+    workstream_lc.update(wt, lambda rec: {**rec, "stage": "done"}, env=ENV)
+    states[str(ws["id"])] = "not_running"
+    seen: dict[str, Any] = {}
+
+    def fake(path: Path, **kwargs: Any) -> finish_shared.FinishResult:
+        seen.update(path=path, **kwargs)
+        return finish_shared.FinishResult(0, removed=True)
+
+    monkeypatch.setattr("fovea.commands.remove.finish_cmd.finish_worktree", fake)
+
+    rc, _, err = run_cli(
+        capsys, "remove", str(ws["id"]), "--action", "finish", "--session", "claude-abc", "--tool", "claude"
+    )
+
+    assert rc == 0, err
+    assert seen["path"] == wt and seen["session"] == "claude-abc" and seen["tool"] == "claude"
+
+
+def test_a_row_that_returned_on_activity_does_not_hide_again_when_activity_clears(
+    repo: Path, tmp_path: Path, states: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fovea.lifecycle import attention
+
+    wt = make_worktree(repo, tmp_path)
+    ws = make_ws(wt)
+    wsid = str(ws["id"])
+
+    def listed() -> set[str]:
+        rc, out, err = run_cli(capsys, "list", "--no-refresh", "--json")
+        assert rc == 0, err
+        return {str(e["workstream_id"]) for e in json.loads(out)["entries"]}
+
+    run_cli(capsys, "remove", wsid, "--action", "hide")
+    assert wsid not in listed()
+
+    attention.raise_workstream(wt, cause="review-stalled", request="stuck", env=ENV)
+    assert wsid in listed()
+    assert query.read_hidden() == {}
+
+    attention.clear_workstream(wt, cleared_by="human", resolution="dismissed", env=ENV)
+    assert wsid in listed()
+
+
+def test_remote_commands_quote_paths_with_spaces(
+    states: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    done = "ws-000000000003"
+    path = "/home/e/My Project/wt"
+    store.write_cache_host(REMOTE, {
+        "schema_version": 0, "host_id": REMOTE, "sessions": [], "running_checks": [],
+        "workstreams": [remote_workstream(done, "done", path)],
+        "unlinked_worktrees": [{"path": "/home/e/My Project/loose", "branch": "loose", "repo": "/home/e/repo"}],
+        "joins": [],
+    })
+
+    finished = plan(capsys, done, "--host", REMOTE[:8])
+    dropped = plan(capsys, "/home/e/My Project/loose", "--host", REMOTE[:8])
+
+    assert choice(finished, "command")["command"] == "fovea finish --dir '/home/e/My Project/wt'"
+    assert choice(dropped, "command")["command"] == "fovea drop '/home/e/My Project/loose'"

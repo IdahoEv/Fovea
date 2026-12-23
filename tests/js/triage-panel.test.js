@@ -319,3 +319,46 @@ test("unhide runs the action and refreshes the list", async () => {
   assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
   assert.equal(seen[1], "panel --no-refresh");
 });
+
+test("confirming an action waits for an in-flight read and reloads the fresh list", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const opening = panel.openRemove(removable("a"));
+  calls[0].resolve(ok({ id: "a", default: "hide", choices: [choice("hide", { default: true })] }));
+  await opening;
+  const stale = panel.read();
+  const confirming = panel.confirmRemove();
+  await settle();
+  assert.deepEqual(commands(calls), ["remove a --host h1 --plan", READ, "remove a --host h1 --action hide"]);
+  calls[2].resolve(ok("hidden: a\n"));
+  await settle();
+  assert.equal(calls.length, 3);
+  calls[1].resolve(ok(payload(removable("a"), removable("b"))));
+  await stale;
+  await settle();
+  assert.equal(calls.length, 4);
+  assert.equal(commands(calls)[3], READ);
+  calls[3].resolve(ok(payload(removable("b"))));
+  assert.equal(await confirming, true);
+  assert.deepEqual(titles(panel.sections()), [["", ["b"]]]);
+});
+
+test("unhiding also waits for an in-flight read and reloads the fresh list", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const stale = panel.read();
+  const unhiding = panel.unhide(removable("a", { hidden: true }));
+  await settle();
+  assert.deepEqual(commands(calls), [READ, "remove a --host h1 --action unhide"]);
+  calls[1].resolve(ok("unhidden: a\n"));
+  await settle();
+  assert.equal(calls.length, 2);
+  calls[0].resolve(ok(payload()));
+  await stale;
+  await settle();
+  assert.equal(calls.length, 3);
+  assert.equal(commands(calls)[2], READ);
+  calls[2].resolve(ok(payload(removable("a"))));
+  assert.equal(await unhiding, true);
+  assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
+});

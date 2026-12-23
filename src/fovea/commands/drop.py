@@ -405,6 +405,16 @@ def _confirmed(facts: Facts, gather: Callable[[], Facts], args: argparse.Namespa
     for _ in range(MAX_ASKS):
         seen = digest(facts)
         print(render(facts))
+        if getattr(args, "noninteractive", False):
+            if not args.confirm:
+                print(f"refused: nothing changed; --confirm {seen} is required")
+                return None
+            if args.confirm == seen:
+                return facts
+            print(
+                f"refused: nothing changed; the summary above replaces the one you approved. --confirm {seen}"
+            )
+            return None
         if args.unattended or (not args.confirm and not sys.stdin.isatty()):
             print(
                 f"refused: nothing changed; this process cannot ask. To approve this summary: --confirm {seen}"
