@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TriagePanel, detailHtml, sectionsOf, tagChars } from "../../assets/js/triage-panel.js";
+import { TriagePanel, detailHtml, listAction, sectionsOf, startKey, stepKey, tagChars, visibleRows } from "../../assets/js/triage-panel.js";
 
 const entry = (id, extra = {}) => ({
   key: id, session_id: id, detail_id: id, name: id, host: "h1", project: "acme/a", stale: false, ...extra,
@@ -168,8 +168,10 @@ test("an earlier jump never takes focus from a later one", async () => {
 test("a jump to a session with no pane asks for one to be opened", async () => {
   const argv = ["claude", "attach", "j7"];
   const panel = new TriagePanel(async () => ok({ terminal: "", argv, folder: "/w", reason: "none", command: "c" }));
-  assert.deepEqual(await panel.jump(entry("a")), { argv, folder: "/w", name: "a" });
+  const found = await panel.jump(entry("a", { project: "owner/repo" }));
+  assert.deepEqual(found, { argv, folder: "/w", name: "a", space: "Fovea repo" });
   assert.equal(panel.notice, null);
+  assert.equal((await panel.jump(entry("b", { project: "" }))).space, "Fovea");
 });
 
 test("a jump without a terminal leaves a notice", async () => {
@@ -226,4 +228,39 @@ test("the tags column is as wide as the longest tags of any row, helpers include
 
   assert.equal(tagChars(sections), 12);
   assert.equal(tagChars([]), 0);
+});
+
+const places = (rows) => rows.map((r) => [r.entry.key, r.child]);
+
+test("visible rows follow the drawn order, counting section titles and only the helpers shown", () => {
+  const helpers = [entry("quiet"), entry("alert", { always_shown: true })];
+  const sections = [
+    { title: "one", entries: [entry("a", { helpers })] },
+    { title: "Stale", entries: [entry("b")] },
+  ];
+  assert.deepEqual(places(visibleRows(sections, new Set())), [["a", 1], ["alert", 2], ["b", 4]]);
+  assert.deepEqual(places(visibleRows(sections, new Set(["a"]))), [["a", 1], ["quiet", 2], ["alert", 3], ["b", 5]]);
+  assert.deepEqual(places(visibleRows([{ title: "", entries: [entry("a")] }], new Set())), [["a", 0]]);
+});
+
+test("the list opens on the focused terminal's row, else the last row used, else the first", () => {
+  const rows = visibleRows([{ title: "", entries: [entry("a"), entry("b", { terminal: "t2" }), entry("c")] }], new Set());
+  assert.equal(startKey(rows, "t2", "c"), "b");
+  assert.equal(startKey(rows, "t9", "c"), "c");
+  assert.equal(startKey(rows, null, "gone"), "a");
+  assert.equal(startKey([], "t2", "c"), "");
+});
+
+test("moving stops at either end, and a row that has gone restarts at the top", () => {
+  const rows = visibleRows([{ title: "", entries: [entry("a"), entry("b")] }], new Set());
+  assert.deepEqual([stepKey(rows, "a", 1), stepKey(rows, "b", 1), stepKey(rows, "a", -1)], ["b", "b", "a"]);
+  assert.equal(stepKey(rows, "gone", 1), "a");
+  assert.equal(stepKey([], "a", 1), "");
+});
+
+test("list keys take arrows or j and k, and leave other keys alone", () => {
+  assert.deepEqual(
+    ["up", "k", "down", "j", "enter", "right", "left", "escape", "x", "cmd-j"].map(listAction),
+    ["up", "up", "down", "down", "open", "more", "less", "leave", null, null],
+  );
 });

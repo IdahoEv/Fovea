@@ -78,7 +78,7 @@ Each host needs at least one of these keys to be read. A host that can't be read
 
 ### herdr panel and footer
 
-With herdr-app installed, `fovea install` also writes two mods. Open the Triage List from the command palette ("Fovea Triage"). Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
+With herdr-app installed, `fovea install` also writes two mods. Open the Triage List from the command palette ("Fovea Triage"). To drive the list from the keyboard, add `"cmd-j": "fovea.list"` to the `global` section of herdr's `keys.json`. Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
 
 To keep the list in the sidebar, add this block to the `sidebar-lists` node of a cloned layout:
 

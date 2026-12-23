@@ -1,9 +1,9 @@
 // The Fovea Triage List in herdr. `fovea panel` decides rows, order and text, `triage-panel.js` keeps the
 // state, and this draws it. It changes no work and no records.
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, TextView, v_flex } from "gpui-base";
-import { checking, exec, panes, props, run, settings, theme, window as appWindow } from "herdr";
-import { detailHtml, tagChars, TriagePanel } from "./triage-panel.js";
+import { h_flex, ScrollHandle, TextView, v_flex } from "gpui-base";
+import { checking, exec, focused, nextCommand, panes, props, run, settings, spaces, theme, window as appWindow } from "herdr";
+import { detailHtml, listAction, shownHelpers, startKey, stepKey, tagChars, TriagePanel, visibleRows } from "./triage-panel.js";
 
 const READ_MS = 10000;
 const REFRESH_MS = 60000;
@@ -36,12 +36,18 @@ function agentIcon(entry, size, color) {
     : image(program.icon).w(size).h(size).flex_none();
 }
 
+// A new tab in this computer's space of that name, made with it if there is none.
+function openTab({ argv, folder, name, space }) {
+  const tab = { argv, ...(folder ? { folder } : {}) };
+  const found = spaces().find((s) => s.name === space && !s.machine);
+  if (found) run("tab.new", { space: found.id, name, ...tab });
+  else run("space.new", { name: space, tab: name, machine: "", ...tab });
+}
+
 // A terminal without a pane, such as a sub-agent, can only be peeked at.
-function front({ terminal, argv, folder, name }) {
-  if (argv) {
-    run("terminal.open", { argv, name, ...(folder ? { folder } : {}) });
-    return;
-  }
+function front(target) {
+  if (target.argv) return openTab(target);
+  const { terminal } = target;
   const pane = panes().find((p) => p.terminal === terminal);
   if (pane) run("pane.focus", { pane: pane.pane });
   else run("terminal.peek", { terminal });
@@ -52,7 +58,18 @@ export default class Triage extends View {
     this.panel = new TriagePanel((args) => exec("fovea", args, { timeout: 60000 }));
     this.expanded = new Set();
     this.showDetail = false;
+    this.peeked = new Set();
+    this.cursor = "";
+    this.handle = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
     if (checking()) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "list" || command === "focus") this.enterList();
+        cx.notify();
+      }
+    });
     this.keep(cx, READ_MS, () => this.panel.read());
     this.keep(cx, REFRESH_MS, () => this.panel.refresh());
   }
@@ -67,6 +84,52 @@ export default class Triage extends View {
       if (appWindow()?.visible !== false) tick(cx);
     });
     tick(cx);
+  }
+
+  rows() {
+    return visibleRows(this.panel.sections(), this.expanded);
+  }
+
+  // Takes the keyboard, remembering the pane to hand it back to.
+  enterList() {
+    if (this.rail) return;
+    const now = focused();
+    if (now?.pane) this.from = now.pane;
+    this.panel.closeDetail();
+    this.cursor = startKey(this.rows(), now?.terminal, this.cursor);
+    this.reveal();
+    this.handle.focus();
+  }
+
+  reveal() {
+    const row = this.rows().find(({ entry }) => entry.key === this.cursor);
+    if (row) this.scroll.scroll_to_item(row.child);
+  }
+
+  leaveList() {
+    if (this.from) run("pane.focus", { pane: this.from });
+  }
+
+  press(keystroke, cx) {
+    const action = listAction(keystroke);
+    if (!action) return;
+    cx.stop_propagation();
+    const rows = this.rows();
+    const entry = rows.find((r) => r.entry.key === this.cursor)?.entry;
+    if (action === "up" || action === "down") {
+      this.cursor = stepKey(rows, this.cursor, action === "up" ? -1 : 1);
+      this.reveal();
+    } else if (action === "leave") {
+      if (this.panel.detail !== null) this.panel.closeDetail();
+      else this.leaveList();
+    } else if (entry && action === "open") this.jump(entry, cx);
+    else if (entry) {
+      for (const set of [this.peeked, this.expanded]) {
+        if (action === "more") set.add(entry.key);
+        else set.delete(entry.key);
+      }
+    }
+    cx.notify();
   }
 
   jump(entry, cx) {
@@ -110,7 +173,7 @@ export default class Triage extends View {
   entry(t, entry, depth, path) {
     const helpers = entry.helpers ?? [];
     const open = this.expanded.has(entry.key);
-    const shown = helpers.filter((h) => open || h.always_shown);
+    const shown = shownHelpers(entry, this.expanded);
     const color = entry.needs_you ? t.blocked : entry.stale || entry.done ? t.dim : t.foreground;
     const id = `${path}:${entry.key}`;
     const pic = agentIcon(entry, 16, t.foreground);
@@ -170,11 +233,14 @@ export default class Triage extends View {
       .pr(8)
       .py(3)
       .rounded(5)
+      .border(1)
+      .border_color(this.listing && this.cursor === entry.key ? t.accent : t.dim + "00")
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
+      .when(Boolean(entry.terminal) && entry.terminal === this.current, (el) => el.bg(t.selected))
       .on_click((_e, cx) => this.jump(entry, cx))
       .child(head)
-      .when(this.showDetail && Boolean(detail), (el) =>
+      .when((this.showDetail || this.peeked.has(entry.key)) && Boolean(detail), (el) =>
         el.child(div().pl(12 + 16 + 16 + this.tagsWidth + COLUMN_GAP * 4).truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(detail)),
       );
     return [row, ...shown.flatMap((h) => this.entry(t, h, depth + 1, id))];
@@ -221,9 +287,13 @@ export default class Triage extends View {
 
   render() {
     const t = theme();
+    this.listing = this.handle.is_focused();
+    this.current = focused()?.terminal;
     const bare = props()?.bare === true;
     const root = v_flex()
       .id("root")
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => this.press(e.keystroke, cx))
       .size_full()
       .when(!bare, (el) => el.bg(t.surface))
       .text_size(TEXT_SIZE)
@@ -262,7 +332,9 @@ export default class Triage extends View {
     return root
       .child(this.toolbar(t))
       .children(error ? [div().px(8).py(4).text_color(t.blocked).child(error)] : [])
-      .child(v_flex().id("list").flex_1().min_h(0).overflow_y_scroll().px(4).children(this.body(t)))
+      .child(
+        v_flex().id("list").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.scroll).px(4).children(this.body(t)),
+      )
       .children(
         notice
           ? [

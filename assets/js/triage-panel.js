@@ -24,6 +24,40 @@ export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
   return stale.length ? [...sections, { title: "Stale", stale: true, entries: stale }] : sections;
 }
 
+export const shownHelpers = (entry, expanded) =>
+  (entry.helpers ?? []).filter((h) => expanded.has(entry.key) || h.always_shown);
+
+// Rows as drawn, each with its position among the list's children, where section titles also count.
+export function visibleRows(sections, expanded) {
+  const rows = [];
+  let child = 0;
+  const add = (entry) => {
+    rows.push({ entry, child: child++ });
+    shownHelpers(entry, expanded).forEach(add);
+  };
+  for (const { title, entries } of sections) {
+    if (title) child++;
+    entries.forEach(add);
+  }
+  return rows;
+}
+
+// Where the keyboard starts: the session on screen, else where it was left.
+export function startKey(rows, terminal, previous) {
+  const at = (test) => rows.find(({ entry }) => test(entry))?.entry.key;
+  return at((e) => terminal && e.terminal === terminal) ?? at((e) => e.key === previous) ?? rows[0]?.entry.key ?? "";
+}
+
+export function stepKey(rows, key, delta) {
+  const from = rows.findIndex(({ entry }) => entry.key === key);
+  const to = from < 0 ? 0 : Math.min(Math.max(from + delta, 0), rows.length - 1);
+  return rows[to]?.entry.key ?? "";
+}
+
+const LIST_KEYS = { up: "up", k: "up", down: "down", j: "down", enter: "open", right: "more", left: "less", escape: "leave" };
+
+export const listAction = (keystroke) => LIST_KEYS[keystroke] ?? null;
+
 // In characters: each row lays out alone, so a shared column needs its width worked out here.
 export function tagChars(sections) {
   const widest = (entries) =>
@@ -117,7 +151,7 @@ export class TriagePanel {
     this.filter[name] = next(values, this.filter[name]);
   }
 
-  // `{terminal}` to focus, `{argv, folder, name}` to open, `{}` with a notice to read, or null when a later
+  // `{terminal}` to focus, `{argv, folder, name, space}` to open, `{}` with a notice to read, or null when a later
   // click took over.
   async jump(entry) {
     // A remote check is slow; an earlier click must not take focus from a later one.
@@ -133,7 +167,9 @@ export class TriagePanel {
       const { terminal, argv, folder } = target;
       if (!terminal && !argv?.length) return note([target.reason, target.warning, target.command].filter(Boolean));
       this.notice = null;
-      return terminal ? { terminal } : { argv, folder, name: entry.name };
+      if (terminal) return { terminal };
+      const space = ["Fovea", entry.project?.split("/").pop()].filter(Boolean).join(" ");
+      return { argv, folder, name: entry.name, space };
     } catch (e) {
       return asked === this.jumps ? note([String(e.message ?? e)]) : null;
     }
