@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TriagePanel, sectionsOf } from "../../assets/js/triage-panel.js";
+import { TriagePanel, detailHtml, sectionsOf, tagChars, visibleRows } from "../../assets/js/triage-panel.js";
 
 const entry = (id, extra = {}) => ({
   key: id, session_id: id, detail_id: id, name: id, host: "h1", project: "acme/a", stale: false, ...extra,
@@ -159,17 +159,26 @@ test("an earlier jump never takes focus from a later one", async () => {
   const slow = panel.jump(entry("slow"));
   const fast = panel.jump(entry("fast"));
   calls[1].resolve(ok({ terminal: "t2" }));
-  assert.equal(await fast, "t2");
+  assert.deepEqual(await fast, { terminal: "t2" });
   calls[0].resolve(ok({ terminal: "t1" }));
   assert.equal(await slow, null);
   assert.deepEqual(calls[0].args, ["jump", "slow", "--host", "h1", "--json"]);
 });
 
+test("a jump to a session with no pane asks for one to be opened", async () => {
+  const argv = ["claude", "attach", "j7"];
+  const panel = new TriagePanel(async () => ok({ terminal: "", argv, folder: "/w", reason: "none", command: "c" }));
+  const found = await panel.jump(entry("a", { project: "owner/repo" }));
+  assert.deepEqual(found, { argv, folder: "/w", name: "a", space: "Fovea repo" });
+  assert.equal(panel.notice, null);
+  assert.equal((await panel.jump(entry("b", { project: "" }))).space, "Fovea");
+});
+
 test("a jump without a terminal leaves a notice", async () => {
   const panel = new TriagePanel(async () => ok({ terminal: "", reason: "stopped", warning: "", command: "resume" }));
-  assert.equal(await panel.jump(entry("a")), "");
+  assert.deepEqual(await panel.jump(entry("a")), {});
   assert.deepEqual(panel.notice, { title: "a", lines: ["stopped", "resume"] });
-  assert.equal(await panel.jump(entry("b", { session_id: "" })), "");
+  assert.deepEqual(await panel.jump(entry("b", { session_id: "" })), {});
   assert.deepEqual(panel.notice.lines, ["no session to jump to"]);
 });
 
@@ -178,9 +187,72 @@ test("closing the detail drops a show that is still running", async () => {
   const panel = new TriagePanel(run);
   const late = panel.show(entry("a"));
   panel.closeDetail();
-  calls[0].resolve(ok("text"));
+  calls[0].resolve(ok([{ text: "late" }]));
   assert.equal(await late, false);
   assert.equal(panel.detail, null);
+});
+
+test("a shown detail is the rows fovea gave, and a failure is one row of its message", async () => {
+  const replies = [ok([{ label: "status", value: "idle" }]), failed("no such entry\n")];
+  const calls = [];
+  const panel = new TriagePanel(async (args) => (calls.push(args), replies.shift()));
+  await panel.show(entry("a"));
+  assert.deepEqual(panel.detail, [{ label: "status", value: "idle" }]);
+  assert.deepEqual(calls[0], ["show", "a", "--host", "h1", "--table"]);
+  await panel.show(entry("a"));
+  assert.deepEqual(panel.detail, [{ text: "no such entry" }]);
+});
+
+test("a detail still loading counts as open, so it can be backed out of", async () => {
+  const { calls, run } = held();
+  const panel = new TriagePanel(run);
+  const shown = panel.show(entry("a"));
+  assert.equal(panel.detailOpen(), true);
+  panel.closeDetail();
+  assert.equal(panel.detailOpen(), false);
+  calls[0].resolve(ok([{ text: "late" }]));
+  assert.equal(await shown, false);
+  assert.equal(panel.detailOpen(), false);
+});
+
+test("detail HTML puts neighbouring pairs in one table and escapes every value", () => {
+  const html = detailHtml([
+    { text: "a <b> & c" },
+    { label: "goal", value: "<x>" },
+    { label: "cwd", value: "/tmp" },
+    { text: "session s" },
+    { label: "id", value: "s" },
+  ]);
+  assert.equal(
+    html,
+    "<p>a &lt;b&gt; &amp; c</p>" +
+      "<table><tr><td>goal</td><td>&lt;x&gt;</td></tr><tr><td>cwd</td><td>/tmp</td></tr></table>" +
+      "<p>session s</p>" +
+      "<table><tr><td>id</td><td>s</td></tr></table>",
+  );
+});
+
+test("the tags column is as wide as the longest tags of any row, helpers included", () => {
+  const sections = [
+    { entries: [entry("a", { tags: "[WIP]" }), entry("b", { helpers: [entry("h", { tags: "[L2✓ G1][PR]" })] })] },
+    { entries: [entry("c", { tags: "" })] },
+  ];
+
+  assert.equal(tagChars(sections), 12);
+  assert.equal(tagChars([]), 0);
+});
+
+const places = (rows) => rows.map((r) => [r.entry.key, r.child]);
+
+test("visible rows follow the drawn order, counting section titles and only the helpers shown", () => {
+  const helpers = [entry("quiet"), entry("alert", { always_shown: true })];
+  const sections = [
+    { title: "one", entries: [entry("a", { helpers })] },
+    { title: "Stale", entries: [entry("b")] },
+  ];
+  assert.deepEqual(places(visibleRows(sections, new Set())), [["a", 1], ["alert", 2], ["b", 4]]);
+  assert.deepEqual(places(visibleRows(sections, new Set(["a"]))), [["a", 1], ["quiet", 2], ["alert", 3], ["b", 5]]);
+  assert.deepEqual(places(visibleRows([{ title: "", entries: [entry("a")] }], new Set())), [["a", 0]]);
 });
 
 const removable = (id, extra = {}) => entry(id, { remove_id: id, ...extra });

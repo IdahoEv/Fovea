@@ -254,3 +254,16 @@ def test_jump_gives_the_terminal_to_the_running_claimant_a_stopped_one_supersede
 
     assert output(capsys, "jump", SID, "--json")["terminal"] == "t1"
     assert output(capsys, "jump", "claude-later", "--json")["terminal"] == ""
+
+
+def test_a_governor_is_named_for_its_project(
+    tower: Tower, state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = state_root / "sessions" / f"{SID}.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**record, "purpose": "governor", "repo": "acme/Widget", "goal": "governor Widget",
+                                "workstream_id": ""}), encoding="utf-8")
+
+    name = entries(output(capsys, "panel"))[SID]["name"]
+
+    assert name.startswith("Widget Governor")

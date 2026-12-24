@@ -24,6 +24,47 @@ export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
   return stale.length ? [...sections, { title: "Stale", stale: true, entries: stale }] : sections;
 }
 
+export const shownHelpers = (entry, expanded) =>
+  (entry.helpers ?? []).filter((h) => expanded.has(entry.key) || h.always_shown);
+
+// Rows as drawn, each with its position among the list's children, where section titles also count.
+export function visibleRows(sections, expanded) {
+  const rows = [];
+  let child = 0;
+  const add = (entry) => {
+    rows.push({ entry, child: child++ });
+    shownHelpers(entry, expanded).forEach(add);
+  };
+  for (const { title, entries } of sections) {
+    if (title) child++;
+    entries.forEach(add);
+  }
+  return rows;
+}
+
+// In characters: each row lays out alone, so a shared column needs its width worked out here.
+export function tagChars(sections) {
+  const widest = (entries) =>
+    entries.reduce((most, e) => Math.max(most, [...(e.tags ?? "")].length, widest(e.helpers ?? [])), 0);
+  return widest(sections.flatMap((section) => section.entries));
+}
+
+const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+const escape = (value) => value.replace(/[&<>]/g, (c) => ESCAPES[c]);
+
+// One document for the whole detail, so a selection can run across it.
+export function detailHtml(rows) {
+  let html = "";
+  let open = false;
+  for (const { label, value, text } of rows) {
+    const paired = label !== undefined;
+    if (paired !== open) html += paired ? "<table>" : "</table>";
+    open = paired;
+    html += paired ? `<tr><td>${escape(label)}</td><td>${escape(value)}</td></tr>` : `<p>${escape(text)}</p>`;
+  }
+  return open ? `${html}</table>` : html;
+}
+
 export class TriagePanel {
   constructor(run) {
     this.run = run;
@@ -37,6 +78,7 @@ export class TriagePanel {
     this.refreshing = false;
     this.jumps = 0;
     this.shows = 0;
+    this.showing = false;
     this.showHidden = false;
     this.confirmation = null;
     this.confirms = 0;
@@ -108,21 +150,25 @@ export class TriagePanel {
     this.filter[name] = next(values, this.filter[name]);
   }
 
-  // The terminal to open, "" when there is a notice to read instead, or null when a later click took over.
+  // `{terminal}` to focus, `{argv, folder, name, space}` to open, `{}` with a notice to read, or null when a later
+  // click took over.
   async jump(entry) {
     // A remote check is slow; an earlier click must not take focus from a later one.
     const asked = ++this.jumps;
     const note = (lines) => {
       this.notice = { title: entry.name, lines };
-      return "";
+      return {};
     };
     if (!entry.session_id) return note(["no session to jump to"]);
     try {
       const target = JSON.parse(await this.fovea(["jump", entry.session_id, "--host", entry.host, "--json"]));
       if (asked !== this.jumps) return null;
-      if (!target.terminal) return note([target.reason, target.warning, target.command].filter(Boolean));
+      const { terminal, argv, folder } = target;
+      if (!terminal && !argv?.length) return note([target.reason, target.warning, target.command].filter(Boolean));
       this.notice = null;
-      return target.terminal;
+      if (terminal) return { terminal };
+      const space = ["Fovea", entry.project?.split("/").pop()].filter(Boolean).join(" ");
+      return { argv, folder, name: entry.name, space };
     } catch (e) {
       return asked === this.jumps ? note([String(e.message ?? e)]) : null;
     }
@@ -131,19 +177,27 @@ export class TriagePanel {
   // False when a later request, or closing the detail, made this one moot.
   async show(entry) {
     const asked = ++this.shows;
+    this.showing = true;
     let detail;
     try {
-      detail = await this.fovea(["show", entry.detail_id, "--host", entry.host]);
+      detail = JSON.parse(await this.fovea(["show", entry.detail_id, "--host", entry.host, "--table"]));
     } catch (e) {
-      detail = String(e.message ?? e);
+      detail = [{ text: String(e.message ?? e) }];
     }
     if (asked !== this.shows) return false;
+    this.showing = false;
     this.detail = detail;
     return true;
   }
 
+  // Also true while the detail is still being read.
+  detailOpen() {
+    return this.showing || this.detail !== null;
+  }
+
   closeDetail() {
     this.shows++;
+    this.showing = false;
     this.detail = null;
   }
 
@@ -206,27 +260,19 @@ export class TriagePanel {
     if (!current || !selected || !selected.runnable || current.busy) return false;
     current.busy = true;
     current.error = "";
-    const args = ["remove", current.entry.remove_id, "--host", current.entry.host, "--action", selected.action];
-    if (selected.confirm) args.push("--confirm", selected.confirm);
-    let result;
-    try {
-      result = await this.run(args);
-    } catch (e) {
-      result = { code: 1, stdout: "", stderr: String(e.message ?? e) };
-    }
+    const confirm = selected.confirm ? ["--confirm", selected.confirm] : [];
+    const result = await this.remove(current.entry, selected.action, ...confirm);
     if (this.confirmation !== current) return false;
     current.busy = false;
-    const lines = `${result.stderr ?? ""}\n${result.stdout ?? ""}`.trim().split("\n").filter(Boolean);
-    if (result.code === 0) {
-      const output = String(result.stdout ?? "").trim().split("\n").filter(Boolean);
+    if (result.ok) {
       this.confirmation = null;
       this.confirms++;
-      this.notice = { title: `${selected.label}: ${current.entry.name}`, lines: output.length ? output : [selected.label] };
+      this.notice = { title: `${selected.label}: ${current.entry.name}`, lines: result.output.length ? result.output : [selected.label] };
       await this.reload();
       return true;
     }
-    current.error = lines.join("\n") || `fovea remove failed (${result.code})`;
-    this.notice = { title: current.entry.name, lines: lines.length ? lines : [current.error] };
+    current.error = result.lines.join("\n");
+    this.notice = { title: current.entry.name, lines: result.lines };
     // Facts changed under a drop: show the fresh summary and its new digest instead.
     if (selected.action === "drop") {
       await this.loadPlan(this.confirms, current.entry, "drop");
@@ -235,21 +281,31 @@ export class TriagePanel {
     return false;
   }
 
-  async unhide(entry) {
+  // One `fovea remove` action: its stdout lines, and every line it printed for when it failed.
+  async remove(entry, action, ...extra) {
     let result;
     try {
-      result = await this.run(["remove", entry.remove_id, "--host", entry.host, "--action", "unhide"]);
+      result = await this.run(["remove", entry.remove_id, "--host", entry.host, "--action", action, ...extra]);
     } catch (e) {
       result = { code: 1, stdout: "", stderr: String(e.message ?? e) };
     }
-    const lines = `${result.stderr ?? ""}\n${result.stdout ?? ""}`.trim().split("\n").filter(Boolean);
-    if (result.code === 0) {
-      const output = String(result.stdout ?? "").trim().split("\n").filter(Boolean);
-      this.notice = { title: entry.name, lines: output.length ? output : ["unhidden"] };
-      await this.reload();
-      return true;
+    const split = (text) => text.trim().split("\n").filter(Boolean);
+    const lines = split(`${result.stderr ?? ""}\n${result.stdout ?? ""}`);
+    return {
+      ok: result.code === 0,
+      output: split(String(result.stdout ?? "")),
+      lines: lines.length ? lines : [`fovea remove failed (${result.code})`],
+    };
+  }
+
+  async unhide(entry) {
+    const result = await this.remove(entry, "unhide");
+    if (!result.ok) {
+      this.notice = { title: entry.name, lines: result.lines };
+      return false;
     }
-    this.notice = { title: entry.name, lines: lines.length ? lines : [`fovea remove failed (${result.code})`] };
-    return false;
+    this.notice = { title: entry.name, lines: result.output.length ? result.output : ["unhidden"] };
+    await this.reload();
+    return true;
   }
 }

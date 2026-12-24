@@ -78,7 +78,13 @@ Each host needs at least one of these keys to be read. A host that can't be read
 
 ### herdr panel and footer
 
-With herdr-app installed, `fovea install` also writes two mods. Open the Triage List from the command palette ("Fovea Triage"). Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
+With herdr-app installed, `fovea install` also writes two mods. Open the Triage List from the command palette ("Fovea Triage"). To drive the list from the keyboard, add `"cmd-j": "fovea.list"` to the `global` section of herdr's `keys.json`. Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
+
+To keep the list in the sidebar, add this block to the `sidebar-lists` node of a cloned layout:
+
+```json
+{ "id": "fovea-side", "type": "block", "content": { "mod": "fovea", "props": { "bare": true } }, "size": { "weight": 1 }, "min": 90 }
+```
 
 Each row has a gray × (red on hover) to the right of ⓘ that opens a confirmation with the row's actions, decided by `fovea remove <id> --plan`:
 
@@ -101,11 +107,11 @@ Each row has a gray × (red on hover) to the right of ⓘ that opens a confirmat
 To show statuslines under panes, clone your herdr-app layout and give its terminal panes this header:
 
 ```json
-"header": { "content": { "mod": "fovea-footer" }, "height": 36, "position": "bottom", "reveal": "always" },
+"header": { "content": { "mod": "fovea-footer" }, "height": 44, "position": "bottom", "reveal": "always" },
 "lone": true
 ```
 
-It replaces the pane's title header. Then turn the footer on in `~/.config/fovea/config.yaml`:
+It replaces the pane's title header. The statusline scales with herdr's font size, so raise `height` if you use one above 14. Then turn the footer on in `~/.config/fovea/config.yaml`:
 
 ```yaml
 ui:

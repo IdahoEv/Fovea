@@ -245,7 +245,7 @@ def test_default_panel_row_name() -> None:
     ) == "~90 MB"
 
 
-def test_default_panel_row_detail_joins_populated_fields() -> None:
+def test_default_panel_row_detail_shows_only_what_needs_doing() -> None:
     ctx = settings()
     row = helper_row(
         path="/w/repo", summary="Add widget", status="ended", last_activity="waiting 1d ago",
@@ -253,9 +253,9 @@ def test_default_panel_row_detail_joins_populated_fields() -> None:
                       scope="session"),),
     )
     assert screens.render_title("panel_row_detail", row, ctx, now=NOW) == (
-        '/w/repo · Add widget · question "Which DB?" 10m · ended (waiting 1d ago)'
+        'question "Which DB?" 10m'
     )
-    assert screens.render_title("panel_row_detail", helper_row(path="/w/repo"), ctx, now=NOW) == "/w/repo"
+    assert screens.render_title("panel_row_detail", helper_row(path="/w/repo"), ctx, now=NOW) == ""
 
 
 def test_list_row_id_is_the_actionable_identifier() -> None:
@@ -338,7 +338,7 @@ def test_default_panel_row_detail_keeps_the_rows_outcome_reason() -> None:
     ctx = settings()
     ready = helper_row(kind="workstream", path="/w/repo", ready_to_merge=True)
     remaining = helper_row(kind="workstream", path="/w/repo", remaining=("checks pending", "conflicts"))
-    assert screens.render_title("panel_row_detail", ready, ctx, now=NOW) == "/w/repo · ready to merge"
+    assert screens.render_title("panel_row_detail", ready, ctx, now=NOW) == "ready to merge"
     assert screens.render_title("panel_row_detail", remaining, ctx, now=NOW) == (
-        "/w/repo · remains: checks pending, conflicts"
+        "remains: checks pending, conflicts"
     )

@@ -13,12 +13,12 @@ Fovea ships two herdr-app mods that only draw what `fovea` returns. A non-Claude
 |---|---|---|
 | `fovea` mod (palette: "Fovea Triage") | `fovea panel`, `fovea refresh`, `fovea show`, `fovea jump`, `fovea remove` | Same rows, urgency, freshness and helpers as `fovea list`. Changes local state only through `fovea remove`. |
 | `fovea-footer` mod | `fovea footer --terminal` | Renders the `claude_statusline` template. Blank for stale remote data, unless `ui.herdr.footer` is `true`, and for Claude and agy unless `ui.herdr.<agent>-statusline` is `herdr-footer` or `both`. Codex and OpenCode values are read at render time. |
-| Jump | `fovea jump <id>` | Re-verifies the join on the owning host. Without one verified terminal it prints a reason and the resume or attach command. |
+| Jump | `fovea jump <id>` | Re-verifies the join on the owning host. Without one verified terminal it prints a reason and the resume or attach command; the panel instead opens a tab for a local Claude background job or OpenCode session. |
 | Row actions | `fovea remove <id> --plan` | Returns the row's choices and warnings as JSON; `fovea remove <id> --action <action>` runs one. |
 
 ## Row actions
 
-Every row gets a gray × (red on hover) to the right of ⓘ. It opens a confirmation drawn from `fovea remove <id> --plan`; the panel only draws what the command returns.
+In the wide view every row gets a gray × (red on hover) to the right of ⓘ; the sidebar has neither and uses list mode's `x` and `i`. It opens a confirmation drawn from `fovea remove <id> --plan`; the panel only draws what the command returns.
 
 | Row | Default | Also offered |
 |---|---|---|
@@ -47,7 +47,8 @@ Every row gets a gray × (red on hover) to the right of ⓘ. It opens a confirma
 
 - A pane has one header slot. With the footer in it, the pane loses its title header, and the M2 most-urgent-item header has to be a separate pane.
 - `fovea install` writes the mods and leaves the herdr-app layout alone.
-- To jump, the panel focuses the terminal's pane, or peeks at a terminal that has none. `agent.focus` reports success without showing a remote one.
+- To jump, the panel focuses the terminal's pane, or peeks at a terminal that has none. A session with no terminal gets a tab only where that shows the running session (`claude attach`, `opencode --session`); resuming could start a second copy. The tab goes in the space named `Fovea <project>`, created if missing; open terminals are never moved. `agent.focus` reports success without showing a remote one.
+- List mode drives the panel from the keyboard: arrows or `j`/`k`, Enter, `→`/`←` for detail, `i` for the full detail, `x` for the remove dialog, Esc. It opens on a `fovea.list` key command, which the person binds in herdr's `keys.json` (for example `cmd-j`); install does not edit that file.
 - Hidden rows and their activity baselines live in per-machine state, so hiding on one host never changes another host's list or records.
-- Codex daemon-mode and idle OpenCode terminals stay unjoined, so they get no footer and no jump.
+- Codex daemon-mode and idle OpenCode terminals stay unjoined, so they get no footer and no jump. An OpenCode session in such a terminal opens a second view in a new tab.
 - Nothing sets the `fovea_launch` terminal label yet, so joins rely on the captured ID or the process match.

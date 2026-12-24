@@ -11,6 +11,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -88,6 +89,26 @@ def shortcut_offline(monkeypatch: pytest.MonkeyPatch) -> None:
 def opencode_parentless(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test asks a real OpenCode server for a session's parent."""
     monkeypatch.setattr("fovea.commands.runtime.OpenCodeProbe.parent_native_id", lambda self, native_id: "")
+
+
+@pytest.fixture(autouse=True)
+def opencode_unlisted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test lists sessions through the real `opencode`; tests that need a list pass their own runner."""
+    from fovea.adapters import exec as ex
+    from fovea.adapters.agent import opencode
+
+    real = opencode._project_sessions
+
+    def offline(cwd: str, run: opencode.Runner, timeout: float) -> list[dict[str, Any]] | None:
+        return None if run is ex.run else real(cwd, run, timeout)
+
+    monkeypatch.setattr(opencode, "_project_sessions", offline)
+
+
+@pytest.fixture(autouse=True)
+def ssh_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test repos have GitHub SSH remotes, so a real fetch can stall on the network or an SSH agent."""
+    monkeypatch.setenv("GIT_SSH_COMMAND", "false")
 
 
 @pytest.fixture(autouse=True)
