@@ -714,3 +714,20 @@ def test_show_resolves_a_remote_unlinked_worktree_path(
     store.write_cache_host("remote123456", snapshot, root=state_root)
     rc, out = run_cli(capsys, "show", "/w/loose", "--host", "remote12")
     assert rc == 0 and "worktree" in out and "/w/loose" in out and "loose" in out
+
+
+def test_every_text_form_of_show_hides_a_subagent_that_can_still_be_named(
+    two_agents: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws_id = two_agents["ws_a"]["id"]
+    session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="c-sub", cwd=str(two_agents["wt_a"])), env=ENV,
+        declaration={"parent_id": two_agents["sid_a"], "workstream_id": ws_id, "role": "helper"},
+    )
+
+    for target in ([ws_id], ["7"], ["--dir", str(two_agents["wt_a"])]):
+        rc, out = run_cli(capsys, "show", *target)
+        assert rc == 0 and "c-a" in out and "c-sub" not in out
+
+    rc, out = run_cli(capsys, "show", "claude-c-sub")
+    assert rc == 0 and "c-sub" in out

@@ -437,16 +437,20 @@ def _with_terminals(data: Gathered, host: HostState) -> Gathered:
     return replace(data, host=replace(data.host, sessions=sessions), running=running)
 
 
+def _as_listed(host: HostState, ident: str) -> HostState:
+    """A text detail says what its list row says, unless it names a session the list hides."""
+    listed = shadows.current(host)
+    hidden = {s.get("id") for s in host.sessions} - {s.get("id") for s in listed.sessions}
+    return host if ident in hidden else listed
+
+
 def _show(args: argparse.Namespace) -> int:
     if args.host and not JsonlSink(paths.telemetry_dir()).host_id().startswith(args.host):
         snapshot = cached_host(args.host)
         return _remote_show(args, snapshot) if snapshot else runtime.fail(f"no host {args.host} has reported")
     host, resolver = query.load_host(), SettingsResolver()
-    # A text detail must say what its list row says; --json stays the record.
     if not args.json:
-        listed = shadows.current(host)
-        if targets.by_id(args.id, listed) is not None:
-            host = listed
+        host = _as_listed(host, args.id)
     scope = show_scope.find(args, host, resolver)
     data = gather(args.session or "", resolver, host=scope.host, locks=AgentLocks(host.sessions))
     data = _with_terminals(data, host)
