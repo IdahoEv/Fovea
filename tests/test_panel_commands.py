@@ -13,7 +13,7 @@ from fovea.adapters.agent import agy, claude
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
 from fovea.commands import snapshot
-from fovea.ui import footer
+from fovea.ui import footer, tags
 from test_terminals import CORE, SID, FakeHc, hc, output, terminal
 
 __all__ = ["hc"]
@@ -301,6 +301,21 @@ def test_the_jobs_detail_and_clear_alert_cover_the_alert_its_row_shows(
     child = parked_with_an_alert(tmp_path, state_root, monkeypatch)
 
     assert "Allow Bash?" in json.dumps(output(capsys, "show", child, "--table"))
+    assert cli.main(["show", child]) == 0
+    assert "Allow Bash?" in capsys.readouterr().out
     assert cli.main(["clear-alert", child]) == 0
     capsys.readouterr()
     assert "Allow Bash?" not in json.dumps(output(capsys, "show", child, "--table"))
+
+
+def test_clear_alert_on_a_lead_closes_the_subagent_alert_its_row_shows(
+    tower: Tower, state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    alert = {"wait_id": "w1", "cause": "permission", "request": "Allow Bash?", "since": "2026-12-16T10:00:00Z"}
+    lead = add_record(state_root, "lead", workstream_id="ws-0123456789ab", role="lead")
+    sub = add_record(state_root, "sub", workstream_id="ws-0123456789ab", role="helper", parent_id=lead, attention=[alert])
+
+    assert cli.main(["clear-alert", lead]) == 0
+
+    record = json.loads((state_root / "sessions" / f"{sub}.json").read_text(encoding="utf-8"))
+    assert not tags.open_attention(record)

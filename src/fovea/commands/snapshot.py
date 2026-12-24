@@ -442,8 +442,8 @@ def _show(args: argparse.Namespace) -> int:
         snapshot = cached_host(args.host)
         return _remote_show(args, snapshot) if snapshot else runtime.fail(f"no host {args.host} has reported")
     host, resolver = query.load_host(), SettingsResolver()
-    # The panel's detail must say what its row says.
-    if args.table:
+    # A text detail must say what its list row says; --json stays the record.
+    if not args.json:
         listed = shadows.current(host)
         if targets.by_id(args.id, listed) is not None:
             host = listed

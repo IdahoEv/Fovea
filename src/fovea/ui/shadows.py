@@ -39,10 +39,6 @@ class Collapsed:
         return set(sids) | {hidden for hidden in self.replaced if self.row_of(hidden) in sids}
 
 
-def collapse(host: HostState, shadows: Shadows) -> HostState:
-    return resolve(host, shadows).host
-
-
 def resolve(host: HostState, shadows: Shadows) -> Collapsed:
     """A view of `host`, never written back. A hidden session's open alerts move to the row that replaces it."""
     sessions = {str(s.get("id", "")): dict(s) for s in host.sessions}

@@ -26,7 +26,7 @@ def linked(native: str, role: str = "lead", **extra: Any) -> dict[str, Any]:
 
 def collapse(*sessions: dict[str, Any], **found: Any) -> dict[str, dict[str, Any]]:
     host = HostState(sessions=sessions, workstreams=(WorkstreamEntry(WS, "/w", "ok", {"id": WS}),))
-    return {s["id"]: s for s in shadows.collapse(host, shadows.Shadows(**found)).sessions}
+    return {s["id"]: s for s in shadows.resolve(host, shadows.Shadows(**found)).host.sessions}
 
 
 def test_a_session_with_a_recorded_parent_gets_no_row() -> None:
