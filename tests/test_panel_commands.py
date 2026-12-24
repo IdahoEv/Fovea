@@ -10,14 +10,14 @@ from typing import Any
 import pytest
 
 from fovea import cli
-from fovea.adapters.agent import claude, codex_usage
+from fovea.adapters.agent import agy, claude, codex_usage
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
 from fovea.commands import panel, readings, snapshot
 from fovea.commands import terminals as terminal_join
 from fovea.contracts import StatusInput
 from fovea.record.schema import utc_now
-from fovea.ui import footer
+from fovea.ui import footer, tags
 from fovea.ui.join import Join
 from test_terminals import CORE, NATIVE, SID, FakeHc, hc, output, terminal
 
@@ -318,3 +318,107 @@ def test_a_governor_is_named_for_its_project(
     name = entries(output(capsys, "panel"))[SID]["name"]
 
     assert name.startswith("Widget Governor")
+
+
+def claude_process(tmp_path: Path, pid: int, native: str, **extra: Any) -> None:
+    data = {"pid": pid, "sessionId": native, **extra}
+    (tmp_path / "claude-config" / "sessions" / f"{pid}.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def add_record(state_root: Path, native: str, **extra: Any) -> str:
+    base = json.loads((state_root / "sessions" / f"{SID}.json").read_text(encoding="utf-8"))
+    record = {**base, "id": f"claude-{native}", "native_id": native, **extra}
+    (state_root / "sessions" / f"claude-{native}.json").write_text(json.dumps(record), encoding="utf-8")
+    return str(record["id"])
+
+
+def test_a_spare_worker_is_not_listed(
+    tower: Tower, tmp_path: Path, state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spare = add_record(state_root, "spare-1")
+    claude_process(tmp_path, 5001, "spare-1", spare=True, kind="bg", jobId="spare-1")
+
+    assert spare not in entries(output(capsys, "panel"))
+    assert SID in entries(output(capsys, "panel"))
+
+
+def test_a_parked_session_and_its_job_are_one_row_that_jumps_to_the_open_tab(
+    tower: Tower, tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(claude, "pid_alive", lambda pid: True)
+    child = add_record(state_root, "job-1")
+    claude_process(tmp_path, 4242, "c-1", kind="interactive", parkedJobId="j1")
+    claude_process(tmp_path, 5002, "job-1", kind="bg", jobId="j1")
+
+    found = entries(output(capsys, "panel"))
+
+    assert SID not in found and found[child]["terminal"] == "t1"
+    assert output(capsys, "jump", child, "--json")["terminal"] == "t1"
+
+
+def test_an_antigravity_subagent_is_not_listed(
+    tower: Tower, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_record(state_root, "sub", id="agy-sub", tool="agy")
+    row = agy.Summary("sub", "", (), "", "lead", False, False, "")
+    monkeypatch.setattr(agy, "read_summaries", lambda root=None: {"sub": row})
+
+    assert "agy-sub" not in entries(output(capsys, "panel"))
+
+
+def test_a_codex_subagent_is_not_listed(
+    tower: Tower, tmp_path: Path, state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rollout = tmp_path / "rollout.jsonl"
+    meta = {"parent_thread_id": "lead", "source": {"subagent": {"other": "guardian"}}}
+    rollout.write_text(json.dumps({"type": "session_meta", "payload": meta}) + "\n", encoding="utf-8")
+    add_record(state_root, "sub", id="codex-sub", tool="codex", transcript_path=str(rollout))
+
+    assert "codex-sub" not in entries(output(capsys, "panel"))
+
+
+def parked_with_an_alert(tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setattr(claude, "pid_alive", lambda pid: True)
+    child = add_record(state_root, "job-1")
+    alert = {"wait_id": "w1", "cause": "permission", "request": "Allow Bash?", "since": "2026-12-16T10:00:00Z"}
+    add_record(state_root, "c-1", attention=[alert])
+    claude_process(tmp_path, 4242, "c-1", kind="interactive", parkedJobId="j1")
+    claude_process(tmp_path, 5002, "job-1", kind="bg", jobId="j1")
+    return child
+
+
+def test_jumping_to_a_parked_session_focuses_the_tab_showing_its_job(
+    tower: Tower, tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    parked_with_an_alert(tmp_path, state_root, monkeypatch)
+
+    assert output(capsys, "jump", SID, "--json")["terminal"] == "t1"
+
+
+def test_the_jobs_detail_and_clear_alert_cover_the_alert_its_row_shows(
+    tower: Tower, tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    child = parked_with_an_alert(tmp_path, state_root, monkeypatch)
+
+    assert "Allow Bash?" in json.dumps(output(capsys, "show", child, "--table"))
+    assert cli.main(["show", child]) == 0
+    assert "Allow Bash?" in capsys.readouterr().out
+    assert cli.main(["clear-alert", child]) == 0
+    capsys.readouterr()
+    assert "Allow Bash?" not in json.dumps(output(capsys, "show", child, "--table"))
+
+
+def test_clear_alert_on_a_lead_closes_the_subagent_alert_its_row_shows(
+    tower: Tower, state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    alert = {"wait_id": "w1", "cause": "permission", "request": "Allow Bash?", "since": "2026-12-16T10:00:00Z"}
+    lead = add_record(state_root, "lead", workstream_id="ws-0123456789ab", role="lead")
+    sub = add_record(state_root, "sub", workstream_id="ws-0123456789ab", role="helper", parent_id=lead, attention=[alert])
+
+    assert cli.main(["clear-alert", lead]) == 0
+
+    record = json.loads((state_root / "sessions" / f"{sub}.json").read_text(encoding="utf-8"))
+    assert not tags.open_attention(record)

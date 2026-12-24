@@ -36,15 +36,21 @@ def _started(pid: int) -> str:
 
 def _claude_evidence(sessions: Sequence[Mapping[str, Any]], _locks: AgentLocks) -> dict[str, join.Evidence]:
     files = claude.process_files()
+    parked = claude.parked_sessions(files)
     found: dict[str, join.Evidence] = {}
     for session in sessions:
-        mine = claude.session_files(files, str(session.get("native_id", "")))
+        native = str(session.get("native_id", ""))
+        mine = claude.session_files(files, native)
         if not mine:
             continue
         found[str(session["id"])] = join.Evidence(
             pids=frozenset(d["pid"] for d in mine),
             job_id=next((d["jobId"] for d in mine if isinstance(d.get("jobId"), str)), ""),
             background=any(d.get("kind") in claude.BACKGROUND_KINDS for d in mine),
+            viewers=frozenset(
+                d["pid"] for parent, job in parked.items() if job.get("sessionId") == native
+                for d in claude.session_files(files, parent)
+            ),
         )
     return found
 

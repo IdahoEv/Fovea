@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shlex
@@ -12,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from fovea import cli
+from fovea import cli, hook
+from fovea.adapters.agent import agy, detect
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -152,3 +154,37 @@ def test_hooks_write_only_under_the_state_root(
     after = {**_tree(worktree), **_tree(repo / ".git")}
     assert after == before
     assert query.read_session(f"agy-{CONV}") is not None
+
+
+def test_a_subagent_is_linked_to_its_parent_and_takes_no_launch_or_terminal(
+    state_root: Path, worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = workstream_lc.create(
+        worktree, slug="add widget", tickets=[{"provider": "github", "id": "7"}], branch="Is7-add-widget",
+        origin="ticket", env=LifecycleEnv(),
+    )
+    session_lc.prepare_launch(worktree, tool="agy", workstream_id=ws["id"], role="lead", env=LifecycleEnv())
+    monkeypatch.setattr(agy, "parent_native_id", lambda native, root=None: "parent")
+    captured: list[object] = []
+    monkeypatch.setattr(detect, "own_terminal", lambda *a, **k: captured.append(a))
+    stdin = io.StringIO(json.dumps(payload("PreInvocation", worktree, invocationNum=0)))
+
+    assert hook.main(["PreInvocation", "--tool", "agy"], stdin=stdin, os_env={}) == 0
+
+    rec = query.read_session(f"agy-{CONV}")
+    assert rec is not None and rec["parent_id"] == "agy-parent" and "workstream_id" not in rec
+    assert captured == []
+
+
+def test_a_subagent_recorded_before_its_parent_was_known_gets_the_parent_later(
+    state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parents = iter(["", "parent"])
+    monkeypatch.setattr(agy, "parent_native_id", lambda native, root=None: next(parents))
+    monkeypatch.setattr(detect, "own_terminal", lambda *a, **k: None)
+    for event in ("SessionStart", "PreInvocation"):
+        stdin = io.StringIO(json.dumps(payload(event, tmp_path, invocationNum=0)))
+        assert hook.main([event, "--tool", "agy"], stdin=stdin, os_env={}) == 0
+
+    rec = query.read_session(f"agy-{CONV}")
+    assert rec is not None and rec["parent_id"] == "agy-parent"

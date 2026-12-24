@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TextIO
 
 from fovea.adapters.worktree import git
-from fovea.commands import runtime
+from fovea.commands import runtime, shadows
 from fovea.commands.session import print_closing_notice
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -114,9 +114,13 @@ def sessions_not_stopped(
     check = runtime.running_check(caller)
     own_id = str(own["id"]) if own else ""
     blocking = []
-    for rec in query.list_sessions(env.state_root):
+    records = query.list_sessions(env.state_root)
+    parked = shadows.find(records).parked
+    for rec in records:
         linked = rec.get("workstream_id") == workstream_id
-        if rec.get("id") == own_id or not (linked or _inside(rec, worktree)):
+        # The parked session the caller's job came from is the caller's own tab.
+        is_caller = own_id and own_id in (rec.get("id"), parked.get(str(rec.get("id"))))
+        if is_caller or not (linked or _inside(rec, worktree)):
             continue
         state = check(rec)
         finished = linked or rec.get("id") in released or rec.get("state") == "ended"

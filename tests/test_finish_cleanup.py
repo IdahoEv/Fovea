@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import sys
@@ -469,3 +471,53 @@ def test_a_cleanup_retry_releases_sessions_linked_after_the_failed_finish(
     assert query.read_session("opencode-ses_child") is None
     out = capsys.readouterr().out
     assert "unlinked: opencode-ses_caller" in out and "destroyed: opencode-ses_child" in out
+
+
+def test_no_row_is_left_for_the_sessions_of_a_finished_workstream(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub_landing(monkeypatch)
+    record = query.read_workstream(ws)
+    assert record is not None
+    session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="lead", cwd=str(ws)),
+        env=ENV,
+        declaration={"workstream_id": record.record["id"], "purpose_source": "launcher", "role": "lead"},
+    )
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="spare", cwd=str(repo)), env=ENV)
+    sessions = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    spare = {"pid": os.getpid(), "sessionId": "spare", "kind": "bg", "spare": True}
+    (sessions / f"{os.getpid()}.json").write_text(json.dumps(spare), encoding="utf-8")
+
+    assert finish(ws) == 0
+    capsys.readouterr()
+    assert cli.main(["panel", "--no-refresh"]) == 0
+
+    sections = json.loads(capsys.readouterr().out)["sections"]
+    assert [e["session_id"] for s in sections for e in s["entries"]] == []
+
+
+def test_the_parked_session_behind_the_calling_job_does_not_block_finish(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_landing(monkeypatch)
+    monkeypatch.setattr("fovea.adapters.agent.claude.schedule_shutdown", lambda native_id, **kw: StopResult(True))
+    record = query.read_workstream(ws)
+    assert record is not None
+    for native, role in (("parked", "helper"), ("job", "lead")):
+        session_lc.start(
+            AgentSessionFacts(tool="claude", native_id=native, cwd=str(ws)),
+            env=ENV,
+            declaration={"workstream_id": record.record["id"], "purpose_source": "launcher", "role": role},
+        )
+    sessions = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    for data in (
+        {"pid": os.getpid(), "sessionId": "parked", "kind": "interactive", "parkedJobId": "j1"},
+        {"pid": os.getppid(), "sessionId": "job", "kind": "bg", "jobId": "j1"},
+    ):
+        (sessions / f"{data['pid']}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    assert cli.main(["finish", "--session", "claude-job", "--dir", str(ws)]) == 0
+    assert not git_adapter.branch_exists(repo, BRANCH) or pending()

@@ -204,6 +204,10 @@ def discard_pending_launch(worktree: str | Path, *, tool: str, env: LifecycleEnv
     record_write.take_pending_launch(worktree, tool, now=env.now(), root=env.state_root)
 
 
+def _names_new_parent(declaration: Record | None, rec: Record) -> bool:
+    return bool(declaration and declaration.get("parent_id") and not rec.get("parent_id"))
+
+
 def start(
     facts: AgentSessionFacts,
     *,
@@ -223,7 +227,7 @@ def start(
             outcome["created"] = True
             if declaration is not None:
                 outcome["linked"] = _apply_declaration(rec, declaration)
-        elif apply_existing and rec.get("parent_unresolved"):
+        elif apply_existing and (rec.get("parent_unresolved") or _names_new_parent(declaration, rec)):
             rec.pop("parent_unresolved", None)
             if declaration is not None:
                 outcome["linked"] = _apply_declaration(rec, _preserving_existing_link(declaration, rec))
@@ -366,6 +370,27 @@ def start_fork(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
     if carried["linked"]:
         _emit_linked(env, written, "fork")
     return StartResult(written, True, carried["linked"])
+
+
+def adopt_parked(job_id: str, parked_id: str, *, env: LifecycleEnv) -> None:
+    """A parked session goes on in a background job, which takes over its link and purpose."""
+    parked = query.read_session(parked_id, env.state_root)
+    if parked is None:
+        return
+    carried: dict[str, bool] = {"linked": False}
+
+    def mutate(rec: Record | None) -> Record | None:
+        if rec is None or not query.takes_over(rec, parked_id):
+            return None
+        carried["linked"] = _carry_over(parked, rec, linked_reason="clear")
+        rec["previous_id"] = parked_id
+        return rec
+
+    written = record_write.update_session(job_id, mutate, root=env.state_root, now=env.now())
+    if written is not None and carried["linked"]:
+        _emit_linked(env, written, "fork")
+        if written.get("role") == "lead":
+            demote_other_leads(written["workstream_id"], job_id, env=env, reason="fork")
 
 
 def end(session_id: str, *, reason: str, env: LifecycleEnv, destroy_unlinked: bool = True) -> Record | None:

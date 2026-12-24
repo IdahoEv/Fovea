@@ -185,6 +185,12 @@ def read_summaries(root: Path | None = None) -> dict[str, Summary] | None:
     }
 
 
+def parent_native_id(native_id: str, root: Path | None = None) -> str:
+    """The conversation that spawned this one; "" when it has none or the DB doesn't know it yet."""
+    row = (read_summaries(root) or {}).get(native_id)
+    return row.parent_id if row is not None else ""
+
+
 def running_state(
     native_id: str, root: Path | None = None, summaries: Mapping[str, Summary] | None = None
 ) -> str:

@@ -4,6 +4,11 @@
 
 export const GROUPS = ["", "project", "host"];
 
+// A command the host never settles must not stop every later one.
+// Both outlast the UI's own command timeout, so a command that is only slow still lands.
+const READ_DEADLINE_MS = 65_000;
+const REFRESH_DEADLINE_MS = 90_000;
+
 const next = (values, current) => values[(values.indexOf(current) + 1) % values.length];
 
 // Mirrors `fovea panel --group-by --project --host`, so a click needs no new read.
@@ -66,8 +71,9 @@ export function detailHtml(rows) {
 }
 
 export class TriagePanel {
-  constructor(run) {
+  constructor(run, now = Date.now) {
     this.run = run;
+    this.now = now;
     this.data = null;
     this.error = "";
     this.refreshError = "";
@@ -75,7 +81,11 @@ export class TriagePanel {
     this.detail = null;
     this.filter = { group: "", project: "", host: "" };
     this.reading = null;
-    this.refreshing = false;
+    this.readDeadline = 0;
+    this.abandonRead = null;
+    this.reads = 0;
+    this.refreshDeadline = 0;
+    this.refreshes = 0;
     this.jumps = 0;
     this.shows = 0;
     this.showing = false;
@@ -96,20 +106,28 @@ export class TriagePanel {
 
   // False when another read is still running; that one's result stands.
   async read() {
-    if (this.reading) return false;
-    this.reading = this.load();
+    if (this.reading && this.now() < this.readDeadline) return false;
+    const releaseStuck = this.abandonRead;
+    const asked = ++this.reads;
+    this.readDeadline = this.now() + READ_DEADLINE_MS;
+    this.reading = Promise.race([this.load(asked), new Promise((resolve) => (this.abandonRead = resolve))]);
+    releaseStuck?.();
     await this.reading;
-    this.reading = null;
+    if (asked === this.reads) this.reading = null;
     return true;
   }
 
-  async load() {
+  async load(asked) {
+    let data;
+    let error = "";
     try {
-      this.data = JSON.parse(await this.fovea(this.panelArgs()));
-      this.error = "";
+      data = JSON.parse(await this.fovea(this.panelArgs()));
     } catch (e) {
-      this.error = String(e.message ?? e);
+      error = String(e.message ?? e);
     }
+    if (asked !== this.reads) return;
+    this.data = data ?? this.data;
+    this.error = error;
   }
 
   async toggleShowHidden() {
@@ -121,13 +139,16 @@ export class TriagePanel {
 
   // False when another refresh is still running.
   async refresh() {
-    if (this.refreshing) return false;
-    this.refreshing = true;
-    this.refreshError = await this.refreshDue();
+    if (this.now() < this.refreshDeadline) return false;
+    const asked = ++this.refreshes;
+    this.refreshDeadline = this.now() + REFRESH_DEADLINE_MS;
+    const error = await this.refreshDue();
+    if (asked !== this.refreshes) return false;
+    this.refreshError = error;
     // A read that started before the refresh ended may have missed its results.
     await this.reading;
     await this.read();
-    this.refreshing = false;
+    if (asked === this.refreshes) this.refreshDeadline = 0;
     return true;
   }
 

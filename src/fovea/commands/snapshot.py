@@ -18,7 +18,7 @@ from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
-from fovea.commands import collect, discovery, pr_cache, runtime, show_scope, targets
+from fovea.commands import collect, discovery, pr_cache, runtime, shadows, show_scope, targets
 from fovea.commands import readings as usage_readings
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
@@ -162,6 +162,8 @@ def gather(
     `check` is a previous gather's, so a second gather doesn't ask OpenCode again."""
     resolver = resolver or SettingsResolver()
     host = host or query.load_host()
+    if listing:
+        host = shadows.current(host)
     locks = locks or AgentLocks(host.sessions)
     skipped = _left_behind(host) if listing else set()
     checked = [s for s in host.sessions if str(s.get("id")) not in skipped]
@@ -436,11 +438,20 @@ def _with_terminals(data: Gathered, host: HostState) -> Gathered:
     return replace(data, host=replace(data.host, sessions=sessions), running=running)
 
 
+def _as_listed(host: HostState, ident: str) -> HostState:
+    """A text detail says what its list row says, unless it names a session the list hides."""
+    listed = shadows.current(host)
+    hidden = {s.get("id") for s in host.sessions} - {s.get("id") for s in listed.sessions}
+    return host if ident in hidden else listed
+
+
 def _show(args: argparse.Namespace) -> int:
     if args.host and not JsonlSink(paths.telemetry_dir()).host_id().startswith(args.host):
         snapshot = cached_host(args.host)
         return _remote_show(args, snapshot) if snapshot else runtime.fail(f"no host {args.host} has reported")
     host, resolver = query.load_host(), SettingsResolver()
+    if not args.json:
+        host = _as_listed(host, args.id)
     scope = show_scope.find(args, host, resolver)
     data = gather(args.session or "", resolver, host=scope.host, locks=AgentLocks(host.sessions))
     data = _with_terminals(data, host)
@@ -547,7 +558,7 @@ def panel_details(listing: Listing) -> dict[str, str]:
 
 
 def _snapshot(args: argparse.Namespace) -> int:
-    data = gather()
+    data = gather(host=shadows.current(query.load_host()))
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
     local = terminal_join.local_join(data.host.sessions, data.running, locks=data.locks)
     payload = ui_snapshot.host_snapshot(

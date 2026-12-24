@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shlex
@@ -12,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from fovea import cli
+from fovea import cli, hook
+from fovea.adapters.agent import detect
 from fovea.install import codex
 from fovea.record import query
 
@@ -254,3 +256,20 @@ def test_installed_hooks_record_a_codex_session(
         assert result.returncode == 0 and not result.stderr, result.stderr
     records = [s for s in query.list_sessions() if s["tool"] == "codex"]
     assert [s["native_id"] for s in records] == [THREAD]
+
+
+def test_a_subagent_thread_is_linked_to_its_parent_and_captures_no_terminal(
+    state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rollout = tmp_path / "rollout.jsonl"
+    meta = {"parent_thread_id": "lead", "source": {"subagent": {"thread_spawn": {}}}}
+    rollout.write_text(json.dumps({"type": "session_meta", "payload": meta}) + "\n", encoding="utf-8")
+    captured: list[object] = []
+    monkeypatch.setattr(detect, "own_terminal", lambda *a, **k: captured.append(a))
+    stdin = io.StringIO(json.dumps({"session_id": THREAD, "cwd": str(tmp_path), "transcript_path": str(rollout)}))
+
+    assert hook.main(["UserPromptSubmit", "--tool", "codex"], stdin=stdin, os_env={}) == 0
+
+    rec = query.read_session(f"codex-{THREAD}")
+    assert rec is not None and rec["parent_id"] == "codex-lead"
+    assert captured == []

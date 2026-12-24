@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from fovea.commands import pr_cache, runtime, targets
+from fovea.commands import pr_cache, runtime, shadows, targets
 from fovea.lifecycle import attention
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -49,7 +49,8 @@ def _clear_alert(args: argparse.Namespace) -> int:
     kind, obj = target
     entry: WorkstreamEntry | None = obj if kind == "workstream" else None
     sessions = [obj] if entry is None else [s for s in host.sessions if s.get("workstream_id") == entry.id]
-    cleared = _clear(entry, sessions, env)
+    shown = _with_hidden(host, entry, sessions)
+    cleared = _clear(entry, shown, env)
     # A lead's row is its workstream's row, so it carries that workstream's derived alert.
     row = entry
     if row is None and sessions[0].get("role") == "lead":
@@ -63,7 +64,7 @@ def _clear_alert(args: argparse.Namespace) -> int:
         if ready:
             print(f"still flagged: {READY_STAYS}")
         return 0
-    derived = _derived(([entry.record] if entry is not None else []) + sessions)
+    derived = _derived(([entry.record] if entry is not None else []) + shown)
     if derived:
         return runtime.fail(f"{', '.join(derived)} can't be cleared by hand; it ends when its cause does")
     if held:
@@ -73,6 +74,18 @@ def _clear_alert(args: argparse.Namespace) -> int:
     if entry is not None and entry.status != "ok":
         return runtime.fail(f"{entry.id} is {entry.status}: {entry.reason}")
     return runtime.fail(f"no alert to clear on {args.id}")
+
+
+def _with_hidden(
+    host: HostState, entry: WorkstreamEntry | None, sessions: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """`sessions` plus those whose alerts the list shows on their rows."""
+    listed = shadows.resolve(host)
+    ids = {str(s.get("id", "")) for s in sessions}
+    if entry is not None:
+        ids |= {str(s.get("id", "")) for s in listed.host.sessions if s.get("workstream_id") == entry.id}
+    ids = listed.standing_for(ids)
+    return [s for s in host.sessions if str(s.get("id", "")) in ids]
 
 
 def _workstream_hint(row: WorkstreamEntry | None) -> str:

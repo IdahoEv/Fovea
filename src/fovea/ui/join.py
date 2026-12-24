@@ -28,6 +28,8 @@ class Evidence:
     background: bool = False
     # A shared server process holds the session, so no one terminal's environment or PID is its own.
     shared: bool = False
+    # Processes of other sessions whose terminal shows this one.
+    viewers: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,8 @@ def _process(others: Mapping[str, str]) -> Step:
             return False
         if evidence.job_id and tuple(terminal.argv[1:]) == ("attach", evidence.job_id):
             return True
+        if terminal.pid in evidence.viewers:
+            return True
         native = str(session.get("native_id", ""))
         if native in terminal.children:
             return True
@@ -132,6 +136,19 @@ def _drop_superseded(claims: dict[str, list[str]], sessions: Mapping[str, Mappin
         latest[matches[0]] = max(at[sid], latest.get(matches[0], ""))
     for sid in [sid for sid, matches in claims.items() if at[sid] < latest[matches[0]]]:
         del claims[sid]
+
+
+def _preferred_view(matches: list[str], terminals: Mapping[str, TerminalFacts], facts: Evidence) -> list[str]:
+    """`claude attach` tabs and parked sessions' terminals show one job, so when nothing else matches the
+    newest can be focused. Other duplicates stay: they may be separate copies of the conversation."""
+    attach = ("attach", facts.job_id)
+    views = [
+        a for a in matches
+        if terminals[a].pid in facts.viewers or (facts.job_id and tuple(terminals[a].argv[1:]) == attach)
+    ]
+    if len(views) != len(matches):
+        return matches
+    return [max(views, key=lambda a: (terminals[a].started_at, a))]
 
 
 def _joined(session: Mapping[str, Any], terminal: TerminalFacts, via: str) -> Join:
@@ -169,7 +186,7 @@ def join(
                 found.append(Join(sid, ambiguous="several terminals report this session"))
                 del waiting[sid]
             elif matches:
-                claims[sid] = matches
+                claims[sid] = _preferred_view(matches, free, facts)
         if via == "captured":
             _drop_superseded(claims, waiting)
         claimants: dict[str, list[str]] = {}

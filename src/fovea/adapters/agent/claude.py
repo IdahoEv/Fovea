@@ -65,6 +65,24 @@ def session_files(files: Sequence[dict[str, Any]], native_id: str) -> list[dict[
     return [d for d in mine if pid_alive(d["pid"])] or mine
 
 
+def spare_native_ids(files: Sequence[dict[str, Any]]) -> set[str]:
+    """Workers Claude warms ahead of time. They run the SessionStart hook before anyone uses them."""
+    return {str(d["sessionId"]) for d in files if d.get("spare") is True and d.get("sessionId")}
+
+
+def parked_sessions(files: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """A parked session's native ID -> the process file of the background job forked from it, which its
+    terminal now shows."""
+    live = [d for d in files if pid_alive(d["pid"])]
+    jobs = {d["jobId"]: d for d in live if d.get("kind") in BACKGROUND_KINDS and isinstance(d.get("jobId"), str)}
+    found: dict[str, dict[str, Any]] = {}
+    for data in live:
+        job = jobs.get(str(data.get("parkedJobId") or ""))
+        if job and data.get("sessionId") and job.get("sessionId") not in (None, data["sessionId"]):
+            found[str(data["sessionId"])] = job
+    return found
+
+
 def process_for_session(native_id: str, env: Mapping[str, str] | None = None) -> tuple[int, str] | None:
     for data in session_files(process_files(env), native_id):
         return int(data["pid"]), str(data.get("procStart", ""))

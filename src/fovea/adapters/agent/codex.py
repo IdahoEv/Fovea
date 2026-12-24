@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
 import sqlite3
@@ -67,6 +68,21 @@ def env_native_id(env: Mapping[str, str] | None = None) -> str:
 
 def lock_path(native_id: str, config: Path) -> Path:
     return config / LOCKS_DIR / f"{native_id}.lock"
+
+
+def rollout_parent(transcript_path: str) -> str:
+    """The thread that spawned this one, from the rollout's first line; "" for a thread the user started."""
+    if not transcript_path:
+        return ""
+    try:
+        with open(transcript_path, encoding="utf-8") as file:
+            meta = json.loads(file.readline())["payload"]
+        spawned = meta["source"]["subagent"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    nested = spawned.get("thread_spawn") if isinstance(spawned, dict) else None
+    parent = meta.get("parent_thread_id") or (nested or {}).get("parent_thread_id")
+    return str(parent or "")
 
 
 def probe_lock(path: Path) -> str | None:
