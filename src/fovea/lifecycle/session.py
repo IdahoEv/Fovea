@@ -368,6 +368,27 @@ def start_fork(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
     return StartResult(written, True, carried["linked"])
 
 
+def adopt_parked(job_id: str, parked_id: str, *, env: LifecycleEnv) -> None:
+    """A parked session goes on in a background job, which takes over its link and purpose."""
+    parked = query.read_session(parked_id, env.state_root)
+    if parked is None:
+        return
+    carried: dict[str, bool] = {"linked": False}
+
+    def mutate(rec: Record | None) -> Record | None:
+        if rec is None or rec.get("workstream_id") or rec.get("purpose"):
+            return None
+        carried["linked"] = _carry_over(parked, rec, linked_reason="clear")
+        rec["previous_id"] = parked_id
+        return rec
+
+    written = record_write.update_session(job_id, mutate, root=env.state_root, now=env.now())
+    if written is not None and carried["linked"]:
+        _emit_linked(env, written, "fork")
+        if written.get("role") == "lead":
+            demote_other_leads(written["workstream_id"], job_id, env=env, reason="fork")
+
+
 def end(session_id: str, *, reason: str, env: LifecycleEnv, destroy_unlinked: bool = True) -> Record | None:
     """Mark a session ended. Exit/clear/removal clear its alerts; an unknown end keeps them.
 

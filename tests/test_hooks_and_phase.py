@@ -866,3 +866,26 @@ def test_finish_in_a_checkout_without_a_workstream_record_is_handed_back(
 ) -> None:
     assert cli.main(["finish", "--tool", "claude", "--dir", str(worktree)]) == 3
     assert "handoff=no-record" in capsys.readouterr().out
+
+
+def test_a_job_forked_from_a_parked_session_takes_over_its_link(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.prepare_launch(
+        worktree, tool="claude", workstream_id=ws["id"], role="lead", purpose="implement", env=LifecycleEnv()
+    )
+    run_hook("SessionStart", {"session_id": "parked", "cwd": str(worktree), "source": "startup"}, capsys)
+    sessions = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    for data in (
+        {"pid": os.getpid(), "sessionId": "parked", "kind": "interactive", "parkedJobId": "j1"},
+        {"pid": os.getppid(), "sessionId": "job", "kind": "bg", "jobId": "j1"},
+    ):
+        (sessions / f"{data['pid']}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    run_hook("UserPromptSubmit", {"session_id": "job", "cwd": str(worktree)}, capsys)
+
+    job, parked = query.read_session("claude-job"), query.read_session("claude-parked")
+    assert job is not None and parked is not None
+    assert (job["workstream_id"], job["role"], job["purpose"]) == (ws["id"], "lead", "implement")
+    assert parked["role"] == "helper"

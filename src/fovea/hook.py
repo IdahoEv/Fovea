@@ -13,7 +13,7 @@ from typing import Any, TextIO
 from fovea.adapters.agent import agy, claude, codex, detect
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention, projects
+from fovea.lifecycle import attention, projects, subagent
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
 from fovea.lifecycle.session_title import current_title
@@ -60,6 +60,31 @@ def _capture(facts: AgentSessionFacts, env: LifecycleEnv, os_env: Mapping[str, s
     if identity:
         sid = session_lc.session_id_of(facts.tool, facts.native_id)
         session_lc.capture_terminal(sid, *identity, env=env)
+
+
+class _Spawned:
+    def __init__(self, native_id: str, parent: str) -> None:
+        self.native_id, self.parent = native_id, parent
+
+    def parent_native_id(self, native_id: str) -> str:
+        return self.parent if native_id == self.native_id else ""
+
+
+def _declare_subagent(facts: AgentSessionFacts, parent: str, env: LifecycleEnv) -> None:
+    """Recorded with its parent before anything else, so it takes no pending launch."""
+    probe = _Spawned(facts.native_id, parent)
+    found = subagent.declaration_for(probe, facts.tool, facts.native_id, env.state_root)
+    session_lc.start(facts, env=env, declaration=found.declaration, link_reason="subagent")
+
+
+def _adopt_parked(facts: AgentSessionFacts, env: LifecycleEnv, os_env: Mapping[str, str]) -> None:
+    for parent, job in claude.parked_sessions(claude.process_files(os_env)).items():
+        if job.get("sessionId") == facts.native_id:
+            session_lc.adopt_parked(
+                session_lc.session_id_of(facts.tool, facts.native_id),
+                session_lc.session_id_of(facts.tool, parent),
+                env=env,
+            )
 
 
 def on_session_start(facts: AgentSessionFacts, env: LifecycleEnv) -> str:
@@ -118,9 +143,13 @@ def dispatch(
     if not facts.native_id:
         raise ValueError("hook payload has no session_id")
     sid = session_lc.session_id_of(facts.tool, facts.native_id)
+    parent = codex.rollout_parent(facts.transcript_path) if tool == codex.TOOL else ""
+    if parent:
+        _declare_subagent(facts, parent, env)
     if event == "session-start":
         output = on_session_start(facts, env)
-        _capture(facts, env, os_env)
+        if not parent:
+            _capture(facts, env, os_env)
         return output
     if event == "session-end":
         session_lc.start(facts, env=env)
@@ -139,8 +168,11 @@ def dispatch(
         else:
             session_lc.set_activity(sid, "waiting", env=env)
     elif event == "user-prompt-submit":
+        if tool == claude.TOOL:
+            _adopt_parked(facts, env, os_env)
         session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
-        _capture(facts, env, os_env)
+        if not parent:
+            _capture(facts, env, os_env)
     elif event == "stop":
         session_lc.set_activity(sid, "idle", env=env)
     return _title_output(event, sid, tool, facts.cwd)
@@ -152,11 +184,15 @@ def dispatch_agy(event_name: str, payload: Mapping[str, Any], env: LifecycleEnv,
         raise ValueError("hook payload has no conversationId")
     sid = session_lc.session_id_of(facts.tool, facts.native_id)
     event = agy.event_for(event_name, payload)
+    parent = agy.parent_native_id(facts.native_id) if event else ""
+    if parent:
+        _declare_subagent(facts, parent, env)
     if event:
         session_lc.start_from_pending(facts, env=env)
     if event == "user-prompt-submit":
         session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
-        _capture(facts, env, os_env)
+        if not parent:
+            _capture(facts, env, os_env)
     elif event == "stop":
         session_lc.set_activity(sid, "idle", env=env)
     # agy parses hook stdout as strict protojson, so the reply is always an empty object.

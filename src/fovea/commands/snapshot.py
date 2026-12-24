@@ -18,7 +18,7 @@ from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
-from fovea.commands import collect, discovery, pr_cache, runtime, show_scope, targets
+from fovea.commands import collect, discovery, pr_cache, runtime, shadows, show_scope, targets
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
@@ -161,6 +161,8 @@ def gather(
     `check` is a previous gather's, so a second gather doesn't ask OpenCode again."""
     resolver = resolver or SettingsResolver()
     host = host or query.load_host()
+    if listing:
+        host = shadows.current(host)
     locks = locks or AgentLocks(host.sessions)
     skipped = _left_behind(host) if listing else set()
     checked = [s for s in host.sessions if str(s.get("id")) not in skipped]
@@ -546,7 +548,7 @@ def panel_details(listing: Listing) -> dict[str, str]:
 
 
 def _snapshot(args: argparse.Namespace) -> int:
-    data = gather()
+    data = gather(host=shadows.current(query.load_host()))
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
     local = terminal_join.local_join(data.host.sessions, data.running, locks=data.locks)
     payload = ui_snapshot.host_snapshot(

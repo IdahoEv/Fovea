@@ -327,7 +327,7 @@ def resolve_session(
 def _capture_terminal(record: Record, probe: Probe, process: tuple[int, str] | None, env: LifecycleEnv) -> None:
     """Only the session named by this environment may claim its terminal: `--session` can name another."""
     native = str(record.get("native_id", ""))
-    if probe.env_native_id() != native:
+    if probe.env_native_id() != native or record.get("parent_id"):
         return
     identity = detect.own_terminal(probe.tool, native, process is not None, os.environ)
     if identity:

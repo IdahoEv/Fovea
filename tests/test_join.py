@@ -87,13 +87,20 @@ def test_a_background_worker_ignores_its_inherited_id_and_joins_by_attach_job_id
     assert (found["claude-a"].terminal, found["claude-a"].via) == ("t2", "process")
 
 
-def test_two_attach_clients_for_one_job_are_ambiguous() -> None:
+def test_two_attach_clients_for_one_job_give_the_newest_to_focus() -> None:
     terminals = [TerminalFacts(terminal=a, tool="claude", pid=p, argv=("claude", "attach", "j7"))
                  for a, p in (("t1", 1), ("t2", 2))]
 
     found = run([session("a")], terminals, evidence={"claude-a": join.Evidence(job_id="j7", background=True)})
 
-    assert found["claude-a"].terminal == "" and found["claude-a"].ambiguous
+    assert found["claude-a"].terminal == "t2" and not found["claude-a"].ambiguous
+
+
+def test_a_forked_job_is_found_in_the_terminal_of_the_session_it_came_from() -> None:
+    found = run([session("b")], [term("t1", pid=7)],
+                evidence={"claude-b": join.Evidence(background=True, job_id="j7", viewers=frozenset({7}))})
+
+    assert found["claude-b"].terminal == "t1"
 
 
 def test_a_lock_holder_pid_joins_codex_and_agy() -> None:

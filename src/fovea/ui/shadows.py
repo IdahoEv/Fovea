@@ -1,0 +1,74 @@
+"""Session records that get no row of their own, because another row already stands for that conversation."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from fovea.record.query import HostState
+from fovea.ui import tags as tag_rules
+
+LINK_FIELDS = ("workstream_id", "role", "purpose", "purpose_source")
+
+
+@dataclass(frozen=True)
+class Shadows:
+    """What the agents themselves say about their sessions, by Fovea session ID."""
+
+    subagents: frozenset[str] = frozenset()
+    # Workers an agent warms ahead of time; nobody is using one yet.
+    spares: frozenset[str] = frozenset()
+    # A parked session -> the background job that carries its conversation on.
+    parked: Mapping[str, str] = field(default_factory=dict)
+
+
+def collapse(host: HostState, shadows: Shadows) -> HostState:
+    """A view of `host`, never written back. A hidden session's open alerts move to the row that replaces it."""
+    sessions = {str(s.get("id", "")): dict(s) for s in host.sessions}
+    _merge_parked(sessions, shadows.parked)
+    for sid, session in list(sessions.items()):
+        if sid in shadows.spares and not session.get("workstream_id") and not tag_rules.open_attention(session):
+            del sessions[sid]
+        elif session.get("parent_id") or sid in shadows.subagents:
+            _drop_subagent(sessions, sid)
+    return replace(host, sessions=tuple(sessions.values()))
+
+
+def _merge_parked(sessions: dict[str, dict[str, Any]], parked: Mapping[str, str]) -> None:
+    for parent_id, child_id in parked.items():
+        parent, child = sessions.get(parent_id), sessions.get(child_id)
+        if parent is None or child is None:
+            continue
+        if not child.get("workstream_id"):
+            child.update({k: parent[k] for k in LINK_FIELDS if parent.get(k)})
+        _add_alerts(child, parent)
+        del sessions[parent_id]
+
+
+def _drop_subagent(sessions: dict[str, dict[str, Any]], sid: str) -> None:
+    """One with an open alert stays unless a lead's row can show the alert instead."""
+    session = sessions[sid]
+    if tag_rules.open_attention(session):
+        lead = _lead_for(sessions, session, sid)
+        if lead is None:
+            return
+        _add_alerts(lead, session)
+    del sessions[sid]
+
+
+def _lead_for(sessions: Mapping[str, dict[str, Any]], session: Mapping[str, Any], sid: str) -> dict[str, Any] | None:
+    workstream = session.get("workstream_id")
+    return next(
+        (
+            s for other, s in sessions.items()
+            if workstream and other != sid and s.get("workstream_id") == workstream and s.get("role") == "lead"
+        ),
+        None,
+    )
+
+
+def _add_alerts(target: dict[str, Any], source: Mapping[str, Any]) -> None:
+    found = tag_rules.open_attention(dict(source))
+    if found:
+        target["attention"] = [*target.get("attention", []), *found]

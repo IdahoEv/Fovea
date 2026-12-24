@@ -11,7 +11,7 @@ from fovea.adapters.agent import claude
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.ui import herdr
 from fovea.adapters.worktree import git
-from fovea.commands import collect, runtime, snapshot
+from fovea.commands import collect, runtime, shadows, snapshot
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
@@ -58,10 +58,12 @@ def _session_of(host: HostState, ident: str) -> dict[str, Any] | None:
 
 
 def _local_target(ident: str) -> jump.Target | None:
-    host = query.load_host()
-    session = _session_of(host, ident)
-    if session is None:
+    recorded = query.load_host()
+    named = _session_of(recorded, ident)
+    if named is None:
         return None
+    host = shadows.current(recorded, tools=(str(named.get("tool", "")),))
+    session = _session_of(host, ident) or named
     locks = AgentLocks(host.sessions)
     check = _state_check(locks)
     found = terminal_join.local_join(host.sessions, {}, check, tools=(str(session.get("tool", "")),), locks=locks)
@@ -190,6 +192,7 @@ def _local_joins(host: HostState, terminal: str) -> list[dict[str, str]]:
         return []
     if facts is None or facts.tool in ("", claude.TOOL):
         return []
+    host = shadows.current(host, tools=(facts.tool,))
     locks = AgentLocks(host.sessions)
     return terminal_join.local_join(
         host.sessions, {}, _state_check(locks), tools=(facts.tool,), locks=locks

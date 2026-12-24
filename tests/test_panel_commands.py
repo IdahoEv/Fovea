@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from fovea import cli
-from fovea.adapters.agent import claude
+from fovea.adapters.agent import agy, claude
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
 from fovea.commands import snapshot
@@ -215,3 +215,61 @@ def test_a_governor_is_named_for_its_project(
     name = entries(output(capsys, "panel"))[SID]["name"]
 
     assert name.startswith("Widget Governor")
+
+
+def claude_process(tmp_path: Path, pid: int, native: str, **extra: Any) -> None:
+    data = {"pid": pid, "sessionId": native, **extra}
+    (tmp_path / "claude-config" / "sessions" / f"{pid}.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def add_record(state_root: Path, native: str, **extra: Any) -> str:
+    base = json.loads((state_root / "sessions" / f"{SID}.json").read_text(encoding="utf-8"))
+    record = {**base, "id": f"claude-{native}", "native_id": native, **extra}
+    (state_root / "sessions" / f"claude-{native}.json").write_text(json.dumps(record), encoding="utf-8")
+    return str(record["id"])
+
+
+def test_a_spare_worker_is_not_listed(
+    tower: Tower, tmp_path: Path, state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spare = add_record(state_root, "spare-1")
+    claude_process(tmp_path, 5001, "spare-1", spare=True, kind="bg", jobId="spare-1")
+
+    assert spare not in entries(output(capsys, "panel"))
+    assert SID in entries(output(capsys, "panel"))
+
+
+def test_a_parked_session_and_its_job_are_one_row_that_jumps_to_the_open_tab(
+    tower: Tower, tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(claude, "pid_alive", lambda pid: True)
+    child = add_record(state_root, "job-1")
+    claude_process(tmp_path, 4242, "c-1", kind="interactive", parkedJobId="j1")
+    claude_process(tmp_path, 5002, "job-1", kind="bg", jobId="j1")
+
+    found = entries(output(capsys, "panel"))
+
+    assert SID not in found and found[child]["terminal"] == "t1"
+    assert output(capsys, "jump", child, "--json")["terminal"] == "t1"
+
+
+def test_an_antigravity_subagent_is_not_listed(
+    tower: Tower, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_record(state_root, "sub", id="agy-sub", tool="agy")
+    row = agy.Summary("sub", "", (), "", "lead", False, False, "")
+    monkeypatch.setattr(agy, "read_summaries", lambda root=None: {"sub": row})
+
+    assert "agy-sub" not in entries(output(capsys, "panel"))
+
+
+def test_a_codex_subagent_is_not_listed(
+    tower: Tower, tmp_path: Path, state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rollout = tmp_path / "rollout.jsonl"
+    meta = {"parent_thread_id": "lead", "source": {"subagent": {"other": "guardian"}}}
+    rollout.write_text(json.dumps({"type": "session_meta", "payload": meta}) + "\n", encoding="utf-8")
+    add_record(state_root, "sub", id="codex-sub", tool="codex", transcript_path=str(rollout))
+
+    assert "codex-sub" not in entries(output(capsys, "panel"))

@@ -513,3 +513,39 @@ test("unhiding also waits for an in-flight read and reloads the fresh list", asy
   assert.equal(await unhiding, true);
   assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
 });
+
+test("a read that never settles is given up, and its late reply is ignored", async () => {
+  const { calls, run } = held();
+  let time = 0;
+  const panel = new TriagePanel(run, () => time);
+  const hung = panel.read();
+  time = 29_000;
+  assert.equal(await panel.read(), false);
+  time = 31_000;
+  const next = panel.read();
+  await hung;
+  assert.equal(await panel.read(), false);
+  calls[1].resolve(ok(payload(entry("new"))));
+  assert.equal(await next, true);
+  calls[0].resolve(ok(payload(entry("old"))));
+  await settle();
+  assert.deepEqual(titles(panel.sections()), [["", ["new"]]]);
+});
+
+test("a refresh that never settles does not stop later ones", async () => {
+  const { calls, run } = held();
+  let time = 0;
+  const panel = new TriagePanel(run, () => time);
+  const hung = panel.refresh();
+  time = 89_000;
+  assert.equal(await panel.refresh(), false);
+  time = 91_000;
+  const next = panel.refresh();
+  calls[1].resolve(ok(""));
+  await settle();
+  calls[2].resolve(ok(payload(entry("new"))));
+  assert.equal(await next, true);
+  calls[0].resolve(failed("late"));
+  assert.equal(await hung, false);
+  assert.equal(panel.refreshError, "");
+});
