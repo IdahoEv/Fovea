@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.adapters import exec as ex
+from fovea.adapters.agent import values
 from fovea.contracts import AgentSessionFacts, QuotaWindow, StatusInput, StopResult
 
 TOOL = "claude"
@@ -341,54 +342,37 @@ def facts_from_payload(payload: Mapping[str, Any], env: Mapping[str, str] | None
     )
 
 
-def _object(value: Any) -> Mapping[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _text(value: Any) -> str:
-    return " ".join(value.split()) if isinstance(value, str) else ""
-
-
-def _number(value: Any) -> float | None:
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-
-
-def _integer(value: Any) -> int | None:
-    number = _number(value)
-    return None if number is None else int(number)
-
-
 def _quota(value: Any) -> QuotaWindow | None:
-    window = _object(value)
-    used = _number(window.get("used_percentage"))
-    return None if used is None else QuotaWindow(used, _integer(window.get("resets_at")))
+    window = values.obj(value)
+    used = values.number(window.get("used_percentage"))
+    return None if used is None else QuotaWindow(used, values.integer(window.get("resets_at")))
 
 
 def status_input(payload: Mapping[str, Any]) -> StatusInput:
     """Claude Code's statusline JSON."""
-    workspace = _object(payload.get("workspace"))
-    model = _object(payload.get("model"))
-    context = _object(payload.get("context_window"))
-    limits = _object(payload.get("rate_limits"))
-    pr = _object(payload.get("pr"))
+    workspace = values.obj(payload.get("workspace"))
+    model = values.obj(payload.get("model"))
+    context = values.obj(payload.get("context_window"))
+    limits = values.obj(payload.get("rate_limits"))
+    pr = values.obj(payload.get("pr"))
     cwd = str(workspace.get("current_dir") or payload.get("cwd") or "")
     return StatusInput(
         tool=TOOL,
-        native_id=_text(payload.get("session_id")),
+        native_id=values.text(payload.get("session_id")),
         cwd=cwd,
-        project=_text(_object(workspace.get("repo")).get("name")),
-        session_name=_text(payload.get("session_name")),
-        model_id=_text(model.get("id")),
-        model=_text(model.get("display_name")),
-        effort=_text(_object(payload.get("effort")).get("level")),
-        context_percent=_number(context.get("used_percentage")),
-        context_tokens=_integer(context.get("total_input_tokens")),
-        cost_usd=_number(_object(payload.get("cost")).get("total_cost_usd")),
+        project=values.text(values.obj(workspace.get("repo")).get("name")),
+        session_name=values.text(payload.get("session_name")),
+        model_id=values.text(model.get("id")),
+        model=values.text(model.get("display_name")),
+        effort=values.text(values.obj(payload.get("effort")).get("level")),
+        context_percent=values.number(context.get("used_percentage")),
+        context_tokens=values.integer(context.get("total_input_tokens")),
+        cost_usd=values.number(values.obj(payload.get("cost")).get("total_cost_usd")),
         quota_5h=_quota(limits.get("five_hour")),
         quota_7d=_quota(limits.get("seven_day")),
-        pr_number=_integer(pr.get("number")),
-        pr_url=_text(pr.get("url")),
-        pr_review_state=_text(pr.get("review_state")),
+        pr_number=values.integer(pr.get("number")),
+        pr_url=values.text(pr.get("url")),
+        pr_review_state=values.text(pr.get("review_state")),
     )
 
 

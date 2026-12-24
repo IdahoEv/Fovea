@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from fovea import cli
-from fovea.adapters.agent import agy, claude
+from fovea.adapters.agent import agy, claude, codex_usage
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
-from fovea.commands import snapshot
+from fovea.commands import panel, readings, snapshot
+from fovea.commands import terminals as terminal_join
+from fovea.contracts import StatusInput
+from fovea.record.schema import utc_now
 from fovea.ui import footer, tags
-from test_terminals import CORE, SID, FakeHc, hc, output, terminal
+from fovea.ui.join import Join
+from test_terminals import CORE, NATIVE, SID, FakeHc, hc, output, terminal
 
 __all__ = ["hc"]
 
@@ -57,7 +62,9 @@ def tower(hc: FakeHc, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tower:
     monkeypatch.setattr(herdr, "_run", fake)
     user = tmp_path / "xdg-config" / "fovea" / "config.yaml"
     user.parent.mkdir(parents=True)
-    user.write_text("hosts:\n  tower:\n    command: fovea\n", encoding="utf-8")
+    user.write_text(
+        "hosts:\n  tower:\n    command: fovea\nui:\n  herdr:\n    agy-statusline: herdr-footer\n", encoding="utf-8"
+    )
     return fake
 
 
@@ -119,6 +126,68 @@ def test_remote_detail_comes_from_that_hosts_report(tower: Tower, capsys: pytest
     assert "/home/e/repo" in capsys.readouterr().out
 
 
+def claude_config(tmp_path: Path, placement: str) -> None:
+    with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
+        file.write(f"    claude-statusline: {placement}\n")
+
+
+def agents_view(hc: FakeHc, tmp_path: Path, title: str, *names: str) -> None:
+    """t1 runs `claude agents`; the sessions it can show run in background processes elsewhere."""
+    hc.terminals["t1"] = terminal(title=title, foreground={"argv": ["claude", "agents"], "pid": 4242})
+    directory = tmp_path / "claude-config" / "sessions"
+    (directory / "4242.json").unlink()
+    for index, name in enumerate(names):
+        data = {"pid": os.getpid(), "sessionId": NATIVE if not index else f"other-{index}", "kind": "bg", "name": name}
+        (directory / f"bg-{index}.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize(("title", "names", "shown"), [
+    ("[WIP] Mine", ("[WIP] Mine",), True),
+    ("claude agents", ("[WIP] Mine",), False),
+    ("[WIP] Mine", ("[WIP] Mine", "[WIP] Mine"), False),
+])
+def test_an_agents_view_gets_the_footer_of_the_one_session_its_title_names(
+    tower: Tower, hc: FakeHc, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    title: str, names: tuple[str, ...], shown: bool,
+) -> None:
+    claude_config(tmp_path, "both")
+    agents_view(hc, tmp_path, title, *names)
+
+    found = output(capsys, "footer", "--terminal", "t1")
+
+    assert (found["session_id"] == SID and bool(found["lines"])) is shown
+
+
+@pytest.mark.parametrize(("placement", "blank"), [("native", True), ("herdr-footer", False), ("both", False)])
+def test_only_a_native_placement_asks_for_an_empty_strip(
+    tower: Tower, tmp_path: Path, capsys: pytest.CaptureFixture[str], placement: str, blank: bool
+) -> None:
+    claude_config(tmp_path, placement)
+
+    assert output(capsys, "footer", "--terminal", "t1").get("blank", False) is blank
+
+
+def test_a_disabled_footer_keeps_the_pane_title(
+    tower: Tower, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
+        file.write("    footer: false\n")
+
+    assert output(capsys, "footer", "--terminal", "t1").get("blank", False) is False
+
+
+@pytest.mark.parametrize(("placement", "shown"), [("native", False), ("herdr-footer", True), ("both", True)])
+def test_a_claude_pane_gets_a_footer_only_when_asked(
+    tower: Tower, tmp_path: Path, capsys: pytest.CaptureFixture[str], placement: str, shown: bool
+) -> None:
+    with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
+        file.write(f"    claude-statusline: {placement}\n")
+
+    found = output(capsys, "footer", "--terminal", "t1")
+
+    assert bool(found["lines"]) is shown
+
+
 def test_the_footer_renders_the_statusline_of_a_non_claude_terminal(
     tower: Tower, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -130,6 +199,40 @@ def test_the_footer_renders_the_statusline_of_a_non_claude_terminal(
     assert found["session_id"] == "agy-r1" and "widget" in text and "Gemini" in text
 
 
+def test_a_codex_footer_and_snapshot_read_usage_on_demand(
+    hc: FakeHc, state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = {**remote_session("x"), "id": "codex-x", "tool": "codex", "cwd": str(tmp_path)}
+    (state_root / "sessions" / "codex-x.json").write_text(json.dumps(record), encoding="utf-8")
+    local = terminal_join.LocalJoin(CORE, (Join("codex-x", "t1"),))
+    monkeypatch.setattr(panel, "_local_joins", lambda *a: local.to_dicts())
+    monkeypatch.setattr(terminal_join, "local_join", lambda *a, **k: local)
+    monkeypatch.setattr(codex_usage, "status_input", lambda native: StatusInput("codex", native, model="Pulled-Model"))
+
+    lines = output(capsys, "footer", "--terminal", "t1")["lines"]
+    snap = output(capsys, "snapshot", "--host-json")
+
+    assert "Pulled-Model" in " ".join(span["text"] for line in lines for span in line)
+    assert snap["readings"]["codex-x"]["model"] == {"name": "Pulled-Model"}
+
+
+@pytest.mark.parametrize(("read_at", "shown"), [(None, True), ("2000-01-01T00:00:00Z", False)])
+def test_a_footer_leaves_out_a_quota_the_list_would_call_stale(
+    hc: FakeHc, state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], read_at: str | None, shown: bool,
+) -> None:
+    record = {**remote_session("x"), "id": "codex-x", "tool": "codex", "cwd": str(tmp_path)}
+    (state_root / "sessions" / "codex-x.json").write_text(json.dumps(record), encoding="utf-8")
+    local = terminal_join.LocalJoin(CORE, (Join("codex-x", "t1"),))
+    monkeypatch.setattr(panel, "_local_joins", lambda *a: local.to_dicts())
+    reading = {"quota": {"5h": {"used_percentage": 37}}, "read_at": read_at or utc_now()}
+    monkeypatch.setattr(readings, "pulled", lambda session: reading)
+
+    lines = output(capsys, "footer", "--terminal", "t1")["lines"]
+
+    assert ("37%" in " ".join(span["text"] for line in lines for span in line)) is shown
+
+
 def test_claude_panes_and_a_disabled_footer_get_nothing(
     tower: Tower, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -137,7 +240,7 @@ def test_claude_panes_and_a_disabled_footer_get_nothing(
     assert output(capsys, "footer", "--terminal", "t1")["lines"] == []
 
     with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
-        file.write("ui:\n  herdr:\n    footer: false\n")
+        file.write("    footer: false\n")
     assert output(capsys, "footer", "--terminal", "tower/t3")["lines"] == []
 
 

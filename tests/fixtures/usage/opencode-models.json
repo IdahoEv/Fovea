@@ -1,0 +1,13 @@
+{
+ "data": [
+  {
+   "id": "deepseek-v4.1-flash",
+   "providerID": "opencode-go",
+   "name": "DeepSeek V4.1 Flash 1214",
+   "limit": {
+    "context": 1000000,
+    "output": 384000
+   }
+  }
+ ]
+}

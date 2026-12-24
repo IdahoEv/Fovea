@@ -1,0 +1,26 @@
+{
+ "data": {
+  "workspace": {
+   "id": "org_EXAMPLE",
+   "name": "Example"
+  },
+  "go": {
+   "rolling": {
+    "percent": 3,
+    "limited": false,
+    "resetsAt": 1798006456000
+   },
+   "weekly": {
+    "percent": 3,
+    "limited": false,
+    "resetsAt": 1798416000000
+   },
+   "monthly": {
+    "percent": 36,
+    "limited": false,
+    "resetsAt": 1799884529000
+   }
+  },
+  "budgets": []
+ }
+}
