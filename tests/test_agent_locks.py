@@ -145,14 +145,14 @@ def test_every_agent_still_joins_its_own_terminal(agents: FakeHc, capsys: pytest
     }
 
 
-@pytest.mark.parametrize("address", ["t1", "t4", "t5"])
+@pytest.mark.parametrize(("address", "extra"), [("t1", {"blank": True}), ("t4", {}), ("t5", {})])
 def test_a_terminal_without_a_footer_costs_one_hc_call(
     agents: FakeHc, hc_calls: list[list[str]], lookups: Lookups, commands: list[str],
-    capsys: pytest.CaptureFixture[str], address: str,
+    capsys: pytest.CaptureFixture[str], address: str, extra: dict[str, bool],
 ) -> None:
     agents.terminals["t5"] = terminal("t5", state="finished")
 
-    assert output(capsys, "footer", "--terminal", address) == {"session_id": "", "lines": []}
+    assert output(capsys, "footer", "--terminal", address) == {"session_id": "", "lines": [], **extra}
     assert [c[:2] for c in hc_calls] == [["get", address]]
     assert lookups.asked == [] and commands == []
 

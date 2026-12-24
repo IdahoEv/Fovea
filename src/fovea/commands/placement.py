@@ -19,6 +19,12 @@ def footer_shows(tool: str, values: Mapping[str, Any]) -> bool:
     return key is None or values.get(key) in (FOOTER, BOTH)
 
 
+def footer_blank(tool: str, values: Mapping[str, Any]) -> bool:
+    """The agent's own line is the only one wanted, so the strip under it shows nothing, not the pane title."""
+    key = KEYS.get(tool)
+    return key is not None and values.get("ui.herdr.footer") is True and values.get(key) not in (FOOTER, BOTH)
+
+
 def agent_draws(tool: str, values: Mapping[str, Any], env: Mapping[str, str]) -> bool:
     """With the footer off, `herdr-footer` would leave no statusline at all, so the agent keeps drawing."""
     if not env.get("HC_TERMINAL_ID", "").strip() or values.get("ui.herdr.footer") is not True:

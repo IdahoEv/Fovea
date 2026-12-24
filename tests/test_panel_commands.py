@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from fovea.contracts import StatusInput
 from fovea.record.schema import utc_now
 from fovea.ui import footer
 from fovea.ui.join import Join
-from test_terminals import CORE, SID, FakeHc, hc, output, terminal
+from test_terminals import CORE, NATIVE, SID, FakeHc, hc, output, terminal
 
 __all__ = ["hc"]
 
@@ -123,6 +124,56 @@ def test_remote_detail_comes_from_that_hosts_report(tower: Tower, capsys: pytest
 
     assert cli.main(["show", "agy-r1", "--host", REMOTE[:8]]) == 0
     assert "/home/e/repo" in capsys.readouterr().out
+
+
+def claude_config(tmp_path: Path, placement: str) -> None:
+    with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
+        file.write(f"    claude-statusline: {placement}\n")
+
+
+def agents_view(hc: FakeHc, tmp_path: Path, title: str, *names: str) -> None:
+    """t1 runs `claude agents`; the sessions it can show run in background processes elsewhere."""
+    hc.terminals["t1"] = terminal(title=title, foreground={"argv": ["claude", "agents"], "pid": 4242})
+    directory = tmp_path / "claude-config" / "sessions"
+    (directory / "4242.json").unlink()
+    for index, name in enumerate(names):
+        data = {"pid": os.getpid(), "sessionId": NATIVE if not index else f"other-{index}", "kind": "bg", "name": name}
+        (directory / f"bg-{index}.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize(("title", "names", "shown"), [
+    ("[WIP] Mine", ("[WIP] Mine",), True),
+    ("claude agents", ("[WIP] Mine",), False),
+    ("[WIP] Mine", ("[WIP] Mine", "[WIP] Mine"), False),
+])
+def test_an_agents_view_gets_the_footer_of_the_one_session_its_title_names(
+    tower: Tower, hc: FakeHc, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    title: str, names: tuple[str, ...], shown: bool,
+) -> None:
+    claude_config(tmp_path, "both")
+    agents_view(hc, tmp_path, title, *names)
+
+    found = output(capsys, "footer", "--terminal", "t1")
+
+    assert (found["session_id"] == SID and bool(found["lines"])) is shown
+
+
+@pytest.mark.parametrize(("placement", "blank"), [("native", True), ("herdr-footer", False), ("both", False)])
+def test_only_a_native_placement_asks_for_an_empty_strip(
+    tower: Tower, tmp_path: Path, capsys: pytest.CaptureFixture[str], placement: str, blank: bool
+) -> None:
+    claude_config(tmp_path, placement)
+
+    assert output(capsys, "footer", "--terminal", "t1").get("blank", False) is blank
+
+
+def test_a_disabled_footer_keeps_the_pane_title(
+    tower: Tower, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
+        file.write("    footer: false\n")
+
+    assert output(capsys, "footer", "--terminal", "t1").get("blank", False) is False
 
 
 @pytest.mark.parametrize(("placement", "shown"), [("native", False), ("herdr-footer", True), ("both", True)])

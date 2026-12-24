@@ -21,6 +21,7 @@ function lift(color, toward) {
 export default class Footer extends View {
   init(_props, cx) {
     this.lines = [];
+    this.blank = false;
     this.busy = false;
     if (checking()) return;
     cx.timer.every(REFRESH_MS, (cx) => {
@@ -38,8 +39,9 @@ export default class Footer extends View {
     const address = this.terminal();
     const program = terminals().find((t) => t.address === address)?.program?.key;
     if (!address || WITHOUT_FOOTER.includes(program)) {
-      if (this.lines.length) {
+      if (this.lines.length || this.blank) {
         this.lines = [];
+        this.blank = false;
         cx.notify();
       }
       return;
@@ -49,9 +51,12 @@ export default class Footer extends View {
     cx.spawn(async (cx) => {
       try {
         const result = await exec("fovea", ["footer", "--terminal", address], { timeout: 30000 });
-        this.lines = result.code === 0 ? JSON.parse(result.stdout).lines : [];
+        const found = result.code === 0 ? JSON.parse(result.stdout) : {};
+        this.lines = found.lines ?? [];
+        this.blank = found.blank === true;
       } catch {
         this.lines = [];
+        this.blank = false;
       }
       this.busy = false;
       cx.notify();
@@ -70,6 +75,7 @@ export default class Footer extends View {
     const size = (settings().font_size ?? DEFAULT_FONT_SIZE) * SCALE;
     // A tight line height keeps both statusline lines inside the header.
     const root = v_flex().size_full().justify_center().px(8).text_size(size).line_height(`${Math.round(size * 1.3)}px`).overflow_hidden();
+    if (this.blank) return root;
     if (!this.lines.length) {
       const pane = panes().find((p) => p.pane === props()?.pane);
       return root.child(div().truncate().text_color(t.dim).child(pane?.title ?? ""));

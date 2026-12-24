@@ -137,6 +137,23 @@ def _with_jobs(found: list[join.Join], evidence: Mapping[str, join.Evidence]) ->
     return tuple(joined.values())
 
 
+def viewed_session(sessions: Sequence[Mapping[str, Any]], facts: TerminalFacts) -> str:
+    """The background session a `claude agents` terminal shows. Only its title says which, so this names a
+    footer and nothing that acts on the session."""
+    if facts.tool != claude.TOOL or facts.argv[1:2] != ("agents",) or not facts.title:
+        return ""
+    natives = {
+        d.get("sessionId") for d in claude.process_files()
+        if d.get("name") == facts.title and d.get("kind") in claude.BACKGROUND_KINDS and claude.pid_alive(d["pid"])
+    }
+    if len(natives) != 1:
+        return ""
+    return next((
+        str(s.get("id", "")) for s in sessions
+        if s.get("tool") == claude.TOOL and s.get("state") == "open" and s.get("native_id") in natives
+    ), "")
+
+
 def core_id() -> str:
     return herdr.local_core_id()
 

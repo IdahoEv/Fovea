@@ -26,6 +26,7 @@ class TerminalFacts:
     status: str = ""
     status_at: str = ""
     children: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    title: str = ""
 
 
 @dataclass(frozen=True)

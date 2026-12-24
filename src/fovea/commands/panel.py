@@ -14,6 +14,7 @@ from fovea.commands import collect, placement, readings, runtime, snapshot
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
+from fovea.contracts import TerminalFacts
 from fovea.record import paths, query
 from fovea.record.query import HostState
 from fovea.record.schema import utc_now
@@ -171,13 +172,25 @@ def _could_show(host: HostState, tool: str) -> bool:
     )
 
 
-def _local_joins(host: HostState, terminal: str) -> list[dict[str, str]]:
-    """The joins that could name `terminal`. Most terminals are shells, which have no footer,
-    so the terminal itself is read before anything else."""
+def _blank(host: HostState, sid: str, tool: str, *, local: bool) -> bool:
+    session = next((s for s in host.sessions if s.get("id") == sid), {})
+    tool = str(session.get("tool", "")) or tool
+    if tool not in placement.KEYS:
+        return False
+    resolver = SettingsResolver(calling_tool=tool)
+    return placement.footer_blank(tool, _footer_settings(resolver, session, local=local)[1])
+
+
+def _facts(terminal: str) -> TerminalFacts | None:
     try:
-        facts = herdr.terminal(terminal)
+        return herdr.terminal(terminal)
     except herdr.HerdrError:
-        return []
+        return None
+
+
+def _local_joins(host: HostState, facts: TerminalFacts | None) -> list[dict[str, str]]:
+    """The joins that could name the terminal. Most terminals are shells, which have no footer,
+    so the terminal itself is read before anything else."""
     if facts is None or not facts.tool or not _could_show(host, facts.tool):
         return []
     locks = AgentLocks(host.sessions)
@@ -188,6 +201,7 @@ def _local_joins(host: HostState, terminal: str) -> list[dict[str, str]]:
 
 def _footer(args: argparse.Namespace) -> int:
     machine, _, terminal = str(args.terminal).rpartition("/")
+    facts = None
     if machine:
         # No other view may be open to keep this host's report current.
         _collect(machine, force=False)
@@ -200,10 +214,15 @@ def _footer(args: argparse.Namespace) -> int:
         joins = list(cached.get("joins", [])) if cached is not None and fresh else []
     else:
         host = query.load_host()
-        joins = _local_joins(host, terminal)
+        facts = _facts(terminal)
+        joins = _local_joins(host, facts)
     sid = next((str(j.get("session_id", "")) for j in joins if j.get("terminal") == terminal), "")
+    if not sid and facts is not None:
+        sid = terminal_join.viewed_session(host.sessions, facts)
     lines = _footer_lines(host, sid, local=not machine) if sid else []
-    print(json.dumps({"session_id": sid if lines else "", "lines": lines}))
+    blank = not lines and _blank(host, sid, facts.tool if facts else "", local=not machine)
+    found: dict[str, object] = {"session_id": sid if lines else "", "lines": lines}
+    print(json.dumps({**found, "blank": True} if blank else found))
     return 0
 
 

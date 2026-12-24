@@ -123,6 +123,7 @@ def _terminal(data: Any) -> TerminalFacts | None:
         argv=argv,
         labels={str(k): str(v) for k, v in (data.get("labels") or {}).items()},
         status=_status(data.get("status")),
+        title=str(data.get("title") or ""),
         status_at=at,
         children={str(k): (_status(v), at) for k, v in records.items()} if isinstance(records, dict) else {},
     )

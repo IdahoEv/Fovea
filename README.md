@@ -104,6 +104,9 @@ Each row has a gray × (red on hover) to the right of ⓘ that opens a confirmat
 - **Finish** runs `fovea finish` on the merged workstream. **Finish (ticket closed)** is the default when the workstream has a Shortcut ticket: close that ticket by hand first; plain **Finish** and **Hide** are also offered.
 - **Forget** and remote rows behave as the table says; remote rows are never mutated from this machine, only shown the command to run there. **Forget** deletes the workstream record and index entry only: linked session records are kept but unlinked, and files and branches are untouched.
 
+Codex gets a footer only when started with `codex --no-daemon`: a daemon session can't be matched to its pane.
+A `claude agents` view gets one when its title names exactly one background session.
+
 To show statuslines under panes, clone your herdr-app layout and give its terminal panes this header:
 
 ```json
