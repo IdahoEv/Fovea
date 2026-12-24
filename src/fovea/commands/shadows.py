@@ -45,7 +45,11 @@ def find(sessions: Sequence[Mapping[str, Any]]) -> rules.Shadows:
     )
 
 
-def current(host: HostState, *, tools: Collection[str] = ()) -> HostState:
+def resolve(host: HostState, *, tools: Collection[str] = ()) -> rules.Collapsed:
     """`host` as the views list it. With `tools`, only those agents are asked."""
     asked = [s for s in host.sessions if not tools or s.get("tool") in tools]
-    return rules.collapse(host, find(asked))
+    return rules.resolve(host, find(asked))
+
+
+def current(host: HostState, *, tools: Collection[str] = ()) -> HostState:
+    return resolve(host, tools=tools).host

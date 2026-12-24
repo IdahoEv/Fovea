@@ -201,3 +201,12 @@ def test_opencode_arguments_stop_counting_once_the_terminal_moved_to_another_ses
                 [opened("a", children={"b": ("working", CAPTURED)})])
 
     assert list(found) == ["opencode-b"] and found["opencode-b"].terminal == "t1"
+
+
+def test_an_attach_client_beside_a_separate_copy_of_the_conversation_stays_ambiguous() -> None:
+    copy = TerminalFacts(terminal="t1", tool="claude", pid=1, argv=("claude", "--resume", "a"), started_at=BEFORE)
+    attach = TerminalFacts(terminal="t2", tool="claude", pid=2, argv=("claude", "attach", "j7"), started_at=BEFORE)
+
+    found = run([session("a")], [copy, attach], evidence={"claude-a": join.Evidence(pids=frozenset({1}), job_id="j7")})
+
+    assert found["claude-a"].terminal == "" and found["claude-a"].ambiguous

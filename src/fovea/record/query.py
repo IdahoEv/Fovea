@@ -16,6 +16,11 @@ READ_RETRIES = 3
 READ_RETRY_DELAY = 0.05
 
 
+def takes_over(job: dict[str, Any], parked_id: str) -> bool:
+    """Whether a job still takes its parked session's link: not once it is linked, marked or already adopted."""
+    return not (job.get("workstream_id") or job.get("purpose") or job.get("previous_id") == parked_id)
+
+
 @dataclass(frozen=True)
 class WorkstreamRead:
     path: Path

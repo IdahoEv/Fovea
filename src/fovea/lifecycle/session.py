@@ -376,7 +376,7 @@ def adopt_parked(job_id: str, parked_id: str, *, env: LifecycleEnv) -> None:
     carried: dict[str, bool] = {"linked": False}
 
     def mutate(rec: Record | None) -> Record | None:
-        if rec is None or rec.get("workstream_id") or rec.get("purpose"):
+        if rec is None or not query.takes_over(rec, parked_id):
             return None
         carried["linked"] = _carry_over(parked, rec, linked_reason="clear")
         rec["previous_id"] = parked_id

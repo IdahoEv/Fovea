@@ -273,3 +273,34 @@ def test_a_codex_subagent_is_not_listed(
     add_record(state_root, "sub", id="codex-sub", tool="codex", transcript_path=str(rollout))
 
     assert "codex-sub" not in entries(output(capsys, "panel"))
+
+
+def parked_with_an_alert(tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setattr(claude, "pid_alive", lambda pid: True)
+    child = add_record(state_root, "job-1")
+    alert = {"wait_id": "w1", "cause": "permission", "request": "Allow Bash?", "since": "2026-12-16T10:00:00Z"}
+    add_record(state_root, "c-1", attention=[alert])
+    claude_process(tmp_path, 4242, "c-1", kind="interactive", parkedJobId="j1")
+    claude_process(tmp_path, 5002, "job-1", kind="bg", jobId="j1")
+    return child
+
+
+def test_jumping_to_a_parked_session_focuses_the_tab_showing_its_job(
+    tower: Tower, tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    parked_with_an_alert(tmp_path, state_root, monkeypatch)
+
+    assert output(capsys, "jump", SID, "--json")["terminal"] == "t1"
+
+
+def test_the_jobs_detail_and_clear_alert_cover_the_alert_its_row_shows(
+    tower: Tower, tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    child = parked_with_an_alert(tmp_path, state_root, monkeypatch)
+
+    assert "Allow Bash?" in json.dumps(output(capsys, "show", child, "--table"))
+    assert cli.main(["clear-alert", child]) == 0
+    capsys.readouterr()
+    assert "Allow Bash?" not in json.dumps(output(capsys, "show", child, "--table"))

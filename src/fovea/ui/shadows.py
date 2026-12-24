@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from fovea.record.query import HostState
+from fovea.record.query import HostState, takes_over
 from fovea.ui import tags as tag_rules
 
 LINK_FIELDS = ("workstream_id", "role", "purpose", "purpose_source")
@@ -23,30 +23,54 @@ class Shadows:
     parked: Mapping[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Collapsed:
+    host: HostState
+    # A hidden session -> the session whose row shows its link or alerts.
+    replaced: Mapping[str, str]
+
+    def row_of(self, sid: str) -> str:
+        while sid in self.replaced:
+            sid = self.replaced[sid]
+        return sid
+
+    def standing_for(self, sids: Collection[str]) -> set[str]:
+        """`sids` and every hidden session their rows stand for."""
+        return set(sids) | {hidden for hidden in self.replaced if self.row_of(hidden) in sids}
+
+
 def collapse(host: HostState, shadows: Shadows) -> HostState:
+    return resolve(host, shadows).host
+
+
+def resolve(host: HostState, shadows: Shadows) -> Collapsed:
     """A view of `host`, never written back. A hidden session's open alerts move to the row that replaces it."""
     sessions = {str(s.get("id", "")): dict(s) for s in host.sessions}
-    _merge_parked(sessions, shadows.parked)
+    replaced: dict[str, str] = {}
+    _merge_parked(sessions, shadows.parked, replaced)
     for sid, session in list(sessions.items()):
         if sid in shadows.spares and not session.get("workstream_id") and not tag_rules.open_attention(session):
             del sessions[sid]
         elif session.get("parent_id") or sid in shadows.subagents:
-            _drop_subagent(sessions, sid)
-    return replace(host, sessions=tuple(sessions.values()))
+            _drop_subagent(sessions, sid, replaced)
+    return Collapsed(replace(host, sessions=tuple(sessions.values())), replaced)
 
 
-def _merge_parked(sessions: dict[str, dict[str, Any]], parked: Mapping[str, str]) -> None:
+def _merge_parked(
+    sessions: dict[str, dict[str, Any]], parked: Mapping[str, str], replaced: dict[str, str]
+) -> None:
     for parent_id, child_id in parked.items():
         parent, child = sessions.get(parent_id), sessions.get(child_id)
         if parent is None or child is None:
             continue
-        if not child.get("workstream_id"):
+        if takes_over(child, parent_id):
             child.update({k: parent[k] for k in LINK_FIELDS if parent.get(k)})
         _add_alerts(child, parent)
+        replaced[parent_id] = child_id
         del sessions[parent_id]
 
 
-def _drop_subagent(sessions: dict[str, dict[str, Any]], sid: str) -> None:
+def _drop_subagent(sessions: dict[str, dict[str, Any]], sid: str, replaced: dict[str, str]) -> None:
     """One with an open alert stays unless a lead's row can show the alert instead."""
     session = sessions[sid]
     if tag_rules.open_attention(session):
@@ -54,6 +78,7 @@ def _drop_subagent(sessions: dict[str, dict[str, Any]], sid: str) -> None:
         if lead is None:
             return
         _add_alerts(lead, session)
+        replaced[sid] = str(lead.get("id", ""))
     del sessions[sid]
 
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.ui import shadows
 
@@ -73,3 +75,12 @@ def test_a_parked_session_gives_its_link_and_purpose_to_the_job() -> None:
 
 def test_a_parked_session_whose_job_has_no_record_stays() -> None:
     assert set(collapse(session("a"), parked={"claude-a": "claude-b"})) == {"claude-a"}
+
+
+@pytest.mark.parametrize("own", [{"purpose": "talk"}, {"previous_id": "claude-a"}])
+def test_a_job_with_a_link_decision_of_its_own_takes_no_link_from_the_parked_session(own: dict[str, str]) -> None:
+    parent = linked("a", purpose="implement")
+
+    child = collapse(parent, session("b", **own), parked={"claude-a": "claude-b"})["claude-b"]
+
+    assert "workstream_id" not in child and child.get("purpose") == own.get("purpose")

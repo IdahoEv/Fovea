@@ -25,6 +25,7 @@ from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
+from fovea.ui import tags
 
 
 def run_hook(event: str, payload: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> str:
@@ -889,3 +890,26 @@ def test_a_job_forked_from_a_parked_session_takes_over_its_link(
     assert job is not None and parked is not None
     assert (job["workstream_id"], job["role"], job["purpose"]) == (ws["id"], "lead", "implement")
     assert parked["role"] == "helper"
+
+
+def test_a_prompt_in_the_job_answers_the_parked_alert_and_never_relinks_an_unlinked_job(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session_lc.prepare_launch(worktree, tool="claude", workstream_id=ws["id"], role="lead", env=LifecycleEnv())
+    run_hook("SessionStart", {"session_id": "parked", "cwd": str(worktree), "source": "startup"}, capsys)
+    run_hook("PermissionRequest", {"session_id": "parked", "cwd": str(worktree), "tool_name": "Bash"}, capsys)
+    assert tags.open_attention(query.read_session("claude-parked") or {})
+    sessions = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    for data in (
+        {"pid": os.getpid(), "sessionId": "parked", "kind": "interactive", "parkedJobId": "j1"},
+        {"pid": os.getppid(), "sessionId": "job", "kind": "bg", "jobId": "j1"},
+    ):
+        (sessions / f"{data['pid']}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    run_hook("UserPromptSubmit", {"session_id": "job", "cwd": str(worktree)}, capsys)
+
+    assert not tags.open_attention(query.read_session("claude-parked") or {})
+    session_lc.unlink("claude-job", reason="user", env=LifecycleEnv())
+    run_hook("UserPromptSubmit", {"session_id": "job", "cwd": str(worktree)}, capsys)
+    assert "workstream_id" not in (query.read_session("claude-job") or {})

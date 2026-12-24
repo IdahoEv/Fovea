@@ -62,8 +62,9 @@ def _local_target(ident: str) -> jump.Target | None:
     named = _session_of(recorded, ident)
     if named is None:
         return None
-    host = shadows.current(recorded, tools=(str(named.get("tool", "")),))
-    session = _session_of(host, ident) or named
+    listed = shadows.resolve(recorded, tools=(str(named.get("tool", "")),))
+    host = listed.host
+    session = _session_of(host, listed.row_of(ident)) or named
     locks = AgentLocks(host.sessions)
     check = _state_check(locks)
     found = terminal_join.local_join(host.sessions, {}, check, tools=(str(session.get("tool", "")),), locks=locks)

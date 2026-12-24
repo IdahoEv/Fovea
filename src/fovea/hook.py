@@ -79,12 +79,14 @@ def _declare_subagent(facts: AgentSessionFacts, parent: str, env: LifecycleEnv) 
 
 def _adopt_parked(facts: AgentSessionFacts, env: LifecycleEnv, os_env: Mapping[str, str]) -> None:
     for parent, job in claude.parked_sessions(claude.process_files(os_env)).items():
-        if job.get("sessionId") == facts.native_id:
-            session_lc.adopt_parked(
-                session_lc.session_id_of(facts.tool, facts.native_id),
-                session_lc.session_id_of(facts.tool, parent),
-                env=env,
-            )
+        if job.get("sessionId") != facts.native_id:
+            continue
+        parked_id = session_lc.session_id_of(facts.tool, parent)
+        session_lc.adopt_parked(session_lc.session_id_of(facts.tool, facts.native_id), parked_id, env=env)
+        # The job carries the conversation on, so a prompt there answers what the parked session asked.
+        attention.clear_session(
+            parked_id, cleared_by="reply", resolution="answered", env=env, keep=attention.DERIVED_CAUSES
+        )
 
 
 def on_session_start(facts: AgentSessionFacts, env: LifecycleEnv) -> str:

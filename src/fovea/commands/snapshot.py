@@ -442,6 +442,11 @@ def _show(args: argparse.Namespace) -> int:
         snapshot = cached_host(args.host)
         return _remote_show(args, snapshot) if snapshot else runtime.fail(f"no host {args.host} has reported")
     host, resolver = query.load_host(), SettingsResolver()
+    # The panel's detail must say what its row says.
+    if args.table:
+        listed = shadows.current(host)
+        if targets.by_id(args.id, listed) is not None:
+            host = listed
     scope = show_scope.find(args, host, resolver)
     data = gather(args.session or "", resolver, host=scope.host, locks=AgentLocks(host.sessions))
     data = _with_terminals(data, host)

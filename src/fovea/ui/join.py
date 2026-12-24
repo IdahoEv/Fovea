@@ -138,11 +138,15 @@ def _drop_superseded(claims: dict[str, list[str]], sessions: Mapping[str, Mappin
         del claims[sid]
 
 
-def _preferred_view(matches: list[str], terminals: Mapping[str, TerminalFacts], job_id: str) -> list[str]:
-    """`claude attach` tabs on one job show one process, so the newest of them can be focused. Other
-    duplicates stay: they may be separate copies of the conversation."""
-    views = [a for a in matches if job_id and tuple(terminals[a].argv[1:]) == ("attach", job_id)]
-    if not views:
+def _preferred_view(matches: list[str], terminals: Mapping[str, TerminalFacts], facts: Evidence) -> list[str]:
+    """`claude attach` tabs and parked sessions' terminals show one job, so when nothing else matches the
+    newest can be focused. Other duplicates stay: they may be separate copies of the conversation."""
+    attach = ("attach", facts.job_id)
+    views = [
+        a for a in matches
+        if terminals[a].pid in facts.viewers or (facts.job_id and tuple(terminals[a].argv[1:]) == attach)
+    ]
+    if len(views) != len(matches):
         return matches
     return [max(views, key=lambda a: (terminals[a].started_at, a))]
 
@@ -182,7 +186,7 @@ def join(
                 found.append(Join(sid, ambiguous="several terminals report this session"))
                 del waiting[sid]
             elif matches:
-                claims[sid] = _preferred_view(matches, free, facts.job_id)
+                claims[sid] = _preferred_view(matches, free, facts)
         if via == "captured":
             _drop_superseded(claims, waiting)
         claimants: dict[str, list[str]] = {}
