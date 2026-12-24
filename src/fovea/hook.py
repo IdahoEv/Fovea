@@ -74,7 +74,7 @@ def _declare_subagent(facts: AgentSessionFacts, parent: str, env: LifecycleEnv) 
     """Recorded with its parent before anything else, so it takes no pending launch."""
     probe = _Spawned(facts.native_id, parent)
     found = subagent.declaration_for(probe, facts.tool, facts.native_id, env.state_root)
-    session_lc.start(facts, env=env, declaration=found.declaration, link_reason="subagent")
+    session_lc.start(facts, env=env, declaration=found.declaration, link_reason="subagent", apply_existing=True)
 
 
 def _adopt_parked(facts: AgentSessionFacts, env: LifecycleEnv, os_env: Mapping[str, str]) -> None:

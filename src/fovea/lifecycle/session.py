@@ -204,6 +204,10 @@ def discard_pending_launch(worktree: str | Path, *, tool: str, env: LifecycleEnv
     record_write.take_pending_launch(worktree, tool, now=env.now(), root=env.state_root)
 
 
+def _names_new_parent(declaration: Record | None, rec: Record) -> bool:
+    return bool(declaration and declaration.get("parent_id") and not rec.get("parent_id"))
+
+
 def start(
     facts: AgentSessionFacts,
     *,
@@ -223,7 +227,7 @@ def start(
             outcome["created"] = True
             if declaration is not None:
                 outcome["linked"] = _apply_declaration(rec, declaration)
-        elif apply_existing and rec.get("parent_unresolved"):
+        elif apply_existing and (rec.get("parent_unresolved") or _names_new_parent(declaration, rec)):
             rec.pop("parent_unresolved", None)
             if declaration is not None:
                 outcome["linked"] = _apply_declaration(rec, _preserving_existing_link(declaration, rec))

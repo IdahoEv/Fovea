@@ -5,7 +5,8 @@
 export const GROUPS = ["", "project", "host"];
 
 // A command the host never settles must not stop every later one.
-const READ_DEADLINE_MS = 30_000;
+// Both outlast the UI's own command timeout, so a command that is only slow still lands.
+const READ_DEADLINE_MS = 65_000;
 const REFRESH_DEADLINE_MS = 90_000;
 
 const next = (values, current) => values[(values.indexOf(current) + 1) % values.length];

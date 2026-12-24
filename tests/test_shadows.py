@@ -84,3 +84,14 @@ def test_a_job_with_a_link_decision_of_its_own_takes_no_link_from_the_parked_ses
     child = collapse(parent, session("b", **own), parked={"claude-a": "claude-b"})["claude-b"]
 
     assert "workstream_id" not in child and child.get("purpose") == own.get("purpose")
+
+
+def test_an_unlinked_subagents_alert_moves_to_its_recorded_parent() -> None:
+    found = collapse(session("a"), session("b", parent_id="claude-a", attention=[alert()]))
+
+    assert [e["request"] for e in found["claude-a"]["attention"]] == ["Allow Bash?"]
+    assert set(found) == {"claude-a"}
+
+
+def test_the_workstreams_lead_keeps_its_row_even_with_a_recorded_parent() -> None:
+    assert set(collapse(linked("b", parent_id="claude-a"))) == {"claude-b"}

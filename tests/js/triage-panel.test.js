@@ -519,9 +519,9 @@ test("a read that never settles is given up, and its late reply is ignored", asy
   let time = 0;
   const panel = new TriagePanel(run, () => time);
   const hung = panel.read();
-  time = 29_000;
+  time = 64_000;
   assert.equal(await panel.read(), false);
-  time = 31_000;
+  time = 66_000;
   const next = panel.read();
   await hung;
   assert.equal(await panel.read(), false);

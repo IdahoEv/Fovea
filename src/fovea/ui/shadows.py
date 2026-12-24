@@ -47,9 +47,16 @@ def resolve(host: HostState, shadows: Shadows) -> Collapsed:
     for sid, session in list(sessions.items()):
         if sid in shadows.spares and not session.get("workstream_id") and not tag_rules.open_attention(session):
             del sessions[sid]
-        elif session.get("parent_id") or sid in shadows.subagents:
+        elif _is_subagent(session, sid, shadows):
             _drop_subagent(sessions, sid, replaced)
     return Collapsed(replace(host, sessions=tuple(sessions.values())), replaced)
+
+
+def _is_subagent(session: Mapping[str, Any], sid: str, shadows: Shadows) -> bool:
+    """A workstream's lead row is the workstream's own, however that session was started."""
+    if session.get("role") == "lead" and session.get("workstream_id"):
+        return False
+    return bool(session.get("parent_id")) or sid in shadows.subagents
 
 
 def _merge_parked(
@@ -67,14 +74,14 @@ def _merge_parked(
 
 
 def _drop_subagent(sessions: dict[str, dict[str, Any]], sid: str, replaced: dict[str, str]) -> None:
-    """One with an open alert stays unless a lead's row can show the alert instead."""
+    """One with an open alert stays unless a lead's or its parent's row can show the alert instead."""
     session = sessions[sid]
     if tag_rules.open_attention(session):
-        lead = _lead_for(sessions, session, sid)
-        if lead is None:
+        shown = _lead_for(sessions, session, sid) or _parent_of(sessions, session, replaced)
+        if shown is None:
             return
-        _add_alerts(lead, session)
-        replaced[sid] = str(lead.get("id", ""))
+        _add_alerts(shown, session)
+        replaced[sid] = str(shown.get("id", ""))
     del sessions[sid]
 
 
@@ -87,6 +94,15 @@ def _lead_for(sessions: Mapping[str, dict[str, Any]], session: Mapping[str, Any]
         ),
         None,
     )
+
+
+def _parent_of(
+    sessions: Mapping[str, dict[str, Any]], session: Mapping[str, Any], replaced: Mapping[str, str]
+) -> dict[str, Any] | None:
+    parent = str(session.get("parent_id") or "")
+    while parent in replaced:
+        parent = replaced[parent]
+    return sessions.get(parent)
 
 
 def _add_alerts(target: dict[str, Any], source: Mapping[str, Any]) -> None:

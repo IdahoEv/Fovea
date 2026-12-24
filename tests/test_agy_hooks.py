@@ -174,3 +174,17 @@ def test_a_subagent_is_linked_to_its_parent_and_takes_no_launch_or_terminal(
     rec = query.read_session(f"agy-{CONV}")
     assert rec is not None and rec["parent_id"] == "agy-parent" and "workstream_id" not in rec
     assert captured == []
+
+
+def test_a_subagent_recorded_before_its_parent_was_known_gets_the_parent_later(
+    state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parents = iter(["", "parent"])
+    monkeypatch.setattr(agy, "parent_native_id", lambda native, root=None: next(parents))
+    monkeypatch.setattr(detect, "own_terminal", lambda *a, **k: None)
+    for event in ("SessionStart", "PreInvocation"):
+        stdin = io.StringIO(json.dumps(payload(event, tmp_path, invocationNum=0)))
+        assert hook.main([event, "--tool", "agy"], stdin=stdin, os_env={}) == 0
+
+    rec = query.read_session(f"agy-{CONV}")
+    assert rec is not None and rec["parent_id"] == "agy-parent"
