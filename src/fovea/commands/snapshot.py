@@ -28,7 +28,7 @@ from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.settings.layers import SettingsContext, load_context
-from fovea.ui import detail, join, panel, screens, templates, triage, view
+from fovea.ui import detail, detail_table, join, panel, screens, templates, triage, view
 from fovea.ui import hidden as ui_hidden
 from fovea.ui import snapshot as ui_snapshot
 
@@ -196,7 +196,9 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
         "id", nargs="?", default="",
         help="ws-<id>, <tool>-<native_id>, ticket ID/key, worktree branch/path (as in fovea list's id column); default: here",
     )
-    show.add_argument("--json", action="store_true")
+    shape = show.add_mutually_exclusive_group()
+    shape.add_argument("--json", action="store_true")
+    shape.add_argument("--table", action="store_true", help="The same text as JSON label and value rows")
     runtime.add_session_args(show)
     show.add_argument("--host", default="", help="The entry of the host whose ID starts with this")
 
@@ -353,6 +355,12 @@ def _output(
     return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None
 
 
+def _shown(args: argparse.Namespace, found: dict[str, Any], text: str) -> str:
+    if args.json:
+        return json.dumps(found, indent=2)
+    return json.dumps(detail_table.table_rows(text)) if args.table else text
+
+
 def cached_host(label: str) -> dict[str, Any] | None:
     """Another host's last collected snapshot, by host ID prefix."""
     found = [s for s in query.list_cache_hosts() if str(s.get("host_id", "")).startswith(label)]
@@ -410,7 +418,7 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
         return runtime.fail(f"host {label} reported no workstream or session {args.id} (nor worktree)")
     read_at = str(snapshot.get("read_at", ""))
     note = f"stale: last read {view.age(read_at, now) or '?'} ago\n" if stale else ""
-    print(json.dumps(found, indent=2) if args.json else note + text)
+    print(_shown(args, found, note + text))
     return 0
 
 
@@ -444,7 +452,7 @@ def _show(args: argparse.Namespace) -> int:
         what = args.id or "this directory"
         return runtime.fail(f"no workstream or session found for {what}")
     found, text = output
-    print(json.dumps(found, indent=2) if args.json else text)
+    print(_shown(args, found, text))
     return 0
 
 
@@ -521,7 +529,7 @@ def _list(args: argparse.Namespace) -> int:
 
 
 def _panel_texts(listing: Listing, screen: str) -> dict[str, str]:
-    flat = [r for row in listing.rows for r in (row, *row.helpers)]
+    flat = [panel.named_row(r) for row in listing.rows for r in (row, *row.helpers)]
     texts = triage.row_texts(
         flat, screen, listing.data.settings, listing.default_settings, settings_for=listing.data.resolver.display,
         local_host=listing.host_id, now=listing.data.now,

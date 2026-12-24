@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -57,17 +58,23 @@ def test_entries_carry_attention_and_non_alert_tags_separately() -> None:
     assert (entry["attention"], entry["tags"], entry["tool"], entry["kind"]) == ("[!]", "[TALK]", "claude", "standalone")
 
 
-def test_role_carries_session_purpose_and_label_prefers_ticket() -> None:
+def test_a_governor_session_is_tagged_in_the_panel() -> None:
     found = model(snapshot(LOCAL, [session("a", purpose="governor")]))
-    [session_entry] = found["sections"][0]["entries"]
-    row = Row(kind="workstream", glyph="≋", agent="claude", name="add widget", tags=(), status="working", group=6,
-              role="implement", ticket="Is7")
-    [workstream_entry] = panel.model([row], NOW)["sections"][0]["entries"]
 
-    assert (session_entry["role"], session_entry["ticket"], session_entry["label"]) == ("governor", "", "Governor")
-    assert (workstream_entry["role"], workstream_entry["ticket"], workstream_entry["label"]) == (
-        "implement", "Is7", "Is7"
-    )
+    [entry] = found["sections"][0]["entries"]
+
+    assert (entry["role"], entry["tags"]) == ("governor", "[GOV]")
+
+
+def test_the_ticket_leads_the_name() -> None:
+    row = Row(kind="workstream", glyph="≋", agent="claude", name="add widget", tags=("WIP",), status="working",
+              group=6, ticket="Is7")
+
+    [bare] = panel.model([row], NOW)["sections"][0]["entries"]
+    [named] = panel.model([row], NOW, names={panel.key_of(row): "widget goal"})["sections"][0]["entries"]
+
+    assert (bare["name"], named["name"]) == ("Is7 add widget", "Is7 widget goal")
+    assert "label" not in bare
 
 
 def test_workstream_and_helper_roles_come_from_their_sessions() -> None:
@@ -140,7 +147,6 @@ def test_unlinked_worktrees_are_told_apart_by_host_and_only_local_ones_have_deta
     entries = {e["host"]: e for s in found["sections"] for e in s["entries"]}
     assert entries[LOCAL[:8]]["key"] != entries[REMOTE[:8]]["key"]
     assert (entries[LOCAL[:8]]["detail_id"], entries[REMOTE[:8]]["detail_id"]) == ("/w/loose", "")
-    assert entries[LOCAL[:8]]["label"] == ""
 
 
 def test_entries_name_their_remove_id_and_hidden_rows_filter_in_the_model() -> None:
@@ -244,6 +250,33 @@ def test_stale_data_never_jumps() -> None:
 
 def test_a_background_session_on_this_host_attaches_by_job_id() -> None:
     assert resolve({"job": "j7"}).command == "claude attach j7"
+
+
+def test_a_background_session_on_this_host_opens_attached_to_its_job() -> None:
+    assert resolve({"job": "j7"}).argv == ("claude", "attach", "j7")
+
+
+def test_an_opencode_session_without_a_pane_opens_on_the_shared_server(tmp_path: Path) -> None:
+    opencode = {**session("a"), "tool": "opencode", "cwd": str(tmp_path)}
+    found = jump.resolve(opencode, None, resume=resume)
+
+    assert (found.argv, found.folder) == (("opencode", "--session", "a"), str(tmp_path))
+    assert jump.resolve({**opencode, "cwd": "/gone"}, None, resume=resume).folder == ""
+
+
+@pytest.mark.parametrize(("join", "options"), [
+    ({"terminal": "t3"}, {}),
+    ({"job": "j7"}, {"machine": "tower"}),
+    ({"ambiguous": "several terminals report this session"}, {}),
+    (None, {"stale": "old report"}),
+    (None, {"running": "removed"}),
+])
+def test_nothing_is_opened_when_a_second_copy_or_wrong_host_could_result(join: Any, options: dict[str, Any]) -> None:
+    assert jump.resolve({**session("a"), "tool": "opencode"}, join, resume=resume, **options).argv == ()
+
+
+def test_an_agent_that_would_have_to_resume_is_not_opened() -> None:
+    assert resolve(None, running="not_running").argv == ()
 
 
 def test_a_remote_command_names_the_host_and_folder_to_run_it_in() -> None:

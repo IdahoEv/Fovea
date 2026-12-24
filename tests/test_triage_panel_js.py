@@ -37,7 +37,7 @@ def row(session: str, **extra: Any) -> Row:
 
 
 def test_the_module_behaves() -> None:
-    node("--test", str(ROOT / "tests" / "js" / "triage-panel.test.js"))
+    node("--test", *(str(ROOT / "tests" / "js" / name) for name in ("triage-panel.test.js", "list-mode.test.js")))
 
 
 def test_it_groups_and_filters_exactly_as_the_command_does() -> None:
@@ -59,4 +59,5 @@ def test_it_groups_and_filters_exactly_as_the_command_does() -> None:
 
 
 def test_it_imports_no_ui() -> None:
-    assert "import" not in (ROOT / "assets" / "js" / "triage-panel.js").read_text(encoding="utf-8")
+    for name in ("triage-panel.js", "list-mode.js"):
+        assert "import" not in (ROOT / "assets" / "js" / name).read_text(encoding="utf-8")

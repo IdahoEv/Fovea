@@ -102,14 +102,20 @@ def _labelled(others: Mapping[str, str]) -> Step:
     return step
 
 
-def _process(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
-    if terminal.tool != session.get("tool"):
-        return False
-    if evidence.job_id and tuple(terminal.argv[1:]) == ("attach", evidence.job_id):
-        return True
-    if str(session.get("native_id", "")) in terminal.children:
-        return True
-    return not evidence.background and not evidence.shared and terminal.pid in evidence.pids
+def _process(others: Mapping[str, str]) -> Step:
+    def step(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
+        if terminal.tool != session.get("tool"):
+            return False
+        if evidence.job_id and tuple(terminal.argv[1:]) == ("attach", evidence.job_id):
+            return True
+        native = str(session.get("native_id", ""))
+        if native in terminal.children:
+            return True
+        if terminal.tool == "opencode" and tuple(terminal.argv[1:]) == ("--session", native):
+            return not _moved_on(session, terminal, others)
+        return not evidence.background and not evidence.shared and terminal.pid in evidence.pids
+
+    return step
 
 
 def _bled(session: Mapping[str, Any], terminals: Sequence[TerminalFacts]) -> bool:
@@ -152,7 +158,7 @@ def join(
     found: list[Join] = []
     others = {str(s.get("native_id", "")): str(s.get("tool", "")) for s in waiting.values()}
     steps: tuple[tuple[str, Step], ...] = (
-        ("captured", _captured(core_id, others)), ("label", _labelled(others)), ("process", _process),
+        ("captured", _captured(core_id, others)), ("label", _labelled(others)), ("process", _process(others)),
     )
     for via, step in steps:
         claims: dict[str, list[str]] = {}

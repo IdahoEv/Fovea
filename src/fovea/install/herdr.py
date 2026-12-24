@@ -7,10 +7,13 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MODS = {
-    "fovea": ("mod.json", "main.js", "glyph-workstream.svg", "glyph-standalone.svg", "glyph-helper.svg", "glyph-worktree.svg"),
+    "fovea": (
+        "mod.json", "main.js", "front.js", "remove-dialog.js", "row.js", "widgets.js",
+        "glyph-workstream.svg", "glyph-standalone.svg", "glyph-helper.svg", "glyph-worktree.svg",
+    ),
     "fovea-footer": ("mod.json", "main.js"),
 }
-SHARED = (("fovea", "triage-panel.js"),)
+SHARED = (("fovea", "triage-panel.js"), ("fovea", "list-mode.js"))
 
 
 def config_dir(env: Mapping[str, str] | None = None) -> Path | None:
