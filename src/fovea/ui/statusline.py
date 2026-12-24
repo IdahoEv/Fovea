@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 
 from fovea.contracts import NamingContext, QuotaWindow, StatusInput, TicketFact, TreeSync
@@ -151,6 +152,23 @@ def _quota(window: QuotaWindow | None) -> TemplateValue:
     return _styled(f"{percent}%", color)
 
 
+def _clock(at: float | None) -> TemplateValue:
+    try:
+        return TemplateValue("" if at is None else datetime.fromtimestamp(at).strftime("%H:%M"))
+    except (OverflowError, OSError, ValueError, TypeError):
+        return TemplateValue("")
+
+
+def _duration(seconds: float | None) -> TemplateValue:
+    if seconds is None or seconds < 0:
+        return TemplateValue("")
+    minutes, secs = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return TemplateValue(f"{hours}h{minutes:02d}m")
+    return TemplateValue(f"{minutes}m{secs:02d}s" if minutes else f"{secs}s")
+
+
 def status_values(
     facts: StatusFacts, settings: SettingsContext, *, project_color: str = ""
 ) -> dict[str, TemplateValue]:
@@ -169,6 +187,8 @@ def status_values(
         "cost": TemplateValue(cost, unavailable="$NA"),
         "quota_5h": _quota(status.quota_5h),
         "quota_7d": _quota(status.quota_7d),
+        "last_output.clock": _clock(status.last_output_at),
+        "turn.duration": _duration(status.turn_seconds),
         **_context_values(status),
     }
     return {

@@ -473,7 +473,91 @@ def test_statusline_registers_no_project(
     assert not (state_root / "projects.json").exists()
 
 
+def test_statusline_with_a_tool_flag_registers_no_project(
+    state_root: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"conversation_id": "a1", "cwd": str(repo)})))
+
+    assert cli.main(["statusline", "--tool", "agy"]) == 0
+
+    assert not (state_root / "projects.json").exists()
+
+
 def test_statusline_is_listed_in_help(capsys: pytest.CaptureFixture[str]) -> None:
     cli.main([])
 
     assert "statusline" in capsys.readouterr().out
+
+
+def test_last_output_and_turn_come_from_the_transcript(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text(
+        '{"type": "assistant", "timestamp": "2026-12-20T10:00:00+00:00"}\n'
+        '{"type": "system", "subtype": "turn_duration", "durationMs": 72000}\n'
+    )
+
+    out = plain(run_statusline(captured(tmp_path, transcript_path=str(transcript)), monkeypatch, capsys))
+
+    assert re.search(r"last \d\d:\d\d \| turn 1m12s", out)
+
+
+@pytest.mark.parametrize(
+    ("placement", "terminal", "drawn"),
+    [("native", "t1", True), ("both", "t1", True), ("herdr-footer", "t1", False), ("herdr-footer", "", True)],
+)
+def test_the_herdr_footer_placement_silences_claude_only_in_herdr(
+    tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    placement: str, terminal: str, drawn: bool,
+) -> None:
+    config = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f"ui:\n  herdr:\n    claude-statusline: {placement}\n")
+    monkeypatch.setenv("HC_TERMINAL_ID", terminal)
+
+    out = run_statusline(captured(tmp_path), monkeypatch, capsys)
+
+    assert bool(out) is drawn
+    assert (state_root / "readings" / f"{SESSION_ID}.json").is_file()
+
+
+def test_a_disabled_footer_leaves_claude_drawing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("ui:\n  herdr:\n    footer: false\n    claude-statusline: herdr-footer\n")
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1")
+
+    assert run_statusline(captured(tmp_path), monkeypatch, capsys)
+
+
+@pytest.mark.parametrize(("placement", "drawn"), [("native", True), ("herdr-footer", False)])
+def test_the_herdr_footer_placement_silences_agy(
+    tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    placement: str, drawn: bool,
+) -> None:
+    config = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f"ui:\n  herdr:\n    agy-statusline: {placement}\n")
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"conversation_id": "a1", "cwd": str(tmp_path)})))
+
+    assert cli.main(["statusline", "--tool", "agy"]) == 0
+
+    assert bool(capsys.readouterr().out) is drawn
+    assert (state_root / "readings" / "agy-a1.json").is_file()
+
+
+def test_agy_input_renders_and_is_saved(
+    tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = {"conversation_id": "a1", "cwd": str(tmp_path), "model": {"display_name": "Gemini 4 (High)"}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+
+    assert cli.main(["statusline", "--tool", "agy"]) == 0
+
+    assert "Gemini 4 | effort high | ctx NA | $NA" in plain(capsys.readouterr().out)
+    assert (state_root / "readings" / "agy-a1.json").is_file()

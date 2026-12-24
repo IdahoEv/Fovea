@@ -82,11 +82,11 @@ def _parse(arguments: list[str]) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments == ["statusline"]:
+    if arguments[:1] == ["statusline"]:
         # Ahead of project registration too: the statusline writes only its reading.
         from fovea.commands import statusline
 
-        return statusline.run()
+        return statusline.handle(_parse(arguments))
     from fovea.commands import runtime
 
     args = _parse(arguments)

@@ -12,7 +12,7 @@ Fovea ships two herdr-app mods that only draw what `fovea` returns. A non-Claude
 | Surface | Command behind it | Behavior |
 |---|---|---|
 | `fovea` mod (palette: "Fovea Triage") | `fovea panel`, `fovea refresh`, `fovea show`, `fovea jump`, `fovea remove` | Same rows, urgency, freshness and helpers as `fovea list`. Changes local state only through `fovea remove`. |
-| `fovea-footer` mod | `fovea footer --terminal` | Renders the `claude_statusline` template. Blank for Claude, stale remote data, or unless `ui.herdr.footer` is `true`. |
+| `fovea-footer` mod | `fovea footer --terminal` | Renders the `claude_statusline` template. Blank for stale remote data, unless `ui.herdr.footer` is `true`, and for Claude and agy unless `ui.herdr.<agent>-statusline` is `herdr-footer` or `both`. Codex and OpenCode values are read at render time. |
 | Jump | `fovea jump <id>` | Re-verifies the join on the owning host. Without one verified terminal it prints a reason and the resume or attach command; the panel instead opens a tab for a local Claude background job or OpenCode session. |
 | Row actions | `fovea remove <id> --plan` | Returns the row's choices and warnings as JSON; `fovea remove <id> --action <action>` runs one. |
 

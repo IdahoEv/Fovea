@@ -104,7 +104,10 @@ Each row has a gray × (red on hover) to the right of ⓘ that opens a confirmat
 - **Finish** runs `fovea finish` on the merged workstream. **Finish (ticket closed)** is the default when the workstream has a Shortcut ticket: close that ticket by hand first; plain **Finish** and **Hide** are also offered.
 - **Forget** and remote rows behave as the table says; remote rows are never mutated from this machine, only shown the command to run there. **Forget** deletes the workstream record and index entry only: linked session records are kept but unlinked, and files and branches are untouched.
 
-To show Codex, Antigravity and OpenCode statuslines under their panes, clone your herdr-app layout and give its terminal panes this header:
+Codex gets a footer only when started with `codex --no-daemon`: a daemon session can't be matched to its pane.
+A `claude agents` view gets one when its title names exactly one background session.
+
+To show statuslines under panes, clone your herdr-app layout and give its terminal panes this header:
 
 ```json
 "header": { "content": { "mod": "fovea-footer" }, "height": 44, "position": "bottom", "reveal": "always" },
@@ -119,7 +122,35 @@ ui:
     footer: true
 ```
 
+Codex and OpenCode always use the footer. For Claude Code and Antigravity, which draw their own statusline, choose where it shows inside herdr (user or personal project config):
+
+```yaml
+ui:
+  herdr:
+    claude-statusline: native   # native | herdr-footer | both
+    agy-statusline: native
+```
+
+`native` (default) leaves the footer blank; `herdr-footer` makes the agent's own statusline print nothing (unless `ui.herdr.footer` is off, when it still draws); `both` shows both. With `herdr-footer`, a layout without the header above shows no statusline, as can a `claude --bg` session that inherited another terminal's ID. For remote panes set the key on both hosts. Rerun `fovea install` to update the mod.
+
 See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
+
+### Statusline values
+
+`fovea statusline` draws Claude Code's line. For Antigravity, set this in `~/.gemini/antigravity-cli/settings.json`; it replaces any statusline script of yours:
+
+```json
+"statusLine": { "type": "command", "command": "fovea statusline --tool agy", "enabled": true }
+```
+
+A value an agent does not expose shows as `NA` or is left out. The footer also shows quota more than five minutes old as `NA`:
+
+| Agent | Gaps |
+| --- | --- |
+| Codex | No cost. A quota window that reset since the last turn is `NA`. The state database and rollout files are internal to Codex and may change. |
+| OpenCode | No cost on the Go plan; quota only on the Go plan. No effort on the default variant. If `opencode api` does not answer in time: no context percent or quota, and the model shows as its ID. The database and limits endpoint are internal to OpenCode and may change. |
+| Antigravity | Nothing without the setting above. No effort when neither the payload nor the model name gives one. |
+| Claude Code | `last` and `turn` are left out until the transcript records them. |
 
 ### Reading `fovea list`
 
