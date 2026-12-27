@@ -1,0 +1,131 @@
+"""`fovea walkthrough plan|diff|nav`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from conftest import git, make_repo
+from fovea import cli
+from fovea.adapters.forge import github, github_pr
+from fovea.adapters.tracker import github as github_tracker
+from fovea.contracts import FileChange, TicketFact
+
+
+def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
+    rc = cli.main(["walkthrough", *args])
+    out = capsys.readouterr()
+    return rc, out.out + out.err
+
+
+@pytest.fixture
+def repo(state_root: Path, tmp_path: Path) -> Path:
+    root = make_repo(tmp_path / "repo")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    git(root, "switch", "-qc", "feature")
+    (root / "src").mkdir()
+    (root / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "AAA.md").write_text("doc\n", encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "add two files")
+    return root
+
+
+def test_local_plan_lists_steps_in_tree_order_and_leaves_the_tree_clean(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = run(capsys, "plan", "--local", "--dir", str(repo))
+    assert rc == 0, out
+    assert "base: origin/main ← feature" in out and "add two files" in out
+    assert out.index("1. src/a.py (added, +1/−0)") < out.index("2. AAA.md")
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_local_plan_resumes_from_a_path_or_lists_close_ones(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = run(capsys, "plan", "--local", "--from", "AAA.md", "--dir", str(repo))
+    assert rc == 0 and "start: 2" in out
+    rc, out = run(capsys, "plan", "--local", "--from", "src/b.py", "--dir", str(repo))
+    assert rc == 1 and "src/a.py" in out
+
+
+def test_local_plan_stops_when_the_base_was_never_fetched(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    rc, out = run(capsys, "plan", "--local", "--dir", str(repo))
+    assert rc == 1 and "origin/main is missing" in out
+
+
+def test_local_diff_runs_from_a_subdirectory(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = run(capsys, "diff", "--local", "src/a.py", "--dir", str(repo / "src"))
+    assert rc == 0 and "+x = 1" in out
+
+
+def fake_pr(monkeypatch: pytest.MonkeyPatch, changes: list[FileChange]) -> None:
+    pr = github_pr.PrView(8, "Title", "Body", "main", "f", "0" * 40, "1" * 40, "u", ("https://x/issues/5",))
+    monkeypatch.setattr(github_pr, "view", lambda repo, number="", **kw: pr)
+    monkeypatch.setattr(github_pr, "files", lambda repo, number, **kw: changes)
+    monkeypatch.setattr(github_pr, "contents", lambda repo, path, ref, **kw: f"{path}@{ref[0]}")
+    ticket = TicketFact("github", "5", "u5", "Why", "Because", "open", ())
+    monkeypatch.setattr(github_tracker, "fetch", lambda repo, number, **kw: ticket)
+
+
+def test_pr_plan_carries_the_body_closing_ticket_and_diff_command(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_pr(monkeypatch, [FileChange("uv.lock", "modified", 1, 1), FileChange("yarn.lock", "modified", -1, -1)])
+    rc, out = run(capsys, "plan", "--pr", "8", "--dir", str(repo))
+    assert rc == 0, out
+    assert "closing ticket 5: Why" in out and "Because" in out
+    assert "diff-command: fovea walkthrough diff --pr 8" in out
+    assert "1. mechanical files (2): uv.lock (modified, +1/−1); yarn.lock (modified, binary)" in out
+
+
+def test_a_branch_without_a_pr_names_the_two_ways_on(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(*args: object, **kwargs: object) -> None:
+        raise github.ForgeError("no pull requests found")
+
+    monkeypatch.setattr(github_pr, "view", missing)
+    rc, out = run(capsys, "plan", "--dir", str(repo))
+    assert rc == 1 and "--pr <N>" in out and "--local" in out
+
+
+def test_pr_diff_uses_the_api_patch_and_falls_back_to_file_contents(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_pr(monkeypatch, [
+        FileChange("whole", "modified", 1, 0, patch="@@ -0,0 +1 @@\n+hello"),
+        FileChange("cut", "modified", 9, 0, patch="@@ -0,0 +1 @@\n+only one"),
+    ])
+    args = ("diff", "--pr", "8", "--base", "0" * 40, "--head", "1" * 40, "--dir", str(repo))
+    rc, out = run(capsys, *args, "whole")
+    assert rc == 0 and "+hello" in out
+    rc, out = run(capsys, *args, "cut")
+    assert "cut@0" in out and "cut@1" in out
+    rc, out = run(capsys, *args, "other")
+    assert rc == 1 and "does not change other" in out
+
+
+def test_pr_diff_prefers_commits_already_present(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    base, head = git(repo, "rev-parse", "origin/main"), git(repo, "rev-parse", "HEAD")
+    rc, out = run(capsys, "diff", "--pr", "8", "--base", base, "--head", head, "src/a.py", "--dir", str(repo))
+    assert rc == 0 and "+x = 1" in out
+
+
+def test_ticket_and_document_plans(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_pr(monkeypatch, [])
+    rc, out = run(capsys, "plan", "--dir", str(repo), "--", "ticket", "5")
+    assert rc == 0 and "kind: ticket" in out and "Because" in out
+    rc, out = run(capsys, "plan", "--dir", str(repo), "--", "AAA.md")
+    assert rc == 0 and "kind: path" in out and "value: AAA.md" in out
+
+
+def test_nav(state_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = run(capsys, "nav", "skip", "--at", "1", "--of", "3")
+    assert rc == 0 and out.split() == ["action:", "skipped", "index:", "2", "remaining:", "1"]
+    rc, out = run(capsys, "nav", "next", "--at", "4", "--of", "3")
+    assert rc == 1 and "outside" in out

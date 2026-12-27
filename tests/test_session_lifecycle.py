@@ -428,6 +428,13 @@ def test_clear_on_unlinked_session_keeps_only_talk_purpose(env: LifecycleEnv, wo
     assert "purpose" not in unmatched.record and "previous_id" not in unmatched.record
 
 
+def test_clear_on_unlinked_session_keeps_the_walkthrough_purpose(env: LifecycleEnv, worktree: Path) -> None:
+    session_lc.start(facts("claude", "w1", worktree, pid=78), env=env)
+    session_lc.set_purpose("claude-w1", "walkthrough", source="agent", env=env)
+    result = session_lc.start_after_clear(facts("claude", "w2", worktree, pid=78, entry="clear"), env=env)
+    assert result.record["purpose"] == "walkthrough"
+
+
 def test_fork_of_linked_session_is_a_helper(env: LifecycleEnv, worktree: Path, ws: dict[str, Any]) -> None:
     _linked(env, worktree, ws, "claude", "orig", "lead")
     forked = session_lc.start_fork(facts("claude", "fork1", worktree, previous_native_id="orig", entry="fork"), env=env)
