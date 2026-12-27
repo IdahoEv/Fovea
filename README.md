@@ -8,7 +8,7 @@
   <a href="https://github.com/IdahoEv/Fovea/actions/workflows/ci.yml"><img src="https://github.com/IdahoEv/Fovea/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/IdahoEv/Fovea" alt="License"></a>
   <img src="https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2FIdahoEv%2FFovea%2Fmain%2Fpyproject.toml" alt="Python">
-  <!-- <a href="https://github.com/IdahoEv/Fovea/releases"><img src="https://img.shields.io/github/v/release/IdahoEv/Fovea" alt="Release"></a> -->
+  <a href="https://github.com/IdahoEv/Fovea/releases"><img src="https://img.shields.io/github/v/release/IdahoEv/Fovea" alt="Release"></a>
 </p>
 
 ## Human Attention Is Your Bottleneck
