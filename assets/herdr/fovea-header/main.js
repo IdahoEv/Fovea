@@ -106,6 +106,7 @@ export default class Header extends View {
     // A failed read must not look like "nothing needs you".
     if (this.error) return root.child(div().truncate().text_size(11).text_color(t.dim).child(`Fovea: ${this.error}`));
     if (!this.alert) return root;
+    root.border_1().border_color(t.blocked);
     return root.child(this.panel.notice ? this.fallback(t, this.panel.notice) : this.item(t));
   }
 }
