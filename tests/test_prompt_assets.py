@@ -30,7 +30,7 @@ M1A_BASIC = {
 CLAUDE_ONLY = {"project-review", "project-review-apply", "prompt-audit"}
 PROCEDURE = {
     "github-review-procedure", "local-review-cycle-procedure", "project-review-procedure",
-    "project-review-apply-procedure", "pr-reviewer-contract", "project-lens-contract", "security-review-rubric",
+    "project-review-apply-procedure", "pr-lens-contract", "project-lens-contract", "security-review-rubric",
     "prompt-review", "terse-docs",
 }
 # Claude-only constructs a shared prompt may use; every backend adapter needs a row for each one used.
@@ -128,8 +128,8 @@ def test_frontmatter_schema() -> None:
         for key in ("description", "tools", "model"):
             assert meta.get(key), f"{path.stem}: missing {key}"
         assert set(meta) <= {"name", "description", "tools", "model", "skills", "use_when", "color"}, path.stem
-        if path.stem.startswith(("pr-reviewer-", "project-lens-")):
-            assert meta.get("use_when"), f"{path.stem}: reviewers and lenses need use_when"
+        if path.stem.startswith(("pr-lens-", "project-lens-")):
+            assert meta.get("use_when"), f"{path.stem}: lenses need use_when"
 
 
 def test_every_referenced_agent_skill_and_plugin_path_exists() -> None:
@@ -330,8 +330,8 @@ def test_compatibility_policy_does_not_claim_fovea_has_no_version() -> None:
         assert "unreleased (before 1.0.0)" in text
 
 
-def test_architecture_reviewer_keeps_generic_compatibility_check() -> None:
-    text = (AGENTS / "pr-reviewer-architecture.md").read_text(encoding="utf-8")
+def test_architecture_lens_keeps_generic_compatibility_check() -> None:
+    text = (AGENTS / "pr-lens-architecture.md").read_text(encoding="utf-8")
     assert "compatibility and migration costs" in text
     assert "In Fovea before 1.0.0" in text
 
@@ -668,7 +668,7 @@ def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> 
         assert any(stamp in call for call in calls), stamp
     assert all("--session <id>" in call for call in calls), calls
     assert "when available" not in procedure
-    assert "No reviewer matched" in procedure
+    assert "No lens matched" in procedure
 
     launcher = (SKILLS / "local-review-cycle" / "SKILL.md").read_text(encoding="utf-8")
     assert "\nSession: <session_id" in launcher
