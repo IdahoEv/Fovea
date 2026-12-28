@@ -200,4 +200,4 @@ Fovea defines several types of interactive and non-interactive agent sessions, w
 ### Non-interactive Session Types
 
 - **Review manager** (command /local-review-cycle): a headless session automated code review cycles of a PR, using a farm of sub-agents.
-- **Project review** (command /project-review): a usually-headless session designed to provide overall review of a project, looking at high-level architecture, documentation, and ticket grooming. This tool watches for architectural problems, accumulation of technical debt, documentation drift, and other issues usually missed by the "tunnel vision" of PR-focused reviewers.
+- **Project review** (command /project-review): a usually-headless session designed to provide overall review of a project, looking at high-level architecture, documentation, and ticket grooming. This tool watches for architectural problems, accumulation of technical debt, documentation drift, and other issues usually missed by the "tunnel vision" of PR-focused reviewers. See [Scheduling the project review](docs/project-review-scheduling.md).
