@@ -84,7 +84,7 @@ def advance(
             cycle["heads"][step_id] = head
         if clean:
             cycle["exited"].append(step.loop)
-        if significant and (own_loop or step.round == step.max_rounds):
+        if significant and not step.defers and (own_loop or step.round == step.max_rounds):
             cycle["ask"].append(own_loop or step.loop)
         return rec
 

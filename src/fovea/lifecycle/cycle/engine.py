@@ -23,6 +23,7 @@ class Step:
     max_rounds: int = 0
     ticket: int = 0
     ticket_prefix: str = ""
+    defers: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,15 +87,16 @@ def _walk_loop(value: dict[str, Any], step_id: str, frame: Step, progress: _Prog
     if step_id in progress.exited:
         return []
     max_rounds = int(value["max_rounds"])
+    defers = any(k == "repair" and v["else"] == "defer" for k, v in map(_split, value["steps"]))
     standard = _standard_review(value["steps"])
     if standard is not None:
         if step_id not in progress.done:
             arg = {"review": standard[0], "max_rounds": max_rounds, **standard[1]}
             # Its own loop, so a findings question can follow it.
-            return [replace(frame, id=step_id, kind=REVIEW_LOOP, arg=arg)]
+            return [replace(frame, id=step_id, kind=REVIEW_LOOP, arg=arg, defers=defers)]
     else:
         for number in range(1, max_rounds + 1):
-            inner = replace(frame, loop=step_id, round=number, max_rounds=max_rounds)
+            inner = replace(frame, loop=step_id, round=number, max_rounds=max_rounds, defers=defers)
             if found := _walk_list(value["steps"], f"{step_id}.r{number}.", inner, progress):
                 return found
     ask_id = f"{step_id}.ask"

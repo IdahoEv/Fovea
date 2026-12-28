@@ -40,7 +40,7 @@ def _review_loop(step: engine.Step, ctx: StepContext) -> str:
     rounds = step.arg["max_rounds"]
     if source == "github":
         variant = "review-github-unattended" if ctx.cycle == "unattended" else "review-github"
-        return _fill(variant, rounds=rounds)
+        return _fill(variant, rounds=rounds, CLAUDE_PLUGIN_ROOT=assets.clone_root())
     if source != "local":
         return _fill("review-human", review=name, session=ctx.session)
     chain = len(ctx.ticket_ids) > 1
@@ -92,7 +92,19 @@ def _body(step: engine.Step, ctx: StepContext) -> str:
         return _fill("run", command=step.arg)
     if step.kind == "prompt":
         return _fill("prompt", prompt=step.arg)
+    source = str(ctx.values.get(f"reviews.{step.arg}.source", step.arg))
+    if step.kind == "review" and source not in ("local", "github"):
+        return _fill("review-human", review=step.arg, session=ctx.session)
     return _fill(step.kind, review=step.arg)
+
+
+def _at_the_cap(step: engine.Step) -> str:
+    if step.defers:
+        return "After the last round, defer any significant findings that remain; do not ask."
+    return (
+        "Add `--significant` if significant findings remain after the last round and you have not "
+        "already asked about them."
+    )
 
 
 def render(step: engine.Step, ctx: StepContext) -> str:
@@ -101,13 +113,8 @@ def render(step: engine.Step, ctx: StepContext) -> str:
     if ctx.cycle == "unattended" and step.kind != "stop":
         lines += [_fill("unattended"), ""]
     lines += [_body(step, ctx), "", f"When done: `{done}`"]
-    if step.kind == engine.REVIEW_LOOP:
-        if step.arg["else"] == "ask":
-            lines.append("Add `--significant` if significant findings remain after the last round.")
-        else:
-            lines.append("After the last round, defer any significant findings that remain; do not ask.")
     if step.loop:
         lines.append("Add `--clean` if no actionable findings remain.")
-        if step.round == step.max_rounds:
-            lines.append("This is the last round: add `--significant` if significant findings remain.")
+    if step.kind == engine.REVIEW_LOOP or (step.loop and step.round == step.max_rounds):
+        lines.append(_at_the_cap(step))
     return "\n".join(lines)

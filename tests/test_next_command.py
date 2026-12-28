@@ -256,3 +256,34 @@ def test_a_stalled_chain_is_not_marked_done(
     out = reach(Next(worktree, capsys), "1", "2")
 
     assert "do not run `fovea next --done`" in out
+
+
+def test_a_custom_loop_that_defers_never_asks(next_: Next) -> None:
+    user_config(
+        "cycles:\n  default:\n    - loop:\n        max_rounds: 1\n        steps:\n"
+        "          - triage\n          - repair: {auto: major, else: defer}\n    - build\n"
+    )
+    next_()
+
+    out = next_("--done", "1.r1.1")
+
+    assert "defer any significant findings" in out and "add `--significant`" not in out.lower()
+    assert "## step 2: build" in next_("--done", "1.r1.2", "--significant")
+
+
+def test_a_bare_human_review_waits_for_it(next_: Next) -> None:
+    user_config("reviews:\n  owner:\n    source: human\ncycles:\n  default:\n    - review: owner\n")
+
+    assert "Wait for the `owner` review" in next_()
+
+
+def test_github_steps_print_a_runnable_poll_path(next_: Next) -> None:
+    interactive = reach(next_, "1", "2", "3", "4", "5")
+    user_config("reviews:\n  github:\n    unattended: true\n")
+    next_("--reset")
+    unattended = reach(next_, "1", "2", "3.t1.1", "4", "5")
+
+    for out in (interactive, unattended):
+        assert "CLAUDE_PLUGIN_ROOT" not in out
+        [script] = re.findall(r"`(/[^`]+github-review-poll\.sh)`", out)
+        assert Path(script).is_file()

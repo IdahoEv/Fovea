@@ -63,10 +63,10 @@ cycles:
 | `fovea next` | Prints the pending steps; the first call snapshots the cycle |
 | `--done <step>` | Completes a pending step; repeating a completed one changes nothing |
 | `--done <step> --clean` | Leaves the innermost loop |
-| `--done <step> --significant` | On the last round, asks about remaining findings before moving on |
+| `--done <step> --significant` | On the last round, asks about remaining findings before moving on, unless `repair.else` is `defer` |
 | `--reset` | Snapshots the current config and starts over |
 
-- A config change does not affect a cycle in progress.
+- A config change does not alter the steps of a cycle in progress. Settings the step text reads, such as `reviews.<name>.source`, are read live.
 - `fovea next` does not replace `fovea phase`: `next` owns the position and sets the stage, `phase` keeps review rounds and alerts, which also work outside a cycle.
 - The cycle is `unattended` when unattended review is active, else `chain` for two or more tickets, else `default`. The shipped `chain` and `unattended` apply even when a project replaces only `default`.
 - An `unattended` cycle with a single ticket skips the reviews inside `per_ticket`.
