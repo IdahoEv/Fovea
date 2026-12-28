@@ -10,6 +10,9 @@ import { button } from "./widgets.js";
 
 const READ_MS = 10000;
 const REFRESH_MS = 60000;
+// Both outlast their exec timeouts so a stalled command does not block later ticks forever.
+const READ_DEADLINE_MS = 35000;
+const REFRESH_DEADLINE_MS = 90000;
 
 export default class Header extends View {
   init(_props, cx) {
@@ -17,11 +20,14 @@ export default class Header extends View {
     this.alert = null;
     this.error = "";
     this.noticeFor = "";
-    this.reading = false;
+    this.readDeadline = 0;
+    this.reads = 0;
+    this.refreshDeadline = 0;
+    this.refreshes = 0;
     if (checking()) return;
     this.keep(cx, READ_MS, (cx) => this.read(cx));
     // Keeps PRs and other hosts current while no Triage List is open.
-    this.keep(cx, REFRESH_MS, () => this.panel.refreshDue());
+    this.keep(cx, REFRESH_MS, () => this.refreshDue());
   }
 
   keep(cx, ms, update) {
@@ -31,19 +37,34 @@ export default class Header extends View {
     cx.spawn(update);
   }
 
+  async refreshDue() {
+    if (Date.now() < this.refreshDeadline) return;
+    const asked = ++this.refreshes;
+    this.refreshDeadline = Date.now() + REFRESH_DEADLINE_MS;
+    try {
+      await this.panel.refreshDue();
+    } finally {
+      if (asked === this.refreshes) this.refreshDeadline = 0;
+    }
+  }
+
   async read(cx) {
-    if (this.reading) return;
-    this.reading = true;
+    if (Date.now() < this.readDeadline) return;
+    const asked = ++this.reads;
+    this.readDeadline = Date.now() + READ_DEADLINE_MS;
+    let alert = null;
+    let error = "";
     try {
       const result = await exec("fovea", ["header"], { timeout: 30000 });
       if (result.code !== 0) throw new Error(result.stderr.trim() || "fovea header failed");
-      this.alert = JSON.parse(result.stdout).alert;
-      this.error = "";
+      alert = JSON.parse(result.stdout).alert;
     } catch (e) {
-      this.alert = null;
-      this.error = String(e.message ?? e);
+      error = String(e.message ?? e);
     }
-    this.reading = false;
+    if (asked !== this.reads) return;
+    this.alert = alert;
+    this.error = error;
+    this.readDeadline = 0;
     if (this.identity() !== this.noticeFor) this.panel.notice = null;
     cx.notify();
   }
@@ -54,11 +75,17 @@ export default class Header extends View {
 
   jump(cx) {
     const alert = this.alert;
-    this.noticeFor = this.identity();
+    const forId = this.identity();
+    this.noticeFor = forId;
     cx.spawn(async (cx) => {
       const target = await this.panel.jump(alert);
       if (target === null) return;
-      if (target.terminal || target.argv) front(target);
+      if (target.terminal || target.argv) {
+        front(target);
+      } else if (this.identity() !== forId) {
+        this.panel.notice = null;
+        return;
+      }
       cx.notify();
     });
   }

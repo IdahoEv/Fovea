@@ -117,6 +117,18 @@ def test_an_alert_with_no_request_or_time_is_just_its_cause() -> None:
     assert (found["cause"], found["request"], found["waiting"], found["where"]) == ("Question", "", "", "")
 
 
+def test_an_undated_alert_ranks_after_a_dated_one_and_ties_break_by_name() -> None:
+    undated = row("a", alert("question", ""))
+    dated = row("b", alert("question", "2026-12-16T09:00:00Z"))
+    assert chosen(undated, dated)["name"] == "b"
+
+    same_time = "2026-12-16T09:00:00Z"
+    assert chosen(row("z", alert("question", same_time)), row("m", alert("question", same_time)))["name"] == "m"
+
+    mixed = row("mixed", alert("question", ""), alert("question", "2026-12-16T09:00:00Z", request="Dated?"))
+    assert chosen(mixed)["request"] == '"Dated?"'
+
+
 def test_a_long_request_is_cut_as_in_the_list() -> None:
     request = chosen(row("a", alert(request="x" * 200)))["request"]
 

@@ -184,7 +184,8 @@ def dispatch(
         if not parent:
             _capture(facts, env, os_env)
     elif event == "post-tool-use":
-        _dialog_answered(sid, env)
+        if payload.get("tool_name") in ("AskUserQuestion", "ExitPlanMode"):
+            _dialog_answered(sid, env)
     elif event == "stop":
         session_lc.set_activity(sid, "idle", env=env)
     return _title_output(event, sid, tool, facts.cwd)

@@ -8,21 +8,21 @@ from typing import Any
 from fovea.ui import hidden as ui_hidden
 from fovea.ui.panel import key_of
 from fovea.ui.triage import read_note
-from fovea.ui.view import QUOTA_CAUSE, URGENT_CAUSES, Alert, Row, age, quoted_request, urgency_group
+from fovea.ui.view import Alert, Row, age, quoted_request, urgency_group
 
 
 def _rank(alert: Alert) -> tuple[int, str]:
-    return urgency_group([alert], False, "")[0], alert.since
+    return urgency_group([alert], False, "")[0], alert.since or "~"
 
 
 def _candidates(rows: list[Row]) -> list[Row]:
     """Every row and helper holding an alert, in the list's own order."""
     flat = [r for row in rows for r in (row, *row.helpers) if r.alerts]
-    return sorted(flat, key=lambda r: (r.stale, *min(map(_rank, r.alerts))))
+    return sorted(flat, key=lambda r: (r.stale, *min(map(_rank, r.alerts)), r.name))
 
 
 def _request_first(alerts: tuple[Alert, ...]) -> Alert:
-    return min(alerts, key=lambda a: (a.cause == QUOTA_CAUSE, a.cause not in URGENT_CAUSES, a.since))
+    return min(alerts, key=_rank)
 
 
 def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dict[str, Any]:
