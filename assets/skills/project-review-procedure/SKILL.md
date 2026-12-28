@@ -24,7 +24,13 @@ Unless `--force` is in kickoff `Flags:`, check for commits in the window:
 git log -n 1 --since="<Window> days ago" "origin/<default_branch>" [-- <globs...>]
 ```
 
-Omit `-- <globs...>` when `Activity globs:` is unset. If the output is empty, stop without creating a snapshot and report:
+Omit `-- <globs...>` when `Activity globs:` is unset. If the output is empty, record the skipped run and stop without creating a snapshot:
+
+```bash
+fovea project-review-record --outcome skipped --repo "<owner>/<repo>" --branch "<default_branch>" --window "<Window>" --tracker-status skipped
+```
+
+Then report:
 
 `Skipped: no activity on origin/<default_branch> in the last <Window> days.`
 
@@ -58,7 +64,7 @@ fovea tracker list --state closed
 ```
 
 - **Exit 2** (provider cannot list): set `tracker_mode=unavailable` and continue in report-only mode (triage will report skipped; no live tracker `ALREADY TICKETED` matching).
-- **Any other non-zero exit, malformed JSON, or `"truncated": true`** on either call: **run snapshot cleanup (§3) immediately** and abort with an error naming which pull failed or truncated. Never synthesize from a partial issue set.
+- **Any other non-zero exit, malformed JSON, or `"truncated": true`** on either call: **run snapshot cleanup (§3) immediately**, record the aborted run (`fovea project-review-record --outcome aborted --repo "<owner>/<repo>" --branch "<default_branch>" --sha "<short_sha>" --window "<Window>" --tracker-status error`), and abort with an error naming which pull failed or truncated. Never synthesize from a partial issue set.
 - Otherwise retain the open and closed issue sets for synthesis and pass a concise summary of open items (with their milestones or epics) and already-ticketed items to lenses.
 
 ## 5. Lens discovery & fan-out
@@ -93,15 +99,20 @@ Wait for all launched lenses, then synthesize centrally:
 ## 7. Inline report & cleanup
 
 1. Run snapshot cleanup (§3) and verify `<snapshot_dir>` is removed before emitting the report.
-2. Emit the grouped inline report (read-only):
+2. Record telemetry for the run and each lens finding (non-repo state write under Fovea's telemetry log). Pipe the JSON schema from step 4 on stdin even when `Findings block: yes` is absent; pass one `--lens-run` per launched lens and omit `--lens-skipped` when no lenses were skipped:
+   ```bash
+   fovea project-review-record - --outcome completed --repo "<owner>/<repo>" --branch "<default_branch>" --sha "<short_sha>" --window "<Window>" --tracker-status "<ok|unavailable>" [--lens-run "<lens>" ...] [--lens-skipped "<lens>" ...]
+   ```
+   A telemetry failure is noted in the report footer and does not block the report.
+3. Emit the grouped inline report (read-only):
    - **Header:** Repo, `origin/<default_branch>` short SHA, window (`<Window>d`), lenses run and skipped, tracker status (`ok` / `unavailable — report-only`).
    - **Findings by lens:** One section per lens that produced findings (respecting per-lens word caps), ordered by severity:
      `SEVERITY | STATUS | file:line | defect | evidence | minimal fix` (append `| recurring (N sweeps)` when applicable).
    - **Triage summary:** Separate section when a `Lens: triage` agent ran — duplicates, state consistency, debt ranking, work clusters, and any `Proposed actions:` listed as read-only recommendations (never executed).
    - **Verified clean & skipped:** Per-lens `Verified clean:` items, plus any sections/roles skipped because `project-review.md` was absent or unset.
-3. **Findings block (only when kickoff has `Findings block: yes`):** End the report with one fenced block tagged `project-review-findings`, holding JSON the apply step consumes and nothing else:
+4. **Findings block (only when kickoff has `Findings block: yes`):** End the report with one fenced block tagged `project-review-findings`, holding JSON the apply step consumes and nothing else:
    ```project-review-findings
-   {"findings":[{"lens":"<lens name>","severity":"P0-P3","status":"NEW|KNOWN|ALREADY TICKETED","title":"<short defect, no line numbers>","body":"<defect, evidence, minimal fix, markdown>"}],
+   {"findings":[{"lens":"<lens name>","lenses":["<lens name>"],"severity":"P0-P3","status":"NEW|KNOWN|ALREADY TICKETED","title":"<short defect, no line numbers>","body":"<defect, evidence, minimal fix, markdown>","recurring":<N, omit if not recurring>}],
     "closures":[{"issue":<number>,"action":"<triage action>","detail":"<why>","command":"<optional>"}]}
    ```
-   `findings` mirrors the report's findings one-to-one (`lens` is the first contributing lens). `closures` is the triage lens's `Proposed actions:` (close-duplicate, close-resolved, comment, relabel, link), empty when no triage lens ran. `title` must be stable across sweeps for the same defect: no SHAs, counts or line numbers.
+   `findings` mirrors the report's findings one-to-one (`lens` is the first contributing lens; `lenses` lists all contributing lenses so telemetry credits each one). `closures` is the triage lens's `Proposed actions:` (close-duplicate, close-resolved, comment, relabel, link), empty when no triage lens ran. `title` must be stable across sweeps for the same defect: no SHAs, counts or line numbers.

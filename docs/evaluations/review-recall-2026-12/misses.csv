@@ -1,0 +1,37 @@
+period,theme,missed
+P0,doc claim not checked,7
+P0,docs or command contract drift,10
+P0,error and failure paths,10
+P0,"incomplete propagation, no consumer",31
+P0,invocation and environment assumptions,11
+P0,logic on edge input,31
+P0,other,3
+P0,prompt defect,3
+P0,security,6
+P0,stale generated manifest,10
+P0,"state, concurrency, lifecycle",16
+P0,test gaps,1
+P1,docs or command contract drift,3
+P1,error and failure paths,1
+P1,"incomplete propagation, no consumer",5
+P1,invocation and environment assumptions,5
+P1,logic on edge input,9
+P1,prompt defect,3
+P1,stale generated manifest,1
+P1,"state, concurrency, lifecycle",1
+P1,test gaps,3
+P2,doc claim not checked,7
+P2,docs or command contract drift,13
+P2,error and failure paths,1
+P2,"incomplete propagation, no consumer",4
+P2,invocation and environment assumptions,1
+P2,logic on edge input,4
+P2,security,5
+P2,"state, concurrency, lifecycle",2
+P3,docs or command contract drift,2
+P3,error and failure paths,19
+P3,"incomplete propagation, no consumer",9
+P3,invocation and environment assumptions,15
+P3,logic on edge input,24
+P3,"state, concurrency, lifecycle",34
+P3,test gaps,2

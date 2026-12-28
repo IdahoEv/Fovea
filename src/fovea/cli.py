@@ -54,6 +54,8 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "pending-actions": ("project_review", "handle_pending"),
     "project-review-config": ("project_review", "handle_config"),
     "project-review-apply": ("project_review", "handle_apply"),
+    "project-review-record": ("project_review_telemetry", "handle_record"),
+    "project-review-report": ("project_review_telemetry", "handle_report"),
     "panel": ("panel", "handle"),
     "jump": ("panel", "handle"),
     "footer": ("panel", "handle"),
