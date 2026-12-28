@@ -24,6 +24,7 @@ from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query, store
+from fovea.settings.layers import load_context
 
 OLD = "claude-old"
 
@@ -195,13 +196,26 @@ def test_launcher_must_launch_the_named_agent(
 
 
 def test_a_configured_launcher_of_none_is_honoured(
-    lead: str, fake_claude: None, worktree: Path, summary: Path, monkeypatch: pytest.MonkeyPatch,
+    lead: str, worktree: Path, summary: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(handoff_cmd, "resolve", lambda key, ctx: "none")
+    config_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "fovea"
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.yaml").write_text("launch:\n  launcher: none\n", encoding="utf-8")
     assert run(worktree, summary) == 1
     assert "launcher 'none'" in capsys.readouterr().err
     assert_still_lead()
+
+
+@pytest.mark.parametrize(("agent", "launcher"), [("claude", "bg"), ("codex", "codex")])
+def test_linux_claude_default_allows_handoff_to_the_named_agent(
+    worktree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str, launcher: str,
+) -> None:
+    context = load_context(
+        worktree=worktree, xdg_config_home=tmp_path / "xdg-config", calling_tool="claude", platform="linux",
+    )
+    monkeypatch.setattr(handoff_cmd.runtime, "settings_for", lambda *args, **kwargs: context)
+    assert handoff_cmd._launcher(agent, "", str(worktree), "claude") == launcher
 
 
 def test_empty_summary_is_refused(lead: str, worktree: Path, tmp_path: Path) -> None:

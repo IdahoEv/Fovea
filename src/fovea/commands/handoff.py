@@ -18,7 +18,7 @@ from fovea.lifecycle.review_runners import RUNNER_ENV_MARKER
 from fovea.record import paths, query
 from fovea.record.files import atomic_write_text
 from fovea.record.schema import RecordError
-from fovea.settings.resolve import resolve
+from fovea.settings.resolve import explain_key
 
 ACCEPT_WAIT_SECONDS = 180.0
 SWAP_GRACE_SECONDS = 10.0
@@ -61,9 +61,12 @@ def _refusal(caller: Record, workstream_id: str, env: LifecycleEnv) -> str:
 def _launcher(agent: str, explicit: str, cwd: str, calling_tool: str) -> str:
     if explicit:
         return explicit
-    configured = str(resolve("launch.launcher", runtime.settings_for(cwd, calling_tool=calling_tool)))
-    if configured == "none" or launch.tool_for_launcher(configured) == agent:
-        return configured
+    ctx = runtime.settings_for(cwd, calling_tool=calling_tool)
+    setting, _ = explain_key("launch.launcher", ctx)
+    if setting is not None:
+        launcher = str(setting.value)
+        if launch.tool_for_launcher(launcher) == agent or (launcher == "none" and setting.layer != "D"):
+            return launcher
     return "bg" if agent == "claude" else agent
 
 
