@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -221,6 +222,21 @@ def test_a_review_or_unavailable_notice_answers_the_review_request(
     )
 
     assert run(capsys, worktree, "--bare", "--pr", "7")[:2] == (0, expected)
+
+
+def test_each_unavailable_pattern_is_matched_on_its_own(
+    gh_state: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patterns = ("quota", "(?i)rate limit")
+    use_providers(monkeypatch, dataclasses.replace(provider("copilot"), unavailable_patterns=patterns))
+    pr_world(
+        gh_state,
+        reviews=[review("Copilot", "2026-01-01T00:00:00Z", "Rate limit reached")],
+        timeline=[],
+        head="2026-01-01T00:00:00Z",
+    )
+
+    assert run(capsys, worktree, "--bare", "--pr", "7")[:2] == (0, "0 local")
 
 
 @pytest.mark.parametrize(("mode", "expected"), [("push", "0 local, 1 Copilot*"), ("none", "0 local, 1 Copilot")])

@@ -37,8 +37,7 @@ def _by(pattern: str, login: object) -> bool:
 
 
 def _unavailable(provider: Provider, review: Mapping[str, Any]) -> bool:
-    patterns = provider.unavailable_patterns
-    return bool(patterns) and _by("|".join(patterns), review.get("body"))
+    return any(_by(pattern, review.get("body")) for pattern in provider.unavailable_patterns)
 
 
 def _latest(reviews: Sequence[Mapping[str, Any]]) -> str:
