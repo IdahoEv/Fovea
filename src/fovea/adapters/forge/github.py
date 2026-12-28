@@ -491,7 +491,7 @@ def _gh_api_items(endpoint: str, key: str, *, run: Runner, cwd: str | None) -> l
         pages = json.loads(res.stdout)
     except json.JSONDecodeError as exc:
         raise ForgeError(f"gh api {endpoint} returned unreadable output: {exc}") from exc
-    if not isinstance(pages, list):
+    if not isinstance(pages, list) or not pages:
         raise ForgeError(f"gh api {endpoint} returned unreadable output")
     items: list[dict[str, object]] = []
     for page in pages:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -114,7 +115,7 @@ def test_commit_checks_empty_returns_empty_list() -> None:
     assert forge.commit_checks("owner/repo", SHA, run=_fake_gh([{"check_runs": []}], [{"statuses": []}])) == []
 
 
-@pytest.mark.parametrize("payload", ["", "{}", '[{"unexpected": []}]', '[{"check_runs": "bad"}]'])
+@pytest.mark.parametrize("payload", ["", "[]", "{}", '[{"unexpected": []}]', '[{"check_runs": "bad"}]'])
 def test_commit_checks_rejects_empty_or_malformed_response(payload: str) -> None:
     def bad_gh(argv: list[str], **_: object) -> ex.CommandResult:
         return ex.CommandResult(returncode=0, stdout=payload, stderr="")
@@ -308,6 +309,34 @@ def test_transient_rate_limit_retries_until_green(
         calls[0] += 1
         if calls[0] == 1:
             raise forge.RateLimited("HTTP 429 rate limit")
+        return [CommitCheck("deploy", "passing", "https://github.com/o/r/runs/42")]
+
+    monkeypatch.setattr("fovea.commands.finish.time.monotonic", fake_monotonic)
+    monkeypatch.setattr("fovea.commands.finish.time.sleep", fake_sleep)
+    monkeypatch.setattr("fovea.adapters.forge.github.commit_checks", fake_checks)
+
+    assert finish(ws) == 0
+    assert calls[0] == 2
+    assert not ws.exists()
+
+
+def test_transient_timeout_error_retries_until_green(
+    ws: Path, repo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_landing(monkeypatch)
+    calls = [0]
+    clock = [0.0]
+
+    def fake_monotonic() -> float:
+        return clock[0]
+
+    def fake_sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    def fake_checks(repo: str, sha: str, **_: object) -> list[CommitCheck]:
+        calls[0] += 1
+        if calls[0] == 1:
+            raise forge.ForgeError("gh api timed out") from subprocess.TimeoutExpired(["gh"], 20)
         return [CommitCheck("deploy", "passing", "https://github.com/o/r/runs/42")]
 
     monkeypatch.setattr("fovea.commands.finish.time.monotonic", fake_monotonic)
