@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from fovea.lifecycle import cleanup as cleanup_lc
 from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import finish as finish_lc
 from fovea.lifecycle import landing as landing_lc
+from fovea.lifecycle import pipeline as pipeline_lc
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import reviews as reviews_lc
 from fovea.lifecycle import workstream as workstream_lc
@@ -134,6 +136,10 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
     if not base_worktree:
         return shared.hand_off("no-base-worktree", f"base branch {facts.base} has no worktree", [], reporter)
 
+    pipeline_stop = _wait_for_pipeline(worktree, facts, reporter)
+    if pipeline_stop is not None:
+        return pipeline_stop
+
     blocker = shared.cleanup_blocker(worktree)
     if blocker:
         _refresh_pr(worktree, record, env, reporter)
@@ -180,6 +186,42 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
     print(shutdown, file=reporter.out)
     shared.print_closing_notices(kept + ([str(caller["id"])] if caller else []), reporter)
     return shared.FinishResult(EXIT_OK, removed=not worktree.exists())
+
+
+def _wait_for_pipeline(
+    worktree: Path,
+    facts: landing_lc.Facts,
+    reporter: shared.Reporter,
+    *,
+    timeout: float = pipeline_lc.DEFAULT_TIMEOUT_SECONDS,
+    interval: float = pipeline_lc.DEFAULT_INTERVAL_SECONDS,
+) -> shared.FinishResult | None:
+    """Wait for the merge commit's base-branch checks to pass; return a stop or handoff result otherwise."""
+    if facts.pr is None or not facts.pr.merge_commit:
+        return None
+    repo = git.repo_slug(worktree)
+    sha = facts.pr.merge_commit
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        try:
+            checks = forge.commit_checks(repo, sha, cwd=str(worktree))
+        except (forge.ForgeError, git.GitError, OSError, subprocess.SubprocessError, ValueError) as exc:
+            return shared.hand_off("checks-unreadable", str(exc), [], reporter)
+        verdict = pipeline_lc.evaluate(checks)
+        if verdict.status == pipeline_lc.PASSING:
+            return None
+        if verdict.status == pipeline_lc.FAILED:
+            detail = pipeline_lc.format_detail(verdict)
+            print(f"stopped={pipeline_lc.FAILED}", file=reporter.out)
+            print(f"reason={detail}", file=reporter.out)
+            return shared.FinishResult(EXIT_STOP, reason=f"stopped={pipeline_lc.FAILED} reason={detail}")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            detail = pipeline_lc.format_detail(verdict)
+            print(f"stopped={pipeline_lc.PENDING}", file=reporter.out)
+            print(f"reason={detail}", file=reporter.out)
+            return shared.FinishResult(EXIT_STOP, reason=f"stopped={pipeline_lc.PENDING} reason={detail}")
+        time.sleep(min(interval, remaining))
 
 
 def _is_leftover(worktree: Path) -> bool:

@@ -204,5 +204,6 @@ def stub_landing(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> list[s
         "fovea.adapters.tracker.github.fetch", lambda repo, number, **_: TicketFact("github", number, state="closed")
     )
     monkeypatch.setattr("fovea.adapters.worktree.landing.pull_ff_only", lambda cwd, base: "")
+    monkeypatch.setattr("fovea.adapters.forge.github.commit_checks", lambda repo, sha, **_: [])
     monkeypatch.setattr("fovea.adapters.agent.claude.schedule_shutdown", schedule)
     return shutdowns

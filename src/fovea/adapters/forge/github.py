@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fovea.adapters import exec as ex
-from fovea.contracts import PrFacts, PrStatus
+from fovea.contracts import CommitCheck, PrFacts, PrStatus
 
 Runner = Callable[..., ex.CommandResult]
 FIELDS = "number,state,url,title,headRefOid,mergedAt,baseRefName,mergeCommit"
@@ -460,3 +460,74 @@ def close_pr(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None = 
     res = run(["gh", "pr", "close", str(number), *_repo_args(repo)], cwd=cwd, timeout=60)
     if res.returncode != 0:
         raise ForgeError(f"gh pr close failed: {res.stderr.strip()}")
+
+
+def _check_run_status(item: dict[str, object]) -> str:
+    conclusion = str(item.get("conclusion", "") or "").upper()
+    completed = str(item.get("status", "")).upper() == "COMPLETED"
+    if conclusion in FAILED_CONCLUSIONS:
+        return "failing"
+    if not completed:
+        return "pending"
+    return "passing" if conclusion in PASSING_CONCLUSIONS else "unknown"
+
+
+def _status_context_state(item: dict[str, object]) -> str:
+    state = str(item.get("state", "")).upper()
+    if state in FAILED_STATES:
+        return "failing"
+    if state in PENDING_STATES:
+        return "pending"
+    return "passing" if state in PASSING_STATES else "unknown"
+
+
+def _gh_api_json(endpoint: str, *, run: Runner, cwd: str | None) -> dict[str, object]:
+    try:
+        res = run(["gh", "api", endpoint], cwd=cwd, timeout=STATUS_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ForgeError(f"gh api {endpoint} failed: {exc}") from exc
+    if res.returncode != 0:
+        message = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+        raise (RateLimited if RATE_LIMIT_RE.search(message) else ForgeError)(
+            f"gh api {endpoint} failed: {message}"
+        )
+    try:
+        data = json.loads(res.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise ForgeError(f"gh api {endpoint} returned unreadable output: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ForgeError(f"gh api {endpoint} returned unreadable output")
+    return data
+
+
+def commit_checks(
+    repo: str,
+    sha: str,
+    *,
+    run: Runner = ex.run,
+    cwd: str | None = None,
+) -> list[CommitCheck]:
+    """Read check runs and legacy commit statuses for a commit SHA."""
+    target = _resolve_repo(repo, run=run, cwd=cwd)
+    if not target:
+        raise ForgeError("could not determine the GitHub repository for commit checks")
+    checks: list[CommitCheck] = []
+    runs_data = _gh_api_json(f"repos/{target}/commits/{sha}/check-runs", run=run, cwd=cwd)
+    raw_runs = runs_data.get("check_runs")
+    if isinstance(raw_runs, list):
+        for item in raw_runs:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "") or "unnamed check")
+            url = str(item.get("html_url", "") or item.get("details_url", "") or "")
+            checks.append(CommitCheck(name=name, status=_check_run_status(item), url=url))
+    status_data = _gh_api_json(f"repos/{target}/commits/{sha}/status", run=run, cwd=cwd)
+    raw_statuses = status_data.get("statuses")
+    if isinstance(raw_statuses, list):
+        for item in raw_statuses:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("context", "") or "unnamed status")
+            url = str(item.get("target_url", "") or "")
+            checks.append(CommitCheck(name=name, status=_status_context_state(item), url=url))
+    return checks
