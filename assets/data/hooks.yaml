@@ -9,6 +9,7 @@ claude:
   PermissionRequest: fovea-hook PermissionRequest
   Notification: fovea-hook Notification
   UserPromptSubmit: fovea-hook UserPromptSubmit
+  PostToolUse: fovea-hook PostToolUse  # matcher: AskUserQuestion|ExitPlanMode
   Stop: fovea-hook Stop
   WorktreeCreate: fovea-hook WorktreeCreate
   WorktreeRemove: fovea-hook WorktreeRemove
