@@ -138,8 +138,10 @@ def handle_record(args: argparse.Namespace) -> int:
 def handle_report(args: argparse.Namespace) -> int:
     if args.since:
         try:
-            date.fromisoformat(args.since)
+            parsed = date.fromisoformat(args.since)
         except ValueError:
+            return runtime.fail(f"project-review-report: --since must be YYYY-MM-DD, got {args.since!r}")
+        if parsed.isoformat() != args.since:
             return runtime.fail(f"project-review-report: --since must be YYYY-MM-DD, got {args.since!r}")
     cwd = Path(args.dir).resolve()
     values = resolve_all(runtime.settings_for(cwd))

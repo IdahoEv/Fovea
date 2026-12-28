@@ -237,8 +237,9 @@ def test_record_deduplicates_lenses_and_drops_empty_lens_flags(
     assert ev["lenses_skipped"] == ["plan"]
 
 
-def test_report_rejects_invalid_since(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    rc, _, err = _run(capsys, "project-review-report", "--since", "yesterday", "--dir", str(tmp_path))
+@pytest.mark.parametrize("bad_since", ["yesterday", "20261210", "2026-W50-1"])
+def test_report_rejects_invalid_since(bad_since: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, _, err = _run(capsys, "project-review-report", "--since", bad_since, "--dir", str(tmp_path))
     assert rc == 1 and "YYYY-MM-DD" in err
 
 
