@@ -374,64 +374,6 @@ def test_claude_plugin_validate() -> None:
     assert res.returncode == 0, res.stdout + res.stderr
 
 
-def _state_script_rounds(tmp_path: Path, events: list[dict[str, Any]], *extra: str) -> str:
-    import json
-
-    repo = tmp_path / "repo"
-    repo.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    (repo / ".workstream.json").write_text(json.dumps({"id": "ws-1"}), encoding="utf-8")
-    log = tmp_path / "state" / "fovea" / "telemetry" / "log"
-    log.mkdir(parents=True)
-    rows = [{"type": "review.state", "workstream_id": "ws-1", "host_id": "h", **e} for e in events]
-    (log / "2026-12.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
-    gh = tmp_path / "bin" / "gh"
-    gh.parent.mkdir(parents=True)
-    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    gh.chmod(0o755)
-    fovea = tmp_path / "bin" / "fovea"
-    fovea.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
-    fovea.chmod(0o755)
-    script = PROC_SKILLS / "github-review-procedure" / "github-review-state.sh"
-    env = {"PATH": f"{gh.parent}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
-           "XDG_STATE_HOME": str(tmp_path / "state")}
-    res = subprocess.run([str(script), "--bare", *extra], cwd=repo, env=env, capture_output=True, text=True)
-    assert res.returncode == 0, res.stderr
-    return res.stdout.strip()
-
-
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-def test_review_state_script_takes_local_rounds_from_telemetry(tmp_path: Path) -> None:
-    events = [
-        {"seq": 1, "source": "local", "change": "round_started", "round": 1},
-        {"seq": 2, "source": "local", "change": "round_started", "round": 2},
-        {"seq": 3, "source": "github", "change": "round_started", "round": 9},
-        {"seq": 4, "source": "local", "change": "summary", "fixed": 1},
-    ]
-    assert _state_script_rounds(tmp_path / "running", events[:2]) == "2 local*"
-    assert _state_script_rounds(tmp_path / "ended", [*events, {"seq": 5, "source": "local", "change": "accepted"}]) == "2 local"
-
-
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-def test_review_state_script_orders_events_by_time_across_hosts(tmp_path: Path) -> None:
-    events = [
-        {"host_id": "b", "seq": 1, "time": "2026-12-01T00:00:02Z", "source": "local", "change": "round_started", "round": 1},
-        {"host_id": "a", "seq": 9, "time": "2026-12-01T00:00:03Z", "source": "local", "change": "accepted"},
-    ]
-    assert _state_script_rounds(tmp_path, events) == "1 local"
-
-
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-def test_review_state_script_ignores_other_workstreams(tmp_path: Path) -> None:
-    events = [{"workstream_id": "ws-10", "seq": 1, "source": "local", "change": "round_started", "round": 3}]
-    assert _state_script_rounds(tmp_path, events) == "0 local"
-
-
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-def test_review_state_script_without_telemetry_reports_zero_local_rounds(tmp_path: Path) -> None:
-    assert _state_script_rounds(tmp_path, []) == "0 local"
-
-
 FAKE_GH = r"""#!/bin/bash
 case "$1 $2" in
   "repo view") [[ "$*" == *owner* ]] && echo o || echo r; exit 0 ;;

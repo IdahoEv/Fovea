@@ -7,7 +7,7 @@
 
 ## Decision
 
-Fovea eliminates all 19 outside dotfiles helper scripts still referenced by M1a prompts and shipped skill scripts: **14 become `fovea` subcommands, 0 become new `assets/` scripts, and 5 are dropped**. The 3 scripts already shipped under `assets/skills/` (`github-review-poll.sh`, `github-review-state.sh`, `prompt-metrics.sh`) remain in place, and `wm` continues to come from `fovea install`. A static test in `tests/test_prompt_assets.py` enforces a shrink-only allowlist of the 19 helpers until [`#81`][i81] and [`N1`–`N7`][n1] land and [`N8`][i41-plan] empties it.
+Fovea eliminates all 19 outside dotfiles helper scripts still referenced by M1a prompts and shipped skill scripts: **14 become `fovea` subcommands, 0 become new `assets/` scripts, and 5 are dropped**. Of the 3 scripts already shipped under `assets/skills/`, `github-review-poll.sh` and `prompt-metrics.sh` remain in place, `github-review-state.sh` is now `fovea review-state`, and `wm` continues to come from `fovea install`. A static test in `tests/test_prompt_assets.py` enforces a shrink-only allowlist of the 19 helpers until [`#81`][i81] and [`N1`–`N7`][n1] land and [`N8`][i41-plan] empties it.
 
 ## Why
 
@@ -45,7 +45,7 @@ Every helper from the M1a exit audit's "Dotfiles helpers still required on PATH"
 | Script | Shipped path | Status |
 |---|---|---|
 | `github-review-poll.sh` | `assets/skills/github-review-procedure/github-review-poll.sh` | Kept under `assets/` |
-| `github-review-state.sh` | `assets/skills/github-review-procedure/github-review-state.sh` | Kept under `assets/` (`wf-event.sh` call removed in `N7`) |
+| `github-review-state.sh` | None | Replaced by `fovea review-state` |
 | `prompt-metrics.sh` | `assets/skills/prompt-review/prompt-metrics.sh` | Kept under `assets/` |
 
 ### Rejected options

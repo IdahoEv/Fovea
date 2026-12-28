@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -53,11 +52,6 @@ def _record(worktree: Path, env: LifecycleEnv) -> dict[str, Any]:
     return record
 
 
-def _telemetry_log_dir(values: dict[str, Any]) -> Path:
-    custom = values.get("telemetry.log_path")
-    return Path(os.path.expanduser(str(custom))) if custom else paths.telemetry_log_dir()
-
-
 def build_body(
     record: dict[str, Any],
     *,
@@ -70,7 +64,7 @@ def build_body(
 ) -> str:
     pr_draft = _json_file(paths.pr_draft_path(worktree, root)) or {}
     report = _json_file(paths.review_report_path(worktree, root))
-    summaries = telemetry_query.review_summaries(_telemetry_log_dir(values), str(record.get("id", "")))
+    summaries = telemetry_query.review_summaries(runtime.telemetry_log_dir(values), str(record.get("id", "")))
     tickets = [t for t in record.get("tickets", []) if not issues or str(t.get("id")) in issues]
     disclosure = ""
     if values.get("attribution.ai_disclosure", True) is not False:

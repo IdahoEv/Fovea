@@ -100,3 +100,44 @@ def contents(repo: str, path: str, ref: str, *, run: Runner = ex.run, cwd: str |
     if "HTTP 404" in res.stderr:
         return None
     raise ForgeError(f"gh api contents of {path} failed: {res.stderr.strip()}")
+
+
+def current_number(*, run: Runner = ex.run, cwd: str | None = None) -> str:
+    """The current branch's PR number; raises `ForgeError` when it has none."""
+    return str(_parse(_gh(["pr", "view", "--json", "number"], run=run, cwd=cwd), "gh pr view")["number"])
+
+
+def owner_and_name(*, run: Runner = ex.run, cwd: str | None = None) -> tuple[str, str]:
+    data = _parse(_gh(["repo", "view", "--json", "owner,name"], run=run, cwd=cwd), "gh repo view")
+    return str(data["owner"]["login"]), str(data["name"])
+
+
+def reviews(owner: str, name: str, number: str, *, run: Runner = ex.run, cwd: str | None = None) -> list[dict[str, Any]]:
+    url = f"repos/{owner}/{name}/pulls/{number}/reviews"
+    out = _gh(["api", url, "--paginate", "--slurp"], run=run, cwd=cwd)
+    return [item for page in _parse(out, "gh api pulls/reviews") for item in page]
+
+
+REVIEW_REQUESTS_QUERY = """
+query($o: String!, $r: String!, $n: Int!) {
+  repository(owner: $o, name: $r) { pullRequest(number: $n) {
+    timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT]) {
+      nodes { __typename
+        ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on Bot { login } } }
+        ... on ReviewRequestRemovedEvent { createdAt requestedReviewer { ... on Bot { login } } } } } } } }
+"""
+
+
+def review_request_events(
+    owner: str, name: str, number: str, *, run: Runner = ex.run, cwd: str | None = None
+) -> list[dict[str, Any]]:
+    """Recent review requests and removals; requests to bots appear only in the timeline."""
+    args = ["api", "graphql", "-f", f"query={REVIEW_REQUESTS_QUERY}", "-f", f"o={owner}", "-f", f"r={name}"]
+    data = _parse(_gh([*args, "-F", f"n={number}"], run=run, cwd=cwd), "gh api graphql")
+    return list(data["data"]["repository"]["pullRequest"]["timelineItems"]["nodes"])
+
+
+def head_committed_at(number: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:
+    data = _parse(_gh(["pr", "view", number, "--json", "commits"], run=run, cwd=cwd), "gh pr view")
+    commits = data["commits"]
+    return str(commits[-1]["committedDate"]) if commits else ""
