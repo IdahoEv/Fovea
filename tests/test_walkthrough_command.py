@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -68,6 +69,37 @@ def test_local_plan_asks_the_remote_when_origin_head_is_unrecorded(
     assert "base: origin/main" in out
 
 
+def test_local_plan_pins_its_base_for_the_diff_steps(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rc, out = run(capsys, "plan", "--local", "--dir", str(repo))
+    assert rc == 0 and "diff-command: fovea walkthrough diff --local --base origin/main <path>" in out
+    git(repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+    monkeypatch.setattr(github, "default_branch", lambda *args, **kwargs: pytest.fail("base looked up again"))
+    rc, out = run(capsys, "diff", "--local", "--base", "origin/main", "src/a.py", "--dir", str(repo))
+    assert rc == 0 and "+x = 1" in out
+
+
+def test_diff_of_an_unchanged_path_is_an_error(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = run(capsys, "diff", "--local", "src/b.py", "--dir", str(repo))
+    assert rc == 1 and "does not change src/b.py" in out
+
+
+def test_a_closing_ticket_that_times_out_leaves_the_plan_standing(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(*args: object, **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired("gh", 60)
+
+    fake_pr(monkeypatch, [FileChange("a", "modified", 1, 0)])
+    monkeypatch.setattr(github_tracker, "fetch", slow)
+    rc, out = run(capsys, "plan", "--pr", "8", "--dir", str(repo))
+    assert rc == 0 and "unreadable" in out
+    monkeypatch.setattr(github_pr, "view", slow)
+    rc, out = run(capsys, "plan", "--pr", "8", "--dir", str(repo))
+    assert rc == 1 and "timed out" in out
+
+
 def test_local_diff_runs_from_a_subdirectory(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     rc, out = run(capsys, "diff", "--local", "src/a.py", "--dir", str(repo / "src"))
     assert rc == 0 and "+x = 1" in out
@@ -92,6 +124,25 @@ def test_pr_plan_carries_the_body_closing_ticket_and_diff_command(
     assert "closing ticket 5: Why" in out and "Because" in out
     assert "diff-command: fovea walkthrough diff --pr 8" in out
     assert "1. mechanical files (2): uv.lock (modified, +1/−1); yarn.lock (modified, binary)" in out
+
+
+def test_pr_plan_reads_files_from_the_repo_the_pr_lives_in(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_pr(monkeypatch, [])
+    upstream = "https://github.com/up/r/pull/8"
+    pr = github_pr.PrView(8, "Title", "Body", "main", "f", "0" * 40, "1" * 40, upstream)
+    asked: list[str] = []
+
+    def files(slug: str, number: int, **kwargs: object) -> list[FileChange]:
+        asked.append(slug)
+        return [FileChange("a", "modified", 1, 0)]
+
+    monkeypatch.setattr(github_pr, "view", lambda slug, number="", **kwargs: pr)
+    monkeypatch.setattr(github_pr, "files", files)
+    rc, out = run(capsys, "plan", "--dir", str(repo))
+    assert rc == 0, out
+    assert asked == ["up/r"] and "--repo up/r" in out
 
 
 def test_a_branch_without_a_pr_names_the_two_ways_on(

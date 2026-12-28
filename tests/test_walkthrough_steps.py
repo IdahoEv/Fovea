@@ -47,7 +47,20 @@ def test_whitespace_only_patches_are_mechanical_except_where_indentation_matters
 
 def test_git_file_headers_do_not_hide_a_whitespace_only_patch() -> None:
     headers = "diff --git a/a.js b/a.js\nindex 1..2 100644\n--- a/a.js\n+++ b/a.js\n"
-    assert is_mechanical(change("a.js", headers + "@@ -1 +1 @@\n-f( 1 )\n+f(1)\n"))
+    assert is_mechanical(change("a.js", headers + "@@ -1 +1 @@\n-  f(1)\n+    f(1)\n"))
+
+
+@pytest.mark.parametrize(("removed", "added"), [
+    ("rm -rf /tmp/x /", "rm -rf /tmp/x/"),
+    ('{"sep": " "}', '{"sep": ""}'),
+])
+def test_whitespace_that_separates_tokens_is_not_formatting(removed: str, added: str) -> None:
+    assert not is_mechanical(change("a.sh", f"@@ -1 +1 @@\n-{removed}\n+{added}\n"))
+
+
+def test_a_truncated_patch_is_not_called_whitespace_only() -> None:
+    partial = FileChange("a.js", "modified", 500, 500, patch="@@ -1 +1 @@\n-  f()\n+    f()\n")
+    assert not is_mechanical(partial)
 
 
 def test_a_moved_line_is_not_a_whitespace_change() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import shlex
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from fovea.adapters.tracker import github as github_tracker
 from fovea.adapters.worktree import diff, git
 from fovea.commands import runtime
 from fovea.commands.walkthrough_steps import NAV_WORDS, Step, build_steps, from_index, navigate
-from fovea.commands.walkthrough_target import Target, TargetError, resolve_target
+from fovea.commands.walkthrough_target import Target, TargetError, repo_from_url, resolve_target
 from fovea.contracts import FileChange, TicketFact
 from fovea.settings.resolve import resolve
 
@@ -90,7 +91,7 @@ def _closing_tickets(urls: Sequence[str], root: str) -> list[str]:
     for url in urls:
         try:
             ticket = github_tracker.fetch("", url, cwd=root)
-        except (TrackerError, ValueError) as exc:
+        except (TrackerError, ValueError, subprocess.TimeoutExpired) as exc:
             out.append(f"closing ticket {url}: unreadable ({exc})")
             continue
         out += _quoted(f"closing ticket {ticket.id}: {ticket.title}", ticket.body)
@@ -105,6 +106,8 @@ def _pr_plan(target: Target, root: str, from_path: str) -> list[str]:
     except forge.ForgeError as exc:
         hint = "" if target.value else "; name one with --pr <N>, or use --local"
         raise WalkthroughError(f"{exc}{hint}") from exc
+    # In a fork checkout `gh` finds the branch's PR upstream, not in `origin`.
+    repo = repo_from_url(pr.url) or repo
     command = ["fovea", "walkthrough", "diff", "--pr", str(pr.number), "--repo", repo,
                "--base", pr.base_oid, "--head", pr.head_oid]
     return [
@@ -121,7 +124,7 @@ def _local_plan(root: str, from_path: str) -> list[str]:
     base = _local_base(root)
     return [
         "kind: local", f"base: {base} ← {git.current_branch(root) or 'HEAD'}",
-        "diff-command: fovea walkthrough diff --local <path>",
+        f"diff-command: {shlex.join(['fovea', 'walkthrough', 'diff', '--local', '--base', base])} <path>",
         *_quoted("commit messages", diff.commit_messages(root, base)),
         *_step_lines(diff.changes(root, base), from_path),
     ]
@@ -132,7 +135,7 @@ def _ticket_plan(ref: str, root: str) -> list[str]:
     provider = "github" if "://" in ref else str(resolve("tracker.provider", runtime.settings_for(Path(root)), "github"))
     try:
         ticket: TicketFact = for_provider(provider).fetch("", ref, cwd=root)
-    except (TrackerError, ValueError) as exc:
+    except (TrackerError, ValueError, subprocess.TimeoutExpired) as exc:
         return ["kind: ticket", f"ref: {ref}", f"unreadable: {exc}; ask the user for the text"]
     return ["kind: ticket", f"ref: {ticket.id}", f"title: {ticket.title}", f"url: {ticket.url}",
             *_quoted("ticket body", ticket.body)]
@@ -152,8 +155,10 @@ def _plan(args: argparse.Namespace) -> list[str]:
 
 
 def _git_diff(root: str, base: str, head: str, path: str) -> str:
-    previous = next((c.previous for c in diff.listing(root, base, head) if c.path == path), "")
-    return diff.patch(root, base, path, previous, head)
+    change = next((c for c in diff.listing(root, base, head) if c.path == path), None)
+    if change is None:
+        raise WalkthroughError(f"{base}...{head} does not change {path}")
+    return diff.patch(root, base, path, change.previous, head)
 
 
 def _complete(change: FileChange) -> bool:
@@ -183,7 +188,7 @@ def _diff(args: argparse.Namespace) -> str:
     directory = Path(args.dir).resolve()
     root = git.toplevel(directory) or str(directory)
     if args.local:
-        return _git_diff(root, _local_base(root), "HEAD", args.path)
+        return _git_diff(root, args.base or _local_base(root), "HEAD", args.path)
     if args.pr is None or not args.base or not args.head:
         raise WalkthroughError("give --local, or --pr with --base and --head")
     if all(git.rev_verify(root, f"{oid}^{{commit}}") for oid in (args.base, args.head)):
@@ -204,7 +209,9 @@ def handle(args: argparse.Namespace) -> int:
             out = "\n".join(_plan(args))
         else:
             out = _diff(args)
-    except (WalkthroughError, TargetError, forge.ForgeError, git.GitError, ValueError, OSError) as exc:
+    except (
+        WalkthroughError, TargetError, forge.ForgeError, git.GitError, ValueError, OSError, subprocess.TimeoutExpired
+    ) as exc:
         return runtime.fail(str(exc))
     print(out)
     return 0

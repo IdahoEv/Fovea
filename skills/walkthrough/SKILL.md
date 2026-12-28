@@ -109,5 +109,6 @@ step) and act on its `action:`; `index:` is the step it applies to and becomes c
 
 No file edits, no tracker or PR writes, and no git command that writes (fetch, checkout,
 stash). Use one hop of callers or imports when a changed public symbol needs context; never
-preload the branch. In PR mode a file read from the working tree may not match the PR's head.
+preload the branch. In PR mode read that context with `git show '<oid>:<path>'` (the
+`diff-command:`'s `--head` oid), not from the working tree; if that fails, say it is unavailable.
 After a context compaction, rebuild the step list by running the same plan again.

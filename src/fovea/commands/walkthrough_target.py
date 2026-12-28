@@ -28,6 +28,12 @@ class Target:
     repo: str = ""
 
 
+def repo_from_url(url: str) -> str:
+    """`owner/name` of a PR URL, or "" for anything else."""
+    found = _PR_URL.search(url)
+    return found[1] if found else ""
+
+
 def _freeform(text: str, root: Path) -> Target:
     if found := _PR_URL.search(text):
         return Target("pr", found[2], repo=found[1])

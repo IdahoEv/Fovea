@@ -36,21 +36,26 @@ def tree_key(path: str) -> tuple[tuple[int, str, str], ...]:
     return (*((0, x.casefold(), x) for x in folders), (1, name.casefold(), name))
 
 
-def _change_blocks(patch: str) -> list[dict[str, str]]:
-    """The removed and added text of each contiguous run of changed lines, whitespace dropped."""
-    blocks: list[dict[str, str]] = []
+def _change_blocks(patch: str) -> list[dict[str, list[str]]]:
+    """The removed and added lines of each contiguous run of changed lines."""
+    blocks: list[dict[str, list[str]]] = []
     in_hunk = in_block = False
     for line in patch.splitlines():
         if line.startswith(("@@", "diff ")):
             in_hunk, in_block = line.startswith("@@"), False
         elif in_hunk and line.startswith(("-", "+")):
             if not in_block:
-                blocks.append({"-": "", "+": ""})
+                blocks.append({"-": [], "+": []})
                 in_block = True
-            blocks[-1][line[0]] += "".join(line[1:].split())
+            blocks[-1][line[0]].append(line[1:])
         elif not line.startswith("\\"):
             in_block = False
     return blocks
+
+
+def _normalized(lines: list[str]) -> list[str]:
+    """Indentation, spacing width and blank lines dropped; whether tokens are separated is kept."""
+    return [text for line in lines if (text := " ".join(line.split()))]
 
 
 def _whitespace_only(change: FileChange) -> bool:
@@ -58,8 +63,12 @@ def _whitespace_only(change: FileChange) -> bool:
     if name.endswith(_INDENTED_SUFFIXES) or name == "Makefile":
         return False
     blocks = _change_blocks(change.patch)
+    # GitHub truncates large patches, and the part that arrived says nothing about the rest.
+    seen = sum(len(block["-"]) + len(block["+"]) for block in blocks)
+    if seen < change.additions + change.deletions:
+        return False
     # Compared block by block: a line moved past unchanged code is a behaviour change.
-    return bool(blocks) and all(block["-"] == block["+"] for block in blocks)
+    return bool(blocks) and all(_normalized(block["-"]) == _normalized(block["+"]) for block in blocks)
 
 
 def is_mechanical(change: FileChange) -> bool:
