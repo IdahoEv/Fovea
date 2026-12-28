@@ -11,6 +11,7 @@ from typing import TextIO
 from fovea.adapters.worktree import git
 from fovea.commands import runtime, shadows
 from fovea.commands.session import print_closing_notice
+from fovea.lifecycle import pipeline as pipeline_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import query
@@ -42,6 +43,7 @@ class FinishRequest:
     delete_remote: bool = False
     prune_session_ids: tuple[str, ...] = ()
     prune_session_links: Mapping[str, str] | None = None
+    pipeline_timeout: float = pipeline_lc.DEFAULT_TIMEOUT_SECONDS
 
 
 @dataclass(frozen=True)
