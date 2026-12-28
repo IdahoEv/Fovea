@@ -125,8 +125,10 @@ def test_frontmatter_schema() -> None:
     for path in AGENTS.glob("*.md"):
         meta = frontmatter(path)
         assert meta.get("name") == path.stem, path
-        for key in ("description", "tools", "model"):
+        for key in ("description", "tools"):
             assert meta.get(key), f"{path.stem}: missing {key}"
+        # Lenses run on the implementing session's model unless a runner names another.
+        assert bool(meta.get("model")) != ("-lens-" in path.stem), f"{path.stem}: model pin"
         assert set(meta) <= {"name", "description", "tools", "model", "skills", "use_when", "color"}, path.stem
         if path.stem.startswith(("pr-lens-", "project-lens-")):
             assert meta.get("use_when"), f"{path.stem}: lenses need use_when"
