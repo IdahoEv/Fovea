@@ -12,7 +12,6 @@ import os
 import re
 import sqlite3
 import subprocess
-from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,9 +45,8 @@ class Thread:
 
 @dataclass(frozen=True)
 class Liveness:
-    """`pid` is set only when exactly one process holds this thread's lock and no other thread's, and its
-    command line is a `--no-daemon` run; a daemon's PID is shared across threads and must never be recorded
-    or signalled for one of them."""
+    """`pid` is set when exactly one process holds this thread's lock and its command line is a
+    `--no-daemon` run (subagents share that process); a daemon's PID is never recorded or signalled."""
 
     state: str
     pid: int | None = None
@@ -217,11 +215,13 @@ def liveness_map(
     per_thread: PerThreadCheck | None = None,
 ) -> dict[str, Liveness]:
     """Liveness for every thread that has a lock file. A held lock is running whatever `thread/list` says; a
-    free one is a stale lock. A PID is recorded only when exactly one held lock has it open and it is a
-    `--no-daemon` process: a daemon with one loaded thread looks the same by lock evidence alone."""
+    free one is a stale lock. A PID is recorded when exactly one process holds the lock and it is a
+    `--no-daemon` process: a `--no-daemon` run may also hold its own subagents' locks, while a daemon is
+    excluded by the command-line check."""
     status = _lock_states(config, prober)
     holders = finder([lock_path(tid, config) for tid, s in status.items() if s == "held"]) or {}
-    uses = Counter(pid for pids in holders.values() for pid in pids)
+    check = per_thread or is_per_thread_process
+    is_no_daemon: dict[int, bool] = {}
     out: dict[str, Liveness] = {}
     for tid, s in status.items():
         if s == "free":
@@ -230,10 +230,14 @@ def liveness_map(
             out[tid] = Liveness(UNKNOWN)
         else:
             pids = holders.get(lock_path(tid, config), [])
-            if len(pids) == 1 and uses[pids[0]] == 1 and (per_thread or is_per_thread_process)(pids[0]):
-                out[tid] = Liveness(RUNNING, pid=pids[0])
-            else:
-                out[tid] = Liveness(RUNNING, shared=len(pids) > 0)
+            if len(pids) == 1:
+                pid = pids[0]
+                if pid not in is_no_daemon:
+                    is_no_daemon[pid] = check(pid)
+                if is_no_daemon[pid]:
+                    out[tid] = Liveness(RUNNING, pid=pid)
+                    continue
+            out[tid] = Liveness(RUNNING, shared=len(pids) > 0)
     return out
 
 

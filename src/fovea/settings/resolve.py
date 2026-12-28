@@ -198,6 +198,10 @@ def resolve_launcher(ctx: SettingsContext, history: dict[str, list[SettingProven
         val = "bg"
     elif tool == "opencode":
         val = "opencode"
+    elif tool == "codex":
+        val = "codex"
+    elif tool == "agy":
+        val = "agy"
     else:
         val = "none"
     source = f"<calling session tool: {tool or 'none'}>"

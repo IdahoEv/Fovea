@@ -18,7 +18,19 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 |---|---|
 | Launcher knows or assigns `native_id` before spawn | The launching command (`/start`, `/discuss`, `fovea takeover`) calls `lifecycle.session.start` immediately and writes `<state-root>/sessions/<tool>-<native_id>.json` with the declared `workstream_id` (none for `/discuss`), `role` (`lead` for `/start` and `takeover`), and `purpose` (`purpose_source: "launcher"`). |
 | Launcher lacks `native_id` before spawn | **Before** `adapters/launcher/<agent>.py` spawns the child process, `lifecycle.session.prepare_launch` writes `fovea-pending-launch.json` (`<state-root>/worktrees/<hash>/fovea-pending-launch.json`; `{tool, workstream_id, role, purpose, purpose_source: "launcher", created_at, launch_id?, herdr?}`, 60 s TTL, E2, B9) under `with_record_lock`. `prepare_launch` **never** captures ambient `os.environ["HC_TERMINAL_ID"]` (which belongs to the launching/governor terminal, not the spawned child); `herdr: {terminal, core_id}` is populated only when a herdr launcher explicitly supplies the new terminal's address or when the spawned child's own `SessionStart` hook / `fovea prompt` captures `HC_TERMINAL_ID` + `core_id` (excluding `claude` `kind: "bg"` warm spares, which inherit stale terminal IDs). The first `SessionStart` hook (`fovea-hook`) or step-1 `fovea prompt kickoff` (or `fovea prompt <command>`) in that worktree for that `tool` within 60 s atomically consumes (reads and deletes) the file and creates the linked session record; expired files are deleted without linking. |
-| Hand-started session in any directory (including a worktree) | When no pending-launch file applies, its start hook or first `fovea prompt` creates an unlinked record (`workstream_id` and `role` unset). It stays standalone until told otherwise. `fovea start --launcher none` prints `fovea takeover --here` as the final instruction; running it in the hand-started session links that session as lead without extending the 60 s pending-launch TTL. |
+| Hand-started session in any directory (including a worktree) | When no pending-launch file applies, its start hook or first `fovea prompt` creates an unlinked record (`workstream_id` and `role` unset). It stays standalone until told otherwise. `fovea start --launcher none` prints `manual=cd <worktree> && fovea takeover --here --kickoff` as the single manual-start command; running it in the hand-started session links that session as lead and prints the kickoff without extending the 60 s pending-launch TTL. `fovea phase --attn --cause plan-approval` refuses an unlinked session in a workstream worktree so plan approval never precedes linking. |
+
+### Codex and agy display targets (amended 2026-12-27)
+
+`adapters/launcher/codex.py` (`codex --no-daemon <kickoff>`) and `adapters/launcher/agy.py` (`agy --prompt-interactive <kickoff>`) build interactive launch commands and pass them to `adapters/launcher/display.py`.
+
+| `launch.launcher` / `--launcher` | Display target |
+|---|---|
+| `codex`, `agy` | Auto: `herdr` tab (`herdr-app do tab.new`) when `HC_TERMINAL_ID` is set, else a Terminal.app tab on macOS `Apple_Terminal` / `iTerm.app`, else `DISPLAY_NONE` (`launched=no` with manual instructions). |
+| `codex-herdr`, `agy-herdr` | Explicit `herdr-app do tab.new` tab. |
+| `codex-terminal`, `agy-terminal` | Explicit Terminal.app tab. |
+
+Both herdr and Terminal.app targets run a self-deleting `/bin/sh` script that unsets `CALLER_VARS`, exports `TAB_ENV_KEYS` (including `CODEX_HOME`), changes into the worktree, and `exec`s the agent. Outside herdr, nothing requires `hc` or `herdr-app`. On a failed launch, the script is deleted and `discard_pending_launch` cleans up `fovea-pending-launch.json`. Codex launches with `--no-daemon` so hooks and tools stay inside the spawned terminal with a per-thread PID.
 
 ### OpenCode display targets
 

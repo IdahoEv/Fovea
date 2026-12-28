@@ -104,6 +104,11 @@ def _labelled(others: Mapping[str, str]) -> Step:
     return step
 
 
+def _has_codex_resume(argv: Sequence[str], native: str) -> bool:
+    args = tuple(argv[1:])
+    return any(args[i : i + 2] == ("resume", native) for i in range(len(args) - 1))
+
+
 def _process(others: Mapping[str, str]) -> Step:
     def step(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
         if terminal.tool != session.get("tool"):
@@ -116,6 +121,8 @@ def _process(others: Mapping[str, str]) -> Step:
         if native in terminal.children:
             return True
         if terminal.tool == "opencode" and tuple(terminal.argv[1:]) == ("--session", native):
+            return not _moved_on(session, terminal, others)
+        if terminal.tool == "codex" and _has_codex_resume(terminal.argv, native):
             return not _moved_on(session, terminal, others)
         return not evidence.background and not evidence.shared and terminal.pid in evidence.pids
 

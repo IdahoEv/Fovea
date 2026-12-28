@@ -28,6 +28,18 @@ class Target:
         return asdict(self)
 
 
+def _no_terminal_reason(session: Mapping[str, Any], found: Mapping[str, Any], *, shared: bool) -> str:
+    ambiguous = str(found.get("ambiguous", ""))
+    if ambiguous:
+        return ambiguous
+    if session.get("tool") == "codex":
+        if shared:
+            return "no verified herdr terminal (Codex runs in shared daemon mode; restart with --no-daemon to link a terminal)"
+        if not isinstance(session.get("herdr"), Mapping):
+            return "no herdr terminal recorded for this Codex session (started outside herdr, for example in an editor)"
+    return "no verified herdr terminal"
+
+
 def resolve(
     session: Mapping[str, Any],
     join: Mapping[str, Any] | None,
@@ -36,6 +48,7 @@ def resolve(
     running: str = "unknown",
     machine: str = "",
     stale: str = "",
+    shared: bool = False,
 ) -> Target:
     """`machine` names another host; `stale` says why its report can't be trusted now."""
     sid = str(session.get("id", ""))
@@ -43,7 +56,7 @@ def resolve(
     terminal = str(found.get("terminal", ""))
     if terminal and not stale:
         return Target(sid, f"{machine}/{terminal}" if machine else terminal)
-    reason = stale or str(found.get("ambiguous", "")) or "no verified herdr terminal"
+    reason = stale or _no_terminal_reason(session, found, shared=shared)
     job = str(found.get("job", ""))
     cwd = str(session.get("cwd", ""))
     if job:

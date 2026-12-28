@@ -9,6 +9,48 @@ from fovea.install import assets, pointers
 
 BACKEND = "agy"
 
+# Routine fovea subcommands auto-allowed in agy; `merge` is intentionally excluded so it still prompts.
+ROUTINE_FOVEA_COMMANDS: tuple[str, ...] = (
+    "config",
+    "phase",
+    "session",
+    "dismiss",
+    "takeover",
+    "rename",
+    "summary",
+    "template",
+    "clear-alert",
+    "clear-stale",
+    "list",
+    "show",
+    "snapshot",
+    "refresh",
+    "project-config",
+    "prompt",
+    "start",
+    "discuss",
+    "state-dir",
+    "open-pr",
+    "request-review",
+    "review-unattended",
+    "review-bots",
+    "worktree",
+    "statusline",
+    "sync",
+    "tracker",
+    "repo-facts",
+    "pending-actions",
+    "project-review-config",
+    "project-review-apply",
+    "panel",
+    "jump",
+    "footer",
+)
+
+
+def command_grants() -> list[str]:
+    return [f"command(fovea {name})" for name in ROUTINE_FOVEA_COMMANDS]
+
 
 def config_dir(override: str | None = None) -> Path:
     explicit = (override or "").strip()

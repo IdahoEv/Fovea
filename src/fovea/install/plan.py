@@ -137,7 +137,7 @@ def plan(
                 key="sandbox_workspace_write.writable_roots", value=roots, reconcile=reconcile_repos,
             )
         )
-        grants = [f"write_file({root}/**)" for root in roots]
+        grants = [*(f"write_file({root}/**)" for root in roots), *agy.command_grants()]
         actions.append(
             Action(
                 "json-roots", str(agy.settings_path(agy_cli_dir or agy_dir)),
@@ -361,10 +361,18 @@ def _remove_hook(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     return True
 
 
+_FOVEA_CMD_GRANT_RE = re.compile(r"^command\(fovea ([a-z][a-z0-9-]*)\)$")
+
+
 def _grant_rejection(value: str) -> str | None:
-    """Why one agy `write_file(<root>/**)` grant cannot be interpolated safely, else None."""
+    """Why one agy grant cannot be interpolated safely, else None."""
+    if value.startswith("command("):
+        match = _FOVEA_CMD_GRANT_RE.match(value)
+        if match is None or match.group(1) not in agy.ROUTINE_FOVEA_COMMANDS:
+            return f"{value!r} is not an allowed routine fovea command grant"
+        return None
     if not (value.startswith("write_file(") and value.endswith("/**)")):
-        return f"{value!r} is not a write_file grant Fovea can check"
+        return f"{value!r} is not a write_file or command grant Fovea can check"
     root = value[len("write_file(") : -len("/**)")]
     if any(ch in root for ch in "*?[]()") or any(ch.isspace() for ch in root):
         return f"root {root!r} contains characters that cannot be granted safely"

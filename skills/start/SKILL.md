@@ -22,7 +22,7 @@ Run `fovea start <group> --session <id>` from the repository (any checkout of it
 - writes `<worktree>/.workstream.json` (`stage: plan`) and the open-workstream index entry;
 - marks each ticket in progress;
 - renders the kickoff (step 1 of which runs `fovea prompt kickoff`) into the worktree state dir (`<state-root>/worktrees/<hash>/`);
-- writes the pending-launch file, then launches the session as the workstream's lead with the launcher for your agent (`launch.launcher`; `bg` on Claude Code on macOS, `opencode` on OpenCode, `none` elsewhere).
+- writes the pending-launch file, then launches the session as the workstream's lead with the launcher for your agent (`launch.launcher`; `bg` on Claude Code on macOS, `opencode` on OpenCode, `codex` on Codex, `agy` on agy, `none` elsewhere).
 
 Useful flags: `--slug "<2-5 words>"` to override the head ticket's slug line or when its title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
 
@@ -34,7 +34,7 @@ Read each ticket back (tracker module: "Fetch a ticket"). If it is not in progre
 
 ### 4. Report
 
-One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). When `launcher=none`, also tell the owner the hand-started session must run `fovea takeover --here` in the worktree to link as the workstream lead. When `fovea start` printed `open=`, give that command: it is how the owner reaches a session that has no terminal. Do not move into the new worktree yourself; the launched session does the work.
+One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). When `launcher=none`, give the single `manual=` line (`fovea takeover --here --kickoff`) so the hand-started session links as lead and loads the kickoff in one step. When `fovea start` printed `open=`, give that command: it is how the owner reaches a session that has no terminal. Do not move into the new worktree yourself; the launched session does the work.
 
 ## Failures
 

@@ -9,7 +9,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from fovea.adapters.agent import opencode as opencode_agent
+from fovea.adapters.launcher import agy as agy_launcher
 from fovea.adapters.launcher import claude as claude_launcher
+from fovea.adapters.launcher import codex as codex_launcher
 from fovea.adapters.launcher import display as display_target
 from fovea.adapters.launcher import opencode as opencode_launcher
 from fovea.contracts import DISPLAY_TERMINAL, AgentSessionFacts, LaunchResult, LaunchSpec
@@ -22,6 +24,12 @@ LAUNCHER_TOOLS = {
     "opencode": "opencode",
     "opencode-terminal": "opencode",
     "opencode-headless": "opencode",
+    "codex": "codex",
+    "codex-herdr": "codex",
+    "codex-terminal": "codex",
+    "agy": "agy",
+    "agy-herdr": "agy",
+    "agy-terminal": "agy",
 }
 LAUNCHER_CHOICES = ("", *LAUNCHER_TOOLS, "none")
 
@@ -40,15 +48,18 @@ def tool_for_launcher(launcher: str) -> str:
     return LAUNCHER_TOOLS.get(launcher, "")
 
 
-def resume_line(worktree: Path, native_id: str) -> str:
-    resume = opencode_agent.resume_command(native_id)
+def shell_cd_command(prefix: str, worktree: Path, command: str) -> str:
     target = str(worktree)
     if any(char in target for char in "'\\") or any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in target):
         # The line is pasted into the owner's shell, whose quoting rules may not be POSIX sh's;
-        # print the resume command without a quoted cd for paths no shell quotes the same way.
+        # print the command without a quoted cd for paths no shell quotes the same way.
         note = "" if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in target) else f"  # in {target}"
-        return f"open={resume}{note}"
-    return f"open=cd {shlex.quote(target)} && {resume}"
+        return f"{prefix}{command}{note}"
+    return f"{prefix}cd {shlex.quote(target)} && {command}"
+
+
+def resume_line(worktree: Path, native_id: str) -> str:
+    return shell_cd_command("open=", worktree, opencode_agent.resume_command(native_id))
 
 
 def _session_visible(worktree: Path, native_id: str) -> bool:
@@ -140,11 +151,14 @@ def launch_session(
         log_path=log_path,
         display=display_target.target_for(launcher),
     )
-    result = (
-        claude_launcher.launch(spec)
-        if tool == "claude"
-        else _confirmed(spec, opencode_launcher.launch(spec, display_target.open))
-    )
+    if tool == "claude":
+        result = claude_launcher.launch(spec)
+    elif tool == codex_launcher.TOOL:
+        result = codex_launcher.launch(spec, display_target.open)
+    elif tool == agy_launcher.TOOL:
+        result = agy_launcher.launch(spec, display_target.open)
+    else:
+        result = _confirmed(spec, opencode_launcher.launch(spec, display_target.open))
     if not result.launched and result.native_id:
         # The session may have linked itself via the pending launch while confirmation was
         # waiting on a session list that stayed unreadable; that is a launched session.

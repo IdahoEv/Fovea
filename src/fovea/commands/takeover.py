@@ -21,9 +21,10 @@ from fovea.settings.resolve import resolve
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("takeover", help="Replace this worktree's lead session")
     p.add_argument("--here", action="store_true", help="Make the calling session the lead instead of launching")
+    p.add_argument("--kickoff", action="store_true", help="With --here: print the worktree kickoff file after linking")
     p.add_argument(
         "--launcher", default="", choices=launch.LAUNCHER_CHOICES,
-        help="bg, opencode, opencode-terminal, opencode-headless, or none",
+        help="bg, opencode[-terminal|-headless], codex[-herdr|-terminal], agy[-herdr|-terminal], or none",
     )
     p.add_argument("--yes", action="store_true", help="Replace a lead that is running or can't be checked")
     runtime.add_session_args(p)
@@ -92,6 +93,13 @@ def handle(args: argparse.Namespace) -> int:
         lead.assign_role(caller, workstream_id, env=env, reason="takeover")
         print(f"session_id: {caller}")
         print(f"role: lead (workstream {workstream_id})")
+        if args.kickoff:
+            kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff.md"
+            if kickoff.is_file():
+                print("")
+                print(kickoff.read_text(encoding="utf-8").rstrip())
+            else:
+                print(f"kickoff: none found at {kickoff}")
         return 0
 
     calling_tool = runtime.calling_tool(args)

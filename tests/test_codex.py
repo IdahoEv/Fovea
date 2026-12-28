@@ -319,6 +319,21 @@ def test_lone_daemon_holder_is_not_attributed_as_the_threads_pid(tmp_path: Path)
     assert live == codex.Liveness(codex.RUNNING, shared=True)
 
 
+def test_no_daemon_process_holding_subagent_locks_keeps_its_pid(tmp_path: Path) -> None:
+    home = make_home(tmp_path, [("lead", "/w", 2, 0), ("sub", "/w", 1, 0)])
+    checked: list[int] = []
+
+    def per_thread(pid: int) -> bool:
+        checked.append(pid)
+        return True
+
+    with writer(home, "lead"), writer(home, "sub"):
+        found = codex.liveness_map(home, finder=holders({"lead": [75232], "sub": [75232]}), per_thread=per_thread)
+    assert found["lead"] == codex.Liveness(codex.RUNNING, pid=75232)
+    assert found["sub"] == codex.Liveness(codex.RUNNING, pid=75232)
+    assert checked == [75232]
+
+
 def test_is_per_thread_process_reads_the_command_line() -> None:
     def run_with(out: str) -> Any:
         return lambda argv, **_: CommandResult(0, out, "")
