@@ -48,15 +48,18 @@ def tool_for_launcher(launcher: str) -> str:
     return LAUNCHER_TOOLS.get(launcher, "")
 
 
-def resume_line(worktree: Path, native_id: str) -> str:
-    resume = opencode_agent.resume_command(native_id)
+def shell_cd_command(prefix: str, worktree: Path, command: str) -> str:
     target = str(worktree)
     if any(char in target for char in "'\\") or any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in target):
         # The line is pasted into the owner's shell, whose quoting rules may not be POSIX sh's;
-        # print the resume command without a quoted cd for paths no shell quotes the same way.
+        # print the command without a quoted cd for paths no shell quotes the same way.
         note = "" if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in target) else f"  # in {target}"
-        return f"open={resume}{note}"
-    return f"open=cd {shlex.quote(target)} && {resume}"
+        return f"{prefix}{command}{note}"
+    return f"{prefix}cd {shlex.quote(target)} && {command}"
+
+
+def resume_line(worktree: Path, native_id: str) -> str:
+    return shell_cd_command("open=", worktree, opencode_agent.resume_command(native_id))
 
 
 def _session_visible(worktree: Path, native_id: str) -> bool:

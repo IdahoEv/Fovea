@@ -81,7 +81,12 @@ def test_herdr_tab_success_and_failure_cleanup(tmp_path: Path, monkeypatch: pyte
         script = Path(json.loads(cmd[argv_idx])[0])
         scripts.append(script)
         assert script.is_file()
-        assert "CODEX_HOME=" in script.read_text(encoding="utf-8")
+        content = script.read_text(encoding="utf-8")
+        assert "CODEX_HOME=" in content
+        unset_line = next(line for line in content.splitlines() if line.startswith("unset "))
+        assert "CLAUDE_CODE_SESSION_ID" in unset_line
+        assert "HC_TERMINAL_ID" not in unset_line
+        assert "HC_SCOPE" not in unset_line
         return ex.CommandResult(returncode=0, stdout="", stderr="")
 
     spec = LaunchSpec(
@@ -163,6 +168,40 @@ def test_jump_codex_reasons_and_resume_join() -> None:
     assert found[0].terminal == "t7"
     assert found[0].via == "process"
 
+    flagged = TerminalFacts(terminal="t8", tool="codex", pid=100, argv=("codex", "--no-daemon", "resume", "abc"))
+    found_flagged = join.join([session], {"codex-abc": "running"}, [flagged], core_id="c1", evidence={})
+    assert len(found_flagged) == 1
+    assert found_flagged[0].terminal == "t8"
+    assert found_flagged[0].via == "process"
+
+
+def test_panel_local_target_reports_codex_shared_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fovea.adapters.agent import codex as codex_agent
+    from fovea.commands import panel as panel_cmd
+    from fovea.commands import terminals as terminal_join
+    from fovea.record.query import HostState
+
+    session = {"id": "codex-shared", "tool": "codex", "native_id": "shared-1", "state": "open", "cwd": "/repo"}
+    monkeypatch.setattr(panel_cmd.query, "load_host", lambda: HostState((session,), ()))
+    monkeypatch.setattr(panel_cmd.shadows, "resolve", lambda host, tools=(): type("L", (), {"host": host, "row_of": lambda _s, i: i})())
+    monkeypatch.setattr(terminal_join, "local_join", lambda *_a, **_kw: terminal_join.LocalJoin())
+    monkeypatch.setattr(panel_cmd, "_state_check", lambda _locks: lambda _s: "running")
+    monkeypatch.setattr(
+        panel_cmd.AgentLocks,
+        "codex",
+        lambda _self: {"shared-1": codex_agent.Liveness(codex_agent.RUNNING, shared=True)},
+    )
+    target = panel_cmd._local_target("codex-shared")
+    assert target is not None
+    assert "shared daemon mode" in target.reason
+
+
+def test_shell_cd_command_quotes_spaces_and_metacharacters() -> None:
+    spaced = launch.shell_cd_command("manual=", Path("/tmp/my worktree $(touch pwned)"), "fovea takeover --here --kickoff")
+    assert spaced == "manual=cd '/tmp/my worktree $(touch pwned)' && fovea takeover --here --kickoff"
+    unsafe = launch.shell_cd_command("manual=", Path("/tmp/it's"), "fovea takeover --here --kickoff")
+    assert unsafe.startswith("manual=fovea takeover --here --kickoff  # in /tmp/it's")
+
 
 def test_agy_command_grants_exclude_merge() -> None:
     grants = agy_install.command_grants()
@@ -171,6 +210,8 @@ def test_agy_command_grants_exclude_merge() -> None:
     assert "command(fovea merge)" not in grants
     assert install_plan._grant_rejection("command(fovea phase)") is None
     assert install_plan._grant_rejection("command(fovea merge)") is not None
+    assert install_plan._grant_rejection("command(fovea install)") is not None
+    assert install_plan._grant_rejection("command(fovea drop)") is not None
 
 
 def test_phase_refuses_plan_approval_when_unlinked_in_workstream_worktree(
@@ -207,7 +248,7 @@ def test_phase_refuses_plan_approval_when_unlinked_in_workstream_worktree(
         dir=str(repo),
         session="agy-unlinked-1",
         tool="agy",
-        stage="",
+        stage="WIP",
         plan_reviews=False,
         review=None,
         reviewer="",
@@ -227,6 +268,18 @@ def test_phase_refuses_plan_approval_when_unlinked_in_workstream_worktree(
     rc = phase_cmd.handle(args)
     assert rc == 1
     assert "fovea takeover --here --session agy-unlinked-1" in capsys.readouterr().err
+    from fovea.record import query
+
+    ws_after = query.read_workstream(repo)
+    assert ws_after is not None and ws_after.record["stage"] == "plan"
+
+    def _unreadable(_path: Path) -> dict[str, Any] | None:
+        raise query.UnreadableRecord(repo / ".workstream.json", "bad json")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(query, "read_workstream", _unreadable)
+        assert phase_cmd.handle(args) == 1
+        assert "cannot verify workstream record" in capsys.readouterr().err
 
     from fovea.commands import takeover as takeover_cmd
 

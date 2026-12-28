@@ -368,7 +368,7 @@ def _grant_rejection(value: str) -> str | None:
     """Why one agy grant cannot be interpolated safely, else None."""
     if value.startswith("command("):
         match = _FOVEA_CMD_GRANT_RE.match(value)
-        if match is None or match.group(1) == "merge":
+        if match is None or match.group(1) not in agy.ROUTINE_FOVEA_COMMANDS:
             return f"{value!r} is not an allowed routine fovea command grant"
         return None
     if not (value.startswith("write_file(") and value.endswith("/**)")):

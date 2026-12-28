@@ -202,8 +202,8 @@ def handle_start(args: argparse.Namespace) -> int:
             permission_mode=args.permission_mode,
         )
     _print_launch(outcome, kickoff, worktree)
-    if outcome.result.launcher_name == "none":
-        print(f"manual=cd {worktree} && fovea takeover --here --kickoff")
+    if not outcome.result.launched:
+        print(launch.shell_cd_command("manual=", worktree, "fovea takeover --here --kickoff"))
     return 0 if outcome.result.launched or outcome.result.launcher_name == "none" else 1
 
 

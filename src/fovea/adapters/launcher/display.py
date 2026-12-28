@@ -148,7 +148,7 @@ def _herdr_tab(
         return DisplayResult(
             launched=False, message=f"could not open herdr tab: {argv[0] if argv else ''} not found on PATH"
         )
-    script_path = _write_tab_script(spec, [resolved, *argv[1:]], env)
+    script_path = _write_tab_script(spec, [resolved, *argv[1:]], env, preserve_herdr=True)
     if script_path is None:
         return DisplayResult(launched=False, message="could not open herdr tab: could not write the launch script")
     cmd = ["herdr-app", "do", "tab.new", "--folder", spec.worktree, "--argv", json.dumps([str(script_path)])]
@@ -193,15 +193,19 @@ def _tab_env_exports(env: Mapping[str, str]) -> str:
     )
 
 
-def _write_tab_script(spec: LaunchSpec, argv: list[str], env: Mapping[str, str]) -> Path | None:
+def _write_tab_script(
+    spec: LaunchSpec, argv: list[str], env: Mapping[str, str], *, preserve_herdr: bool = False
+) -> Path | None:
     try:
         # Owner-only temp file; the script deletes itself before exec, and the launcher deletes
         # it when the launch fails, so exported values never sit in the worktree.
         fd, name = tempfile.mkstemp(prefix="fovea-tab-", suffix=".sh")
+        unset_vars = tuple(v for v in ex.CALLER_VARS if not (preserve_herdr and v.startswith("HC_")))
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             # The tab shell has its own environment, which the launcher's stripped one never reaches.
+            # Keep HC_* in herdr tabs so the new tab's own terminal identity survives into exec.
             out.write(
-                f"#!/bin/sh\n/bin/rm -f -- \"$0\"\nunset {' '.join(ex.CALLER_VARS)}\n{_tab_env_exports(env)}"
+                f"#!/bin/sh\n/bin/rm -f -- \"$0\"\nunset {' '.join(unset_vars)}\n{_tab_env_exports(env)}"
                 f"cd {shlex.quote(spec.worktree)} || exit 126\nexec {shlex.join(argv)}\n"
             )
         os.chmod(name, 0o700)

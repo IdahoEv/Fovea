@@ -98,6 +98,22 @@ def handle(args: argparse.Namespace) -> int:
 
     worktree = runtime.worktree_of(cwd)
     try:
+        if (
+            args.attn
+            and args.cause == "plan-approval"
+            and session_record is not None
+            and not session_record.get("workstream_id")
+            and worktree is not None
+        ):
+            try:
+                has_workstream = query.read_workstream(worktree) is not None
+            except query.UnreadableRecord as exc:
+                return runtime.fail(f"cannot verify workstream record before plan approval: {exc}")
+            if has_workstream:
+                return runtime.fail(
+                    f"session {session_record['id']} is unlinked; run "
+                    f"`fovea takeover --here --session {session_record['id']}` before requesting plan approval"
+                )
         if updates_worktree:
             if worktree is None:
                 return runtime.fail(f"{cwd} is not inside a git worktree")
@@ -122,16 +138,6 @@ def handle(args: argparse.Namespace) -> int:
         if args.attn:
             if session_record is None:
                 return runtime.fail("--attn needs the calling session")
-            if args.cause == "plan-approval" and not session_record.get("workstream_id") and worktree is not None:
-                try:
-                    has_workstream = query.read_workstream(worktree) is not None
-                except query.UnreadableRecord:
-                    has_workstream = False
-                if has_workstream:
-                    return runtime.fail(
-                        f"session {session_record['id']} is unlinked; run "
-                        f"`fovea takeover --here --session {session_record['id']}` before requesting plan approval"
-                    )
             entry = attention.raise_session(
                 session_record["id"],
                 cause=args.cause,
