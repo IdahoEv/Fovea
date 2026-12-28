@@ -124,20 +124,23 @@ ui:
     footer: true
 ```
 
-Codex and OpenCode always use the footer. For Claude Code and Antigravity, which draw their own statusline, choose where it shows inside herdr (user or personal project config):
+OpenCode always uses the footer. Claude Code, Antigravity and Codex draw their own statusline; choose where it shows inside herdr (user or personal project config):
 
 ```yaml
 ui:
   herdr:
     claude-statusline: native   # native | herdr-footer | both
     agy-statusline: native
+    codex-statusline: native    # native | both
 ```
 
-`native` (default) leaves the footer blank; `herdr-footer` makes the agent's own statusline print nothing (unless `ui.herdr.footer` is off, when it still draws); `both` shows both. With `herdr-footer`, a layout without the header above shows no statusline, as can a `claude --bg` session that inherited another terminal's ID. For remote panes set the key on both hosts. Rerun `fovea install` to update the mod.
+`native` (default) leaves the footer blank; `herdr-footer` makes the agent's own statusline print nothing (unless `ui.herdr.footer` is off, when it still draws); `both` shows both. With `herdr-footer`, a layout without the header above shows no statusline, as can a `claude --bg` session that inherited another terminal's ID. Codex has no `herdr-footer`: it can't tell it is in herdr. On a Codex older than 0.171.0, or without Fovea's provider selected, set `codex-statusline: both`. For remote panes set the key on both hosts. Rerun `fovea install` to update the mod.
 
 See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
 
 ### Statusline values
+
+On Codex 0.171.0 or later, `fovea install` draws the statusline in the TUI footer: it adds the `fovea` MCP server and `tui.status_line_provider` to `$CODEX_HOME/config.toml`, after asking (or with `--yes`). A provider you already chose is kept. To go back, open `/statusline` and choose the default. If that removes the setting, a later approved `fovea install` selects Fovea again.
 
 `fovea statusline` draws Claude Code's line. For Antigravity, set this in `~/.gemini/antigravity-cli/settings.json`; it replaces any statusline script of yours:
 
@@ -149,7 +152,7 @@ A value an agent does not expose shows as `NA` or is left out. The footer also s
 
 | Agent | Gaps |
 | --- | --- |
-| Codex | No cost. A quota window that reset since the last turn is `NA`. The state database and rollout files are internal to Codex and may change. |
+| Codex | Cost only in the TUI footer, from Codex's own snapshot. A quota window that reset since the last turn is `NA`. The state database and rollout files are internal to Codex and may change. |
 | OpenCode | No cost on the Go plan; quota only on the Go plan. No effort on the default variant. If `opencode api` does not answer in time: no context percent or quota, and the model shows as its ID. The database and limits endpoint are internal to OpenCode and may change. |
 | Antigravity | Nothing without the setting above. No effort when neither the payload nor the model name gives one. |
 | Claude Code | `last` and `turn` are left out until the transcript records them. |

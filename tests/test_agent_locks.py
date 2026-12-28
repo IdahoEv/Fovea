@@ -158,8 +158,12 @@ def test_a_terminal_without_a_footer_costs_one_hc_call(
 
 
 def test_a_joined_footer_reads_settings_without_git(
-    agents: FakeHc, commands: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    agents: FakeHc, commands: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str]
 ) -> None:
+    user = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text("ui:\n  herdr:\n    codex-statusline: both\n", encoding="utf-8")
     monkeypatch.setattr(git, "tree_sync", lambda worktree: None)
 
     found = output(capsys, "footer", "--terminal", "t2")

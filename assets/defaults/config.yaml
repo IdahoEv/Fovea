@@ -126,6 +126,7 @@ ui:
     footer: true
     claude-statusline: native
     agy-statusline: native
+    codex-statusline: native
   templates:
     claude_statusline:
       separator: " | "

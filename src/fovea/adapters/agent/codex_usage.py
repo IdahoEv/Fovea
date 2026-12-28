@@ -13,7 +13,7 @@ from typing import Any
 from fovea.adapters.agent import codex, tail, values
 from fovea.contracts import QuotaWindow, StatusInput
 
-_WINDOW_MINUTES = {"quota_5h": 300, "quota_7d": 10080}
+WINDOW_MINUTES = {"quota_5h": 300, "quota_7d": 10080}
 
 
 def _thread(native_id: str, config: Path) -> tuple[str, str, str]:
@@ -47,16 +47,19 @@ def _display_name(model_id: str, config: Path) -> str:
     return model_id
 
 
+def quota_window(window: Mapping[str, Any], now: float) -> QuotaWindow | None:
+    used, resets = values.number(window.get("used_percent")), values.integer(window.get("resets_at"))
+    # A window that has since reset no longer describes anything.
+    if used is None or (resets is not None and resets < now):
+        return None
+    return QuotaWindow(used, resets)
+
+
 def _quota(limits: Mapping[str, Any], minutes: int, now: float) -> QuotaWindow | None:
     for key in ("primary", "secondary"):
         window = values.obj(limits.get(key))
-        if window.get("window_minutes") != minutes:
-            continue
-        used, resets = values.number(window.get("used_percent")), values.integer(window.get("resets_at"))
-        # A window that has since reset no longer describes anything.
-        if used is None or (resets is not None and resets < now):
-            return None
-        return QuotaWindow(used, resets)
+        if window.get("window_minutes") == minutes:
+            return quota_window(window, now)
     return None
 
 
@@ -65,7 +68,7 @@ def _from_tokens(status: StatusInput, payload: Mapping[str, Any], now: float) ->
     used = values.integer(values.obj(info.get("last_token_usage")).get("input_tokens"))
     window = values.integer(info.get("model_context_window"))
     limits = values.obj(payload.get("rate_limits"))
-    quota = {name: _quota(limits, minutes, now) for name, minutes in _WINDOW_MINUTES.items()}
+    quota = {name: _quota(limits, minutes, now) for name, minutes in WINDOW_MINUTES.items()}
     percent = used / window * 100 if used is not None and window else None
     return replace(
         status, context_tokens=used, context_percent=percent,

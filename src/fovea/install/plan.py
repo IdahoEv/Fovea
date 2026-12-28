@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from fovea.install import agy, assets, codex, herdr, hookfile, sandbox, shims
+from fovea.install import agy, assets, codex, codex_statusline, herdr, hookfile, sandbox, shims
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
@@ -25,7 +25,7 @@ ABSENT = {"__fovea_absent__": True}
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # "file" | "symlink" | "config" | "hook" | "toml-roots" | "json-roots"
+    kind: str  # "file" | "symlink" | "config" | "hook" | "toml-roots" | "json-roots" | "toml-statusline"
     path: str
     content: str = ""
     target: str = ""
@@ -44,6 +44,8 @@ class Outcome:
     allowlist_pending: list[str] = field(default_factory=list)
     allowlist_unusable: list[str] = field(default_factory=list)
     hooks_pending: list[str] = field(default_factory=list)
+    statusline_pending: list[str] = field(default_factory=list)
+    statusline_unusable: list[str] = field(default_factory=list)
     hooks_changed: bool = False
 
 
@@ -130,6 +132,13 @@ def plan(
             Action("config", str(config_path), key=f"{agents_key}.{oc.WORKFLOW_MANAGER}", value=oc.WORKFLOW_MANAGER_CONFIG)
         )
     if state_root is not None:
+        # The statusline server reads Fovea's state, so a refused state root leaves it unwired too.
+        actions.append(
+            Action(
+                "toml-statusline", str(codex.config_path(codex_dir)),
+                key=codex_statusline.KEY, value=codex_statusline.SELECTION,
+            )
+        )
         roots = [str(Path(state_root).expanduser().resolve()), *repo_git_dirs]
         actions.append(
             Action(
@@ -211,7 +220,7 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     owned = _owned(manifest)
     found: list[str] = []
     seen: set[str] = set()
-    merged = ("config", "hook", "toml-roots", "json-roots")
+    merged = ("config", "hook", "toml-roots", "json-roots", "toml-statusline")
     planned = [a.path for a in actions if a.kind not in merged]
     config_paths = {a.path for a in actions if a.kind in merged}
     for action in actions:
@@ -545,6 +554,77 @@ def _apply_allowlist(
             entry["created_section"] = created_section
 
 
+def _statusline_edit(action: Action, entry: dict[str, Any] | None) -> tuple[str, codex_statusline.Edit]:
+    path = Path(action.path)
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    edit = codex_statusline.add(text, (entry or {}).get("added", []))
+    link = path if path.is_symlink() else _symlink_ancestor(path)
+    if edit.added and link is not None:
+        raise sandbox.UnusableAllowlistFile(f"{link} is a symlink")
+    return text, edit
+
+
+def statusline_pending(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
+    owned = _owned(manifest)
+    pending: list[str] = []
+    for action in actions:
+        try:
+            _text, edit = _statusline_edit(action, owned.get(_allowlist_entry_key(action)))
+        except (OSError, ValueError, sandbox.UnusableAllowlistFile):
+            continue  # apply reports why; there is nothing to approve
+        if edit.added:
+            pending.append(f"{action.path} [{action.key}] = Fovea's statusline")
+    return pending
+
+
+def _apply_statusline(
+    actions: list[Action], entries: list[dict[str, Any]], owned: dict[str, dict[str, Any]], outcome: Outcome, approve: bool
+) -> None:
+    for action in actions:
+        path = Path(action.path)
+        entry = owned.get(_allowlist_entry_key(action))
+        existed = path.is_file()
+        try:
+            text, edit = _statusline_edit(action, entry)
+            if edit.added and approve:
+                _write_atomic(path, edit.text, path.stat().st_mode & 0o777 if existed else 0o644)
+        except (OSError, ValueError, sandbox.UnusableAllowlistFile) as exc:
+            outcome.statusline_unusable.append(f"{action.path} [{action.key}]: {exc}")
+            continue
+        if not edit.added:
+            continue
+        if not approve:
+            outcome.statusline_pending.append(f"{action.path} [{action.key}] = Fovea's statusline")
+            continue
+        if entry is None:
+            entry = {"kind": action.kind, "path": action.path, "key": action.key, "added": [],
+                     "created_tui": False, "created_file": not existed}
+            entries.append(entry)
+            owned[_allowlist_entry_key(action)] = entry
+        entry["added"] = sorted({*entry["added"], *edit.added})
+        entry["created_tui"] = entry["created_tui"] or edit.created_tui
+        if edit.text != text:
+            outcome.written.append(f"{action.path} [{action.key}]")
+
+
+def _remove_statusline(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
+    """False when the entry must stay in the manifest for a later retry."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        edit = codex_statusline.remove(text, entry["added"], bool(entry.get("created_tui")))
+    except (OSError, ValueError, sandbox.UnusableAllowlistFile) as exc:
+        outcome.skipped.append(f"{path} [{entry['key']}]: {exc}; edit by hand")
+        return False
+    if edit.text != text:
+        if entry.get("created_file") and not edit.text.strip():
+            path.unlink()
+        else:
+            _write_atomic(path, edit.text, path.stat().st_mode & 0o777)
+        outcome.written.append(f"{path} [{entry['key']}]")
+    outcome.skipped.extend(f"{path} [{key}] changed since install; left in place" for key in edit.kept)
+    return True
+
+
 def _remove_allowlist(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     """False when the entry must stay in the manifest for a later retry."""
     try:
@@ -634,6 +714,9 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
     _apply_allowlist(
         [a for a in actions if a.kind in ("toml-roots", "json-roots")], entries, owned, outcome, approve_config
     )
+    _apply_statusline(
+        [a for a in actions if a.kind == "toml-statusline"], entries, owned, outcome, approve_config
+    )
     if config_actions:
         config_path = Path(config_actions[0].path)
         if not approve_config:
@@ -707,6 +790,12 @@ def uninstall(manifest_path: Path) -> Outcome:
                 outcome.skipped.append(f"{path} [{entry['key']}] is a directory; left in place")
                 keep.append(entry)
             elif path.is_file() and not _remove_allowlist(entry, path, outcome):
+                keep.append(entry)
+        elif entry["kind"] == "toml-statusline":
+            if path.is_dir():
+                outcome.skipped.append(f"{path} [{entry['key']}] is a directory; left in place")
+                keep.append(entry)
+            elif path.is_file() and not _remove_statusline(entry, path, outcome):
                 keep.append(entry)
         elif entry["kind"] == "hook":
             if path.is_dir():
