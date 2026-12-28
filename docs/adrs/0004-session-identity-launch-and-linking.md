@@ -67,8 +67,12 @@ Claude's `SessionStart` hook (`additionalContext`) and `fovea prompt <command|ki
 | Compact | Updates the same record. |
 | `/clear` with new ID | When matched to the prior session (via hook payload, `SessionEnd(clear)`, or same `process.pid`), marks old record `ended` (`end_reason: clear`) and creates new record with `previous_id` set to old `id`. Linked sessions carry over `workstream_id` and `purpose` (new record takes `lead`, old becomes `helper`; a `helper` stays `helper`); unlinked sessions carry over `purpose` only for `talk`, `governor` or `walkthrough`. When the old ID cannot be matched, creates an unlinked record with no purpose ([lifecycle][lifecycle]). |
 | Fork | Original unchanged; fork gets a new record (`role: helper` if linked). |
-| Talk promotion | Creates worktree and workstream record; updates the existing talk session record in place with `workstream_id`, `role: lead`, `purpose: implement`. |
+| Talk promotion | `fovea promote [<tickets>] [--slug <slug>]` creates worktree, branch, and workstream record (`stage: plan`, `origin: talk` with no tickets or `origin: ticket` with tickets) and updates the existing session record in place with `workstream_id`, `role: lead`, `purpose: implement` (`purpose_source: user`), emitting `session.linked` with `reason: promoted`. No new session is launched. |
 | Set purpose to `talk` or `governor` | Removes `workstream_id` and `role` (logs `session.unlinked`). An agent's guessed purpose never changes a link. |
+
+### Talk promotion working directory
+
+Both Claude Code and OpenCode fix a session's process `cwd` at launch and provide no portable way to retarget an existing session to a worktree created by Fovea. A promoted session therefore keeps its original process `cwd` (and its `cwd` record field stays unchanged) and works in the new worktree using absolute paths for file tools, `-C <worktree>` (or `cd <worktree> &&`) for shell commands, and `--dir <worktree> --session <id>` for `fovea` commands. Because `resolve_session` checks `--session <id>` first and `cwd` never links a session, Fovea commands target the new worktree and session accurately without launching a new session.
 
 ### Lead check and takeover (B2)
 
