@@ -37,6 +37,9 @@ Provenance: drafted from the owner-local `fovea-m1-decision-map.md`, [`fovea-roa
 | **Purpose** | Session intent tag (`implement`, `talk`, `governor`, `project-review`, `iterate`, `walkthrough`), tracked with `purpose_source` (`user`, `launcher`, `agent`). |
 | **Stage** | Workstream lifecycle stage (`plan`, `wip`, `review`, `done`; only `fovea finish` writes `done`, once the PR is merged), stored in `<worktree>/.workstream.json`. Display tags (`PLAN`, `WIP`, `L2✓ G2`, `DONE`, `PR`, `[!]`) are generated read-only. |
 | **Code adapter vs Prompt backend adapter** | **Code adapters** (`src/fovea/adapters/<domain>/<name>.py`) implement Python runtime boundaries. **Prompt backend adapters** (`assets/prompts/backends/<agent>.md`) translate Claude-format skills at agent runtime. |
+| **Lens** | What to look for, with its evidence bar; applies to a PR diff or a whole project. |
+| **Runner** | A launcher plus a model. |
+| **Reviewer** | Whoever produces findings: a session running one or more lenses on a runner, a bot, or a person. |
 
 ## State Ownership
 

@@ -1,6 +1,6 @@
 ---
 name: prompt-review
-description: Canonical rubric for reviewing agent prompt files for any coding agent — instruction files (CLAUDE.md, AGENTS.md), skills, commands, agent definitions, hooks, agent settings — for staleness, bloat, scope leakage, and duplication. Apply directly for small interactive reviews; branch reviews and corpus audits run it through the pr-reviewer-prompt agent. Not for product code.
+description: Canonical rubric for reviewing agent prompt files for any coding agent — instruction files (CLAUDE.md, AGENTS.md), skills, commands, agent definitions, hooks, agent settings — for staleness, bloat, scope leakage, and duplication. Apply directly for small interactive reviews; branch reviews and corpus audits run it through the pr-lens-prompt agent. Not for product code.
 user-invocable: false
 ---
 
@@ -15,7 +15,7 @@ unless the caller explicitly asks for fixes.
 
 ## Role in the review system
 
-This skill is the rubric. The `pr-reviewer-prompt` agent executes it: in diff
+This skill is the rubric. The `pr-lens-prompt` agent executes it: in diff
 mode when `/local-review-cycle` selects it for a branch touching prompt
 files, in corpus mode for `/prompt-audit`. `/prompt-audit` owns committed-file
 collection, the durable report, and the limited `--fix` workflow. For a small
@@ -131,11 +131,11 @@ always-loaded instruction file, such as `CLAUDE.md` or `AGENTS.md`), and a rule
 firing once per task that sits in that file (belongs in a skill, where it costs
 nothing until invoked). And a `description` that
 doesn't name the firing situations in the user's own words — it is matched
-before the body is ever read. A **reviewer agent** must
+before the body is ever read. A **PR lens** must
 additionally carry a `use_when: <conditions>.` key above `description:`:
-`/local-review-cycle` selects reviewers by matching it against the diff, so a
-reviewer without one is invisible to selection — a finding, not a nit. A
-`Use when:` clause left inside a reviewer's `description` is also a finding.
+`/local-review-cycle` selects lenses by matching it against the diff, so a
+lens without one is invisible to selection — a finding, not a nit. A
+`Use when:` clause left inside a lens's `description` is also a finding.
 
 ## Output
 
