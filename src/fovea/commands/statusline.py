@@ -1,4 +1,5 @@
-"""`fovea statusline`: render Claude Code's or agy's statusline and keep the session's latest reading.
+"""`fovea statusline`: render Claude Code's or agy's statusline and keep the session's latest reading,
+or serve Codex's over MCP.
 
 Runs every few seconds, so it keeps its imports small and writes nothing but the reading."""
 
@@ -11,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters.agent import agy, agy_usage, claude, claude_usage
+from fovea.adapters.agent import agy, agy_usage, claude, claude_usage, codex
 from fovea.adapters.worktree import git
 from fovea.commands import placement, readings
 from fovea.contracts import StatusInput
@@ -26,7 +27,7 @@ Record = dict[str, Any]
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = subparsers.add_parser("statusline", help="Render an agent's statusline from the JSON on stdin")
-    parser.add_argument("--tool", choices=(claude.TOOL, agy.TOOL), default=claude.TOOL)
+    parser.add_argument("--tool", choices=(claude.TOOL, agy.TOOL, codex.TOOL), default=claude.TOOL)
 
 
 def _save_reading(status: StatusInput) -> None:
@@ -104,6 +105,11 @@ def _read_input(tool: str) -> StatusInput:
 
 
 def run(tool: str = claude.TOOL) -> int:
+    if tool == codex.TOOL:
+        from fovea.commands import codex_statusline
+
+        codex_statusline.serve(render, sys.stdin, sys.stdout)
+        return 0
     status = _read_input(tool)
     _save_reading(status)
     try:

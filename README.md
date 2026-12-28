@@ -124,20 +124,23 @@ ui:
     footer: true
 ```
 
-Codex and OpenCode always use the footer. For Claude Code and Antigravity, which draw their own statusline, choose where it shows inside herdr (user or personal project config):
+OpenCode always uses the footer. Claude Code, Antigravity and Codex draw their own statusline; choose where it shows inside herdr (user or personal project config):
 
 ```yaml
 ui:
   herdr:
     claude-statusline: native   # native | herdr-footer | both
     agy-statusline: native
+    codex-statusline: native    # native | both
 ```
 
-`native` (default) leaves the footer blank; `herdr-footer` makes the agent's own statusline print nothing (unless `ui.herdr.footer` is off, when it still draws); `both` shows both. With `herdr-footer`, a layout without the header above shows no statusline, as can a `claude --bg` session that inherited another terminal's ID. For remote panes set the key on both hosts. Rerun `fovea install` to update the mod.
+`native` (default) leaves the footer blank; `herdr-footer` makes the agent's own statusline print nothing (unless `ui.herdr.footer` is off, when it still draws); `both` shows both. With `herdr-footer`, a layout without the header above shows no statusline, as can a `claude --bg` session that inherited another terminal's ID. Codex has no `herdr-footer`: it can't tell it is in herdr. On a Codex older than 0.171.0, or without Fovea's provider selected, set `codex-statusline: both`. For remote panes set the key on both hosts. Rerun `fovea install` to update the mod.
 
 See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
 
 ### Statusline values
+
+On Codex 0.171.0 or later, `fovea install` draws the statusline in the TUI footer: it adds the `fovea` MCP server and `tui.status_line_provider` to `$CODEX_HOME/config.toml`, after asking (or with `--yes`). A provider you already chose is kept. To go back, open `/statusline` and choose the default.
 
 `fovea statusline` draws Claude Code's line. For Antigravity, set this in `~/.gemini/antigravity-cli/settings.json`; it replaces any statusline script of yours:
 

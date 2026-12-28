@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -1344,3 +1345,37 @@ def test_uninstall_skips_unreadable_allowlist_file(
     assert not config.exists() or tomllib.loads(config.read_text(encoding="utf-8")).get(
         "sandbox_workspace_write", {}
     ).get("writable_roots", []) == []
+
+
+def test_install_selects_the_codex_statusline_and_uninstall_restores_it(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    config = dirs["codex"] / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('# mine\nmodel = "x"\n', encoding="utf-8")
+    assert install(capsys, dirs, "--yes")[0] == 0
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["tui"]["status_line_provider"] == {
+        "server": "fovea", "tool": "statusline",
+    }
+    assert install(capsys, dirs, "--yes")[0] == 0
+    assert config.read_text(encoding="utf-8").count("[mcp_servers.fovea]") == 1
+    assert run(capsys, "uninstall")[0] == 0
+    assert config.read_text(encoding="utf-8") == '# mine\nmodel = "x"\n'
+
+
+def test_the_codex_statusline_waits_for_approval(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out = install(capsys, dirs)
+    assert rc == 0, out
+    config = dirs["codex"] / "config.toml"
+    assert not config.exists() or "status_line_provider" not in config.read_text(encoding="utf-8")
+    assert "status_line_provider] = Fovea's statusline" in out
+
+
+def test_a_users_codex_statusline_is_reported_and_kept(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = dirs["codex"] / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    original = '[tui]\nstatus_line_provider = "default"\n'
+    config.write_text(original, encoding="utf-8")
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0 and "Codex statusline not set" in out
+    assert "mcp_servers.fovea" not in config.read_text(encoding="utf-8")
