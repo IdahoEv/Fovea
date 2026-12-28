@@ -1,0 +1,22 @@
+dimension,group,matched,valid
+period,P0,23,162
+period,P1,6,37
+period,P2,4,41
+period,P3,17,122
+repo,IdahoEv/Fovea,18,131
+repo,IdahoEv/Kardashev,11,76
+repo,IdahoEv/Scratch,0,1
+repo,IdahoEv/dotfiles,21,154
+theme,"incomplete propagation, no consumer",8,57
+theme,docs or command contract drift,4,32
+theme,error and failure paths,4,35
+theme,invocation and environment assumptions,3,35
+theme,logic on edge input,10,78
+theme,stale generated manifest,0,11
+theme,other,6,9
+theme,prompt defect,1,7
+theme,"state, concurrency, lifecycle",11,64
+theme,test gaps,0,6
+theme,doc claim not checked,0,14
+theme,security,3,14
+all,all,50,362
