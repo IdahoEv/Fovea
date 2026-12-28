@@ -62,7 +62,7 @@ def _launcher(agent: str, explicit: str, cwd: str, calling_tool: str) -> str:
     if explicit:
         return explicit
     configured = str(resolve("launch.launcher", runtime.settings_for(cwd, calling_tool=calling_tool)))
-    if launch.tool_for_launcher(configured) == agent:
+    if configured == "none" or launch.tool_for_launcher(configured) == agent:
         return configured
     return "bg" if agent == "claude" else agent
 
@@ -149,9 +149,10 @@ def handle(args: argparse.Namespace) -> int:
         if not new_lead:
             handoff_lc.cancel(caller_id, launch_id, env=env)
     if not new_lead:
-        why = outcome.result.message if not outcome.result.launched else (
-            f"the new session did not accept within {ACCEPT_WAIT_SECONDS:.0f}s; close it if it opened"
-        )
+        why = outcome.result.message
+        if outcome.result.launched:
+            waited = f"the new session did not accept within {ACCEPT_WAIT_SECONDS:.0f}s; close it if it opened"
+            why = "\n".join(part for part in (waited, outcome.session_id, outcome.result.message) if part)
         old = query.read_session(caller_id, env.state_root) or {}
         if old.get("end_reason") == "replaced":
             return runtime.fail(f"{why}\nThis session is no longer lead; {_USE_TAKEOVER}")

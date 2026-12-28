@@ -131,10 +131,11 @@ def test_unaccepted_handoff_times_out_and_a_late_session_stays_helper(
     monkeypatch.setattr(handoff_cmd, "ACCEPT_WAIT_SECONDS", 0)
     monkeypatch.setattr(
         "fovea.adapters.launcher.claude.launch",
-        lambda spec: LaunchResult(tool="claude", launched=True, launcher_name="bg"),
+        lambda spec: LaunchResult(tool="claude", launched=True, launcher_name="bg", message="job abc"),
     )
     assert run(worktree, summary) == 1
-    assert "did not accept" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "did not accept" in err and "job abc" in err
     assert_still_lead()
 
     env = LifecycleEnv()
@@ -190,6 +191,16 @@ def test_launcher_must_launch_the_named_agent(
     lead: str, worktree: Path, summary: Path, agent: str, extra: list[str]
 ) -> None:
     assert run(worktree, summary, *extra, agent=agent) == 1
+    assert_still_lead()
+
+
+def test_a_configured_launcher_of_none_is_honoured(
+    lead: str, fake_claude: None, worktree: Path, summary: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(handoff_cmd, "resolve", lambda key, ctx: "none")
+    assert run(worktree, summary) == 1
+    assert "launcher 'none'" in capsys.readouterr().err
     assert_still_lead()
 
 
