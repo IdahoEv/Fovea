@@ -40,7 +40,7 @@ def _review_loop(step: engine.Step, ctx: StepContext) -> str:
     rounds = step.arg["max_rounds"]
     if source == "github":
         variant = "review-github-unattended" if ctx.cycle == "unattended" else "review-github"
-        return _fill(variant, rounds=rounds, CLAUDE_PLUGIN_ROOT=assets.clone_root())
+        return _fill(variant, rounds=rounds, session=ctx.session, CLAUDE_PLUGIN_ROOT=assets.clone_root())
     if source != "local":
         return _fill("review-human", review=name, session=ctx.session)
     chain = len(ctx.ticket_ids) > 1
@@ -113,7 +113,7 @@ def render(step: engine.Step, ctx: StepContext) -> str:
     if ctx.cycle == "unattended" and step.kind != "stop":
         lines += [_fill("unattended"), ""]
     lines += [_body(step, ctx), "", f"When done: `{done}`"]
-    if step.loop:
+    if step.loop and step.kind != "review":
         lines.append("Add `--clean` if no actionable findings remain.")
     if step.kind == engine.REVIEW_LOOP or (step.loop and step.round == step.max_rounds):
         lines.append(_at_the_cap(step))

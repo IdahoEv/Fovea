@@ -62,7 +62,7 @@ cycles:
 |---|---|
 | `fovea next` | Prints the pending steps; the first call snapshots the cycle |
 | `--done <step>` | Completes a pending step; repeating a completed one changes nothing |
-| `--done <step> --clean` | Leaves the innermost loop |
+| `--done <step> --clean` | Leaves the innermost loop; not accepted on a `review` step |
 | `--done <step> --significant` | On the last round, asks about remaining findings before moving on, unless `repair.else` is `defer` |
 | `--reset` | Snapshots the current config and starts over |
 

@@ -76,6 +76,8 @@ def advance(
             raise ValueError(f"step {step_id!r} is not pending; pending: {', '.join(found) or 'none'}")
         if clean and not step.loop:
             raise ValueError(f"--clean needs a step inside a loop; {step_id!r} is not")
+        if clean and step.kind == "review":
+            raise ValueError(f"--clean is not for a review step; finish the round's reviews first ({step_id!r})")
         own_loop = step.id if step.kind == engine.REVIEW_LOOP else ""
         if significant and not (step.loop or own_loop):
             raise ValueError(f"--significant needs a step inside a loop; {step_id!r} is not")

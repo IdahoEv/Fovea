@@ -287,3 +287,25 @@ def test_github_steps_print_a_runnable_poll_path(next_: Next) -> None:
         assert "CLAUDE_PLUGIN_ROOT" not in out
         [script] = re.findall(r"`(/[^`]+github-review-poll\.sh)`", out)
         assert Path(script).is_file()
+
+
+def test_a_clean_review_does_not_skip_the_rest_of_the_round(next_: Next) -> None:
+    user_config(
+        "cycles:\n  default:\n    - loop:\n        max_rounds: 2\n        steps:\n"
+        "          - parallel:\n              - review: local\n              - review: github\n"
+        "          - triage\n"
+    )
+
+    assert "--clean" not in next_()
+    assert "--clean is not for a review step" in next_("--done", "1.r1.1.1", "--clean", code=1)
+
+
+def test_the_github_poll_sign_off_and_alert_order(next_: Next) -> None:
+    interactive = reach(next_, "1", "2", "3", "4", "5")
+
+    assert "Exit 3 is reviewer sign-off" in interactive
+    assert "fovea phase --review G ok --session claude-n1" in interactive
+    user_config("reviews:\n  github:\n    unattended: true\n")
+    next_("--reset")
+    unattended = reach(next_, "1", "2", "3.t1.1", "4", "5")
+    assert "before the procedure raises its `--attn` request" in unattended
