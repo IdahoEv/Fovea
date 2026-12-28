@@ -79,7 +79,7 @@ By date of the PR's local review.
 ## Limits
 
 - The two middle periods are too small to compare recall.
-- Period is confounded with repo: the last one is all Fovea.
+- Period is confounded with repo: all but one valid finding in the last one is from Fovea.
 - Claim text survives for 48% of logged local findings before 11-18, 81–90% from 11-18 to 12-10, and 62% after. 21 PRs with none are excluded. On the 87 PRs with complete logged text, recall is 46 / 333 (14%).
 - From 11-23, candidate matches include raw reviewer output recovered from transcripts, which favors later recall.
 - 26 PRs with Copilot findings had no local review in the legacy log or transcripts and are excluded; Fovea's own log shows a local review for at least 4 of them.
@@ -93,6 +93,8 @@ Raw inputs and judgments stay local because they quote a private repo. With them
 
 ```bash
 python3 fetch.py --repo OWNER/NAME --since 2026-10-30 --until 2026-12-28 --out $DATA/github --dotfiles-lib $LIB
-python3 worklist.py --data $DATA --dotfiles-lib $LIB   # then judge into judgments.txt and local_themes.txt
+python3 worklist.py --data $DATA --dotfiles-lib $LIB   # then judge worklist.md into judgments.txt
+python3 report.py --data $DATA --dotfiles-lib $LIB --out . --repos $CHECKOUTS   # with no local_themes.txt, writes local_sample.md
+# code local_sample.md into local_themes.txt, one "<key> <theme code>" per line, then run again
 python3 report.py --data $DATA --dotfiles-lib $LIB --out . --repos $CHECKOUTS
 ```
