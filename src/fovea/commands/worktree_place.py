@@ -13,7 +13,7 @@ from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import explain_key
 from fovea.ui.names import surface_name
 
-_NAMING_KEYS = ("naming.worktree.template", "naming.worktree.form", "naming.branch.template")
+_NAMING_KEYS = ("naming.worktree.template", "naming.worktree.form", "naming.branch.template", "naming.base")
 
 
 def _settings(main: Path) -> SettingsContext:
@@ -36,8 +36,26 @@ def fovea_used(main: Path) -> bool:
     return any(paths.workstream_path(wt.path).is_file() for wt in git.list_worktrees(main, git_dirs=False))
 
 
+def _strip_affixes(branch: str, ctx: SettingsContext) -> str:
+    """The `{desc}` part of a branch that already follows the template, so it isn't decorated twice."""
+    for key in ("naming.worktree.template", "naming.branch.template"):
+        winner = explain_key(key, ctx)[0]
+        if winner is None or winner.layer == "D":
+            continue
+        prefix, found, suffix = str(winner.value).partition("{desc}")
+        wrapped = branch.startswith(prefix) and branch.endswith(suffix) and len(branch) > len(prefix + suffix)
+        return branch[len(prefix) : len(branch) - len(suffix)] if found and wrapped else branch
+    return branch
+
+
 def directory_name(main: Path, branch: str) -> str:
     """The sibling directory for `branch`: rendered from custom naming settings, else the branch itself."""
     ctx = _settings(main)
-    rendered = surface_name("worktree", NamingContext(slug=branch), ctx) if _custom_naming(ctx) else ""
-    return rendered or branch.replace("/", "-")
+    plain = branch.replace("/", "-")
+    if not _custom_naming(ctx):
+        return plain
+    rendered = surface_name("worktree", NamingContext(slug=_strip_affixes(branch, ctx)), ctx)
+    # A template that drops the branch name would send every branch to one directory.
+    if rendered == surface_name("worktree", NamingContext(slug=""), ctx):
+        return plain
+    return rendered or plain

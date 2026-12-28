@@ -36,36 +36,63 @@ def handle(args: argparse.Namespace, *, create: Create, remove: Remove) -> int:
 def _create(cwd: Path, name: str, create: Create) -> int:
     if not name:
         return runtime.fail("WorktreeCreate payload has no name")
-    try:
-        main = Path(git.main_worktree(cwd))
-    except git.NoMainCheckoutError:
-        if not git.toplevel(cwd):
-            raise
-        main = Path(git.toplevel(cwd))
-    if worktree_place.fovea_used(main):
+    main, can_lay_out = _main_checkout(cwd)
+    if can_lay_out and worktree_place.fovea_used(main):
+        taken = _taken_by(main, name)
+        if taken:
+            return runtime.fail(f"branch {name} is already checked out at {taken}; choose another name")
         target, seeded = create(main, name)
-        if target == main:
-            return runtime.fail(f"branch {name} is checked out in the main checkout {main}")
     else:
-        target, seeded = _claude_default(main, name)
+        target, seeded = _claude_default(main, name, cwd)
     for line in seeded:
         print(line, file=sys.stderr)
     print(target)
     return 0
 
 
-def _claude_default(main: Path, name: str) -> tuple[Path, list[str]]:
+def _main_checkout(cwd: Path) -> tuple[Path, bool]:
+    """The checkout to place the worktree from, and whether the sibling layout fits it."""
+    top = git.toplevel(cwd)
+    try:
+        main = Path(git.main_worktree(cwd))
+    except git.NoMainCheckoutError:
+        if not top:
+            raise
+        return Path(top), True
+    # A submodule's main entry is its git dir, which must not gain worktrees.
+    anchor = git.toplevel(main)
+    return (main, True) if anchor and Path(anchor).resolve() == main.resolve() else (Path(top), False)
+
+
+def _taken_by(main: Path, branch: str) -> str:
+    """A checkout holding `branch` that this hook must not hand to Claude, which may later remove it."""
+    held = next((w for w in git.list_worktrees(main, git_dirs=False) if w.branch == branch), None)
+    if held is None:
+        return ""
+    ours = main.parent / worktree_place.directory_name(main, branch)
+    path = Path(held.path)
+    reusable = not held.is_main and path.resolve() == ours.resolve() and path.is_dir()
+    return "" if reusable else held.path
+
+
+def _claude_default(main: Path, name: str, cwd: Path) -> tuple[Path, list[str]]:
     slug = name.replace("/", "+")
     target = main / ".claude" / "worktrees" / slug
-    if any(Path(w.path) == target.resolve() for w in git.list_worktrees(main, git_dirs=False)):
+    listed = git.list_worktrees(main, git_dirs=False)
+    if target.is_dir() and any(Path(w.path) == target.resolve() for w in listed):
         return target, []
     git.fetch(main)
-    try:
-        start = git.base_ref(main)
-    except git.BaseRefError:
-        start = "HEAD"
-    git.add_worktree(main, target, f"worktree-{slug}", start)
+    git.add_worktree(main, target, f"worktree-{slug}", _default_start(main, cwd))
     return target, _copy_included(main, target)
+
+
+def _default_start(main: Path, cwd: Path) -> str:
+    """Claude's choice: the remote default branch, else the session's current HEAD."""
+    try:
+        base = git.base_ref(main)
+    except git.BaseRefError:
+        base = ""
+    return base if base.startswith("origin/") else git.head_sha(cwd)
 
 
 def _copy_included(main: Path, target: Path) -> list[str]:

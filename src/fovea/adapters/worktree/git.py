@@ -319,8 +319,9 @@ def worktree_includes(cwd: str | Path) -> list[str]:
     named = [p for p in res.stdout.split("\0") if p]
     if not named:
         return []
-    ignored = _git(cwd, "-c", "core.quotePath=false", "check-ignore", "--", *named)
-    return ignored.stdout.splitlines()
+    # Intersected rather than passed to `check-ignore`: a large match set overflows argv.
+    ignored = set(_git(cwd, "ls-files", "-z", "--others", "--ignored", "--exclude-standard").stdout.split("\0"))
+    return [p for p in named if p in ignored]
 
 
 def delete_merged_branch(cwd: str | Path, branch: str) -> None:

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from conftest import git
+from conftest import git, make_repo
 from fovea import cli, hook
+from fovea.adapters import exec as ex
 
 
 def run_hook(
@@ -161,3 +164,92 @@ def test_both_events_are_registered_for_claude() -> None:
     hooks = json.loads((root / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     for event in ("WorktreeCreate", "WorktreeRemove"):
         assert hooks[event][0]["hooks"][0]["command"] == f"fovea-hook {event}"
+
+
+@pytest.mark.parametrize("held_at", ["mine", "deleted"])
+def test_create_never_adopts_a_checkout_it_would_not_have_made(
+    held_at: str, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project_config(repo)
+    held = repo.parent / ("mine" if held_at == "mine" else "topic")
+    git(repo, "worktree", "add", "-q", "-b", "topic", str(held))
+    if held_at == "deleted":
+        shutil.rmtree(held)
+    code, out, err = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")
+    assert code != 0 and out == "" and str(held) in err
+
+
+def test_create_reuses_the_worktree_it_made(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project_config(repo)
+    first = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[:2]
+    assert run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[:2] == first
+
+
+def test_create_elsewhere_fails_rather_than_report_a_deleted_worktree(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1]
+    shutil.rmtree(out.strip())
+    code, out, _ = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")
+    assert code != 0 and out == ""
+
+
+@pytest.mark.parametrize(
+    ("config", "branch", "directory"),
+    [
+        ('naming:\n  branch:\n    template: "work-{key}"\n', "one", "one"),
+        ('naming:\n  branch:\n    template: "me/{desc}"\n', "me/foo", "me-foo"),
+        ('naming:\n  worktree:\n    template: "wt-{desc}"\n', "wt-foo", "wt-foo"),
+        ('naming:\n  base: "wip {desc}"\n', "foo", "wip-foo"),
+    ],
+)
+def test_templates_keep_directories_distinct_and_undoubled(
+    config: str, branch: str, directory: str, repo: Path, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    user_config(tmp_path, config)
+    code, out, _ = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name=branch)
+    assert code == 0 and out == f"{repo.parent / directory}\n"
+
+
+def test_create_without_a_remote_branch_starts_from_the_current_head(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(repo, "switch", "-q", "-c", "dev")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "ahead")
+    out = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1]
+    assert git(Path(out.strip()), "rev-parse", "HEAD") == git(repo, "rev-parse", "dev")
+
+
+def test_a_submodules_worktree_stays_inside_the_submodule(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = make_repo(tmp_path / "lib-source", "acme/lib")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "lib")
+    user_config(tmp_path, 'naming:\n  worktree:\n    template: "wt-{desc}"\n')
+    code, out, _ = run_hook(monkeypatch, capsys, "create", cwd=str(repo / "lib"), name="topic")
+    target = repo / "lib" / ".claude" / "worktrees" / "topic"
+    assert code == 0 and out == f"{target}\n"
+    assert run_hook(monkeypatch, capsys, "remove", cwd=str(repo), worktree_path=str(target))[0] == 0
+    assert not target.exists()
+
+
+def test_included_files_are_not_passed_to_git_as_arguments(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / ".gitignore").write_text("cache/\n", encoding="utf-8")
+    (repo / ".worktreeinclude").write_text("cache/\n", encoding="utf-8")
+    (repo / "cache").mkdir()
+    (repo / "cache" / "a b.txt").write_text("x\n", encoding="utf-8")
+    real, seen = ex.run, []
+
+    def record(cmd: list[str], **kwargs: Any) -> ex.CommandResult:
+        seen.extend(cmd)
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(ex, "run", record)
+    out = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1]
+    assert (Path(out.strip()) / "cache" / "a b.txt").is_file()
+    assert "cache/a b.txt" not in seen

@@ -28,7 +28,8 @@ These rules apply to every Fovea command and kickoff. `fovea prompt` prints them
 
 ## Branches and worktrees
 
-- When the user asks for a new branch or worktree, create it with `fovea worktree add <branch>`, which places and names it per the project's settings. Never use `git worktree add`, `git checkout -b` or `git switch -c` for it. Claude Code's own worktree tool is also fine.
+- When the user asks for a new branch or worktree, create it with `fovea worktree add <branch>`: it starts from `origin/<default>`, uses the branch name as typed, and places the directory per the project's settings. It prints the path; do the branch's work there, using absolute paths. Claude Code's own worktree tool is also fine.
+- Don't use `git worktree add`, `git checkout -b` or `git switch -c` instead. The exception is `git switch -c` to put work already in this checkout (uncommitted or unpushed) on a branch, which a new worktree would leave behind.
 
 ## Agents other than Claude Code
 
