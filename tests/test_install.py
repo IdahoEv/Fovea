@@ -798,6 +798,35 @@ def test_relative_agy_dir_uninstalls_from_any_directory(
     assert not (elsewhere / "agycfg").exists()
 
 
+def test_the_herdr_header_mod_is_installed_with_the_modules_it_imports(
+    state_root: Path, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = tmp_path / "herdr-app"
+    app.mkdir()
+
+    install(capsys, dirs)
+
+    mod = app / "mods" / "fovea-header"
+    assert json.loads((mod / "mod.json").read_text(encoding="utf-8"))["place"] == "none"
+    for name in re.findall(r'from "\./([^"]+)"', (mod / "main.js").read_text(encoding="utf-8")):
+        assert (mod / name).is_file(), name
+    run(capsys, "uninstall")
+    assert not mod.exists()
+
+
+def test_a_persons_own_header_mod_is_left_alone(
+    state_root: Path, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mine = tmp_path / "herdr-app" / "mods" / "fovea-header" / "main.js"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("// mine\n", encoding="utf-8")
+
+    rc, out = install(capsys, dirs)
+
+    assert rc != 0 and "fovea-header" in out
+    assert mine.read_text(encoding="utf-8") == "// mine\n"
+
+
 def test_herdr_mods_are_installed_only_where_herdr_app_has_run(
     state_root: Path, dirs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

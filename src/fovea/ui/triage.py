@@ -212,12 +212,12 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
 
 
-def _read_note(row: Row, now: str) -> str:
+def read_note(row: Row, now: str) -> str:
     return f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
 
 
 def status_text(row: Row, now: str, *, brief: bool = False) -> str:
-    read = f" [{_read_note(row, now)}]" if row.stale else ""
+    read = f" [{read_note(row, now)}]" if row.stale else ""
     if row.status in LIVE_STATUSES and row.status_since:
         return f"{row.status} {age(row.status_since, now)}{read}"
     if row.last_activity and row.status in ("unknown", "ended") and not brief:
@@ -270,7 +270,7 @@ def status_note(row: Row, now: str, *, brief: bool = False) -> str:
     elif row.last_activity and row.status in ("unknown", "ended") and not brief:
         bits.append(f"({row.last_activity})")
     if row.stale:
-        bits.append(f"[{_read_note(row, now)}]")
+        bits.append(f"[{read_note(row, now)}]")
     return " ".join(bits)
 
 

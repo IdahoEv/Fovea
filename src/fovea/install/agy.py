@@ -48,6 +48,7 @@ ROUTINE_FOVEA_COMMANDS: tuple[str, ...] = (
     "panel",
     "jump",
     "footer",
+    "header",
 )
 
 

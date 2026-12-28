@@ -1,4 +1,4 @@
-"""herdr-app delivery: the Triage List panel and statusline mods, copied into the app's `mods/`."""
+"""herdr-app delivery: the Triage List panel, alert header and statusline mods, copied into the app's `mods/`."""
 
 from __future__ import annotations
 
@@ -12,8 +12,16 @@ MODS = {
         "glyph-workstream.svg", "glyph-standalone.svg", "glyph-helper.svg", "glyph-worktree.svg",
     ),
     "fovea-footer": ("mod.json", "main.js"),
+    "fovea-header": ("mod.json", "main.js"),
 }
-SHARED = (("fovea", "triage-panel.js"), ("fovea", "list-mode.js"))
+# A mod can't read another's code at run time, so each gets its own copy.
+SHARED = (
+    ("fovea", "js/triage-panel.js"),
+    ("fovea", "js/list-mode.js"),
+    ("fovea-header", "js/triage-panel.js"),
+    ("fovea-header", "herdr/fovea/front.js"),
+    ("fovea-header", "herdr/fovea/widgets.js"),
+)
 
 
 def config_dir(env: Mapping[str, str] | None = None) -> Path | None:
@@ -26,5 +34,5 @@ def config_dir(env: Mapping[str, str] | None = None) -> Path | None:
 
 def mod_files(clone: Path, directory: Path) -> list[tuple[Path, str]]:
     sources = [(mod, clone / "assets" / "herdr" / mod / name) for mod, names in MODS.items() for name in names]
-    sources += [(mod, clone / "assets" / "js" / name) for mod, name in SHARED]
+    sources += [(mod, clone / "assets" / path) for mod, path in SHARED]
     return [(directory / "mods" / mod / source.name, source.read_text(encoding="utf-8")) for mod, source in sources]

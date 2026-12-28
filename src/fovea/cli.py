@@ -57,6 +57,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "project-review-record": ("project_review_telemetry", "handle_record"),
     "project-review-report": ("project_review_telemetry", "handle_report"),
     "panel": ("panel", "handle"),
+    "header": ("panel", "handle"),
     "jump": ("panel", "handle"),
     "footer": ("panel", "handle"),
 }

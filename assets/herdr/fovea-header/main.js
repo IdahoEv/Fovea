@@ -1,0 +1,111 @@
+// The single most urgent alert, across the top of herdr. `fovea header` chooses it; this draws it.
+// Use it as a layout block about 44px tall; it draws nothing while nothing needs attention.
+import { View, div } from "gpui-kit";
+import { h_flex, TextView, v_flex } from "gpui-base";
+import { checking, exec, theme, window as appWindow } from "herdr";
+
+import { front } from "./front.js";
+import { detailHtml, TriagePanel } from "./triage-panel.js";
+import { button } from "./widgets.js";
+
+const READ_MS = 10000;
+const REFRESH_MS = 60000;
+
+export default class Header extends View {
+  init(_props, cx) {
+    this.panel = new TriagePanel((args) => exec("fovea", args, { timeout: 60000 }));
+    this.alert = null;
+    this.error = "";
+    this.noticeFor = "";
+    this.reading = false;
+    if (checking()) return;
+    this.keep(cx, READ_MS, (cx) => this.read(cx));
+    // Keeps PRs and other hosts current while no Triage List is open.
+    this.keep(cx, REFRESH_MS, () => this.panel.refreshDue());
+  }
+
+  keep(cx, ms, update) {
+    cx.timer.every(ms, (cx) => {
+      if (appWindow()?.visible !== false) cx.spawn(update);
+    });
+    cx.spawn(update);
+  }
+
+  async read(cx) {
+    if (this.reading) return;
+    this.reading = true;
+    try {
+      const result = await exec("fovea", ["header"], { timeout: 30000 });
+      if (result.code !== 0) throw new Error(result.stderr.trim() || "fovea header failed");
+      this.alert = JSON.parse(result.stdout).alert;
+      this.error = "";
+    } catch (e) {
+      this.alert = null;
+      this.error = String(e.message ?? e);
+    }
+    this.reading = false;
+    if (this.identity() !== this.noticeFor) this.panel.notice = null;
+    cx.notify();
+  }
+
+  identity() {
+    return this.alert ? `${this.alert.host}:${this.alert.session_id}` : "";
+  }
+
+  jump(cx) {
+    const alert = this.alert;
+    this.noticeFor = this.identity();
+    cx.spawn(async (cx) => {
+      const target = await this.panel.jump(alert);
+      if (target === null) return;
+      if (target.terminal || target.argv) front(target);
+      cx.notify();
+    });
+  }
+
+  // Shown when no terminal can safely be focused: why, then the command to run by hand.
+  fallback(t, { lines }) {
+    const command = lines.length > 1 ? lines.at(-1) : "";
+    const reason = (command ? lines.slice(0, -1) : lines).join("; ");
+    return h_flex()
+      .items_center()
+      .gap(8)
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .child(div().truncate().text_color(t.muted).child(reason))
+          .children(command ? [TextView.html("command", detailHtml([{ text: command }])).selectable(true)] : []),
+      )
+      .child(
+        button(t, "close", "× close", (cx) => {
+          this.panel.notice = null;
+          cx.notify();
+        }),
+      );
+  }
+
+  item(t) {
+    const { headline, detail, stale } = this.alert;
+    return v_flex()
+      .id("alert")
+      .cursor_pointer()
+      .on_click((_e, cx) => this.jump(cx))
+      .child(
+        h_flex()
+          .gap(6)
+          .child(div().flex_none().font_semibold().text_color(stale ? t.dim : t.blocked).child("[!]"))
+          .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(stale ? t.muted : t.foreground).child(headline)),
+      )
+      .child(div().truncate().text_size(11).text_color(stale ? t.dim : t.muted).child(detail));
+  }
+
+  render() {
+    const t = theme();
+    const root = v_flex().size_full().justify_center().px(12).text_size(13).overflow_hidden();
+    // A failed read must not look like "nothing needs you".
+    if (this.error) return root.child(div().truncate().text_size(11).text_color(t.dim).child(`Fovea: ${this.error}`));
+    if (!this.alert) return root;
+    return root.child(this.panel.notice ? this.fallback(t, this.panel.notice) : this.item(t));
+  }
+}
