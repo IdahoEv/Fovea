@@ -46,11 +46,14 @@ cycles:
 | list | Steps in order |
 | `parallel` | Steps that don't edit the worktree, run together |
 | `loop` | Repeats until no actionable findings remain or `max_rounds` is reached; asks if significant findings remain |
-| `per_ticket` | Repeats once for each ticket in a chain |
+| `per_ticket` | Repeats once for each ticket in a chain; a stalled ticket ends the chain with a draft PR for the completed ones |
 
 - To run local and GitHub review together, put both in `parallel` after `open-pr`.
 - To choose what gets repaired, set `repair: {auto: none, else: ask}`.
 - `cycles.chain` and `cycles.unattended` replace `chain.md` and `unattended.md`.
+- In a `review: github` loop, `repair` also commits, pushes, replies and re-requests review.
+- A disabled review is skipped. `config validate` rejects a cycle that omits a `required` one.
+- The current position is stored in the workstream record (ADR-0003).
 - Merging stays outside the cycle.
 
 ## Reviewers
@@ -81,7 +84,7 @@ These rules change ADR-0006:
 
 | Setting | Rule |
 |---|---|
-| `runners`, custom steps | User (U) and personal project (P) only, because they run commands and send code to model providers |
+| `runners`, `reviews.<name>.runners`, custom steps | User (U) and personal project (P) only, because they run commands and send code to model providers |
 | `cycles` | U and P beat the repo (R). R applies only where neither sets one |
 | `require` | Combined across layers |
 
@@ -93,6 +96,12 @@ These rules change ADR-0006:
 - Position tracking lets another agent resume mid-cycle. It reverses the roadmap's "not approved" on step tracking, and custom steps and model per reviewer move into M2.
 - `workflow.plan_approval` is removed. #215 drops `order` and keeps the round timeout and manager prompt.
 - Local and GitHub review, now two procedures, become one loop.
+
+## Open questions
+
+- Which of `reviews.<name>.{max_rounds,confirm_commits,unattended}` the cycle replaces, and which wins where both remain.
+- How an unattended chain combines `cycles.chain` and `cycles.unattended`; today's two prompts are both appended.
+- What a config change does to a cycle in progress, and whether `fovea next` replaces `fovea phase`.
 
 ## Rejected
 
