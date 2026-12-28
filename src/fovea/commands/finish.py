@@ -77,6 +77,7 @@ def finish_worktree(
     delete_remote: bool = False,
     prune_session_ids: tuple[str, ...] = (),
     prune_session_links: Mapping[str, str] | None = None,
+    pipeline_timeout: float = pipeline_lc.DEFAULT_TIMEOUT_SECONDS,
 ) -> shared.FinishResult:
     """Finish one worktree with a typed result, for CLI and batch cleanup callers."""
     env = env or runtime.lifecycle_env(worktree)
@@ -87,6 +88,7 @@ def finish_worktree(
         delete_remote=delete_remote,
         prune_session_ids=prune_session_ids,
         prune_session_links=prune_session_links,
+        pipeline_timeout=pipeline_timeout,
     )
     return finish_cleanup.run_scheduled(request, env) if cleanup else _finish(request, env)
 
@@ -136,7 +138,7 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
     if not base_worktree:
         return shared.hand_off("no-base-worktree", f"base branch {facts.base} has no worktree", [], reporter)
 
-    pipeline_stop = _wait_for_pipeline(worktree, facts, reporter)
+    pipeline_stop = _wait_for_pipeline(worktree, facts, reporter, timeout=request.pipeline_timeout)
     if pipeline_stop is not None:
         return pipeline_stop
 
@@ -188,24 +190,34 @@ def _finish(request: shared.FinishRequest, env: LifecycleEnv) -> shared.FinishRe
     return shared.FinishResult(EXIT_OK, removed=not worktree.exists())
 
 
+def _is_retryable_check_error(exc: BaseException) -> bool:
+    if isinstance(exc, (forge.RateLimited, subprocess.TimeoutExpired)):
+        return True
+    return isinstance(exc, forge.ForgeError) and isinstance(exc.__cause__, subprocess.TimeoutExpired)
+
+
 def _wait_for_pipeline(
     worktree: Path,
     facts: landing_lc.Facts,
     reporter: shared.Reporter,
     *,
     timeout: float = pipeline_lc.DEFAULT_TIMEOUT_SECONDS,
-    interval: float = pipeline_lc.DEFAULT_INTERVAL_SECONDS,
 ) -> shared.FinishResult | None:
     """Wait for the merge commit's base-branch checks to pass; return a stop or handoff result otherwise."""
     if facts.pr is None or not facts.pr.merge_commit:
         return None
     repo = git.repo_slug(worktree)
     sha = facts.pr.merge_commit
+    interval = pipeline_lc.DEFAULT_INTERVAL_SECONDS
     deadline = time.monotonic() + max(0.0, timeout)
     while True:
         try:
             checks = forge.commit_checks(repo, sha, cwd=str(worktree))
         except (forge.ForgeError, git.GitError, OSError, subprocess.SubprocessError, ValueError) as exc:
+            remaining = deadline - time.monotonic()
+            if _is_retryable_check_error(exc) and remaining > 0:
+                time.sleep(min(interval, remaining))
+                continue
             return shared.hand_off("checks-unreadable", str(exc), [], reporter)
         verdict = pipeline_lc.evaluate(checks)
         if verdict.status == pipeline_lc.PASSING:

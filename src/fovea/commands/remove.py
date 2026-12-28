@@ -144,6 +144,7 @@ def _finish(row: Row, args: argparse.Namespace, *, ticket_closed: bool = False) 
         result = finish_cmd.finish_worktree(
             Path(row.path), branch=args.branch, ticket_closed=args.ticket_closed or ticket_closed, env=env,
             session=args.session, tool=args.tool, reporter=finish_shared.Reporter(out, err),
+            pipeline_timeout=0.0,
         )
         return result.code
 

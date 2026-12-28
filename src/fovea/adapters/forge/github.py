@@ -121,20 +121,14 @@ def _checks(rollup: object) -> str:
     items = [i for i in rollup if isinstance(i, dict)] if isinstance(rollup, list) else []
     if not items:
         return "none"
-    failing = pending = unknown = False
-    for item in items:
-        if item.get("__typename") == "StatusContext":
-            state = str(item.get("state", "")).upper()
-            failing |= state in FAILED_STATES
-            pending |= state in PENDING_STATES
-            unknown |= state not in FAILED_STATES | PENDING_STATES | PASSING_STATES
-        else:
-            conclusion = str(item.get("conclusion", "") or "").upper()
-            completed = str(item.get("status", "")).upper() == "COMPLETED"
-            failing |= conclusion in FAILED_CONCLUSIONS
-            pending |= not completed
-            unknown |= completed and conclusion not in FAILED_CONCLUSIONS | PASSING_CONCLUSIONS
-    return "failing" if failing else "pending" if pending else "unknown" if unknown else "passing"
+    statuses = {
+        _status_context_state(item) if item.get("__typename") == "StatusContext" else _check_run_status(item)
+        for item in items
+    }
+    for status in ("failing", "pending", "unknown"):
+        if status in statuses:
+            return status
+    return "passing"
 
 
 def _approval(decision: object, latest_reviews: object) -> str:
@@ -481,9 +475,9 @@ def _status_context_state(item: dict[str, object]) -> str:
     return "passing" if state in PASSING_STATES else "unknown"
 
 
-def _gh_api_json(endpoint: str, *, run: Runner, cwd: str | None) -> dict[str, object]:
+def _gh_api_items(endpoint: str, key: str, *, run: Runner, cwd: str | None) -> list[dict[str, object]]:
     try:
-        res = run(["gh", "api", endpoint], cwd=cwd, timeout=STATUS_TIMEOUT)
+        res = run(["gh", "api", f"{endpoint}?per_page=100", "--paginate", "--slurp"], cwd=cwd, timeout=STATUS_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ForgeError(f"gh api {endpoint} failed: {exc}") from exc
     if res.returncode != 0:
@@ -491,13 +485,22 @@ def _gh_api_json(endpoint: str, *, run: Runner, cwd: str | None) -> dict[str, ob
         raise (RateLimited if RATE_LIMIT_RE.search(message) else ForgeError)(
             f"gh api {endpoint} failed: {message}"
         )
+    if not res.stdout.strip():
+        raise ForgeError(f"gh api {endpoint} returned empty output")
     try:
-        data = json.loads(res.stdout or "{}")
+        pages = json.loads(res.stdout)
     except json.JSONDecodeError as exc:
         raise ForgeError(f"gh api {endpoint} returned unreadable output: {exc}") from exc
-    if not isinstance(data, dict):
+    if not isinstance(pages, list):
         raise ForgeError(f"gh api {endpoint} returned unreadable output")
-    return data
+    items: list[dict[str, object]] = []
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get(key), list):
+            raise ForgeError(f"gh api {endpoint} returned unreadable output: missing {key}")
+        for item in page[key]:
+            if isinstance(item, dict):
+                items.append(item)
+    return items
 
 
 def commit_checks(
@@ -512,22 +515,12 @@ def commit_checks(
     if not target:
         raise ForgeError("could not determine the GitHub repository for commit checks")
     checks: list[CommitCheck] = []
-    runs_data = _gh_api_json(f"repos/{target}/commits/{sha}/check-runs", run=run, cwd=cwd)
-    raw_runs = runs_data.get("check_runs")
-    if isinstance(raw_runs, list):
-        for item in raw_runs:
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name", "") or "unnamed check")
-            url = str(item.get("html_url", "") or item.get("details_url", "") or "")
-            checks.append(CommitCheck(name=name, status=_check_run_status(item), url=url))
-    status_data = _gh_api_json(f"repos/{target}/commits/{sha}/status", run=run, cwd=cwd)
-    raw_statuses = status_data.get("statuses")
-    if isinstance(raw_statuses, list):
-        for item in raw_statuses:
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("context", "") or "unnamed status")
-            url = str(item.get("target_url", "") or "")
-            checks.append(CommitCheck(name=name, status=_status_context_state(item), url=url))
+    for item in _gh_api_items(f"repos/{target}/commits/{sha}/check-runs", "check_runs", run=run, cwd=cwd):
+        name = str(item.get("name", "") or "unnamed check")
+        url = str(item.get("html_url", "") or item.get("details_url", "") or "")
+        checks.append(CommitCheck(name=name, status=_check_run_status(item), url=url))
+    for item in _gh_api_items(f"repos/{target}/commits/{sha}/status", "statuses", run=run, cwd=cwd):
+        name = str(item.get("context", "") or "unnamed status")
+        url = str(item.get("target_url", "") or "")
+        checks.append(CommitCheck(name=name, status=_status_context_state(item), url=url))
     return checks

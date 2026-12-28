@@ -349,7 +349,7 @@ def _finish_candidate(
     }
     result = finish.finish_worktree(
         Path(candidate.path), branch=candidate.branch, env=env, delete_remote=delete_remote,
-        prune_session_ids=session_ids, prune_session_links=links,
+        prune_session_ids=session_ids, prune_session_links=links, pipeline_timeout=0.0,
     )
     if result.code != 0 and "handoff=sessions-running" in result.reason:
         tickets = workstream_lc.ticket_refs(candidate.record) if candidate.record else []
@@ -364,7 +364,7 @@ def _finish_candidate(
             return f"session {stopped} could not be stopped"
         result = finish.finish_worktree(
             Path(candidate.path), branch=candidate.branch, env=env, delete_remote=delete_remote,
-            prune_session_ids=session_ids, prune_session_links=links,
+            prune_session_ids=session_ids, prune_session_links=links, pipeline_timeout=0.0,
         )
     if result.code != 0:
         return result.reason or f"finish exited {result.code}"
