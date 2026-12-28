@@ -34,6 +34,9 @@ class SettingsContext:
     platform: str = sys.platform
 
 
+_NON_FLATTEN_KINDS = ("worktree_sync", "template_spec", "cycle")
+
+
 def _flatten_yaml_node(
     node: yaml.Node,
     loader: yaml.SafeLoader,
@@ -44,11 +47,11 @@ def _flatten_yaml_node(
     import yaml
 
     if isinstance(node, yaml.MappingNode):
-        # Stop flattening if prefix itself matches a leaf KeySpec that accepts a dict
-        # (such as worktree.sync.<path> or ui.templates.<screen>)
+        # Stop flattening if prefix itself matches a leaf KeySpec that accepts a dict or list
+        # (such as worktree.sync.<path>, ui.templates.<screen>, or cycles.<name>)
         if prefix:
             spec = match_key_spec(prefix)
-            if spec is not None and spec.kind in ("worktree_sync", "template_spec"):
+            if spec is not None and spec.kind in _NON_FLATTEN_KINDS:
                 values[prefix] = loader.construct_object(node, deep=True)
                 lines[prefix] = node.start_mark.line + 1
                 return
@@ -62,7 +65,7 @@ def _flatten_yaml_node(
             line_no = key_node.start_mark.line + 1
             if isinstance(val_node, yaml.MappingNode):
                 spec = match_key_spec(dotted)
-                if spec is not None and spec.kind in ("worktree_sync", "template_spec"):
+                if spec is not None and spec.kind in _NON_FLATTEN_KINDS:
                     values[dotted] = loader.construct_object(val_node, deep=True)
                     lines[dotted] = line_no
                 elif not val_node.value:
@@ -138,7 +141,7 @@ def flatten_dict_layer(
             dotted = f"{prefix}.{k}" if prefix else str(k)
             spec = match_key_spec(dotted)
             if isinstance(v, dict) and not (
-                spec is not None and spec.kind in ("worktree_sync", "template_spec")
+                spec is not None and spec.kind in _NON_FLATTEN_KINDS
             ):
                 if not v:
                     values[dotted] = {}
