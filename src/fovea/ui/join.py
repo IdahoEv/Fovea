@@ -117,6 +117,8 @@ def _process(others: Mapping[str, str]) -> Step:
             return True
         if terminal.tool == "opencode" and tuple(terminal.argv[1:]) == ("--session", native):
             return not _moved_on(session, terminal, others)
+        if terminal.tool == "codex" and tuple(terminal.argv[1:3]) == ("resume", native):
+            return not _moved_on(session, terminal, others)
         return not evidence.background and not evidence.shared and terminal.pid in evidence.pids
 
     return step

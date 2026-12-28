@@ -195,6 +195,16 @@ def handle(args: argparse.Namespace) -> int:
     out.append(source_line())
     if name == "kickoff":
         out.extend(_workstream_lines(directory))
+        if not record.get("workstream_id") and worktree is not None:
+            try:
+                ws = query.read_workstream(worktree)
+            except query.UnreadableRecord:
+                ws = None
+            if ws is not None:
+                out.append(
+                    f"action required: link as lead with `fovea takeover --here --session {record['id']}` "
+                    "before requesting plan approval"
+                )
     out.extend(notices)
     out += ["", assets.read_prompt("session-rules.md").strip()]
     try:

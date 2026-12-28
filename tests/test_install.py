@@ -844,8 +844,12 @@ def test_install_writes_sandbox_allowlist_and_uninstall_removes_only_its_entries
     roots = codex_data["sandbox_workspace_write"]["writable_roots"]
     assert roots == ["/mine", state, clone_git]
     assert "# mine" in (dirs["codex"] / "config.toml").read_text(encoding="utf-8")
+    from fovea.install import agy as agy_install
+
     grants = json.loads((dirs["agy"] / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
-    assert grants == [f"write_file({state}/**)", f"write_file({clone_git}/**)"]
+    expected = [f"write_file({state}/**)", f"write_file({clone_git}/**)", *agy_install.command_grants()]
+    assert grants == expected
+    assert "command(fovea merge)" not in grants
     config_grants = json.loads((dirs["agy"] / "config.json").read_text(encoding="utf-8"))["userSettings"][
         "globalPermissionGrants"
     ]["allow"]

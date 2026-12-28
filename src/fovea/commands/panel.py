@@ -68,7 +68,13 @@ def _local_target(ident: str) -> jump.Target | None:
     check = _state_check(locks)
     found = terminal_join.local_join(host.sessions, {}, check, tools=(str(session.get("tool", "")),), locks=locks)
     joins = {j["session_id"]: j for j in found.to_dicts()}
-    return jump.resolve(session, joins.get(str(session["id"])), resume=snapshot.resume_command, running=check(session))
+    shared = False
+    if session.get("tool") == "codex":
+        live = locks.codex().get(str(session.get("native_id", "")))
+        shared = bool(live and live.shared)
+    return jump.resolve(
+        session, joins.get(str(session["id"])), resume=snapshot.resume_command, running=check(session), shared=shared
+    )
 
 
 def _state_check(locks: AgentLocks) -> Callable[[Mapping[str, Any]], str]:

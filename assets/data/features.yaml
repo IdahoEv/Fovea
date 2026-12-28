@@ -17,7 +17,7 @@ background-wait:
   agents: [claude, agy]
   fallback: Say that the user must rerun the command when the background step finishes.
 session-launch:
-  agents: [claude, opencode]
+  agents: [claude, opencode, codex, agy]
   fallback: Print the worktree and kickoff paths for the user to start a session.
 plan-gate:
   agents: [claude]

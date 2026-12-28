@@ -42,7 +42,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     )
     start.add_argument(
         "--launcher", default="", choices=launch.LAUNCHER_CHOICES,
-        help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
+        help="bg, opencode[-terminal|-headless], codex[-herdr|-terminal], agy[-herdr|-terminal], or none (default: the caller's tool)",
     )
     start.add_argument("--permission-mode", default="plan", help="Claude launch permission mode (default: plan)")
     start.add_argument("--force", action="store_true", help="Launch even when the memory guard blocks")
@@ -54,7 +54,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     discuss.add_argument("about", nargs="?", default="", help="Short description")
     discuss.add_argument(
         "--launcher", default="", choices=launch.LAUNCHER_CHOICES,
-        help="bg, opencode, opencode-terminal, opencode-headless, or none (default: the caller's tool)",
+        help="bg, opencode[-terminal|-headless], codex[-herdr|-terminal], agy[-herdr|-terminal], or none (default: the caller's tool)",
     )
     discuss.add_argument("--force", action="store_true")
     runtime.add_session_args(discuss)
@@ -203,7 +203,7 @@ def handle_start(args: argparse.Namespace) -> int:
         )
     _print_launch(outcome, kickoff, worktree)
     if outcome.result.launcher_name == "none":
-        print("In that session, run `fovea takeover --here` to link it as the workstream lead.")
+        print(f"manual=cd {worktree} && fovea takeover --here --kickoff")
     return 0 if outcome.result.launched or outcome.result.launcher_name == "none" else 1
 
 

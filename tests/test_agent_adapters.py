@@ -519,7 +519,20 @@ def test_terminal_display_handles_a_worktree_path_with_a_space(tmp_path: Path) -
 
 
 def test_resume_line_never_shell_quotes_a_path_with_a_quote_or_backslash() -> None:
-    assert launch.LAUNCHER_CHOICES == ("", "bg", "opencode", "opencode-terminal", "opencode-headless", "none")
+    assert launch.LAUNCHER_CHOICES == (
+        "",
+        "bg",
+        "opencode",
+        "opencode-terminal",
+        "opencode-headless",
+        "codex",
+        "codex-herdr",
+        "codex-terminal",
+        "agy",
+        "agy-herdr",
+        "agy-terminal",
+        "none",
+    )
     assert launch.resume_line(Path("/tmp/plain"), "ses_x") == "cd /tmp/plain && opencode --session ses_x".replace(
         "cd ", "open=cd "
     )
@@ -614,9 +627,9 @@ def test_unknown_display_target_fails_clean(tmp_path: Path) -> None:
     def forbidden_spawn(argv: list[str], **kwargs: Any) -> Any:
         raise AssertionError(f"spawn called for unknown display: {argv}")
 
-    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display="herdr")
+    spec = LaunchSpec(tool="opencode", worktree=str(tmp_path), kickoff_path="k", display="bogus")
     result = display.open(spec, ["opencode"], run=forbidden_run, spawn=forbidden_spawn, env={})
-    assert not result.launched and "herdr" in result.message
+    assert not result.launched and "bogus" in result.message
 
 
 @pytest.fixture

@@ -119,6 +119,8 @@ class AgentSessionFacts:
 
 DISPLAY_HEADLESS = "headless"
 DISPLAY_TERMINAL = "terminal"
+DISPLAY_HERDR = "herdr"
+DISPLAY_NONE = "none"
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ from fovea.commands import runtime
 from fovea.lifecycle import attention, reviews
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import query
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
 
@@ -121,6 +122,16 @@ def handle(args: argparse.Namespace) -> int:
         if args.attn:
             if session_record is None:
                 return runtime.fail("--attn needs the calling session")
+            if args.cause == "plan-approval" and not session_record.get("workstream_id") and worktree is not None:
+                try:
+                    has_workstream = query.read_workstream(worktree) is not None
+                except query.UnreadableRecord:
+                    has_workstream = False
+                if has_workstream:
+                    return runtime.fail(
+                        f"session {session_record['id']} is unlinked; run "
+                        f"`fovea takeover --here --session {session_record['id']}` before requesting plan approval"
+                    )
             entry = attention.raise_session(
                 session_record["id"],
                 cause=args.cause,

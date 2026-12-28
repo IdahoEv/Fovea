@@ -9,7 +9,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from fovea.adapters.agent import opencode as opencode_agent
+from fovea.adapters.launcher import agy as agy_launcher
 from fovea.adapters.launcher import claude as claude_launcher
+from fovea.adapters.launcher import codex as codex_launcher
 from fovea.adapters.launcher import display as display_target
 from fovea.adapters.launcher import opencode as opencode_launcher
 from fovea.contracts import DISPLAY_TERMINAL, AgentSessionFacts, LaunchResult, LaunchSpec
@@ -22,6 +24,12 @@ LAUNCHER_TOOLS = {
     "opencode": "opencode",
     "opencode-terminal": "opencode",
     "opencode-headless": "opencode",
+    "codex": "codex",
+    "codex-herdr": "codex",
+    "codex-terminal": "codex",
+    "agy": "agy",
+    "agy-herdr": "agy",
+    "agy-terminal": "agy",
 }
 LAUNCHER_CHOICES = ("", *LAUNCHER_TOOLS, "none")
 
@@ -140,11 +148,14 @@ def launch_session(
         log_path=log_path,
         display=display_target.target_for(launcher),
     )
-    result = (
-        claude_launcher.launch(spec)
-        if tool == "claude"
-        else _confirmed(spec, opencode_launcher.launch(spec, display_target.open))
-    )
+    if tool == "claude":
+        result = claude_launcher.launch(spec)
+    elif tool == codex_launcher.TOOL:
+        result = codex_launcher.launch(spec, display_target.open)
+    elif tool == agy_launcher.TOOL:
+        result = agy_launcher.launch(spec, display_target.open)
+    else:
+        result = _confirmed(spec, opencode_launcher.launch(spec, display_target.open))
     if not result.launched and result.native_id:
         # The session may have linked itself via the pending launch while confirmation was
         # waiting on a session list that stayed unreadable; that is a launched session.
