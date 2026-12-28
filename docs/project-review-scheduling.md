@@ -10,13 +10,13 @@ Everything here is per machine. Set it up again on each host that runs the sched
 | --- | --- |
 | Claude Code, logged in (the review runs only on Claude Code) | `claude --version`, then `/status` in a session |
 | Fovea [installed](../README.md#install), and its plugin loaded in Claude Code | `claude plugin list` shows `fovea` |
-| `gh` logged in with read access to issues, plus write access if the run files tickets or opens a doc PR | `gh auth status` |
+| `gh` logged in with read access to issues, plus write access if the run files tickets | `gh auth status` |
 | `fovea`, `claude`, `gh` and `git` on the scheduler's `PATH` | schedulers don't read your shell profile |
-| A clone of the project that can `git fetch origin`, and `git push` if `doc-pr` is on, without prompting | `git fetch origin`, `git push --dry-run` |
+| A clone of the project that can `git fetch origin` without prompting | `git fetch origin` |
 | The overlay, unless the repo commits its own settings file | `fovea project-config find project-review.md` |
 | The machine is on and awake at run time | |
 
-Give the schedule its own clone, or one you rarely touch. The review reads `origin/<default>`, but settings and `file:` output come from the checkout it starts in. The run doesn't update that checkout: if the repo commits its settings or review-state docs, `git pull --ff-only` before runs, or they go stale.
+Give the schedule its own clone, or one you rarely touch. The review reads `origin/<default>`, but settings and `file:` output come from the checkout it starts in. The run doesn't update that checkout: if the repo commits its settings or review-state docs, `git pull --ff-only` before runs, or they go stale. Queued ticket closures are written to the `pending-actions` file in this clone and left uncommitted; if upstream changes that file, the pull can fail until you clear it.
 
 ## Stored prompt
 
@@ -48,7 +48,7 @@ Fill in what you want reviewed. Values left in `<...>` form count as unset.
 | Review state | The only paths a run may edit |
 | Delivery | Where the report goes |
 
-Start report-only, and turn actions on after reading a few reports.
+Start report-only, and turn actions on after reading a few reports. Leave `doc-pr` off for scheduled runs: it opens the PR with `fovea open-pr`, which fails in a clone with no Fovea workstream record.
 
 ## Delivery
 
