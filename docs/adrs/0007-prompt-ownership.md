@@ -28,7 +28,7 @@ Ported after M1a, outside the counts above: `/walkthrough`, Fovea-owned.
 
 - **`/tighten` and `executable_no-cd-write.py`:** `#289` and `fovea-roadmap.md` override `#288`'s initial inventory table — `/tighten` stays in dotfiles and the `cd`-plus-write Bash guard hook stays outside Fovea.
 - **Owner-only commands, agents, and voice:** `/research_codebase` (#290), `codebase-introducer`, `productivity-coach`, `test-generator`, `user_writing_voice.md`, `workflow/delivery.md`, and the personal derivative of `/workflow`.
-- **Personal `CLAUDE.md` / `AGENTS.md` and `terse-docs` rules:** bio, load greeting, explainer-subagent rule, doc/env notes, personal word budgets, Notion formatting rules, terminal tab hooks, permissions, and dotfiles' own repo reviewers/lenses (`dotfiles-safety`). Fovea ships no global or project instruction files and never edits or hides a user's `CLAUDE.md` or `AGENTS.md`.
+- **Personal `CLAUDE.md` / `AGENTS.md` and `terse-docs` rules:** bio, load greeting, explainer-subagent rule, doc/env notes, personal word budgets, Notion formatting rules, terminal tab hooks, permissions, and dotfiles' own repo lenses (`dotfiles-safety`). Fovea ships no global or project instruction files and never edits or hides a user's `CLAUDE.md` or `AGENTS.md`.
 
 ### What retires
 

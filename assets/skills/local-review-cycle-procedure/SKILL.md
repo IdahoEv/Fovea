@@ -18,7 +18,7 @@ Use the project's documented test commands. `FAST` is the quick suite; `FULL` is
 - Stop and report if the branch is the base/default branch or the tree is dirty (the implementing session must commit or resolve stray changes first). Do not rewrite history or force-update branches. If behind BASE, merge BASE into the branch and resolve conflicts before review.
 - Record the changed-file set from `git diff --name-only BASE...HEAD`. Stop if empty.
 - Run `FAST` as a baseline. Record pre-existing failures and compare later runs against them.
-- `<id>` in every `fovea phase` call is the kickoff's `Session:` value. Always run `fovea phase --plan-reviews --session <id>` then `fovea phase --review L 1 --session <id>`, before reviewer selection. At the start of each later round k, run `fovea phase --review L <k> --session <id>`. A `no workstream record` failure from any `fovea phase` call is expected outside a workstream: note it in the report and continue.
+- `<id>` in every `fovea phase` call is the kickoff's `Session:` value. Always run `fovea phase --plan-reviews --session <id>` then `fovea phase --review L 1 --session <id>`, before lens selection. At the start of each later round k, run `fovea phase --review L <k> --session <id>`. A `no workstream record` failure from any `fovea phase` call is expected outside a workstream: note it in the report and continue.
 
 ## 2. Discover and select lenses
 
