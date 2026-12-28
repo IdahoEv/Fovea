@@ -1,0 +1,13 @@
+theme,dismissed,sampled
+doc claim not checked,6,24
+docs or command contract drift,28,87
+error and failure paths,7,24
+"incomplete propagation, no consumer",9,28
+invocation and environment assumptions,5,16
+logic on edge input,17,39
+other,17,40
+prompt defect,8,25
+security,4,16
+stale generated manifest,1,2
+"state, concurrency, lifecycle",20,57
+test gaps,11,42
