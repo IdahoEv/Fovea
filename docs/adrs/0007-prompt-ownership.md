@@ -22,6 +22,8 @@ Fovea classifies every dotfiles prompt file or mixed-file section by `#288`'s fi
 | **Provider modules (B6)** | `assets/prompts/providers/tracker/{github,shortcut,github-mcp}.md`; `assets/prompts/providers/bot/{copilot,coderabbit}.md` | B6 assigns `copilot` and `coderabbit` bot provider modules to M1a alongside the tracker modules. |
 | **Kickoffs, templates & adapters** | `session-kickoff.md`, `start` kickoff blocks (`chain`, `sequence`, `unattended`, `personal_assets`), blank `governor.md` and `project-review.md` project templates, `assets/prompts/backends/{opencode,codex,agy}.md` | Mixed kickoff blocks strip provider/personal text and numerical caps per `#288`. |
 
+Ported after M1a, outside the counts above: `/walkthrough`, Fovea-owned.
+
 ### What stays personal in dotfiles
 
 - **`/tighten` and `executable_no-cd-write.py`:** `#289` and `fovea-roadmap.md` override `#288`'s initial inventory table — `/tighten` stays in dotfiles and the `cd`-plus-write Bash guard hook stays outside Fovea.

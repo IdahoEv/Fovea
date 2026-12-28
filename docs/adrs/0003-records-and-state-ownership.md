@@ -46,7 +46,7 @@ The dotfiles writer (`workstream.py`, behind `agent-phase.sh` and `open-pr.sh`) 
 
 ### Generated tags
 
-Tags follow [generated displays][schema-tags]: `PLAN`/`WIP`, review group (`L2✓ G2`), `PR`, `TALK`/`ITERATE`, and gray `DONE`, which replaces `MERGED`. `[L- G-]` no longer shows before a review starts.
+Tags follow [generated displays][schema-tags]: `PLAN`/`WIP`, review group (`L2✓ G2`), `PR`, `TALK`/`ITERATE`/`WALK`, and gray `DONE`, which replaces `MERGED`. `[L- G-]` no longer shows before a review starts.
 
 ## Consequences
 
