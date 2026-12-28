@@ -8,7 +8,7 @@ from typing import Any
 
 from fovea.ui import hidden as ui_hidden
 from fovea.ui import tags as tag_rules
-from fovea.ui.triage import GROUP_KEYS, outcome_text, status_text
+from fovea.ui.triage import GROUP_KEYS, group_title, outcome_text, status_text
 from fovea.ui.view import Row, age, remove_id
 
 
@@ -112,7 +112,7 @@ def model(
     ]
     groups: dict[str, list[Row]] = {}
     for row in (r for r in shown if not r.stale):
-        name = getattr(row, group_by) or f"(no {group_by})" if group_by in GROUP_KEYS else ""
+        name = group_title(row, group_by) if group_by in GROUP_KEYS else ""
         groups.setdefault(name, []).append(row)
     stale = [r for r in shown if r.stale]
     sections = [(name, False, members) for name, members in groups.items()]

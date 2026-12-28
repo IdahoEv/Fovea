@@ -72,7 +72,7 @@ def test_no_line_exceeds_the_width(snapshot: dict[str, Any], prs: dict[str, Any]
     assert max(len(line) for line in text.splitlines()) <= width
 
 
-@pytest.mark.parametrize("group_by", ["project", "host"])
+@pytest.mark.parametrize("group_by", ["project", "host", "agent", "kind"])
 @pytest.mark.parametrize("width", [20, 40])
 def test_grouped_headers_fit_the_width(snapshot: dict[str, Any], prs: dict[str, Any], group_by: str, width: int) -> None:
     text = triage.render_list(rows_of(snapshot, prs=prs), NOW, width=width, group_by=group_by, show_helpers=True)
@@ -147,6 +147,30 @@ def test_group_by_host_orders_groups_by_their_most_urgent_entry(snapshot: dict[s
     assert headers == ["4f1c2a9e (8)", "9b8a7c6d (1)"]
 
 
+def test_group_by_agent_counts_rows_names_missing_and_keeps_helpers_nested(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    old = second_host(snapshot)
+    old["read_at"] = "2026-12-11T11:45:00Z"
+    rows = rows_of(snapshot, old, prs=prs)
+    text = triage.render_list(rows, NOW, group_by="agent", show_helpers=True)
+    headers = [line for line in text.splitlines() if not line.startswith(" ")]
+    assert headers == ["opencode (2)", "claude (4)", "(no agent) (2)", "Stale (1)"]
+    assert all(line.startswith("    ↳") for line in text.splitlines() if "↳" in line)
+
+
+def test_group_by_kind_counts_rows_and_keeps_helpers_nested(
+    snapshot: dict[str, Any], prs: dict[str, Any]
+) -> None:
+    old = second_host(snapshot)
+    old["read_at"] = "2026-12-11T11:45:00Z"
+    rows = rows_of(snapshot, old, prs=prs)
+    text = triage.render_list(rows, NOW, group_by="kind", show_helpers=True)
+    headers = [line for line in text.splitlines() if not line.startswith(" ")]
+    assert headers == ["workstream (5)", "standalone (3)", "Stale (1)"]
+    assert all(line.startswith("    ↳") for line in text.splitlines() if "↳" in line)
+
+
 def test_snapshot_round_trips_to_host_state(snapshot: dict[str, Any]) -> None:
     host, running = triage.host_state(snapshot)
     assert len(host.sessions) == 9 and len(host.workstreams) == 5
@@ -184,7 +208,7 @@ def test_every_source_renders(
     assert_golden(golden, triage.render_list(rows_of(*every_source(snapshot), prs=prs), NOW, **options))
 
 
-@pytest.mark.parametrize("group_by", ["", "project", "host"])
+@pytest.mark.parametrize("group_by", ["", "project", "host", "agent", "kind"])
 @pytest.mark.parametrize("width", [40, 60, 100])
 def test_every_source_fits_the_width(
     snapshot: dict[str, Any], prs: dict[str, Any], group_by: str, width: int

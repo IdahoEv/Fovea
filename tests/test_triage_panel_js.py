@@ -31,8 +31,8 @@ def node(*args: str, stdin: str = "") -> str:
     return done.stdout
 
 
-def row(session: str, **extra: Any) -> Row:
-    return Row(kind="standalone", glyph="●", agent="claude", name=session, tags=(), status="idle", group=3,
+def row(session: str, *, kind: str = "standalone", agent: str = "claude", **extra: Any) -> Row:
+    return Row(kind=kind, glyph="●", agent=agent, name=session, tags=(), status="idle", group=3,
                session_id=session, **extra)
 
 
@@ -42,12 +42,17 @@ def test_the_module_behaves() -> None:
 
 def test_it_groups_and_filters_exactly_as_the_command_does() -> None:
     rows = [
-        row("b", project="acme/b", host="h1"), row("none", host="h2"), row("a", project="acme/a", host="h2"),
-        row("b2", project="acme/b"), row("old", project="acme/a", host="h1", stale=True, read_at=NOW),
+        row("b", project="acme/b", host="h1", agent="claude", kind="workstream"),
+        row("none", host="h2", agent="", kind="worktree"),
+        row("a", project="acme/a", host="h2", agent="codex", kind="standalone"),
+        row("b2", project="acme/b", agent="claude", kind="standalone"),
+        row("old", project="acme/a", host="h1", stale=True, read_at=NOW),
     ]
     filters = [
         {"group": g, "project": p, "host": h}
-        for g, p, h in itertools.product(("", "project", "host"), ("", "acme/a", "acme/b", "gone"), ("", "h1", "h2"))
+        for g, p, h in itertools.product(
+            ("", "project", "host", "agent", "kind"), ("", "acme/a", "acme/b", "gone"), ("", "h1", "h2")
+        )
     ]
     request = json.dumps({"data": panel.model(rows, NOW), "filters": filters})
 

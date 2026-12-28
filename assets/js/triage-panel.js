@@ -2,7 +2,7 @@
 // `read` is the fast local loop and `refresh` the slow network one; the UI only decides when each ticks.
 // The UI supplies `run(args)`, resolving to { code, stdout, stderr } of one `fovea` command.
 
-export const GROUPS = ["", "project", "host"];
+export const GROUPS = ["", "project", "host", "agent", "kind"];
 
 // A command the host never settles must not stop every later one.
 // Both outlast the UI's own command timeout, so a command that is only slow still lands.
@@ -10,6 +10,13 @@ const READ_DEADLINE_MS = 65_000;
 const REFRESH_DEADLINE_MS = 90_000;
 
 const next = (values, current) => values[(values.indexOf(current) + 1) % values.length];
+
+function groupTitle(entry, group) {
+  if (!group) return "";
+  const raw = String(entry[group] ?? "");
+  const value = group === "agent" ? raw.replace(/\?$/, "") : raw;
+  return value || `(no ${group})`;
+}
 
 // Mirrors `fovea panel --group-by --project --host`, so a click needs no new read.
 export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
@@ -21,7 +28,7 @@ export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
       stale.push(entry);
       continue;
     }
-    const title = group ? entry[group] || `(no ${group})` : "";
+    const title = groupTitle(entry, group);
     if (!groups.has(title)) groups.set(title, []);
     groups.get(title).push(entry);
   }
