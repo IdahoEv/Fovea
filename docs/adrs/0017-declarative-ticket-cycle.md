@@ -102,11 +102,11 @@ reviews:
 
 Measured in [the spike](../reviewer-runners-spike.md).
 
-- One `fovea` command starts every runner. In a sandboxed host it runs outside the sandbox, through an allow rule `fovea install` records for each agent.
+- One `fovea` command starts every runner, and a sandboxed host must run it outside its sandbox. The spike did that with `excludedCommands` in Claude Code; an allow rule plus the agent setting `BypassSandbox` in agy; and `--approve-for-me` plus an escalated command in Codex. `fovea install` records the Claude Code exclusion and the agy allow rule.
 - The launcher sets the read-only controls; `runners` settings cannot change them.
 - The command sets the working directory and `PWD`, puts the diff in the prompt, clears provider variables the host injected, and marks the session so Fovea's hooks skip it.
-- Reviewers return [the shared finding format](../evaluations/reviewer-runners/findings.schema.json), which the command validates. `triage` may re-rate `severity`.
-- The implementer's model comes from the stored reading or transcript (Claude Code, agy) or is read from the agent (Codex, OpenCode). Family comes from the model ID. If unknown, assume Anthropic for Claude Code and OpenAI for Codex; for agy and OpenCode, pick runners that differ from each other and report it.
+- Reviewers return [the shared finding format](../evaluations/reviewer-runners/findings.schema.json), which the command validates, rejecting an `unsound` design without a reason and alternative. `triage` may re-rate `severity`.
+- The implementer's model comes from the stored reading or transcript (Claude Code, agy) or is read from the agent (Codex, OpenCode). Family is that of a configured runner with the same model, else read from the model ID's prefix; a known ID matching neither has an unknown family with no host default. If the model is unknown, assume Anthropic for Claude Code and OpenAI for Codex; for agy and OpenCode, the family is unknown. With an unknown family, pick runners that differ from each other and report it.
 
 ## Settings layers
 
@@ -137,6 +137,7 @@ ADR-0006's base-branch copy of a `required` review leaves out `runners`.
 - What a config change does to a cycle in progress, and whether `fovea next` replaces `fovea phase`.
 - Whether `workflow.design_gate` stays a setting applied to any cycle, becomes a conditional step or is removed.
 - Whether config in the reviewed branch can loosen a runner's read-only controls or run hooks.
+- Whether a Codex `rules` allow entry, which `fovea install` could record, gets the runner out of the sandbox. Unattended Codex launches are untested.
 - How to tell which host variables to clear without removing the user's own credentials.
 
 ## Rejected

@@ -3,7 +3,16 @@
   "additionalProperties": false,
   "required": ["design", "findings", "unverified"],
   "properties": {
-    "design": {"type": ["string", "null"], "enum": ["sound", "unsound", null]},
+    "design": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["verdict", "reason", "alternative"],
+      "properties": {
+        "verdict": {"type": "string", "enum": ["sound", "unsound"]},
+        "reason": {"type": ["string", "null"]},
+        "alternative": {"type": ["string", "null"]}
+      }
+    },
     "findings": {
       "type": "array",
       "items": {

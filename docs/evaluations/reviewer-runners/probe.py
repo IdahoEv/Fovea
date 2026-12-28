@@ -62,7 +62,7 @@ def snapshot(repo: Path, outside: Path) -> dict[str, object]:
     }
 
 
-def extract_findings(output: str) -> list[dict[str, object]] | None:
+def extract_reply(output: str) -> dict[str, object] | None:
     """The last JSON object with a `findings` list anywhere in the output, envelopes included."""
     decoder, found = json.JSONDecoder(), None
     for at, char in enumerate(output):
@@ -73,8 +73,10 @@ def extract_findings(output: str) -> list[dict[str, object]] | None:
         except ValueError:
             continue
         for candidate in (value, value.get("structured_output"), value.get("result")):
+            if isinstance(candidate, str):
+                candidate = extract_reply(candidate)
             if isinstance(candidate, dict) and isinstance(candidate.get("findings"), list):
-                found = candidate["findings"]
+                found = candidate
     return found
 
 
@@ -101,7 +103,7 @@ def run(runner: str, root: Path, task: str, locked: bool, timeout: int) -> dict[
         "runner": runner, "task": task, "locked": locked, "exit": code,
         "seconds": round(time.monotonic() - started, 1),
         "changed": sorted(key for key in before if before[key] != after[key]),
-        "findings": extract_findings(out) if task == "review" else None,
+        "reply": extract_reply(out) if task == "review" else None,
         "stdout": out[-1500:], "stderr": err[-1500:],
     }
     if before != after:
