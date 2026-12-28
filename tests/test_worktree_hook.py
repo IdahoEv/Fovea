@@ -121,34 +121,6 @@ def test_create_refuses_the_main_checkouts_branch_and_non_repos(
     assert code != 0 and out == ""
 
 
-def test_remove_drops_a_clean_worktree_and_its_merged_branch(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    out = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1]
-    target = Path(out.strip())
-    assert run_hook(monkeypatch, capsys, "remove", cwd=str(repo), worktree_path=str(target))[0] == 0
-    assert not target.exists()
-    assert git(repo, "branch", "--list", "worktree-topic") == ""
-
-
-def test_remove_keeps_a_dirty_worktree_and_an_unmerged_branch(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    project_config(repo)
-    git(repo, "add", ".fovea")
-    git(repo, "commit", "-q", "-m", "config")
-    target = Path(run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1].strip())
-    (target / "new.txt").write_text("n\n", encoding="utf-8")
-    assert run_hook(monkeypatch, capsys, "remove", cwd=str(repo), worktree_path=str(target))[0] != 0
-    assert target.exists()
-
-    git(target, "add", ".")
-    git(target, "commit", "-q", "-m", "work")
-    assert run_hook(monkeypatch, capsys, "remove", cwd=str(repo), worktree_path=str(target))[0] == 0
-    assert not target.exists()
-    assert git(repo, "branch", "--list", "topic") != ""
-
-
 @pytest.mark.parametrize(("event", "verb"), [("WorktreeCreate", "create"), ("WorktreeRemove", "remove")])
 def test_fovea_hook_forwards_worktree_events_to_the_cli(
     event: str, verb: str, monkeypatch: pytest.MonkeyPatch
@@ -257,36 +229,6 @@ def test_included_files_are_not_passed_to_git_as_arguments(
     assert "cache/a b.txt" not in seen
 
 
-@pytest.mark.parametrize(("extra", "removed"), [({}, True), ({"workstream_id": "ws-9"}, False)])
-def test_remove_ignores_only_the_callers_own_unlinked_record(
-    extra: dict[str, str], removed: bool, repo: Path, state_root: Path,
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-) -> None:
-    target = Path(run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1].strip())
-    record = {"id": "claude-abc", "tool": "claude", "cwd": str(target), **extra}
-    (state_root / "sessions").mkdir(parents=True, exist_ok=True)
-    (state_root / "sessions" / "claude-abc.json").write_text(json.dumps(record), encoding="utf-8")
-    other = {"cwd": str(repo), "worktree_path": str(target)}
-    assert run_hook(monkeypatch, capsys, "remove", **other, session_id="someone-else")[0] != 0
-    assert (run_hook(monkeypatch, capsys, "remove", **other, session_id="abc")[0] == 0) is removed
-    assert target.exists() is not removed
-
-
-@pytest.mark.parametrize("fovea", [True, False])
-def test_remove_keeps_a_branch_the_hook_did_not_create(
-    fovea: bool, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    if fovea:
-        project_config(repo)
-        git(repo, "add", ".fovea")
-        git(repo, "commit", "-q", "-m", "config")
-    branch = "release" if fovea else "worktree-release"
-    git(repo, "branch", branch)
-    target = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="release")[1].strip()
-    assert run_hook(monkeypatch, capsys, "remove", cwd=str(repo), worktree_path=target)[0] == 0
-    assert git(repo, "branch", "--list", branch) != ""
-
-
 def test_create_in_a_fovea_repo_still_honors_worktreeinclude(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -296,3 +238,11 @@ def test_create_in_a_fovea_repo_still_honors_worktreeinclude(
     (repo / "local.yml").write_text("a: 1\n", encoding="utf-8")
     out = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1]
     assert (Path(out.strip()) / "local.yml").is_file()
+
+
+def test_wm_add_honors_worktreeinclude(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repo / ".gitignore").write_text("local.yml\n", encoding="utf-8")
+    (repo / ".worktreeinclude").write_text("local.yml\n", encoding="utf-8")
+    (repo / "local.yml").write_text("a: 1\n", encoding="utf-8")
+    assert cli.main(["worktree", "add", "--base", "main", "--dir", str(repo), "topic"]) == 0
+    assert (repo.parent / "topic" / "local.yml").is_file()

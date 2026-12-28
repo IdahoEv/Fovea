@@ -101,7 +101,7 @@ def create(directory: Path, branch: str, *, name: str = "", base: str = "") -> t
     target = main.parent / (name or worktree_place.directory_name(main, branch))
     git.add_worktree(main, target, branch, start_point)
     paths.clear_worktree_state(target)
-    return target, seed(main, target, rules)
+    return target, [*seed(main, target, rules), *worktree_place.copy_included(main, target)]
 
 
 def handle(args: argparse.Namespace) -> int:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -46,7 +46,6 @@ def _create(cwd: Path, name: str, create: Create) -> int:
             return runtime.fail(f"branch {name} is already checked out at {taken}; choose another name")
         new = not git.branch_exists(main, name)
         target, seeded = create(main, name)
-        seeded = [*seeded, *_copy_included(main, target)]
         if new:
             git.mark_hook_branch(main, name)
     else:
@@ -94,7 +93,7 @@ def _claude_default(main: Path, name: str, cwd: Path) -> tuple[Path, list[str]]:
     git.add_worktree(main, target, branch, _default_start(main, cwd))
     if new:
         git.mark_hook_branch(main, branch)
-    return target, _copy_included(main, target)
+    return target, worktree_place.copy_included(main, target)
 
 
 def _default_start(main: Path, cwd: Path) -> str:
@@ -106,15 +105,12 @@ def _default_start(main: Path, cwd: Path) -> str:
     return base if base.startswith("origin/") else git.head_sha(cwd)
 
 
-def _copy_included(main: Path, target: Path) -> list[str]:
-    done: list[str] = []
-    for rel in git.worktree_includes(main):
-        if rel.startswith(".claude/worktrees/") or (target / rel).exists():
-            continue
-        (target / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(main / rel, target / rel, follow_symlinks=False)
-        done.append(f"copy: {rel}")
-    return done
+def _seeded_links(main: Path, path: Path) -> list[str]:
+    """Untracked links into the main checkout. An ignore pattern like `.claude/` misses a link, so git
+    counts our own seeding as dirt. Empty when anything else has changed."""
+    changed = git.changed_paths(path) or []
+    links = [rel for rel in changed if (path / rel).is_symlink() and (path / rel).readlink() == main / rel]
+    return links if len(links) == len(changed) else []
 
 
 def _remove(path: Path, caller: str, remove: Remove) -> int:
@@ -123,7 +119,15 @@ def _remove(path: Path, caller: str, remove: Remove) -> int:
     worktrees = git.list_worktrees(path, git_dirs=False)
     main = Path(next((w for w in worktrees if w.is_main), worktrees[0]).path)
     branch = git.current_branch(path)
-    code = remove(main, path.resolve(), caller)
+    links = _seeded_links(main, path)
+    for rel in links:
+        (path / rel).unlink()
+    try:
+        code = remove(main, path.resolve(), caller)
+    finally:
+        if path.is_dir():
+            for rel in links:
+                os.symlink(main / rel, path / rel)
     if code == 0 and branch:
         git.delete_hook_branch(main, branch)
     return code

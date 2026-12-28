@@ -1,8 +1,9 @@
-"""Where a new worktree goes: whether Fovea lays this repo out, and what the directory is called."""
+"""Where a new worktree goes, what its directory is called, and which included files it gets."""
 
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 
 from fovea.adapters.worktree import git
@@ -71,3 +72,14 @@ def directory_name(main: Path, branch: str) -> str:
     if rendered == surface_name("worktree", NamingContext(slug=""), ctx):
         return plain
     return rendered or plain
+
+
+def copy_included(main: Path, target: Path) -> list[str]:
+    done: list[str] = []
+    for rel in git.worktree_includes(main):
+        if rel.startswith(".claude/worktrees/") or (target / rel).exists():
+            continue
+        (target / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(main / rel, target / rel, follow_symlinks=False)
+        done.append(f"copy: {rel}")
+    return done
