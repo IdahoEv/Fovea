@@ -26,6 +26,11 @@ These rules apply to every Fovea command and kickoff. `fovea prompt` prints them
 - Emit tables at the top level of a reply, never inside a blockquote or code fence, where they show as raw markdown. Question text (`AskUserQuestion` and equivalents) doesn't render tables: use one short line per item there.
 - A subagent never asks the user. It ends its report with the full self-contained question; the session that started it asks (after the `--attn` call above), then resumes it with the answer.
 
+## Branches and worktrees
+
+- When the user asks for a new branch or worktree, create it with `fovea worktree add <branch>`: a new branch starts from `origin/<default>` under the name as typed, and the directory follows the project's settings. For a branch that exists only on the remote, add `--base origin/<branch>`. It prints the path; do the branch's work there, using absolute paths.
+- Don't use `git worktree add`, `git checkout -b` or `git switch -c` instead. The exception is `git switch -c` to put work already in this checkout (uncommitted or unpushed) on a branch, which a new worktree would leave behind.
+
 ## Agents other than Claude Code
 
 - Commands are written for Claude Code. On another agent, its backend adapter (printed below the settings) maps each Claude construct (skills, `fovea:<agent>` subagents, `AskUserQuestion`, `${CLAUDE_PLUGIN_ROOT}`) to that agent's equivalent. Follow the adapter's run protocol where it has one, then its construct map.

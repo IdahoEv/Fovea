@@ -315,6 +315,30 @@ def remove_worktree(cwd: str | Path, path: str | Path, *, force: bool = False) -
         raise GitError(f"git worktree remove failed: {res.stderr.strip()}")
 
 
+def worktree_includes(cwd: str | Path) -> list[str]:
+    """Ignored, untracked files that `.worktreeinclude` names."""
+    if not (Path(cwd) / ".worktreeinclude").is_file():
+        return []
+    res = _git(cwd, "ls-files", "-z", "--others", "--ignored", "--exclude-from=.worktreeinclude")
+    named = [p for p in res.stdout.split("\0") if p]
+    if not named:
+        return []
+    # Intersected rather than passed to `check-ignore`: a large match set overflows argv.
+    ignored = set(_git(cwd, "ls-files", "-z", "--others", "--ignored", "--exclude-standard").stdout.split("\0"))
+    return [p for p in named if p in ignored]
+
+
+def mark_hook_branch(cwd: str | Path, branch: str) -> None:
+    """Git drops this setting along with the branch, so the mark cannot outlive it."""
+    _git(cwd, "config", f"branch.{branch}.foveahook", "true")
+
+
+def delete_hook_branch(cwd: str | Path, branch: str) -> None:
+    """Delete `branch` only if a hook created it and git considers it merged."""
+    if _git_out(cwd, "config", "--get", f"branch.{branch}.foveahook") == "true":
+        _git(cwd, "branch", "-d", branch)
+
+
 def push(cwd: str | Path, branch: str, remote: str = "origin") -> None:
     res = _git(cwd, "push", "--set-upstream", remote, f"HEAD:refs/heads/{branch}")
     if res.returncode != 0:

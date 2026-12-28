@@ -11,7 +11,7 @@ from typing import Any
 
 from fovea.adapters.worktree import git
 from fovea.adapters.worktree import landing as probes
-from fovea.commands import prune, runtime
+from fovea.commands import prune, runtime, worktree_hook, worktree_place
 from fovea.commands import worktree_cleanup as cleanup
 from fovea.commands import worktree_guard as guard
 from fovea.lifecycle import close as close_lc
@@ -27,7 +27,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     sub = p.add_subparsers(dest="worktree_cmd", required=True)
     add = sub.add_parser("add", help="Create a worktree and branch beside the main checkout")
     add.add_argument("branch")
-    add.add_argument("--name", default="", help="Directory name (default: the branch name)")
+    add.add_argument("--name", default="", help="Directory name (default: from naming.worktree.*, else the branch)")
     add.add_argument("--base", default="", help="Start point (default: origin/<default branch>)")
     add.add_argument("--dir", default=".")
     lst = sub.add_parser("list", help="List worktrees")
@@ -44,6 +44,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     mode.add_argument("--cleanup", action="store_true", help="Remove and close the worktree's Fovea records and sessions")
     rm.add_argument("--dir", default=".")
     prune.register(sub)
+    worktree_hook.register(sub)
 
 
 def sync_rules(main: Path) -> dict[str, Any]:
@@ -97,17 +98,23 @@ def create(directory: Path, branch: str, *, name: str = "", base: str = "") -> t
     start_point = base or git.base_ref(main)
     # Settings read the base ref too; resolve them first so a failure can't strand a new worktree.
     rules = sync_rules(main)
-    target = main.parent / (name or branch.replace("/", "-"))
+    target = main.parent / (name or worktree_place.directory_name(main, branch))
     git.add_worktree(main, target, branch, start_point)
     paths.clear_worktree_state(target)
-    return target, seed(main, target, rules)
+    return target, [*seed(main, target, rules), *worktree_place.copy_included(main, target)]
 
 
 def handle(args: argparse.Namespace) -> int:
-    directory = Path(args.dir).resolve()
+    directory = Path(getattr(args, "dir", ".")).resolve()
     try:
         if args.worktree_cmd == "prune":
             return prune.handle(args)
+        if args.worktree_cmd == "hook":
+            return worktree_hook.handle(
+                args,
+                create=create,
+                remove=lambda main, path, own: _remove(main, path, force=False, cleanup_mode=False, own_session=own),
+            )
         if args.worktree_cmd == "add":
             path, seeded = create(directory, args.branch, name=args.name, base=args.base)
             for line in seeded:
@@ -134,11 +141,13 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail(str(exc))
 
 
-def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> int:
+def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool, own_session: str = "") -> int:
     main = git.main_worktree(directory)
     env = runtime.lifecycle_env(directory)
     host = query.load_host(env.state_root)
-    attached = guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root)
+    attached = guard.without_caller(
+        guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root), own_session
+    )
     locked = {Path(item).resolve() for item in probes.locked_paths(main)}
     changed = git.changed_paths(path) if path.is_dir() else None
     guards = guard.collect_guards(attached, changed=changed, locked=path.resolve() in locked)
@@ -330,8 +339,9 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
             f"refusing to remove {path}", guards,
             hint="stop sessions or run `fovea finish`/`fovea drop`, or use --cleanup to close Fovea state or --force to remove it anyway",
         )
-    fresh = guard.inspect_attachments(
-        path, query.load_host(env.state_root), runtime.running_check(), root=env.state_root
+    fresh = guard.without_caller(
+        guard.inspect_attachments(path, query.load_host(env.state_root), runtime.running_check(), root=env.state_root),
+        own_session,
     )
     if fresh.has_workstream or fresh.sessions:
         return runtime.fail(f"Fovea state appeared in {path} since the check; re-run the command")
