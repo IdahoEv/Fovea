@@ -49,9 +49,18 @@ def world(state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     return {"repo": repo, "tmp": tmp_path, "gh_state": tmp_path / "gh-state.json"}
 
 
+_HOST_SESSION_ENV = (
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "OPENCODE_SESSION_ID",
+)
+
+
 def fovea(*args: str, cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
+    clean = {k: v for k, v in os.environ.items() if k not in _HOST_SESSION_ENV}
     res = subprocess.run(
-        [*FOVEA, *args], cwd=cwd, env={**os.environ, **(env or {})}, capture_output=True, text=True, timeout=180
+        [*FOVEA, *args], cwd=cwd, env={**clean, **(env or {})}, capture_output=True, text=True, timeout=180
     )
     return res.returncode, res.stdout + res.stderr
 

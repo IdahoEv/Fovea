@@ -3,7 +3,6 @@ name: project-lens-ticket-triage
 use_when: periodic project review.
 description: Periodic ticket-triage lens — duplicates, ticket-state consistency, tech-debt priority, work clusters. Read-only; proposes actions, never edits a ticket.
 tools: Read, Glob, Grep, Bash
-model: sonnet
 skills:
   - project-lens-contract
 ---

@@ -3,7 +3,6 @@ name: project-lens-architecture
 use_when: periodic project review.
 description: Periodic project-review lens for architectural soundness of a default-branch snapshot — boundary rules, duplicated concepts, unadopted patterns. Read-only.
 tools: Read, Glob, Grep, Bash
-model: sonnet
 skills:
   - project-lens-contract
 ---

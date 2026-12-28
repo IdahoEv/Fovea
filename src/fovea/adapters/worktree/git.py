@@ -616,7 +616,12 @@ def abort_operation(cwd: str | Path, method: str) -> ex.CommandResult:
 def finish_operation(cwd: str | Path, method: str) -> ex.CommandResult:
     if method == "merge":
         return _git(cwd, "commit", "--no-edit")
-    return _git(cwd, "-c", "core.editor=true", "rebase", "--continue")
+    # GIT_EDITOR overrides core.editor (agent shells commonly set GIT_EDITOR=false).
+    return ex.run(
+        ["git", "-c", "core.editor=true", "rebase", "--continue"],
+        cwd=str(cwd),
+        env={**os.environ, "GIT_EDITOR": "true"},
+    )
 
 
 def short_head(cwd: str | Path) -> str:

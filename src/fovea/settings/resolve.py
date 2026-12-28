@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Any
 
 from fovea.contracts import CheckRequirement, ConfigIssue, SettingProvenance
@@ -20,6 +21,24 @@ from fovea.settings.schema import (
 _REVIEW_KEY_RE = re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$")
 _COND_KEY_RE = re.compile(r"^merge\.conditions\.(checks|approval|clean)\.required$")
 _CYCLE_LAYER_RANK = {"D": 0, "R": 1, "R (base branch)": 1, "U": 2, "P": 3, "W": 4, "flag": 5}
+
+
+def _is_combined_list_key(key: str) -> bool:
+    m = _REVIEW_KEY_RE.match(key)
+    return bool(m and m.group(2) == "require")
+
+
+def _combine_lists(chain: list[SettingProvenance]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for prov in chain:
+        if not isinstance(prov.value, list):
+            continue
+        for item in prov.value:
+            if isinstance(item, str) and item not in seen:
+                seen.add(item)
+                merged.append(item)
+    return merged
 
 
 def _is_required_check_key(key: str) -> bool:
@@ -60,6 +79,8 @@ def _base_branch_protected_entries(
         if src:
             protected_source_reviewer.add((src, rev))
         for key, val in base_layer.values.items():
+            if key == f"{prefix}runners":
+                continue
             if key.startswith(prefix):
                 protected[key] = SettingProvenance(
                     key=key,
@@ -222,12 +243,18 @@ def resolve(key: str, ctx: SettingsContext, default: Any = None) -> Any:
     chain = history.get(key)
     if not chain:
         return default
+    if _is_combined_list_key(key):
+        return _combine_lists(chain)
     return chain[-1].value
 
 
 def resolve_all(ctx: SettingsContext) -> dict[str, Any]:
     history = _effective_chain(ctx)
-    out = {k: v[-1].value for k, v in history.items() if v}
+    out = {
+        k: _combine_lists(v) if _is_combined_list_key(k) else v[-1].value
+        for k, v in history.items()
+        if v
+    }
     if "launch.launcher" not in out:
         out["launch.launcher"] = resolve_launcher(ctx, history).value
     return out
@@ -242,6 +269,8 @@ def explain_key(key: str, ctx: SettingsContext) -> tuple[SettingProvenance | Non
     if not chain:
         return None, ()
     winner = chain[-1]
+    if _is_combined_list_key(key):
+        winner = replace(winner, value=_combine_lists(chain))
     overridden = tuple(reversed(chain[:-1]))
     return winner, overridden
 

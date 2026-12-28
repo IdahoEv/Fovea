@@ -3,7 +3,6 @@ name: project-lens-plan
 use_when: periodic project review.
 description: Periodic project-review lens for plan compatibility of a default-branch snapshot — scope divergence, forward risk against open milestones and epics, headroom against stated targets, short-term shortcuts. Read-only.
 tools: Read, Glob, Grep, Bash
-model: sonnet
 skills:
   - project-lens-contract
 ---

@@ -96,6 +96,7 @@ def plan(
     state_root: Path | None = None,
     repo_git_dirs: Sequence[str] = (),
     agy_cli_dir: Path | None = None,
+    claude_settings_path: Path | None = None,
     reconcile_repos: bool = True,
 ) -> list[Action]:
     actions: list[Action] = []
@@ -157,6 +158,13 @@ def plan(
             Action(
                 "json-roots", str(agy.config_path(agy_dir)),
                 key="userSettings.globalPermissionGrants.allow", value=grants, reconcile=reconcile_repos,
+            )
+        )
+    if claude_settings_path is not None:
+        actions.append(
+            Action(
+                "json-roots", str(claude_settings_path),
+                key="sandbox.excludedCommands", value=["fovea run-reviewer"], reconcile=False,
             )
         )
     return actions
@@ -399,7 +407,7 @@ def _grant_present(text: str, dotted: str, value: str) -> bool:
 def _allowlist_values(text: str, action: Action) -> tuple[list[str], list[str], list[str]]:
     """Planned values, values safe to add, and rejection messages for absent ungrantable values."""
     values = [str(v) for v in action.value]
-    if action.kind != "json-roots":
+    if action.kind != "json-roots" or action.key == "sandbox.excludedCommands":
         return values, values, []
     desired: list[str] = []
     addable: list[str] = []

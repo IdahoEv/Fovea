@@ -13,7 +13,7 @@ from typing import Any, TextIO
 from fovea.adapters.agent import agy, claude, codex, detect
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention, projects, subagent
+from fovea.lifecycle import attention, projects, review_runners, subagent
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
 from fovea.lifecycle.session_title import current_title
@@ -227,6 +227,10 @@ def main(
         print(f"fovea-hook: unknown event {args.event!r}", file=sys.stderr)
         return 0
     environ = os.environ if os_env is None else os_env
+    if environ.get(review_runners.RUNNER_ENV_MARKER):
+        if args.tool == agy.TOOL:
+            print("{}")
+        return 0
     payload = claude.parse_hook_payload((stdin or sys.stdin).read())
     try:
         cwd = agy.payload_cwd(payload) if args.tool == agy.TOOL else str(payload.get("cwd") or os.getcwd())

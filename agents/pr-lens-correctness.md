@@ -3,7 +3,6 @@ name: pr-lens-correctness
 use_when: the diff changes non-trivial behavior, logic, or tests, or adds or edits a design or spec document that makes factual claims about the code.
 description: Reviews a branch diff for ticket compliance, behavioral correctness, edge cases, and test adequacy. Read-only.
 tools: Read, Glob, Grep, Bash
-model: sonnet
 skills:
   - pr-lens-contract
 ---

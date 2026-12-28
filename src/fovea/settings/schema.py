@@ -13,6 +13,8 @@ VALID_SURFACES = ("branch", "worktree", "session", "pr", "commit")
 VALID_FORMS = ("kebab", "words", "Title", "snake")
 VALID_REVIEW_SOURCES = ("local", "github", "human")
 VALID_REVIEW_TRIGGERS = ("open", "push", "request")
+VALID_REVIEW_SPLITS = ("lens", "model")
+VALID_RUNNER_LAUNCHERS = ("claude", "codex", "opencode", "agy")
 VALID_MERGE_CONDITIONS = ("checks", "approval", "clean")
 VALID_COLORS = ("red", "green", "blue", "yellow", "magenta", "cyan", "orange", "purple")
 VALID_TRACKER_PROVIDERS = ("github", "shortcut", "github-mcp")
@@ -101,6 +103,13 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.request$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.confirm_commits$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.unattended$"), _layers("URPW"), "bool"),
+    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.runners$"), _layers("UP"), "str_list"),
+    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.pick$"), _layers("URPW"), "int_ge_1"),
+    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.split$"), _layers("URPW"), "enum", VALID_REVIEW_SPLITS),
+    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.require$"), _layers("URPW"), "str_list"),
+    KeySpec(re.compile(r"^runners\.([A-Za-z0-9_-]+)\.launcher$"), _layers("UP"), "enum", VALID_RUNNER_LAUNCHERS),
+    KeySpec(re.compile(r"^runners\.([A-Za-z0-9_-]+)\.model$"), _layers("UP"), "str"),
+    KeySpec(re.compile(r"^runners\.([A-Za-z0-9_-]+)\.family$"), _layers("UP"), "str"),
     KeySpec(re.compile(r"^review\.independent$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^warnings\.dismissed_checks$"), _layers("P"), "dismissed_checks"),
     KeySpec(re.compile(r"^merge\.conditions\.(checks|approval|clean)\.required$"), _layers("URPW"), "bool"),
