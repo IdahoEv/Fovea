@@ -21,6 +21,7 @@ from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve
 
 ACCEPT_WAIT_SECONDS = 180.0
+SWAP_GRACE_SECONDS = 10.0
 _POLL_SECONDS = 0.5
 _USE_TAKEOVER = "start the replacement yourself with `fovea takeover`"
 
@@ -71,28 +72,32 @@ def _write_kickoff(record: Record, worktree: Path, caller: Record, summary: str,
     saved = state_dir / "fovea-handoff-summary.md"
     atomic_write_text(saved, summary, root=env.state_root)
     text = takeover.kickoff_text(record, worktree, [caller])
-    text += f"\nThe previous lead handed off to you. Read its summary first: {saved}\n"
+    text += f"\nThe previous lead handed off to you. After step 1, read its summary: {saved}\n"
     kickoff = state_dir / "fovea-kickoff-handoff.md"
     atomic_write_text(kickoff, text, root=env.state_root)
     return kickoff
 
 
-def _accepted(caller_id: str, launch_id: str, env: LifecycleEnv) -> bool:
-    """Wait for the new session to claim the handoff, withdrawing it when the wait runs out."""
-    deadline = time.monotonic() + ACCEPT_WAIT_SECONDS
-    while time.monotonic() < deadline:
-        old = query.read_session(caller_id, env.state_root)
-        if old is not None and old.get("handoff_to") != launch_id:
-            return True
-        time.sleep(_POLL_SECONDS)
-    return not handoff_lc.cancel(caller_id, launch_id, env=env)
-
-
-def _new_lead(workstream_id: str, env: LifecycleEnv) -> str:
+def _lead_from(launch_id: str, env: LifecycleEnv) -> str:
     for rec in query.list_sessions(env.state_root):
-        if rec.get("workstream_id") == workstream_id and rec.get("role") == "lead":
+        if rec.get("launch_id") == launch_id and rec.get("role") == "lead":
             return str(rec["id"])
-    return "the new session"
+    return ""
+
+
+def _await_new_lead(caller_id: str, launch_id: str, env: LifecycleEnv) -> str:
+    """The launched session's ID once it is lead, or "" after withdrawing the handoff."""
+    deadline = time.monotonic() + ACCEPT_WAIT_SECONDS
+    while True:
+        if new_lead := _lead_from(launch_id, env):
+            return new_lead
+        now = time.monotonic()
+        # A failed withdrawal can mean the claim landed and the role swap is still being written.
+        if now >= deadline and (
+            handoff_lc.cancel(caller_id, launch_id, env=env) or now >= deadline + SWAP_GRACE_SECONDS
+        ):
+            return ""
+        time.sleep(_POLL_SECONDS)
 
 
 def handle(args: argparse.Namespace) -> int:
@@ -124,7 +129,7 @@ def handle(args: argparse.Namespace) -> int:
     caller_id, launch_id = str(caller["id"]), secrets.token_hex(6)
     kickoff = _write_kickoff(record, worktree, caller, summary, env)
     handoff_lc.open_handoff(caller_id, launch_id, env=env)
-    accepted = False
+    new_lead = ""
     try:
         outcome = launch.launch_session(
             launcher=launcher,
@@ -139,15 +144,18 @@ def handle(args: argparse.Namespace) -> int:
             handoff_from=caller_id,
         )
         if outcome.result.launched:
-            accepted = _accepted(caller_id, launch_id, env)
+            new_lead = _await_new_lead(caller_id, launch_id, env)
     finally:
-        if not accepted:
+        if not new_lead:
             handoff_lc.cancel(caller_id, launch_id, env=env)
-    if not accepted:
+    if not new_lead:
         why = outcome.result.message if not outcome.result.launched else (
             f"the new session did not accept within {ACCEPT_WAIT_SECONDS:.0f}s; close it if it opened"
         )
+        old = query.read_session(caller_id, env.state_root) or {}
+        if old.get("end_reason") == "replaced":
+            return runtime.fail(f"{why}\nThis session is no longer lead; {_USE_TAKEOVER}")
         return runtime.fail(f"{why}\nYou are still lead. Retry: fovea handoff {args.agent} ...")
-    print(f"handed off to {_new_lead(record['id'], env)}; {caller_id} is ended (replaced)")
+    print(f"handed off to {new_lead}; {caller_id} is ended (replaced)")
     print("Stop working in this session. If resumed, it is a helper.")
     return 0

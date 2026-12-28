@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from fovea.lifecycle import lead
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import query
@@ -14,6 +16,7 @@ def open_handoff(lead_id: str, launch_id: str, *, env: LifecycleEnv) -> None:
         if rec is None:
             return None
         rec["handoff_to"] = launch_id
+        rec["handoff_pid"] = os.getpid()
         return rec
 
     record_write.update_session(lead_id, mutate, root=env.state_root, now=env.now())
@@ -28,11 +31,25 @@ def cancel(lead_id: str, launch_id: str, *, env: LifecycleEnv) -> bool:
         if rec is None or rec.get("handoff_to") != launch_id:
             return None
         del rec["handoff_to"]
+        rec.pop("handoff_pid", None)
         withdrawn = True
         return rec
 
     record_write.update_session(lead_id, mutate, root=env.state_root, now=env.now())
     return withdrawn
+
+
+def _still_waiting(pid: object) -> bool:
+    """A killed `fovea handoff` cannot withdraw its offer, so a dead waiter voids it."""
+    if not isinstance(pid, int):
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def _claim(lead_id: str, launch_id: str, env: LifecycleEnv) -> bool:
@@ -41,7 +58,10 @@ def _claim(lead_id: str, launch_id: str, env: LifecycleEnv) -> bool:
     def claim(rec: Record) -> bool:
         if rec.get("role") != "lead" or not launch_id or rec.get("handoff_to") != launch_id:
             return False
+        if not _still_waiting(rec.get("handoff_pid")):
+            return False
         del rec["handoff_to"]
+        del rec["handoff_pid"]
         return True
 
     return lead.retire(lead_id, env=env, claim=claim) is not None

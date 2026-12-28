@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +19,7 @@ from fovea.commands import handoff as handoff_cmd
 from fovea.contracts import AgentSessionFacts, LaunchResult
 from fovea.lifecycle import attention
 from fovea.lifecycle import handoff as handoff_lc
+from fovea.lifecycle import lead as lifecycle_lead
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -194,3 +198,71 @@ def test_empty_summary_is_refused(lead: str, worktree: Path, tmp_path: Path) -> 
     empty.write_text("\n", encoding="utf-8")
     assert run(worktree, empty) == 1
     assert_still_lead()
+
+
+def launch_that(monkeypatch: pytest.MonkeyPatch, then: Callable[[], None]) -> None:
+    """Stand in for the claude launcher, running `then` as the launched session."""
+
+    def launch(spec: object) -> LaunchResult:
+        then()
+        return LaunchResult(tool="claude", launched=True, launcher_name="bg")
+
+    monkeypatch.setattr("fovea.adapters.launcher.claude.launch", launch)
+    monkeypatch.setattr(handoff_cmd, "ACCEPT_WAIT_SECONDS", 0)
+    monkeypatch.setattr(handoff_cmd, "SWAP_GRACE_SECONDS", 0)
+
+
+def start_launched(worktree: Path, tool: str = "claude") -> str:
+    facts = AgentSessionFacts(tool=tool, native_id="new", cwd=str(worktree))
+    session_lc.start_from_pending(facts, env=LifecycleEnv())
+    return f"{tool}-new"
+
+
+def test_a_claim_without_the_role_swap_is_not_reported_as_success(
+    lead: str, worktree: Path, summary: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(lifecycle_lead, "assign_role", lambda *args, **kwargs: None)
+    launch_that(monkeypatch, lambda: handoff_lc.accept(start_launched(worktree), env=LifecycleEnv()))
+    assert run(worktree, summary) == 1
+    assert "no longer lead" in capsys.readouterr().err
+
+
+def test_a_superseded_handoff_is_not_reported_as_success(
+    lead: str, worktree: Path, summary: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    launch_that(monkeypatch, lambda: handoff_lc.open_handoff(lead, "other", env=LifecycleEnv()))
+    assert run(worktree, summary) == 1
+    assert "You are still lead" in capsys.readouterr().err
+
+
+def test_a_handoff_whose_waiter_died_cannot_be_claimed(
+    lead: str, ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = LifecycleEnv()
+    waiter = subprocess.Popen([sys.executable, "-c", ""])
+    waiter.wait()
+    monkeypatch.setattr(os, "getpid", lambda: waiter.pid)
+    handoff_lc.open_handoff(lead, "abc", env=env)
+    session_lc.prepare_launch(
+        worktree, tool="claude", env=env, workstream_id=ws["id"], role="helper", launch_id="abc",
+        handoff_from=lead,
+    )
+    assert "no longer open" in handoff_lc.accept(start_launched(worktree), env=env)
+    assert (session(lead)["state"], session(lead)["role"]) == ("open", "lead")
+
+
+def test_a_launched_codex_session_accepts_from_its_kickoff(
+    lead: str, worktree: Path, summary: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def launch(spec: object, open_display: object) -> LaunchResult:
+        new = start_launched(worktree, "codex")
+        assert cli.main(["prompt", "kickoff", "--session", new, "--dir", str(worktree)]) == 0
+        return LaunchResult(tool="codex", launched=True, launcher_name="codex")
+
+    monkeypatch.setattr("fovea.adapters.launcher.codex.launch", launch)
+    assert run(worktree, summary, agent="codex") == 0
+    assert "handed off to codex-new" in capsys.readouterr().out
+    assert (session("codex-new")["role"], session(lead)["end_reason"]) == ("lead", "replaced")

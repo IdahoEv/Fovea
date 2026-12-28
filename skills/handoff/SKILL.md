@@ -1,12 +1,13 @@
 ---
 name: handoff
-description: Pass this workstream to another agent (claude, opencode, codex or agy) with a written summary, before this session runs low on quota.
+description: Pass this workstream to another agent (claude, opencode, codex or agy) with a written summary, for example when this session is running low on quota.
 argument-hint: "<claude|opencode|codex|agy>"
 ---
 
 # Hand the workstream to another agent
 
-**Step 1 — load Fovea context.** Run `fovea prompt handoff` (add `--session <id>` when a `session_id:` line is already in this conversation). If it exits non-zero, stop and report its message. Follow the session rules and settings it prints.
+**Step 1 — load Fovea context.** Run `fovea prompt handoff` (add `--session <id>` when a `session_id:` line is already in this conversation). If it exits non-zero, stop and report its message. Follow the session rules and settings it prints. Only the lead can hand off: if the `role:`
+line it prints is not `lead`, do not commit; report that and point to `fovea takeover`.
 
 The argument names the agent that takes over. Without one, ask which and stop.
 
