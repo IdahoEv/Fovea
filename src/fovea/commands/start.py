@@ -16,7 +16,7 @@ from fovea.adapters.agent import opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.tracker import TrackerError, for_provider
 from fovea.adapters.worktree import git
-from fovea.commands import launch, review_unattended, runtime
+from fovea.commands import launch, runtime
 from fovea.commands import worktree as worktree_cmd
 from fovea.contracts import NamingContext, TicketFact
 from fovea.install import assets
@@ -81,16 +81,6 @@ def memory_guard(context: str, *, force: bool, launcher: str = "") -> str:
     if outcome.message:
         print(outcome.message, file=sys.stderr)
     return ""
-
-
-def kickoff_templates() -> documents.KickoffTemplates:
-    return documents.KickoffTemplates(
-        session=assets.read_prompt("kickoff", "session.md"),
-        sequence=assets.read_prompt("kickoff", "sequence.md"),
-        chain=assets.read_prompt("kickoff", "chain.md"),
-        design_gate=assets.read_prompt("kickoff", "design-gate.md"),
-        unattended=assets.read_prompt("kickoff", "unattended.md"),
-    )
 
 
 def _launcher(args: argparse.Namespace, ctx: SettingsContext) -> str:
@@ -191,12 +181,7 @@ def handle_start(args: argparse.Namespace) -> int:
     atomic_write_text(
         kickoff,
         documents.render_kickoff(
-            kickoff_templates(),
-            ref=ref,
-            branch=branch,
-            tickets=tickets,
-            design_gate=str(resolve("workflow.design_gate", runtime.settings_for(worktree)) or ""),
-            unattended=review_unattended.is_active(runtime.settings_for(worktree)),
+            assets.read_prompt("kickoff", "session.md"), ref=ref, branch=branch, tickets=tickets
         ),
         root=env.state_root,
     )

@@ -1,0 +1,1 @@
+Stop before merge. Run the `/github-review-comments` unattended stop procedure if it has not run, naming the stop reason; it owns the round reset, `--attn` request, final results table, and wait for the owner's approval.
