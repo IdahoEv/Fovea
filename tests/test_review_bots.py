@@ -143,7 +143,6 @@ def test_coderabbit_outside_diff_parsing_skips_resolved_blocks() -> None:
 def test_no_bot_name_or_login_is_hardcoded_outside_providers() -> None:
     files = [
         ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-poll.sh",
-        ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-state.sh",
         ROOT / "assets" / "skills" / "github-review-procedure" / "SKILL.md",
         ROOT / "skills" / "github-review-comments" / "SKILL.md",
         ROOT / "skills" / "open-pr" / "SKILL.md",
@@ -151,6 +150,9 @@ def test_no_bot_name_or_login_is_hardcoded_outside_providers() -> None:
         ROOT / "src" / "fovea" / "commands" / "open_pr.py",
         ROOT / "src" / "fovea" / "commands" / "prompt.py",
         ROOT / "src" / "fovea" / "commands" / "request_review.py",
+        ROOT / "src" / "fovea" / "commands" / "review_state.py",
+        ROOT / "src" / "fovea" / "ui" / "review_rounds.py",
+        ROOT / "src" / "fovea" / "adapters" / "forge" / "github_pr.py",
         ROOT / "assets" / "prompts" / "kickoff" / "sequence.md",
     ]
     offenders = [
@@ -521,96 +523,3 @@ def test_trigger_setting_defaults_and_validation(tmp_path: Path) -> None:
     issues = [i for i in validate_context(load_context(worktree=wt, xdg_config_home=xdg))
               if i.key == "reviews.github.trigger"]
     assert issues and issues[0].severity == "error"
-
-
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-def test_state_script_counts_bot_rounds_and_in_flight_stars_from_providers(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    (repo / ".workstream.json").write_text(json.dumps({"id": "ws-1"}), encoding="utf-8")
-    state = tmp_path / "state-files"
-    state.mkdir()
-    (state / "providers.json").write_text(providers_payload("copilot", "coderabbit"), encoding="utf-8")
-    reviews = [[
-        {"user": {"login": "Copilot"}, "submitted_at": "2026-01-01T00:00:00Z", "body": "ok"},
-        {"user": {"login": "Copilot"}, "submitted_at": "2026-01-01T00:30:00Z",
-         "body": "job was not started because Actions is disabled"},
-        {"user": {"login": "coderabbitai[bot]"}, "submitted_at": "2026-01-01T01:00:00Z",
-         "body": "ok " + "x" * 200_000},
-    ]]
-    (state / "reviews.json").write_text(json.dumps(reviews), encoding="utf-8")
-    (state / "timeline.json").write_text(json.dumps([
-        {"__typename": "ReviewRequestedEvent", "createdAt": "2026-01-01T03:00:00Z",
-         "requestedReviewer": {"login": "Copilot"}},
-    ]), encoding="utf-8")
-    (state / "head.txt").write_text("2026-01-01T02:00:00Z", encoding="utf-8")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    gh = bin_dir / "gh"
-    gh.write_text(
-        "#!/bin/bash\ncase \"$*\" in\n"
-        "  *'repo view'*owner*) echo o ;;\n"
-        "  *'repo view'*) echo r ;;\n"
-        "  *'pulls/7/reviews'*) cat \"$STATE/reviews.json\" ;;\n"
-        "  *graphql*) cat \"$STATE/timeline.json\" ;;\n"
-        "  *'pr view'*) cat \"$STATE/head.txt\" ;;\n"
-        "  *) exit 1 ;;\nesac\n",
-        encoding="utf-8",
-    )
-    gh.chmod(0o755)
-    fovea = bin_dir / "fovea"
-    fovea.write_text("#!/bin/sh\ncat \"$STATE/providers.json\"\n", encoding="utf-8")
-    fovea.chmod(0o755)
-    script = ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-state.sh"
-    env = {
-        "PATH": f"{bin_dir}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin",
-        "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "xdg-state"),
-        "STATE": str(state),
-    }
-
-    res = subprocess.run([str(script), "--bare", "--pr", "7"], cwd=repo, env=env, capture_output=True, text=True)
-
-    assert res.returncode == 0, res.stderr
-    assert res.stdout.strip() == "0 local, 1 Copilot*, 1 Coderabbit*"
-
-
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-def test_state_script_fails_on_provider_lookup_error(tmp_path: Path) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fovea = bin_dir / "fovea"
-    fovea.write_text("#!/bin/sh\necho 'bad provider' >&2\nexit 1\n", encoding="utf-8")
-    fovea.chmod(0o755)
-    script = ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-state.sh"
-    env = {
-        "PATH": f"{bin_dir}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin",
-        "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "xdg-state"),
-    }
-
-    res = subprocess.run([str(script), "--bare", "--pr", "7"], cwd=tmp_path, env=env, capture_output=True, text=True)
-
-    assert res.returncode == 5
-    assert "bad provider" in res.stderr and "review-bots" in res.stderr
-
-
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-def test_state_script_reports_gh_failures_as_setup_errors(tmp_path: Path) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fovea = bin_dir / "fovea"
-    fovea.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
-    fovea.chmod(0o755)
-    gh = bin_dir / "gh"
-    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    gh.chmod(0o755)
-    script = ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-state.sh"
-    env = {
-        "PATH": f"{bin_dir}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin",
-        "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "xdg-state"),
-    }
-
-    res = subprocess.run([str(script), "--bare", "--pr", "7"], cwd=tmp_path, env=env, capture_output=True, text=True)
-
-    assert res.returncode == 5
-    assert "github-review-state:" in res.stderr

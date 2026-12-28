@@ -41,6 +41,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "request-review": ("request_review", "handle"),
     "review-unattended": ("review_unattended", "handle"),
     "review-bots": ("review_bots", "handle"),
+    "review-state": ("review_state", "handle"),
     "merge": ("merge", "handle"),
     "worktree": ("worktree", "handle"),
     "statusline": ("statusline", "handle"),

@@ -343,6 +343,11 @@ def worktree_for_workstream(workstream_id: str) -> Path | None:
     return Path(entry["path"]) if entry and isinstance(entry.get("path"), str) else None
 
 
+def telemetry_log_dir(values: dict[str, Any]) -> Path:
+    custom = values.get("telemetry.log_path")
+    return Path(os.path.expanduser(str(custom))) if custom else paths.telemetry_log_dir()
+
+
 def fail(message: str, code: int = 1) -> int:
     print(f"error: {message}", file=sys.stderr)
     return code

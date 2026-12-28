@@ -7,7 +7,7 @@
 
 ## Decision
 
-Fovea eliminates all 19 outside dotfiles helper scripts still referenced by M1a prompts and shipped skill scripts: **14 become `fovea` subcommands, 0 become new `assets/` scripts, and 5 are dropped**. The 3 scripts already shipped under `assets/skills/` (`github-review-poll.sh`, `github-review-state.sh`, `prompt-metrics.sh`) remain in place, and `wm` continues to come from `fovea install`. A static test in `tests/test_prompt_assets.py` enforces a shrink-only allowlist of the 19 helpers until [`#81`][i81] and [`N1`–`N7`][n1] land and [`N8`][i41-plan] empties it.
+Fovea eliminates all 19 outside dotfiles helper scripts still referenced by M1a prompts and shipped skill scripts: **14 become `fovea` subcommands, 0 become new `assets/` scripts, and 5 are dropped**. Of the 3 scripts already shipped under `assets/skills/`, `github-review-poll.sh` and `prompt-metrics.sh` remain in place, `github-review-state.sh` is now `fovea review-state`, and `wm` continues to come from `fovea install`. A static test in `tests/test_prompt_assets.py` enforces a shrink-only allowlist of the 19 helpers until [`#81`][i81] and [`N1`–`N7`][n1] land and [`N8`][i41-plan] empties it.
 
 ## Why
 
@@ -35,7 +35,7 @@ Every helper from the M1a exit audit's "Dotfiles helpers still required on PATH"
 | `pending-actions.sh` | `project-review-apply-procedure`, `project-lens-contract` | `fovea` subcommand | `fovea pending-actions` (`upsert`, `has`, `list` over `record/pending.py`) | [`N6`][n6] |
 | `project-review-apply.sh` | `project-review-apply-procedure` | `fovea` subcommand | `fovea project-review-apply` (`commands/project_review.py`) | [`N6`][n6] |
 | `project-review-config.sh` | `project-review-apply-procedure` | `fovea` subcommand | `fovea project-review-config` (parses prose `project-review.md` in `commands/project_review.py`) | [`N6`][n6] |
-| `wf-event.sh` | `assets/skills/github-review-procedure/github-review-state.sh` | Dropped | Replaced by `review.state` telemetry ([0010](0010-telemetry-recording-subset.md)); remove legacy fallback in `github-review-state.sh` | [`N7`][n7] |
+| `wf-event.sh` | None (was `github-review-state.sh`) | Dropped | Replaced by `review.state` telemetry ([0010](0010-telemetry-recording-subset.md)); `fovea review-state` has no legacy fallback | [`N7`][n7] |
 | `session-label.sh` | `governor`, `backends/opencode` | Dropped | Replaced by `fovea session purpose governor` (`#62`) and Fovea title templates (`#74`) | [`N7`][n7] |
 | `migrate-use-when.sh` | `local-review-cycle-procedure` | Dropped | One-time legacy reviewer frontmatter migration hint; remove prose line | [`N7`][n7] |
 | `mem-guard.sh` | `start` (`skills/start/SKILL.md`, `commands/start.py`) | Dropped | Absorbed into `fovea start` and `fovea discuss` via native `adapters/host/memory.py` (`B14`); no standalone CLI script | [`#81`][i81] |
@@ -45,7 +45,7 @@ Every helper from the M1a exit audit's "Dotfiles helpers still required on PATH"
 | Script | Shipped path | Status |
 |---|---|---|
 | `github-review-poll.sh` | `assets/skills/github-review-procedure/github-review-poll.sh` | Kept under `assets/` |
-| `github-review-state.sh` | `assets/skills/github-review-procedure/github-review-state.sh` | Kept under `assets/` (`wf-event.sh` call removed in `N7`) |
+| `github-review-state.sh` | None | Replaced by `fovea review-state` |
 | `prompt-metrics.sh` | `assets/skills/prompt-review/prompt-metrics.sh` | Kept under `assets/` |
 
 ### Rejected options
