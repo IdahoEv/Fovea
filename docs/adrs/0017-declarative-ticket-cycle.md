@@ -50,9 +50,9 @@ cycles:
 
 - To run local and GitHub review together, put both in `parallel` after `open-pr`.
 - To choose what gets repaired, set `repair: {auto: none, else: ask}`.
-- `cycles.chain` and `cycles.unattended` replace `chain.md` and `unattended.md`.
+- `cycles.default` replaces `sequence.md`; `cycles.chain` and `cycles.unattended` replace `chain.md` and `unattended.md`.
 - In a `review: github` loop, `repair` also commits, pushes, replies and re-requests review.
-- A disabled review is skipped. `config validate` rejects a cycle that omits a `required` one.
+- A disabled review is skipped. `config validate` rejects a cycle that omits a `required` local or GitHub review.
 - The current position is stored in the workstream record (ADR-0003).
 - Merging stays outside the cycle.
 
@@ -88,12 +88,14 @@ These rules change ADR-0006:
 | `cycles` | U and P beat the repo (R). R applies only where neither sets one |
 | `require` | Combined across layers |
 
+ADR-0006's base-branch copy of a `required` review leaves out `runners`.
+
 ## Consequences
 
 - Cost grows fast: 2 models × 3 lenses × 3 rounds is 18 review sessions.
 - Without their own cycle, a user gets the repo's, which may have no stops.
 - Stops and step order remain instructions to the agent. `fovea merge` is still the only hard gate.
-- Position tracking lets another agent resume mid-cycle. It reverses the roadmap's "not approved" on step tracking, and custom steps and model per reviewer move into M2.
+- Position tracking lets another agent resume mid-cycle. It reverses the "not approved" on step tracking in ADR-0003 and the roadmap, and custom steps and model per reviewer move into M2.
 - `workflow.plan_approval` is removed. #215 drops `order` and keeps the round timeout and manager prompt.
 - Local and GitHub review, now two procedures, become one loop.
 
@@ -102,6 +104,8 @@ These rules change ADR-0006:
 - Which of `reviews.<name>.{max_rounds,confirm_commits,unattended}` the cycle replaces, and which wins where both remain.
 - How an unattended chain combines `cycles.chain` and `cycles.unattended`; today's two prompts are both appended.
 - What a config change does to a cycle in progress, and whether `fovea next` replaces `fovea phase`.
+- Whether `workflow.design_gate` stays a setting applied to any cycle, becomes a conditional step or is removed.
+- How Fovea learns the implementing session's model and family, and what runner choice does without them.
 
 ## Rejected
 
