@@ -229,6 +229,8 @@ def _guidance(clone: Path) -> None:
     print('  "statusLine": {"type": "command", "command": "fovea statusline", "refreshInterval": 5}')
     print("agy statusline: set in ~/.gemini/antigravity-cli/settings.json:")
     print('  "statusLine": {"type": "command", "command": "fovea statusline --tool agy", "enabled": true}')
+    print("Codex statusline: needs Codex 0.171.0 or later; start a new Codex session to see it.")
+    print("  If Codex draws none, set ui.herdr.codex-statusline: both to keep the herdr footer.")
     print(f"Sandbox allowlist: Codex writable_roots and agy permission grants cover state root {state}")
     print(f"  and the git dirs of this clone and repos in install.repos ({config_root() / 'config.yaml'}) or --repo.")
     print("  agy launches also need `--add-dir` for those paths (terminal sandbox).")
@@ -289,6 +291,9 @@ def handle_install(args: argparse.Namespace) -> int:
     config_changes = [f"{a.key} = {a.value!r}" for a in actions if a.kind == "config"]
     allowlist_actions = [a for a in actions if a.kind in ("toml-roots", "json-roots")]
     config_changes += install_plan.allowlist_pending(allowlist_actions, manifest)
+    config_changes += install_plan.statusline_pending(
+        [a for a in actions if a.kind == "toml-statusline"], manifest
+    )
     approve = bool(args.yes) or (bool(config_changes) and _confirm(config_changes))
     outcome = install_plan.apply(actions, manifest_path(), approve_config=approve)
     for path in outcome.written:
@@ -305,6 +310,10 @@ def handle_install(args: argparse.Namespace) -> int:
         print(f"not editable: {pending}")
     if approve and outcome.allowlist_unusable:
         print("Sandboxed Codex/agy runs stay blocked until those files are fixed by hand.")
+    for pending in outcome.statusline_pending:
+        print(f"not applied (needs approval): {pending}")
+    for pending in outcome.statusline_unusable:
+        print(f"Codex statusline not set: {pending}")
     for pending in outcome.hooks_pending:
         print(f"not registered: {pending}")
     if outcome.hooks_changed:

@@ -165,6 +165,7 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^ui\.quota_warning\.([A-Za-z0-9_-]+)$"), _layers("UPW"), "percent"),
     KeySpec(re.compile(r"^ui\.herdr\.footer$"), _layers("UP"), "bool"),
     KeySpec(re.compile(r"^ui\.herdr\.(claude|agy)-statusline$"), _layers("UP"), "enum", VALID_STATUSLINE_PLACEMENTS),
+    KeySpec(re.compile(r"^ui\.herdr\.codex-statusline$"), _layers("UP"), "enum", ("native", "both")),
     KeySpec(re.compile(r"^hosts\.([A-Za-z0-9_-]+)\.(command|path)$"), _layers("U"), "str"),
     KeySpec(re.compile(r"^hosts\.([A-Za-z0-9_-]+)\.timeout$"), _layers("U"), "int_ge_1"),
     KeySpec(re.compile(r"^install\.repos$"), _layers("U"), "str_list"),

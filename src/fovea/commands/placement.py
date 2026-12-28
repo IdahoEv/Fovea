@@ -5,8 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-# Only agents with a statusline hook can draw their own.
-KEYS = {"claude": "ui.herdr.claude-statusline", "agy": "ui.herdr.agy-statusline"}
+# Only these agents can draw their own. Codex can't tell it is in herdr, so it has no `herdr-footer`.
+KEYS = {
+    "claude": "ui.herdr.claude-statusline",
+    "agy": "ui.herdr.agy-statusline",
+    "codex": "ui.herdr.codex-statusline",
+}
 NATIVE = "native"
 FOOTER = "herdr-footer"
 BOTH = "both"

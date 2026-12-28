@@ -38,7 +38,7 @@ class FieldSpec:
     required: bool = False
     enum: tuple[str, ...] = ()
     cap: int = 0
-    kind: str = "str"  # "str" | "int" | "tickets" | "described_tickets" | "prs" | "object"
+    kind: str = "str"  # "str" | "int" | "str_list" | "tickets" | "described_tickets" | "prs" | "object"
 
 
 @dataclass(frozen=True)
@@ -155,6 +155,30 @@ CATALOG: dict[str, EventSpec] = {
             "findings_count": FieldSpec(kind="int"),
         }
     ),
+    "project_review.run": EventSpec(
+        {
+            "run_id": FieldSpec(required=True, cap=64),
+            "outcome": FieldSpec(required=True, enum=("completed", "skipped", "aborted")),
+            "default_branch": FieldSpec(cap=TRACKER_CAP),
+            "head_sha": FieldSpec(cap=64),
+            "window_days": FieldSpec(kind="int"),
+            "tracker_status": FieldSpec(enum=("ok", "unavailable", "error", "skipped")),
+            "lenses_run": FieldSpec(cap=TRACKER_CAP, kind="str_list"),
+            "lenses_skipped": FieldSpec(cap=TRACKER_CAP, kind="str_list"),
+            "findings_count": FieldSpec(kind="int"),
+            "closures_count": FieldSpec(kind="int"),
+        }
+    ),
+    "project_review.finding": EventSpec(
+        {
+            "run_id": FieldSpec(required=True, cap=64),
+            "lens": FieldSpec(required=True, cap=TRACKER_CAP),
+            "severity": FieldSpec(required=True, enum=("P0", "P1", "P2", "P3")),
+            "status": FieldSpec(required=True, enum=("NEW", "KNOWN", "ALREADY TICKETED")),
+            "finding_key": FieldSpec(required=True, cap=64),
+            "recurring": FieldSpec(kind="int"),
+        }
+    ),
 }
 
 EVENT_TYPES = tuple(CATALOG)
@@ -211,6 +235,10 @@ def _clean_field(name: str, spec: FieldSpec, value: Any, where: str) -> Any:
         if not isinstance(value, int) or isinstance(value, bool):
             raise TelemetryError(f"{where}: {name} must be an integer")
         return value
+    if spec.kind == "str_list":
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise TelemetryError(f"{where}: {name} must be a list of strings")
+        return [_cap(item, spec.cap) for item in value]
     if spec.kind == "described_tickets":
         return _tickets(value, described=True, where=where)
     if spec.kind == "tickets":

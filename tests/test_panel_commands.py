@@ -126,6 +126,25 @@ def test_remote_detail_comes_from_that_hosts_report(tower: Tower, capsys: pytest
     assert "/home/e/repo" in capsys.readouterr().out
 
 
+def codex_draws_both(tmp_path: Path) -> None:
+    user = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text("ui:\n  herdr:\n    codex-statusline: both\n", encoding="utf-8")
+
+
+def test_a_codex_terminal_leaves_the_strip_blank_by_default(
+    hc: FakeHc, state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = {**remote_session("x"), "id": "codex-x", "tool": "codex", "cwd": str(tmp_path)}
+    (state_root / "sessions" / "codex-x.json").write_text(json.dumps(record), encoding="utf-8")
+    local = terminal_join.LocalJoin(CORE, (Join("codex-x", "t1"),))
+    monkeypatch.setattr(panel, "_local_joins", lambda *a: local.to_dicts())
+
+    found = output(capsys, "footer", "--terminal", "t1")
+
+    assert found["lines"] == [] and found["blank"] is True
+
+
 def claude_config(tmp_path: Path, placement: str) -> None:
     with (tmp_path / "xdg-config" / "fovea" / "config.yaml").open("a", encoding="utf-8") as file:
         file.write(f"    claude-statusline: {placement}\n")
@@ -202,6 +221,7 @@ def test_the_footer_renders_the_statusline_of_a_non_claude_terminal(
 def test_a_codex_footer_and_snapshot_read_usage_on_demand(
     hc: FakeHc, state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    codex_draws_both(tmp_path)
     record = {**remote_session("x"), "id": "codex-x", "tool": "codex", "cwd": str(tmp_path)}
     (state_root / "sessions" / "codex-x.json").write_text(json.dumps(record), encoding="utf-8")
     local = terminal_join.LocalJoin(CORE, (Join("codex-x", "t1"),))
@@ -221,6 +241,7 @@ def test_a_footer_leaves_out_a_quota_the_list_would_call_stale(
     hc: FakeHc, state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str], read_at: str | None, shown: bool,
 ) -> None:
+    codex_draws_both(tmp_path)
     record = {**remote_session("x"), "id": "codex-x", "tool": "codex", "cwd": str(tmp_path)}
     (state_root / "sessions" / "codex-x.json").write_text(json.dumps(record), encoding="utf-8")
     local = terminal_join.LocalJoin(CORE, (Join("codex-x", "t1"),))
