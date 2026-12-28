@@ -1,4 +1,4 @@
-"""Read-only display tags generated from records: [!], PLAN/WIP, review group, PR, DONE, TALK/ITERATE."""
+"""Read-only display tags generated from records: [!], PLAN/WIP, review group, PR, DONE, TALK/ITERATE/WALK."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 
 SOURCE_LETTERS = {"local": "L", "github": "G", "human": "H"}
 SOURCE_ORDER = ("local", "github", "human")
-PURPOSE_TAGS = {"talk": "TALK", "iterate": "ITERATE"}
+PURPOSE_TAGS = {"talk": "TALK", "iterate": "ITERATE", "walkthrough": "WALK"}
 
 
 def open_attention(record: dict[str, Any] | None) -> list[dict[str, Any]]:

@@ -21,6 +21,8 @@ REMOVED = "removed"
 UNKNOWN = "unknown"
 
 UNLINKING_PURPOSES = ("talk", "governor")
+# What an unlinked session is for survives `/clear`; a walkthrough keeps its link, so it never unlinks.
+CARRIED_PURPOSES = (*UNLINKING_PURPOSES, "walkthrough")
 # An agent left behind by a finished or dropped workstream keeps the name of the folder it worked in,
 # wherever it goes next.
 CLOSE_REASONS = ("finished", "dropped")
@@ -287,7 +289,7 @@ def _carry_over(old: Record, new: Record, *, linked_reason: str) -> bool:
             new["purpose"] = old["purpose"]
             new["purpose_source"] = old.get("purpose_source", "launcher")
         return True
-    if old.get("purpose") in UNLINKING_PURPOSES:
+    if old.get("purpose") in CARRIED_PURPOSES:
         new["purpose"] = old["purpose"]
         new["purpose_source"] = old.get("purpose_source", "user")
     return False

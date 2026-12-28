@@ -55,6 +55,16 @@ remind:
   defaults: [style]
   settings: []
 
+walkthrough:
+  source: skills/walkthrough/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: []
+  providers: []
+  defaults: [style]
+  settings: []
+
 start:
   source: skills/start/SKILL.md
   agents: [claude, opencode]

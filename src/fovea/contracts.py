@@ -290,3 +290,15 @@ class TreeSync:
     ahead: int = 0
     behind: int = 0
     tracked: bool = False
+
+
+@dataclass(frozen=True)
+class FileChange:
+    """One file of a diff; `additions` and `deletions` are -1 for a binary file."""
+
+    path: str
+    status: str
+    additions: int = 0
+    deletions: int = 0
+    previous: str = ""
+    patch: str = ""

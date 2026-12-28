@@ -186,9 +186,14 @@ def handle(args: argparse.Namespace) -> int:
 
     ctx = runtime.settings_for(directory, calling_tool=tool)
     values = resolve_all(ctx)
-    if name == "governor" and record.get("purpose_source") != "user":
+    claims = {
+        "governor": record.get("purpose_source") != "user",
+        # Run inside other work, a walkthrough leaves that session's purpose alone.
+        "walkthrough": not record.get("purpose"),
+    }
+    if claims.get(name):
         try:
-            record = session_lc.set_purpose(str(record["id"]), "governor", source="agent", env=env)
+            record = session_lc.set_purpose(str(record["id"]), name, source="agent", env=env)
         except (RecordError, query.UnreadableRecord) as exc:
             return runtime.fail(str(exc))
         out[1] = session_lc.role_line(record)

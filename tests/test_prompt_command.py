@@ -145,6 +145,23 @@ def test_governor_prompt_sets_purpose_and_keeps_a_user_set_one(
     assert "workstream_id" not in rec and "role" not in rec
 
 
+def test_walkthrough_prompt_tags_only_a_session_without_a_purpose_and_keeps_its_link(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fresh = session("claude", "walk", worktree, ws["id"], "lead")
+    rc, _, err = prompt(capsys, "walkthrough", "--session", fresh, "--dir", str(worktree))
+    assert rc == 0, err
+    rec = query.read_session(fresh)
+    assert rec is not None and rec["purpose"] == "walkthrough" and rec["workstream_id"] == ws["id"]
+
+    working = session("claude", "impl", worktree)
+    session_lc.set_purpose(working, "implement", source="agent", env=ENV)
+    rc, _, err = prompt(capsys, "walkthrough", "--session", working, "--dir", str(worktree))
+    assert rc == 0, err
+    rec = query.read_session(working)
+    assert rec is not None and rec["purpose"] == "implement"
+
+
 def test_governor_prompt_leaves_state_alone_when_settings_fail(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

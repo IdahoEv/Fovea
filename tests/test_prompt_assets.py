@@ -25,6 +25,7 @@ FEATURES: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" /
 M1A_BASIC = {
     "governor", "pick", "groom", "start", "implement", "discuss", "talk", "local-review-cycle", "open-pr",
     "github-review-comments", "sync", "merge", "finalize", "land", "remind",
+    "walkthrough",
 }
 CLAUDE_ONLY = {"project-review", "project-review-apply", "prompt-audit"}
 PROCEDURE = {
@@ -250,6 +251,15 @@ def test_command_skills_start_with_fovea_prompt() -> None:
         assert f"`fovea prompt {name}`" in (SKILLS / name / "SKILL.md").read_text(encoding="utf-8"), name
     for name, target in (("implement", "fovea:start"), ("talk", "fovea:discuss")):
         assert f"`{target}`" in (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_walkthrough_names_every_control_and_leaves_github_reads_to_fovea() -> None:
+    text = (SKILLS / "walkthrough" / "SKILL.md").read_text(encoding="utf-8")
+    for word in ("next", "skip", "back", "summary", "stop"):
+        assert re.search(rf"^\| `{word}` \|", text, re.M), word
+    for needle in ("--audience", "--from", "--local", "fovea walkthrough plan", "fovea walkthrough nav"):
+        assert needle in text, needle
+    assert not re.search(r"`gh |^gh ", text, re.M)
 
 
 def _headings(path: Path) -> list[str]:

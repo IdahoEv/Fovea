@@ -95,4 +95,5 @@ def test_second_pr_open_is_not_done() -> None:
 def test_session_purpose_tags() -> None:
     assert session_tags({"purpose": "talk"}) == ["TALK"]
     assert session_tags({"purpose": "iterate", "attention": [{"wait_id": "w", "since": T0}]}) == ["!", "ITERATE"]
+    assert session_tags({"purpose": "walkthrough"}) == ["WALK"]
     assert session_tags({"purpose": "implement"}) == []

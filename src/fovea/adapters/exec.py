@@ -44,6 +44,7 @@ def run(
     env: dict[str, str] | None = None,
     input_text: str | None = None,
     timeout: float | None = None,
+    errors: str | None = None,
 ) -> CommandResult:
     proc = subprocess.run(
         argv,
@@ -51,6 +52,7 @@ def run(
         env=env,
         input=input_text,
         text=True,
+        errors=errors,
         capture_output=True,
         timeout=timeout,
         check=False,

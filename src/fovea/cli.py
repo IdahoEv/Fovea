@@ -46,6 +46,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "statusline": ("statusline", "handle"),
     "sync": ("sync", "handle"),
     "tracker": ("tracker", "handle"),
+    "walkthrough": ("walkthrough", "handle"),
     "repo-facts": ("repo_facts", "handle"),
     "pending-actions": ("project_review", "handle_pending"),
     "project-review-config": ("project_review", "handle_config"),
