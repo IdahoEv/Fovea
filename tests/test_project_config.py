@@ -307,3 +307,74 @@ def test_init_refuses_missing_origin_and_overlay_inside_checkout(
     assert rc == 1 and "checkout" in err
     assert not (repo / "xdg").exists()
     assert git(repo, "status", "--porcelain") == ""
+
+
+def _bare_project(tmp_path: Path, *, with_main: bool = True, slug: str = "acme/widget") -> Path:
+    source = make_repo(tmp_path / "source", slug=slug)
+    project = tmp_path / "project"
+    git(tmp_path, "clone", "-q", "--bare", str(source), str(project / ".git"))
+    git(project / ".git", "remote", "set-url", "origin", f"git@github.com:{slug}.git")
+    if with_main:
+        git(project / ".git", "worktree", "add", "-q", str(project / "main"), "main")
+    return project
+
+
+def test_bare_root_find_matches_main_for_overlay_and_repo_copies(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _bare_project(tmp_path)
+    main = project / "main"
+    ov = overlay()
+    ov.mkdir(parents=True)
+    (ov / "governor.md").write_text("overlay context\n", encoding="utf-8")
+
+    rc_root, out_root, err_root = run(capsys, "project-config", "find", "governor.md", "--dir", str(project))
+    rc_main, out_main, err_main = run(capsys, "project-config", "find", "governor.md", "--dir", str(main))
+    assert rc_root == rc_main == 0 and err_root == err_main == ""
+    assert out_root == out_main == f"{ov / 'governor.md'}\toverlay\n"
+
+    repo_doc = main / ".claude" / "governor.md"
+    repo_doc.parent.mkdir()
+    repo_doc.write_text("repo context\n", encoding="utf-8")
+
+    rc_root, out_root, err_root = run(capsys, "project-config", "find", "governor.md", "--dir", str(project))
+    rc_main, out_main, err_main = run(capsys, "project-config", "find", "governor.md", "--dir", str(main))
+    assert rc_root == rc_main == 0 and err_root == err_main == ""
+    assert out_root == out_main == f"{repo_doc.resolve()}\trepo\n"
+
+
+def test_bare_root_list_and_init_match_main(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _bare_project(tmp_path)
+    main = project / "main"
+
+    rc, out, err = run(capsys, "project-config", "init", "--dir", str(project))
+    assert rc == 0 and err == ""
+    ov = overlay()
+    assert f"created  {ov / 'governor.md'}" in out
+    assert git(main, "status", "--porcelain") == ""
+
+    agent = ov / "agents" / "dep.md"
+    agent.write_text("agent\n", encoding="utf-8")
+    rc_root, out_root, err_root = run(capsys, "project-config", "list", "--dir", str(project))
+    rc_main, out_main, err_main = run(capsys, "project-config", "list", "--dir", str(main))
+    assert rc_root == rc_main == 0 and err_root == err_main == ""
+    assert out_root == out_main == f"{agent}\n"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("find", "governor.md"),
+        ("list",),
+        ("init",),
+    ],
+)
+def test_bare_repo_without_default_checkout_fails_with_clear_message(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], args: tuple[str, ...]
+) -> None:
+    project = _bare_project(tmp_path, with_main=False)
+    rc, out, err = run(capsys, "project-config", *args, "--dir", str(project))
+    assert rc == 1 and out == ""
+    assert "no checkout of the default branch" in err

@@ -32,8 +32,16 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     init.add_argument("--dir", default=".")
 
 
-def _overlay_root(directory: Path) -> Path | None:
+def _checkout_root(directory: Path) -> str:
     top = git.toplevel(directory)
+    if top:
+        return top
+    if not git.is_bare(directory):
+        return ""
+    return git.main_worktree(directory)
+
+
+def _overlay_from_top(top: str) -> Path | None:
     if not top:
         return None
     gitdir = paths.git_dir(top)
@@ -42,13 +50,8 @@ def _overlay_root(directory: Path) -> Path | None:
     return project_dir(paths.repo_slug(gitdir))
 
 
-def _require_overlay(directory: Path) -> Path:
-    if not git.toplevel(directory):
-        raise ProjectConfigError("not inside a git repo")
-    overlay = _overlay_root(directory)
-    if overlay is None:
-        raise ProjectConfigError("no parseable 'origin' remote — can't key the overlay")
-    return overlay
+def _overlay_root(directory: Path) -> Path | None:
+    return _overlay_from_top(_checkout_root(directory))
 
 
 def _safe_name(name: str) -> Path:
@@ -60,13 +63,13 @@ def _safe_name(name: str) -> Path:
 
 def find_doc(directory: Path, name: str) -> tuple[Path, str] | None:
     rel = _safe_name(name)
-    top = git.toplevel(directory)
+    top = _checkout_root(directory)
     if top:
         root = Path(top).resolve()
         candidate = Path(top) / ".claude" / rel
         if candidate.is_file() and candidate.resolve().is_relative_to(root):
             return candidate, "repo"
-    overlay = _overlay_root(directory)
+    overlay = _overlay_from_top(top)
     if overlay is not None:
         for candidate in (overlay / rel, overlay / "claude" / rel):
             if candidate.is_file():
@@ -112,8 +115,13 @@ def list_overlay_files(overlay: Path, kind: str = "") -> list[Path]:
 
 
 def init_overlay(directory: Path) -> list[tuple[str, Path]]:
-    overlay = _require_overlay(directory)
-    top = Path(git.toplevel(directory)).resolve()
+    top_str = _checkout_root(directory)
+    if not top_str:
+        raise ProjectConfigError("not inside a git repo")
+    overlay = _overlay_from_top(top_str)
+    if overlay is None:
+        raise ProjectConfigError("no parseable 'origin' remote — can't key the overlay")
+    top = Path(top_str).resolve()
     target = overlay.resolve(strict=False)
     if target == top or top in target.parents:
         raise ProjectConfigError("overlay path is inside the repository checkout")
