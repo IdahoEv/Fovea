@@ -195,3 +195,40 @@ def test_promote_refuses_already_linked_session(
 
     assert rc != 0
     assert "already linked" in err
+
+
+def test_promote_refuses_malformed_session_id(
+    state_root: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = cli.main(["promote", "--slug", "bad session", "--session", "malformed", "--dir", str(repo)])
+    err = capsys.readouterr().err
+
+    assert rc != 0
+    assert "error:" in err
+
+
+def test_promote_refuses_existing_branch_worktree(
+    state_root: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = "claude-talk-5"
+    second = "claude-talk-6"
+    _seed_talk_session(state_root, repo, first)
+    _seed_talk_session(state_root, repo, second)
+
+    rc1 = cli.main(["promote", "--slug", "shared topic", "--session", first, "--dir", str(repo)])
+    assert rc1 == 0, capsys.readouterr().out
+    capsys.readouterr()
+
+    rc2 = cli.main(["promote", "--slug", "shared topic", "--session", second, "--dir", str(repo)])
+    err = capsys.readouterr().err
+
+    assert rc2 != 0
+    assert "already has a worktree" in err
+    first_rec = query.read_session(first, state_root)
+    second_rec = query.read_session(second, state_root)
+    assert first_rec is not None and first_rec["role"] == "lead"
+    assert second_rec is not None and "workstream_id" not in second_rec

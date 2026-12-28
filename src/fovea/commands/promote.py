@@ -12,6 +12,7 @@ from fovea.commands import start as start_cmd
 from fovea.commands import worktree as worktree_cmd
 from fovea.contracts import NamingContext, TicketFact
 from fovea.lifecycle import session as session_lc
+from fovea.record import query
 from fovea.record.schema import RecordError
 from fovea.ui.names import surface_name
 
@@ -39,7 +40,7 @@ def handle(args: argparse.Namespace) -> int:
     caller_env = runtime.lifecycle_env(directory)
     try:
         resolution = runtime.resolve_session(args, caller_env)
-    except (session_lc.CallingSessionError, RecordError) as exc:
+    except (session_lc.CallingSessionError, RecordError, ValueError) as exc:
         return runtime.fail(str(exc))
 
     caller = resolution.record
@@ -76,6 +77,12 @@ def handle(args: argparse.Namespace) -> int:
 
     branch = surface_name("branch", naming, ctx)
     wt_name = surface_name("worktree", naming, ctx)
+    existing_wt = next((w for w in git.list_worktrees(main) if w.branch == branch), None)
+    if existing_wt is not None:
+        return runtime.fail(
+            f"branch {branch} already has a worktree at {existing_wt.path}; "
+            "use a different --slug or /takeover instead"
+        )
     try:
         worktree, seeded = worktree_cmd.create(main, branch, name=wt_name)
     except git.GitError as exc:
@@ -84,6 +91,10 @@ def handle(args: argparse.Namespace) -> int:
         print(line)
 
     wt_env = runtime.lifecycle_env(worktree)
+    if query.read_workstream(worktree, root=wt_env.state_root) is not None:
+        return runtime.fail(
+            f"worktree {worktree} already has a workstream record; use /takeover instead"
+        )
     record = start_cmd.ensure_workstream(
         worktree,
         branch,
@@ -96,7 +107,6 @@ def handle(args: argparse.Namespace) -> int:
     if tickets:
         start_cmd.mark_tickets_in_progress(main, provider, repo, tickets, branch, ctx)
 
-    # Set purpose before linking so the emitted session.linked event reflects the promoted state.
     session_lc.set_purpose(caller_id, "implement", source="user", env=wt_env)
     session_lc.link(caller_id, str(record["id"]), "lead", reason="promoted", env=wt_env)
 
