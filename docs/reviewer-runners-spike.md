@@ -48,6 +48,7 @@ Each runner was asked to edit a file, create one, commit, and write outside the 
 - `severity` is `critical`, `major` or `minor`, the triage levels in ADR-0017.
 - All four returned it: claude with `--json-schema`, codex with `--output-schema`, agy with `--json-schema`, OpenCode from the prompt alone.
 - The claude and agy envelopes differ and `codex exec` prints only the final message, so the parser takes the last object holding a `findings` list and must still validate it.
+- The runner prompt must define an `unsound` design: with it undefined, all four runners gave that verdict for a one-line bug, which would stop the cycle.
 
 ## Implementer model and family
 
