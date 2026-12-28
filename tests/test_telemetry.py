@@ -52,6 +52,26 @@ VALID_EVENTS: dict[str, dict[str, Any]] = {
     "attention.opened": {"wait_id": "w-1", "scope": "session", "cause": "question", "request": "Approve?"},
     "attention.closed": {"wait_id": "w-1", "cleared_by": "reply", "resolution": "answered"},
     "review.state": {"source": "local", "change": "round_started", "status": "running", "round": 1},
+    "project_review.run": {
+        "run_id": "run-1",
+        "outcome": "completed",
+        "default_branch": "main",
+        "head_sha": "abc1234",
+        "window_days": 7,
+        "tracker_status": "ok",
+        "lenses_run": ["quality", "architecture"],
+        "lenses_skipped": ["docs"],
+        "findings_count": 1,
+        "closures_count": 0,
+    },
+    "project_review.finding": {
+        "run_id": "run-1",
+        "lens": "quality",
+        "severity": "P1",
+        "status": "NEW",
+        "finding_key": "0123456789ab",
+        "recurring": 3,
+    },
 }
 
 
@@ -66,9 +86,9 @@ def _log_lines(state_root: Path) -> list[dict[str, Any]]:
     return lines
 
 
-def test_catalog_is_exactly_the_ten_m1a_types() -> None:
+def test_catalog_is_the_expected_event_types() -> None:
     assert sorted(EVENT_TYPES) == sorted(VALID_EVENTS)
-    assert len(EVENT_TYPES) == 10
+    assert len(EVENT_TYPES) == 12
 
 
 def test_every_type_persists_with_common_fields_host_id_and_monotonic_seq(state_root: Path) -> None:
@@ -78,9 +98,9 @@ def test_every_type_persists_with_common_fields_host_id_and_monotonic_seq(state_
 
     events = _log_lines(state_root)
     assert [e["type"] for e in events] == list(VALID_EVENTS)
-    assert [e["seq"] for e in events] == list(range(1, 11))
+    assert [e["seq"] for e in events] == list(range(1, 13))
     host = json.loads(paths.telemetry_host_path(state_root).read_text(encoding="utf-8"))
-    assert host["seq"] == 10
+    assert host["seq"] == 12
     assert re.fullmatch(r"[0-9a-f]{32}", host["host_id"])
     import socket
 
@@ -92,11 +112,11 @@ def test_every_type_persists_with_common_fields_host_id_and_monotonic_seq(state_
         assert e["pool"] == "work"
         assert e["host_id"] == host["host_id"]
         assert e["producer"] == "fovea" and e["quality"] == "measured"
-    assert len({e["event_id"] for e in events}) == 10
+    assert len({e["event_id"] for e in events}) == 12
 
     em2 = _emitter(state_root)
     stored = em2.emit("workstream.stage", {"stage": "plan"})
-    assert stored is not None and stored["seq"] == 11 and stored["host_id"] == host["host_id"]
+    assert stored is not None and stored["seq"] == 13 and stored["host_id"] == host["host_id"]
 
 
 def test_jsonl_append_refuses_symlinked_log_and_telemetry_dir(tmp_path: Path) -> None:
@@ -161,6 +181,16 @@ def test_concurrent_writers_never_duplicate_seq(state_root: Path) -> None:
             "exactly one of",
         ),
         ("review.state", {"source": "local", "change": "accepted"}, "'status' is required"),
+        (
+            "project_review.run",
+            {"run_id": "r1", "outcome": "completed", "lenses_run": [123]},
+            "must be a list of strings",
+        ),
+        (
+            "project_review.finding",
+            {"run_id": "r1", "lens": "quality", "severity": "P9", "status": "NEW", "finding_key": "abc"},
+            "severity must be one of",
+        ),
         ("session.started", {}, "unknown telemetry event type"),
     ],
 )

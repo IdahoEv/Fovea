@@ -223,13 +223,21 @@ def _read_object(path: str) -> dict[str, Any]:
     return data
 
 
+def parse_findings_json(raw: str, source: str) -> dict[str, Any]:
+    """Parse and validate a `project-review-findings` JSON payload."""
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"{source} is not a JSON object")
+    if not isinstance(data.get("findings"), list):
+        raise ValueError(f"{source} needs a .findings array")
+    closures = data.get("closures") or []
+    if not isinstance(closures, list) or not all(isinstance(item, dict) for item in (*data["findings"], *closures)):
+        raise ValueError(f"{source} .findings and .closures must be arrays of objects")
+    return data
+
+
 def apply_findings(findings_path: str, config_path: str, directory: Path) -> int:
-    report = _read_object(findings_path)
-    if not isinstance(report.get("findings"), list):
-        raise ValueError(f"{findings_path} needs a .findings array")
-    closures = report.get("closures") or []
-    if not isinstance(closures, list) or not all(isinstance(item, dict) for item in (*report["findings"], *closures)):
-        raise ValueError(f"{findings_path} .findings and .closures must be arrays of objects")
+    report = parse_findings_json(Path(findings_path).read_text(encoding="utf-8"), findings_path)
     config = _read_object(config_path)
     actions = config.get("actions") or {}
     queue_path = (config.get("review_state") or {}).get("pending_actions")
