@@ -102,6 +102,7 @@ M1 starts by testing [D11, D5 and D1](https://github.com/IdahoEv/dotfiles/blob/a
 | Item | Source |
 | --- | --- |
 | Complete Codex and agy parity with Claude through adapters: `/iterate`, `/project-review`, `/project-review-apply`, `/prompt-audit` and the features [not yet verified](agent-feature-spike.md) on those agents | Owner |
+| Declared ticket cycle with custom steps, position tracking (`fovea next`) and a model per reviewer | [ADR-0017](adrs/0017-declarative-ticket-cycle.md) |
 | herdr header, early in M2, if herdr works out | [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
 | Multi-host: herdr views show agents from multiple hosts, with two-host acceptance | Owner, [UI](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-ui.md#milestones) |
 | Basic telemetry and telemetry analysis: turns, usage, quota, review events and queries; some history may be unrecoverable | Owner, [telemetry](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/fovea/telemetry-design.md#status) |
@@ -149,8 +150,8 @@ Until these exist, you start and switch agents with the basic commands or by ask
 
 | Item | Source |
 | --- | --- |
-| Model and agent per role or reviewer; unattended review; background permission mode and memory guard settings | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
-| Custom steps, `/iterate` project keys and light review, reviewer retrieval budget | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
+| Model and agent per role; unattended review; background permission mode and memory guard settings | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
+| `/iterate` project keys and light review, reviewer retrieval budget | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
 | `config set`, environment overrides and an editor schema | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
 | Investigate how a repo file or branch can weaken safety settings or a required reviewer's prompt | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
 | Telemetry settings: classifier model and account, typing speed, retention, ticket-type mapping | [Settings](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-config.md#later) |
@@ -171,7 +172,6 @@ Until these exist, you start and switch agents with the basic commands or by ask
 
 | Item | Source |
 | --- | --- |
-| Tracking the status of planned steps: unproven, not approved for building | [Concept](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-concept.md#unproven-tracking-step-status) |
 | Display variations by host and screen width: possible, not planned | [Templates](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workstream-templates.md#future-possibilities) |
 | Importing old dotfiles telemetry into Fovea: no Fovea support; an optional dotfiles script may never be built | [Migration](https://github.com/IdahoEv/dotfiles/blob/a736ee7961512c83a9877c306e8294895c90701b/docs/workflow-telemetry-migration.md) |
 

@@ -124,7 +124,7 @@ def test_start_and_open_pr_from_claude_and_opencode(world: dict[str, Path]) -> N
     ws_c, ws_o = claude_run["workstream"], oc_run["workstream"]
     assert ws_c != ws_o and all(len(w) == 15 and w.startswith("ws-") for w in (ws_c, ws_o))
     kickoff = Path(claude_run["kickoff"]).read_text(encoding="utf-8")
-    assert "Run `fovea prompt kickoff`" in kickoff and "## Sequence" in kickoff
+    assert "Run `fovea prompt kickoff`" in kickoff and "fovea next" in kickoff
 
     claude_session = linked_session(ws_c)
     assert claude_session is not None

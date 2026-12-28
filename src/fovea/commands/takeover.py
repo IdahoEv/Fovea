@@ -44,6 +44,7 @@ def kickoff_text(record: dict[str, Any], worktree: Path, replaced: list[dict[str
         "",
         "1. Run `fovea prompt kickoff` and follow what it prints.",
         "2. Read the previous lead's transcript (below) and the branch history before changing anything.",
+        "3. Run `fovea next` to get the current step of the ticket cycle, and continue from there.",
         "",
         f"Worktree: {worktree}",
         f"Branch: {record.get('branch', '')}",
