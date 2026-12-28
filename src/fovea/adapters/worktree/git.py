@@ -311,6 +311,23 @@ def remove_worktree(cwd: str | Path, path: str | Path, *, force: bool = False) -
         raise GitError(f"git worktree remove failed: {res.stderr.strip()}")
 
 
+def worktree_includes(cwd: str | Path) -> list[str]:
+    """Ignored, untracked files that `.worktreeinclude` names."""
+    if not (Path(cwd) / ".worktreeinclude").is_file():
+        return []
+    res = _git(cwd, "ls-files", "-z", "--others", "--ignored", "--exclude-from=.worktreeinclude")
+    named = [p for p in res.stdout.split("\0") if p]
+    if not named:
+        return []
+    ignored = _git(cwd, "-c", "core.quotePath=false", "check-ignore", "--", *named)
+    return ignored.stdout.splitlines()
+
+
+def delete_merged_branch(cwd: str | Path, branch: str) -> None:
+    """Delete `branch` only if git considers it merged, so unmerged commits are never lost."""
+    _git(cwd, "branch", "-d", branch)
+
+
 def push(cwd: str | Path, branch: str, remote: str = "origin") -> None:
     res = _git(cwd, "push", "--set-upstream", remote, f"HEAD:refs/heads/{branch}")
     if res.returncode != 0:

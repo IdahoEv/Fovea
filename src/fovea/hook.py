@@ -26,6 +26,8 @@ EVENTS = {
     "userpromptsubmit": "user-prompt-submit",
     "stop": "stop",
 }
+# The hook layer may not import git code, so these run as CLI commands.
+WORKTREE_EVENTS = {"worktreecreate": "create", "worktreeremove": "remove"}
 
 
 def normalize_event(name: str) -> str:
@@ -38,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
         "event",
         nargs="?",
         default="",
-        help="SessionStart, SessionEnd, PermissionRequest, Notification, UserPromptSubmit, or Stop",
+        help="SessionStart, SessionEnd, PermissionRequest, Notification, UserPromptSubmit, Stop, or Worktree*",
     )
     parser.add_argument("--tool", default=claude.TOOL, help="Agent tool name (claude, codex or agy have hooks)")
     return parser
@@ -212,6 +214,11 @@ def main(
     if not args.event:
         parser.print_help()
         return 0
+    verb = WORKTREE_EVENTS.get(args.event.replace("-", "").replace("_", "").lower())
+    if verb and args.tool == claude.TOOL:
+        # Unlike other events, a failure here must fail: Claude takes stdout as the worktree's path.
+        os.execvp("fovea", ["fovea", "worktree", "hook", verb])
+        return 1
     if args.tool not in (claude.TOOL, codex.TOOL, agy.TOOL):
         print(f"fovea-hook: unknown tool {args.tool!r}", file=sys.stderr)
         return 0

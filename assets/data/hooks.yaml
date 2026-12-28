@@ -10,6 +10,8 @@ claude:
   Notification: fovea-hook Notification
   UserPromptSubmit: fovea-hook UserPromptSubmit
   Stop: fovea-hook Stop
+  WorktreeCreate: fovea-hook WorktreeCreate
+  WorktreeRemove: fovea-hook WorktreeRemove
 opencode: {}
 codex:
   SessionStart: fovea-hook SessionStart --tool codex
