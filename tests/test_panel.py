@@ -105,17 +105,20 @@ def test_grouping_by_agent_names_missing_keeps_helpers_nested_and_stale_separate
         helpers=(Row(kind="helper", glyph="↳", agent="codex", name="h1", tags=(), status="working", group=1,
                      session_id="codex-h1", host=LOCAL[:8]),),
     )
+    unverified = Row(kind="standalone", glyph="●", agent="claude?", name="unverified", tags=(), status="unknown",
+                     group=3, session_id="claude-u", host=LOCAL[:8])
     bare = Row(kind="worktree", glyph="○", agent="", name="loose", tags=(), status="idle", group=2,
                path="/w/loose", host=LOCAL[:8])
     old = Row(kind="standalone", glyph="●", agent="claude?", name="old", tags=(), status="unknown", group=8,
               session_id="claude-old", host=REMOTE[:8], stale=True, read_at=NOW)
-    found = panel.model([lead, bare, old], NOW, group_by="agent")
+    found = panel.model([lead, unverified, bare, old], NOW, group_by="agent")
 
     assert [(s["title"], s["stale"], [e["name"] for e in s["entries"]]) for s in found["sections"]] == [
-        ("claude", False, ["lead"]),
+        ("claude", False, ["lead", "unverified"]),
         ("(no agent)", False, ["loose"]),
         ("Stale", True, ["old"]),
     ]
+    assert found["sections"][0]["entries"][1]["agent"] == "claude?"
     assert [h["session_id"] for h in found["sections"][0]["entries"][0]["helpers"]] == ["codex-h1"]
 
 

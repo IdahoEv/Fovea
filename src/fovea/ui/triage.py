@@ -417,6 +417,13 @@ def _group_header(name: str, count: int, width: int) -> str:
     return _clip(name, width - len(suffix)) + suffix if width and len(name + suffix) > width else name + suffix
 
 
+def group_title(row: Row, group_by: str) -> str:
+    value = str(getattr(row, group_by))
+    if group_by == "agent":
+        value = value.removesuffix("?")
+    return value or f"(no {group_by})"
+
+
 def _section(
     rows: list[Row],
     now: str,
@@ -438,7 +445,7 @@ def _section(
         )
     groups: dict[str, list[Row]] = {}
     for row in rows:
-        groups.setdefault(getattr(row, group_by) or f"(no {group_by})", []).append(row)
+        groups.setdefault(group_title(row, group_by), []).append(row)
     out: list[str] = []
     for name, members in groups.items():
         out.append(_group_header(name, len(members), width))

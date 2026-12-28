@@ -150,28 +150,24 @@ def test_group_by_host_orders_groups_by_their_most_urgent_entry(snapshot: dict[s
 def test_group_by_agent_counts_rows_names_missing_and_keeps_helpers_nested(
     snapshot: dict[str, Any], prs: dict[str, Any]
 ) -> None:
-    rows = rows_of(snapshot, prs=prs)
+    old = second_host(snapshot)
+    old["read_at"] = "2026-12-11T11:45:00Z"
+    rows = rows_of(snapshot, old, prs=prs)
     text = triage.render_list(rows, NOW, group_by="agent", show_helpers=True)
     headers = [line for line in text.splitlines() if not line.startswith(" ")]
-    counts: dict[str, int] = {}
-    for row in rows:
-        key = row.agent or "(no agent)"
-        counts[key] = counts.get(key, 0) + 1
-    assert headers == [f"{name} ({count})" for name, count in counts.items()]
-    assert any(h.startswith("(no agent) (") for h in headers)
+    assert headers == ["opencode (2)", "claude (4)", "(no agent) (2)", "Stale (1)"]
     assert all(line.startswith("    ↳") for line in text.splitlines() if "↳" in line)
 
 
 def test_group_by_kind_counts_rows_and_keeps_helpers_nested(
     snapshot: dict[str, Any], prs: dict[str, Any]
 ) -> None:
-    rows = rows_of(snapshot, prs=prs)
+    old = second_host(snapshot)
+    old["read_at"] = "2026-12-11T11:45:00Z"
+    rows = rows_of(snapshot, old, prs=prs)
     text = triage.render_list(rows, NOW, group_by="kind", show_helpers=True)
     headers = [line for line in text.splitlines() if not line.startswith(" ")]
-    counts: dict[str, int] = {}
-    for row in rows:
-        counts[row.kind] = counts.get(row.kind, 0) + 1
-    assert headers == [f"{name} ({count})" for name, count in counts.items()]
+    assert headers == ["workstream (5)", "standalone (3)", "Stale (1)"]
     assert all(line.startswith("    ↳") for line in text.splitlines() if "↳" in line)
 
 

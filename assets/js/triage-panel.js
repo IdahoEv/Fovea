@@ -11,6 +11,13 @@ const REFRESH_DEADLINE_MS = 90_000;
 
 const next = (values, current) => values[(values.indexOf(current) + 1) % values.length];
 
+function groupTitle(entry, group) {
+  if (!group) return "";
+  const raw = String(entry[group] ?? "");
+  const value = group === "agent" ? raw.replace(/\?$/, "") : raw;
+  return value || `(no ${group})`;
+}
+
 // Mirrors `fovea panel --group-by --project --host`, so a click needs no new read.
 export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
   const matches = (entry) => (!project || entry.project === project) && (!host || entry.host === host);
@@ -21,7 +28,7 @@ export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
       stale.push(entry);
       continue;
     }
-    const title = group ? entry[group] || `(no ${group})` : "";
+    const title = groupTitle(entry, group);
     if (!groups.has(title)) groups.set(title, []);
     groups.get(title).push(entry);
   }

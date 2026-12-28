@@ -42,19 +42,20 @@ test("grouping by agent and kind names missing agents, keeps helpers nested, and
   const data = payload(
     entry("old", { stale: true, agent: "codex", kind: "worktree" }),
     entry("w", { agent: "claude", kind: "workstream", helpers: [entry("h1", { agent: "codex", kind: "helper" })] }),
+    entry("u", { agent: "claude?", kind: "standalone" }),
     entry("none", { agent: "", kind: "worktree" }),
     entry("s", { agent: "codex", kind: "standalone" }),
   );
   assert.deepEqual(titles(sectionsOf(data, { group: "agent" })), [
-    ["claude", ["w"]],
+    ["claude", ["w", "u"]],
     ["(no agent)", ["none"]],
     ["codex", ["s"]],
     ["Stale", ["old"]],
   ]);
   assert.deepEqual(titles(sectionsOf(data, { group: "kind" })), [
     ["workstream", ["w"]],
+    ["standalone", ["u", "s"]],
     ["worktree", ["none"]],
-    ["standalone", ["s"]],
     ["Stale", ["old"]],
   ]);
 });
