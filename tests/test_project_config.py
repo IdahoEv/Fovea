@@ -352,8 +352,14 @@ def test_bare_root_list_and_init_match_main(
     rc, out, err = run(capsys, "project-config", "init", "--dir", str(project))
     assert rc == 0 and err == ""
     ov = overlay()
-    assert f"created  {ov / 'governor.md'}" in out
+    templates = sorted(assets.asset("assets", "prompts", "templates").glob("*.md"))
+    expected_paths = [ov / t.name for t in templates]
+    assert out.splitlines() == [f"created  {p}" for p in expected_paths]
     assert git(main, "status", "--porcelain") == ""
+
+    rc_main, out_main, err_main = run(capsys, "project-config", "init", "--dir", str(main))
+    assert rc_main == 0 and err_main == ""
+    assert out_main.splitlines() == [f"exists   {p}" for p in expected_paths]
 
     agent = ov / "agents" / "dep.md"
     agent.write_text("agent\n", encoding="utf-8")
