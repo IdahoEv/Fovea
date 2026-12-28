@@ -9,17 +9,20 @@ BARE_STEPS = frozenset({"plan", "build", "open-pr", "stop", "triage"})
 NON_PARALLEL_STEPS = frozenset({"build", "open-pr", "repair"})
 REPAIR_AUTO_LEVELS = ("all", "major", "critical", "none")
 REPAIR_ELSE_ACTIONS = ("ask", "defer")
-_REVIEW_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-_CYCLE_KEY_RE = re.compile(r"^cycles\.(default|chain|unattended)$")
+MAX_CYCLE_DEPTH = 16
+CYCLE_NAMES = ("default", "chain", "unattended")
+CYCLE_KEYS = tuple(f"cycles.{name}" for name in CYCLE_NAMES)
+CYCLE_KEY_RE = re.compile(r"\Acycles\.(?:" + "|".join(CYCLE_NAMES) + r")\Z")
+_REVIEW_NAME_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
 
 
 def is_cycle_key(key: str) -> bool:
-    return _CYCLE_KEY_RE.match(key) is not None
+    return CYCLE_KEY_RE.fullmatch(key) is not None
 
 
-def validate_cycle(value: Any, *, allow_custom: bool = True) -> str | None:
+def validate_cycle(value: Any, *, allow_custom: bool = False) -> str | None:
     """Return an error message if value is not a valid cycle definition, else None."""
-    return _validate_step_list(value, "cycle", allow_custom=allow_custom, in_parallel=False)
+    return _validate_step_list(value, "cycle", allow_custom=allow_custom, in_parallel=False, depth=0)
 
 
 def _validate_step_list(
@@ -28,7 +31,10 @@ def _validate_step_list(
     *,
     allow_custom: bool,
     in_parallel: bool,
+    depth: int,
 ) -> str | None:
+    if depth > MAX_CYCLE_DEPTH:
+        return f"{location} exceeds maximum nesting depth of {MAX_CYCLE_DEPTH}"
     if not isinstance(value, list) or not value:
         return f"{location} must be a non-empty list of steps"
     for idx, item in enumerate(value):
@@ -37,6 +43,7 @@ def _validate_step_list(
             f"{location}[{idx}]",
             allow_custom=allow_custom,
             in_parallel=in_parallel,
+            depth=depth,
         )
         if err is not None:
             return err
@@ -49,6 +56,7 @@ def _validate_step(
     *,
     allow_custom: bool,
     in_parallel: bool,
+    depth: int,
 ) -> str | None:
     if isinstance(item, str):
         if item not in BARE_STEPS:
@@ -66,7 +74,7 @@ def _validate_step(
         return f"step key at {location} must be a string"
 
     if key == "review":
-        if not isinstance(val, str) or not _REVIEW_NAME_RE.match(val):
+        if not isinstance(val, str) or not _REVIEW_NAME_RE.fullmatch(val):
             return f"review name at {location} must match [A-Za-z0-9_-]+, got {val!r}"
         return None
 
@@ -88,10 +96,17 @@ def _validate_step(
             f"{location}.parallel",
             allow_custom=allow_custom,
             in_parallel=True,
+            depth=depth + 1,
         )
 
     if key == "loop":
-        return _validate_loop(val, f"{location}.loop", allow_custom=allow_custom, in_parallel=in_parallel)
+        return _validate_loop(
+            val,
+            f"{location}.loop",
+            allow_custom=allow_custom,
+            in_parallel=in_parallel,
+            depth=depth + 1,
+        )
 
     if key == "per_ticket":
         return _validate_step_list(
@@ -99,6 +114,7 @@ def _validate_step(
             f"{location}.per_ticket",
             allow_custom=allow_custom,
             in_parallel=in_parallel,
+            depth=depth + 1,
         )
 
     return f"unknown step mapping {key!r} at {location}"
@@ -127,6 +143,7 @@ def _validate_loop(
     *,
     allow_custom: bool,
     in_parallel: bool,
+    depth: int,
 ) -> str | None:
     if not isinstance(val, dict):
         return f"{location} must be a mapping with keys max_rounds and steps"
@@ -141,18 +158,19 @@ def _validate_loop(
         f"{location}.steps",
         allow_custom=allow_custom,
         in_parallel=in_parallel,
+        depth=depth,
     )
 
 
 def extract_review_names(cycle: Any) -> set[str]:
     """Return every review name referenced by review: <name> steps in a cycle."""
     names: set[str] = set()
-    _collect_reviews(cycle, names)
+    _collect_reviews(cycle, names, depth=0)
     return names
 
 
-def _collect_reviews(node: Any, names: set[str]) -> None:
-    if not isinstance(node, list):
+def _collect_reviews(node: Any, names: set[str], depth: int) -> None:
+    if depth > MAX_CYCLE_DEPTH or not isinstance(node, list):
         return
     for item in node:
         if not isinstance(item, dict) or len(item) != 1:
@@ -161,6 +179,6 @@ def _collect_reviews(node: Any, names: set[str]) -> None:
         if key == "review" and isinstance(val, str):
             names.add(val)
         elif key in ("parallel", "per_ticket"):
-            _collect_reviews(val, names)
+            _collect_reviews(val, names, depth + 1)
         elif key == "loop" and isinstance(val, dict):
-            _collect_reviews(val.get("steps"), names)
+            _collect_reviews(val.get("steps"), names, depth + 1)

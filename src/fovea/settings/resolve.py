@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from fovea.contracts import CheckRequirement, ConfigIssue, SettingProvenance
-from fovea.settings.cycles import extract_review_names, is_cycle_key, validate_cycle
+from fovea.settings.cycles import CYCLE_KEYS, extract_review_names, is_cycle_key
 from fovea.settings.layers import LayerData, SettingsContext
 from fovea.settings.schema import (
     RENAMED_KEYS,
@@ -134,10 +134,7 @@ def _effective_chain(ctx: SettingsContext) -> dict[str, list[SettingProvenance]]
                 continue
             if layer.code != "flag" and layer.code not in spec.allowed_layers:
                 continue
-            if spec.kind == "cycle":
-                if validate_cycle(val, allow_custom=(layer.code in ("U", "P"))) is not None:
-                    continue
-            elif validate_value_type(spec, val) is not None:
+            if validate_value_type(spec, val, allow_custom=(layer.code in ("U", "P"))) is not None:
                 continue
 
             if layer.code == "R":
@@ -415,11 +412,7 @@ def validate_context(ctx: SettingsContext) -> tuple[ConfigIssue, ...]:
                     )
                 )
                 continue
-            type_err = (
-                validate_cycle(val, allow_custom=(layer_code in ("U", "P")))
-                if spec.kind == "cycle"
-                else validate_value_type(spec, val)
-            )
+            type_err = validate_value_type(spec, val, allow_custom=(layer_code in ("U", "P")))
             if type_err is not None:
                 issues.append(
                     ConfigIssue(
@@ -504,7 +497,7 @@ def validate_context(ctx: SettingsContext) -> tuple[ConfigIssue, ...]:
 
     # Every effective cycle must include every effective required+enabled review.
     if required_enabled_reviews:
-        for cycle_key in ("cycles.default", "cycles.chain", "cycles.unattended"):
+        for cycle_key in CYCLE_KEYS:
             cycle_chain = history.get(cycle_key)
             if not cycle_chain:
                 continue

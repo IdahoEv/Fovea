@@ -5,7 +5,12 @@ from __future__ import annotations
 import pytest
 
 from fovea.settings import explain_key, load_yaml_with_lines, resolve, validate_context
-from fovea.settings.cycles import extract_review_names, validate_cycle
+from fovea.settings.cycles import (
+    MAX_CYCLE_DEPTH,
+    extract_review_names,
+    is_cycle_key,
+    validate_cycle,
+)
 from fovea.settings.layers import LayerData, SettingsContext, default_config_path
 
 
@@ -177,6 +182,7 @@ def test_cycles_rejected_in_layer_w() -> None:
         ([{"unknown": "x"}], "unknown step mapping"),
         ([{"review": ""}], "review name"),
         ([{"review": "bad name!"}], "review name"),
+        ([{"review": "local\n"}], "review name"),
         ([{"repair": {"auto": "all"}}], "exactly keys auto and else"),
         ([{"repair": {"auto": "invalid", "else": "ask"}}], "auto must be one of"),
         ([{"repair": {"auto": "all", "else": "skip"}}], "else must be one of"),
@@ -187,6 +193,8 @@ def test_cycles_rejected_in_layer_w() -> None:
         ([{"parallel": ["build"]}], "not allowed inside parallel"),
         ([{"parallel": ["open-pr"]}], "not allowed inside parallel"),
         ([{"parallel": [{"repair": {"auto": "all", "else": "ask"}}]}], "not allowed inside parallel"),
+        ([{"parallel": [{"loop": {"max_rounds": 1, "steps": ["build"]}}]}], "not allowed inside parallel"),
+        ([{"parallel": [{"per_ticket": ["build"]}]}], "not allowed inside parallel"),
         ([{"loop": {"max_rounds": 0, "steps": ["triage"]}}], "integer >= 1"),
         ([{"loop": {"max_rounds": True, "steps": ["triage"]}}], "integer >= 1"),
         ([{"loop": {"max_rounds": 2, "steps": []}}], "non-empty list"),
@@ -195,7 +203,7 @@ def test_cycles_rejected_in_layer_w() -> None:
     ],
 )
 def test_invalid_cycles_rejected(bad_cycle: object, fragment: str) -> None:
-    err = validate_cycle(bad_cycle)
+    err = validate_cycle(bad_cycle, allow_custom=True)
     assert err is not None
     assert fragment in err
 
@@ -249,6 +257,10 @@ reviews:
     required: false
   github:
     required: false
+  security:
+    source: local
+    reviewer: security
+    enabled: false
 cycles:
   default:
     - plan
@@ -259,3 +271,34 @@ cycles:
         "R",
     )
     assert _errors(_ctx(r_layer)) == []
+
+
+def test_default_rejects_custom_steps_without_opt_in() -> None:
+    err = validate_cycle([{"run": "echo hi"}])
+    assert err is not None
+    assert "only allowed in layers U and P" in err
+    assert validate_cycle([{"run": "echo hi"}], allow_custom=True) is None
+
+
+def test_trailing_newline_rejected_in_cycle_key_and_review_name() -> None:
+    assert is_cycle_key("cycles.default") is True
+    assert is_cycle_key("cycles.default\n") is False
+    assert is_cycle_key("cycles.chain\n") is False
+    assert is_cycle_key("cycles.unattended\n") is False
+
+
+def test_deeply_nested_cycle_rejected_without_recursion_error() -> None:
+    nested: object = ["triage"]
+    for _ in range(MAX_CYCLE_DEPTH + 5):
+        nested = [{"loop": {"max_rounds": 1, "steps": nested}}]
+    err = validate_cycle(nested)
+    assert err is not None
+    assert "maximum nesting depth" in err
+    assert extract_review_names(nested) == set()
+
+
+def test_mapping_valued_cycle_reports_cycle_error_not_unknown_keys() -> None:
+    layer = load_yaml_with_lines("cycles:\n  default:\n    plan: true\n", "user.yaml", "U")
+    errs = _errors(_ctx(layer))
+    assert any("cycles.default" in e and "non-empty list" in e for e in errs)
+    assert not any("unknown setting key" in e for e in errs)
