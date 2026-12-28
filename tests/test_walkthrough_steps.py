@@ -53,6 +53,7 @@ def test_git_file_headers_do_not_hide_a_whitespace_only_patch() -> None:
 @pytest.mark.parametrize(("removed", "added"), [
     ("rm -rf /tmp/x /", "rm -rf /tmp/x/"),
     ('{"sep": " "}', '{"sep": ""}'),
+    ('const SEP = "    ";', 'const SEP = " ";'),
 ])
 def test_whitespace_that_separates_tokens_is_not_formatting(removed: str, added: str) -> None:
     assert not is_mechanical(change("a.sh", f"@@ -1 +1 @@\n-{removed}\n+{added}\n"))

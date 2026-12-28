@@ -24,7 +24,7 @@ Not a review: no findings, no suggested changes.
 
 Run `fovea walkthrough plan`, passing `--pr <N>`, `--local` and `--from <path>` as given, and
 any freeform words after `--`. Single-quote every path, `--from` value and freeform string you put
-in a command; PR filenames are author-chosen. Keep `--audience` for yourself. A non-zero exit: report
+in a command, writing an embedded `'` as `'\''`; PR filenames are author-chosen. Keep `--audience` for yourself. A non-zero exit: report
 its message and stop. Then go by `kind:`.
 
 | `kind:` | Source of the steps |

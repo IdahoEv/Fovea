@@ -37,10 +37,11 @@ def repo_from_url(url: str) -> str:
 def _freeform(text: str, root: Path) -> Target:
     if found := _PR_URL.search(text):
         return Target("pr", found[2], repo=found[1])
-    if found := _PR_WORDS.search(text):
-        return Target("pr", found[1])
+    # Before the word match: a file may be named like a PR.
     if os.path.isfile(root / text):
         return Target("path", text)
+    if found := _PR_WORDS.search(text):
+        return Target("pr", found[1])
     if found := _ISSUE_URL.search(text):
         return Target("ticket", found[0])
     if _URL.fullmatch(text):

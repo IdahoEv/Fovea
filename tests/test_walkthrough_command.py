@@ -172,6 +172,26 @@ def test_pr_diff_uses_the_api_patch_and_falls_back_to_file_contents(
     assert rc == 1 and "does not change other" in out
 
 
+def test_pr_diff_from_the_api_refuses_a_head_that_moved_since_the_plan(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_pr(monkeypatch, [FileChange("whole", "modified", 1, 0, patch="@@ -0,0 +1 @@\n+newer")])
+    args = ("diff", "--pr", "8", "--base", "0" * 40, "--head", "3" * 40, "--dir", str(repo))
+    rc, out = run(capsys, *args, "whole")
+    assert rc == 1 and "run the plan again" in out and "newer" not in out
+
+
+def test_a_pure_rename_is_said_as_such_without_fetching_the_file(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_pr(monkeypatch, [FileChange("new.py", "renamed", previous="old.py")])
+    rc, out = run(capsys, "plan", "--pr", "8", "--dir", str(repo))
+    assert rc == 0 and "new.py (renamed from old.py, no text diff)" in out
+    args = ("diff", "--pr", "8", "--base", "0" * 40, "--head", "1" * 40, "--dir", str(repo))
+    rc, out = run(capsys, *args, "new.py")
+    assert rc == 0 and out.strip() == "renamed from old.py, no content change"
+
+
 def test_pr_diff_prefers_commits_already_present(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     base, head = git(repo, "rev-parse", "origin/main"), git(repo, "rev-parse", "HEAD")
     rc, out = run(capsys, "diff", "--pr", "8", "--base", base, "--head", head, "src/a.py", "--dir", str(repo))

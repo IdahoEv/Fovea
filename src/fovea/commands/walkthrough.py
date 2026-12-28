@@ -66,6 +66,9 @@ def _quoted(title: str, text: str) -> list[str]:
 
 def _describe(change: FileChange) -> str:
     counts = "binary" if change.additions < 0 else f"+{change.additions}/−{change.deletions}"
+    # GitHub reports a binary file or a pure rename as no lines and no patch.
+    if not (change.patch or change.additions or change.deletions):
+        counts = "no text diff"
     moved = f" from {change.previous}" if change.previous else ""
     return f"{change.path} ({change.status}{moved}, {counts})"
 
@@ -168,11 +171,16 @@ def _complete(change: FileChange) -> bool:
 
 def _api_diff(root: str, args: argparse.Namespace) -> str:
     repo = args.repo or git.repo_slug(root)
+    # The files API serves only the PR's current head, which a push can move mid-walkthrough.
+    if github_pr.view(repo, str(args.pr), cwd=root).head_oid != args.head:
+        raise WalkthroughError(f"PR {args.pr} has a new head; run the plan again")
     change = next((c for c in github_pr.files(repo, args.pr, cwd=root) if c.path == args.path), None)
     if change is None:
         raise WalkthroughError(f"PR {args.pr} does not change {args.path}")
     if _complete(change):
         return change.patch
+    if change.status == "renamed" and not (change.additions or change.deletions):
+        return f"renamed from {change.previous}, no content change"
     absent = "(not present, or not text)"
     start = github_pr.merge_base(repo, args.base, args.head, cwd=root)
     before = github_pr.contents(repo, change.previous or change.path, start, cwd=root)

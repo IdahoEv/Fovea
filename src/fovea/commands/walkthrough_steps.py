@@ -54,8 +54,12 @@ def _change_blocks(patch: str) -> list[dict[str, list[str]]]:
 
 
 def _normalized(lines: list[str]) -> list[str]:
-    """Indentation, spacing width and blank lines dropped; whether tokens are separated is kept."""
-    return [text for line in lines if (text := " ".join(line.split()))]
+    """Indentation, spacing width and blank lines dropped; whether tokens are separated is kept, and so
+    is all inner spacing on a line that may hold a string literal."""
+    return [
+        text for line in lines
+        if (text := line.strip() if any(q in line for q in "\"'`") else " ".join(line.split()))
+    ]
 
 
 def _whitespace_only(change: FileChange) -> bool:

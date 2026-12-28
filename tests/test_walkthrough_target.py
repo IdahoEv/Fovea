@@ -56,5 +56,11 @@ def test_freeform_targets(root: Path, words: tuple[str, ...], expected: Target) 
     assert resolve(root, *words) == expected
 
 
+@pytest.mark.parametrize("path", ["docs/pr12.md", "docs/PR 3 review.md"])
+def test_an_existing_file_named_like_a_pr_is_a_path(root: Path, path: str) -> None:
+    (root / path).write_text("x", encoding="utf-8")
+    assert resolve(root, path) == Target("path", path)
+
+
 def test_a_quoted_target_is_read_like_separate_words(root: Path) -> None:
     assert resolve(root, "ticket 1234") == Target("ticket", "1234")
