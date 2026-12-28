@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import random
 import sys
 from collections import Counter
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from aggregate import coverage, precision, recall
 from dataset import Dataset
-from records import period
+from records import period, seen_bucket
 from worklist import finding_id
 
 THEMES = {
@@ -45,11 +46,9 @@ def judged_rows(found, judgments):
 
 def local_in_window(dataset):
     """Triaged local findings, dated by their branch's first review."""
-    first = {}
-    for f in dataset.local:
-        key = (f["repo"], f["branch"])
-        first[key] = min(first.get(key, f["ts"]), f["ts"])
-    return [{**f, "period": period(first[(f["repo"], f["branch"])])}
+    first = {key: period(dataset.review_date({"repo": key[0], "branch": key[1]}))
+             for key in {(f["repo"], f["branch"]) for f in dataset.local}}
+    return [{**f, "period": first[(f["repo"], f["branch"])]}
             for f in dataset.local if WINDOW[0] <= f["ts"] < WINDOW[1]]
 
 
@@ -69,8 +68,8 @@ def coverage_of_misses(data, reviewed, rows, repos_root):
             row["finding"], {"round_shas": shas, "ran_reviewers": {"local"}},
             str(repos_root / pr["repo"].split("/")[1] / "main"))
         out[status] += 1
-        by_period[(row["period"], status.startswith("in "))] += 1
-    print("by period (period, in diff)", sorted(by_period.items()))
+        by_period[(row["period"], seen_bucket(status))] += 1
+    print("by period (period, seen)", sorted(by_period.items()))
     return out
 
 
@@ -78,14 +77,29 @@ def fully_texted(data, pr):
     return all(e.get("claim") for e in data.branch_events(pr) if e["event"] == "review.finding")
 
 
+def claim_key(finding):
+    text = "|".join(str(finding[k]) for k in ("repo", "branch", "ts", "path", "claim"))
+    return hashlib.sha1(text.encode()).hexdigest()[:12]
+
+
+def themed_precision(local, codes):
+    """Precision by theme over the findings coded in {claim key: theme code}."""
+    by_key = {claim_key(f): f for f in local if f.get("claim")}
+    stale = codes.keys() - by_key.keys()
+    if stale:
+        raise SystemExit(f"{len(stale)} theme codes match no local finding")
+    return precision([{**by_key[k], "theme": THEMES[c]} for k, c in codes.items()],
+                     lambda f: [f["theme"]])
+
+
 def theme_sample(local, path, size=400):
     """A fixed random sample of local findings to classify by theme."""
     texted = [f for f in local if f.get("claim")]
     sample = random.Random(209).sample(texted, min(size, len(texted)))
     path.write_text("".join(
-        f"{i} {(f.get('path') or '').split('/')[-1]} | {f['claim'].split(': ', 1)[-1][:100]}\n"
-        for i, f in enumerate(sample)))
-    return sample
+        f"{claim_key(f)} {(f.get('path') or '').split('/')[-1]} | "
+        f"{f['claim'].split(': ', 1)[-1][:100]}\n"
+        for f in sample))
 
 
 def reviewer_group(lens):
@@ -156,11 +170,12 @@ def main(argv=None):
     subset = [{**r, "all": "all"} for r in rows if (r["repo"], r["number"]) in complete]
     print("fully texted prs", len(complete), recall(subset, "all"), recall(subset, "period"))
 
-    sample = theme_sample(local, args.data / "local_sample.md")
     themed = args.data / "local_themes.txt"
-    if themed.exists():
+    if not themed.exists():
+        theme_sample(local, args.data / "local_sample.md")
+    else:
         codes = dict(line.split() for line in themed.read_text().split("\n") if line.strip())
-        by_theme = precision(sample, lambda f: [THEMES[codes[str(sample.index(f))]]])
+        by_theme = themed_precision(local, codes)
         write_csv(args.out / "precision_by_theme.csv", ("theme", "dismissed", "sampled"),
                   [(t, *v) for t, v in sorted(by_theme.items())])
 

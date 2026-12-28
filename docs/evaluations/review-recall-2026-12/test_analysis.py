@@ -1,9 +1,10 @@
 import json
 
+import pytest
 from aggregate import coverage, precision, recall
 from local_sources import transcript_findings, worktree_of
-from records import dedupe_local, lens_name, period, read_jsonl, reported, valid_bot
-from report import judged_rows, read_judgments
+from records import dedupe_local, lens_name, period, read_jsonl, reported, seen_bucket, valid_bot
+from report import claim_key, judged_rows, local_in_window, read_judgments, themed_precision
 
 
 def local(**kw):
@@ -49,6 +50,52 @@ def test_dedupe_local_keeps_equal_ids_from_different_branches_apart():
     events = [local(finding_id="r1-1"), local(finding_id="r1-1", branch="other")]
 
     assert len(dedupe_local(events)) == 2
+
+
+def test_dedupe_local_keeps_equal_ids_from_later_cycles_apart():
+    start = {"event": "review.round", "repo": "o/r", "branch": "b", "round": 1, "state": "start"}
+    done = {"event": "review.result", "repo": "o/r", "branch": "b", "round": 1}
+    finding = local(finding_id="r1-1")
+
+    assert len(dedupe_local([start, finding, finding, start, finding])) == 2
+    assert len(dedupe_local([finding, done, finding])) == 2
+    assert len(dedupe_local([finding, {**done, "source": "bot"}, finding])) == 1
+
+
+def test_seen_bucket_keeps_unverified_misses_out_of_seen():
+    statuses = ["in reviewed diff", "in reviewed diff (SHA unverified)",
+                "code not in the diff the reviewer saw"]
+
+    assert [seen_bucket(s) for s in statuses] == ["seen", "unverified", "unseen"]
+
+
+def test_local_findings_are_dated_like_recall():
+    class Data:
+        local = [{"repo": "o/r", "branch": "b", "ts": "2026-11-19T00:00:00Z"}]
+
+        def review_date(self, pr):
+            return "2026-11-01T00:00:00Z"
+
+    assert [f["period"] for f in local_in_window(Data())] == ["P0"]
+
+
+def themed(claim, verdict):
+    return {"repo": "o/r", "branch": "b", "ts": "t", "path": "a.py", "claim": claim,
+            "verdict": verdict}
+
+
+def test_theme_codes_follow_their_claim_when_findings_are_added():
+    coded = themed("first", "dismissed")
+    codes = {claim_key(coded): "E"}
+
+    out = themed_precision([themed("new", "fixed"), coded], codes)
+
+    assert out == {"error and failure paths": (1, 1)}
+
+
+def test_theme_codes_for_vanished_findings_are_an_error():
+    with pytest.raises(SystemExit):
+        themed_precision([], {"gone": "E"})
 
 
 def test_valid_bot_prefers_the_logged_triage_over_thread_inference():

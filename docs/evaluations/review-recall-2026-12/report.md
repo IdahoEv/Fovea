@@ -1,6 +1,6 @@
 # Local review recall and precision, 2026-10-30 to 2026-12-27
 
-**Local review matched 50 of 362 valid Copilot findings (14%), against 22 of 145 (15%) in the 2026-11-17 baseline. Triage dismissed 525 of 1,651 local findings (32%). GitHub findings were not logged for every PR.**
+**Local review matched 50 of 362 valid Copilot findings (14%), against 22 of 145 (15%) in the 2026-11-17 baseline. Triage dismissed 648 of 1,912 local findings (34%). GitHub findings were not logged for every PR.**
 
 No review change shows a recall gain that these samples can separate from noise.
 
@@ -32,23 +32,25 @@ Follow-up: #247.
 | Security | 11 / 14 |
 | Test gaps, prompt defect, other | 15 / 22 |
 
-248 of 312 misses (79%) were in code the reviewers had seen.
+Of 243 misses with a checkable commit, 179 (74%) were in code the reviewers had seen; the other 69 of 312 are unverified. The baseline reported 108 of 123 (88%).
+
+The baseline recorded its recurring themes without counts: error paths, invocation context, new fields with no consumer, stale manifest, docs/command contract drift and unchecked design-doc claims. All six still recur.
 
 ## Precision
 
 | Reviewer | Dismissed / raised |
 | --- | --- |
-| correctness | 257 / 954 (27%) |
-| architecture | 191 / 474 (40%) |
-| prompt | 59 / 171 (35%) |
-| robustness | 27 / 159 (17%) |
-| dotfiles-safety | 24 / 109 (22%) |
-| repo-specific (game code) | 38 / 69 (55%) |
-| supply-chain, test-fixture-cost, security, security-code, design, manager | 26 / 57, each under 20 |
+| correctness | 287 / 1,050 (27%) |
+| architecture | 224 / 530 (42%) |
+| prompt | 60 / 178 (34%) |
+| robustness | 27 / 174 (16%) |
+| dotfiles-safety | 27 / 116 (23%) |
+| repo-specific (game code) | 40 / 73 (55%) |
+| supply-chain, test-fixture-cost, security, security-code, design, manager | 26 / 60, each under 20 |
 
 A finding raised by two reviewers counts for both. Follow-up: #248.
 
-By theme, from a random sample of 400 local findings:
+By theme, from a random sample of 400 local findings, drawn from 1,651 of the 1,912 (findings from a later review cycle that reused an ID were not sampled):
 
 | Theme | Dismissed / sampled |
 | --- | --- |
@@ -67,12 +69,12 @@ By theme, from a random sample of 400 local findings:
 
 By date of the PR's local review.
 
-| Period (changes now in effect) | Recall | Dismissed | Misses outside reviewed code |
+| Period (changes now in effect) | Recall | Dismissed | Misses outside reviewed code, of those checked |
 | --- | --- | --- | --- |
-| to 11-18 (none) | 23 / 162 (14%) | 362 / 852 (42%) | 20 / 139 |
-| 11-18 to 11-23 (prompt fixes) | 6 / 37 (16%) | 44 / 119 (37%) | 6 / 31 |
-| 11-23 to 12-10 (retrieval, final-HEAD review) | 4 / 41 (10%) | 18 / 216 (8%) | 7 / 37 |
-| from 12-10 (full diff every round) | 17 / 122 (14%) | 101 / 464 (22%) | 31 / 105 |
+| to 11-18 (none) | 23 / 162 (14%) | 441 / 971 (45%) | 20 / 103 |
+| 11-18 to 11-23 (prompt fixes) | 6 / 37 (16%) | 44 / 126 (35%) | 6 / 18 |
+| 11-23 to 12-10 (retrieval, final-HEAD review) | 4 / 41 (10%) | 37 / 282 (13%) | 7 / 19 |
+| from 12-10 (full diff every round) | 17 / 122 (14%) | 126 / 533 (24%) | 31 / 103 |
 
 ## Limits
 

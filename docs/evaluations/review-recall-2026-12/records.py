@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 
 # First local review date decides which prompt changes a PR was reviewed under.
 _PERIODS = (("2026-11-18T04:36", "P0"), ("2026-11-23T07:30", "P1"), ("2026-12-10", "P2"))
@@ -27,13 +28,24 @@ def period(ts):
     return next((name for end, name in _PERIODS if ts < end), "P3")
 
 
+def _ends_numbering(event):
+    """Finding ids restart with each review cycle, and `run_id` does not change."""
+    return event.get("event") == "review.result" or (
+        event.get("event") == "review.round" and str(event.get("round")) == "1"
+        and event.get("state") == "start")
+
+
 def dedupe_local(events):
     """One record per triaged finding, keeping every lens that raised it."""
-    groups = {}
+    groups, cycles = {}, Counter()
     for index, event in enumerate(events):
-        if event.get("event") != "review.finding" or event.get("source") == "bot":
+        if event.get("source") == "bot":
             continue
-        key = (event.get("repo"), event.get("branch"), event.get("finding_id") or index)
+        branch = (event.get("repo"), event.get("branch"))
+        cycles[branch] += _ends_numbering(event)
+        if event.get("event") != "review.finding":
+            continue
+        key = (*branch, cycles[branch], event.get("finding_id") or index)
         finding = groups.setdefault(key, {
             **{k: event.get(k) for k in ("repo", "branch", "ts", "path", "line", "claim",
                                          "reason", "verdict", "validity", "severity", "round")},
@@ -43,6 +55,13 @@ def dedupe_local(events):
             if lens_name(name) not in finding["lenses"]:
                 finding["lenses"].append(lens_name(name))
     return list(groups.values())
+
+
+def seen_bucket(status):
+    """Sort a diff-coverage status; an unchecked SHA says nothing either way."""
+    if status.endswith("(SHA unverified)"):
+        return "unverified"
+    return "seen" if status.startswith("in ") else "unseen"
 
 
 def valid_bot(fetched, logged, judged):
