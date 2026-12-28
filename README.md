@@ -140,7 +140,7 @@ See [ADR-0012](docs/adrs/0012-herdr-surfaces.md).
 
 ### Statusline values
 
-On Codex 0.171.0 or later, `fovea install` draws the statusline in the TUI footer: it adds the `fovea` MCP server and `tui.status_line_provider` to `$CODEX_HOME/config.toml`, after asking (or with `--yes`). A provider you already chose is kept. To go back, open `/statusline` and choose the default.
+On Codex 0.171.0 or later, `fovea install` draws the statusline in the TUI footer: it adds the `fovea` MCP server and `tui.status_line_provider` to `$CODEX_HOME/config.toml`, after asking (or with `--yes`). A provider you already chose is kept. To go back, open `/statusline` and choose the default. If that removes the setting, a later approved `fovea install` selects Fovea again.
 
 `fovea statusline` draws Claude Code's line. For Antigravity, set this in `~/.gemini/antigravity-cli/settings.json`; it replaces any statusline script of yours:
 
