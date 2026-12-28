@@ -40,7 +40,7 @@ The Markdown body carries the same `##` sections in every module: Request a revi
 - `commands/request_review.py` dispatches each enabled provider by `request.method` through the forge primitives `request_reviewer` and `post_pr_comment`.
 - `/github-review-comments` passes the enabled provider names to the repair agent in its `Bots:` kickoff line. The procedure reads each named module for review-body findings and reply tips.
 - `github-review-poll.sh` reads `author_pattern`, `signoff_patterns`, and `unavailable_patterns`; `fovea review-state` reads `author_pattern`, `unavailable_patterns`, `label`, and `rounds.in_flight`.
-- Triggers are read by `/open-pr`, `fovea request-review`, `/github-review-comments` step 7, and the kickoff sequence prompt.
+- Triggers are read by `/open-pr`, `fovea request-review`, `/github-review-comments` step 7, and the `fovea next` GitHub review step.
 
 ## Consequences
 

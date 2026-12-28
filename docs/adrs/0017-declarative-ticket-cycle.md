@@ -56,6 +56,23 @@ cycles:
 - The current position is stored in the workstream record (ADR-0003).
 - Merging stays outside the cycle.
 
+## Position
+
+| Call | Result |
+|---|---|
+| `fovea next` | Prints the pending steps; the first call snapshots the cycle |
+| `--done <step>` | Completes a pending step; repeating a completed one changes nothing |
+| `--done <step> --clean` | Leaves the innermost loop; not accepted on a `review` step |
+| `--done <step> --significant` | On the last round, asks about remaining findings before moving on, unless `repair.else` is `defer` |
+| `--reset` | Snapshots the current config and starts over |
+
+- A config change does not alter the steps of a cycle in progress. Settings the step text reads, such as `reviews.<name>.source`, are read live.
+- `fovea next` does not replace `fovea phase`: `next` owns the position and sets the stage, `phase` keeps review rounds and alerts, which also work outside a cycle.
+- The cycle is `unattended` when unattended review is active, else `chain` for two or more tickets, else `default`. The shipped `chain` and `unattended` apply even when a project replaces only `default`.
+- An `unattended` cycle with a single ticket skips the reviews inside `per_ticket`.
+- A loop of exactly `review`, `triage`, `repair` is one step that runs the review command, until the two loops are combined. The loop's `max_rounds` overrides `reviews.<name>.max_rounds`.
+- `workflow.design_gate` text is attached to the `build` step until the setting is removed.
+
 ## Commands
 
 Each command runs part of the declared cycle by hand.
@@ -136,7 +153,6 @@ ADR-0006's base-branch copy of a `required` review leaves out `runners`.
 
 ## Open questions
 
-- What a config change does to a cycle in progress, and whether `fovea next` replaces `fovea phase`.
 - Whether config in the reviewed branch can loosen a runner's read-only controls or run hooks.
 - Whether a Codex `rules` allow entry, which `fovea install` could record, gets the runner out of the sandbox. Unattended Codex launches are untested.
 - How to tell which host variables to clear without removing the user's own credentials.
