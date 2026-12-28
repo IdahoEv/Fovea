@@ -3,7 +3,6 @@ name: project-lens-docs
 use_when: periodic project review.
 description: Periodic project-review lens for document consistency of a default-branch snapshot — docs vs code, docs vs docs, review-state files, naming and placement. Read-only.
 tools: Read, Glob, Grep, Bash
-model: sonnet
 skills:
   - project-lens-contract
 ---

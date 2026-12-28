@@ -272,6 +272,7 @@ def handle_install(args: argparse.Namespace) -> int:
         interpreter=interpreter,
         herdr_dir=herdr.config_dir(),
         state_root=state_root,
+        claude_settings_path=Path.home() / ".claude" / "settings.json",
         repo_git_dirs=repo_git_dirs,
         agy_cli_dir=agy.cli_dir(args.agy_cli_dir),
         reconcile_repos=not config_problem,

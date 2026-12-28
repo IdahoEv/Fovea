@@ -31,13 +31,15 @@ Build a retrieval table in your reasoning before writing findings: one row per c
 
 ## Output
 
-At most the findings cap the caller or your agent file sets, most severe first. One line per finding:
+Return only a JSON object matching `assets/schemas/findings.schema.json` (no surrounding prose):
 
-`SEVERITY | file:line | defect | concrete failing input/caller | minimal fix | verification`
+- `design`: `null` (when not holding the architecture lens), or `{"verdict": "sound"|"unsound", "reason": string|null, "alternative": string|null}`. Mark `unsound` only when a concrete alternative is materially better — never for a routine bug — and include both `reason` and `alternative`.
+- `findings`: array (capped at the caller's or lens's limit, most severe first) of `{"severity": "critical"|"major"|"minor", "file": string, "line": int, "defect": string, "failure": string, "fix": string, "verification": string}`.
+- `unverified`: array of changed symbols or claims left unverified after spending the retrieval budget.
 
-Use Critical, High, Medium, or Low. Include only findings with evidence and a credible failure path, meaningful test gap, or material design cost. Say `no findings` when appropriate — a clean review is a real result. No praise or general summary.
+Use `critical`, `major`, or `minor` (the ADR-0017 triage levels). An empty `findings` array is a real result. No praise or general summary.
 
-Specialist focus, evidence bars, and any verdict header your agent defines (e.g. a DESIGN gate) come from your agent file; this contract does not override them. If your agent file or another preloaded skill specifies a different output format or review mode — `pr-lens-prompt` follows the `prompt-review` rubric's format and may run in corpus mode, outside any single diff — follow that instead of the line above.
+Specialist focus, evidence bars, and any verdict rules your agent defines come from your agent file; this contract does not override them. If your agent file or another preloaded skill specifies a different review mode — `pr-lens-prompt` follows the `prompt-review` rubric and may run in corpus mode, outside any single diff — follow that instead.
 
 *Terminology:* a **lens** is what to look for, with its evidence bar; a **runner** is a launcher plus a model; a **reviewer** is whoever produces findings: a session running one or more lenses on a runner, a bot, or a person. PR diff lenses are `agents/pr-lens-*` under this contract; whole-project snapshot lenses are `agents/project-lens-*` under `project-lens-contract`.
 

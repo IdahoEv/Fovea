@@ -3,7 +3,6 @@ name: project-lens-quality
 use_when: periodic project review.
 description: Periodic project-review lens for code quality of a default-branch snapshot — invariant probes, convention drift, data-layer consistency, build/test/CI hygiene. Read-only.
 tools: Read, Glob, Grep, Bash
-model: sonnet
 skills:
   - project-lens-contract
 ---

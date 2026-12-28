@@ -7,6 +7,8 @@ reviews:
     max_rounds: 3
     request: true
     confirm_commits: false
+    split: lens
+    require: []
   github:
     source: github
     enabled: true
