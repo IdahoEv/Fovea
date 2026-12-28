@@ -236,20 +236,12 @@ def test_pr_body_sections_and_closing_lines() -> None:
     assert body.rstrip().endswith("Generated with Claude Code")
 
 
-def test_kickoff_includes_chain_and_sequence_blocks() -> None:
-    templates = documents.KickoffTemplates(
-        session="Working on {ref}. Branch `{branch}`.\n{chain_line}\n{tickets}",
-        sequence="\n## Sequence\n",
-        chain="\n## Chain workflow\nTickets {chain}\n",
-        design_gate="\nGate: {criteria}\n",
-    )
+def test_kickoff_names_a_chain_ahead_of_its_tickets() -> None:
     text = documents.render_kickoff(
-        templates, ref="issues #1, #2", branch="Is1+2-x",
+        "Working on {ref}. Branch `{branch}`.\n{chain_line}\n{tickets}", ref="issues #1, #2", branch="Is1+2-x",
         tickets=[TicketFact(provider="github", id="1", title="One"), TicketFact(provider="github", id="2", title="Two")],
-        design_gate="visual changes",
     )
-    assert "chain of 2 tickets, in order: 1, 2" in text
-    assert text.index("## 1 — One") < text.index("## Chain workflow") < text.index("## Sequence") < text.index("Gate: visual")
+    assert text.index("chain of 2 tickets, in order: 1, 2") < text.index("## 1 — One") < text.index("## 2 — Two")
 
 
 def test_seed_confines_sync_patterns_inside_main_and_excludes_git_dir(tmp_path: Path) -> None:

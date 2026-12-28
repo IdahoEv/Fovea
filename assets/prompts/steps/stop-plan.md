@@ -1,0 +1,1 @@
+Wait for the plan to be approved: run `fovea phase --attn --cause plan-approval --request "Approve the plan for $ref?" --session $session`, then ask. Approval authorizes every step up to the next stop; no further approval is needed for commits or pushes.

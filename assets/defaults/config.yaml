@@ -33,7 +33,6 @@ merge:
       required: false
 
 workflow:
-  plan_approval: true
   user_merges: true
   attempt_limit: 3
 
@@ -166,4 +165,54 @@ cycles:
           - review: github
           - triage
           - repair: {auto: all, else: ask}
+    - stop
+  chain:
+    - plan
+    - stop
+    - per_ticket:
+        - build
+        - loop:
+            max_rounds: 1
+            steps:
+              - review: local
+              - triage
+              - repair: {auto: all, else: ask}
+    - loop:
+        max_rounds: 3
+        steps:
+          - review: local
+          - triage
+          - repair: {auto: all, else: ask}
+    - open-pr
+    - loop:
+        max_rounds: 3
+        steps:
+          - review: github
+          - triage
+          - repair: {auto: all, else: ask}
+    - stop
+  unattended:
+    - plan
+    - stop
+    - per_ticket:
+        - build
+        - loop:
+            max_rounds: 1
+            steps:
+              - review: local
+              - triage
+              - repair: {auto: all, else: defer}
+    - loop:
+        max_rounds: 3
+        steps:
+          - review: local
+          - triage
+          - repair: {auto: all, else: defer}
+    - open-pr
+    - loop:
+        max_rounds: 3
+        steps:
+          - review: github
+          - triage
+          - repair: {auto: all, else: defer}
     - stop

@@ -267,6 +267,23 @@ def _review_errors(reviews: Any) -> list[str]:
     return errors
 
 
+def _cycle_errors(cycle: Any) -> list[str]:
+    if not isinstance(cycle, dict):
+        return ["'cycle' must be an object"]
+    errors: list[str] = []
+    if not isinstance(cycle.get("name"), str) or not cycle.get("name"):
+        errors.append("cycle: 'name' must be a non-empty string")
+    if not isinstance(cycle.get("steps"), list):
+        errors.append("cycle: 'steps' must be a list")
+    for key in ("done", "exited", "ask"):
+        value = cycle.get(key)
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            errors.append(f"cycle: {key!r} must be a list of strings")
+    if not isinstance(cycle.get("heads"), dict):
+        errors.append("cycle: 'heads' must be an object")
+    return errors
+
+
 def workstream_errors(data: dict[str, Any]) -> list[str]:
     chk = _Checker(data)
     chk.version()
@@ -290,6 +307,8 @@ def workstream_errors(data: dict[str, Any]) -> list[str]:
         chk.errors.extend(_attention_errors(data["attention"], allow_subject=True))
     chk.string("type")
     chk.string("group")
+    if "cycle" in data:
+        chk.errors.extend(_cycle_errors(data["cycle"]))
     if "settings" in data and not isinstance(data["settings"], dict):
         chk.errors.append("'settings' must be an object")
     return chk.errors

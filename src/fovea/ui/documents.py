@@ -74,15 +74,6 @@ def slug_from_body(body: str) -> str:
     return ""
 
 
-@dataclass(frozen=True)
-class KickoffTemplates:
-    session: str
-    sequence: str
-    chain: str = ""
-    design_gate: str = ""
-    unattended: str = ""
-
-
 def _ticket_sections(tickets: Sequence[TicketFact]) -> str:
     parts: list[str] = []
     for ticket in tickets:
@@ -94,26 +85,10 @@ def _ticket_sections(tickets: Sequence[TicketFact]) -> str:
     return "\n".join(parts)
 
 
-def render_kickoff(
-    templates: KickoffTemplates,
-    *,
-    ref: str,
-    branch: str,
-    tickets: Sequence[TicketFact],
-    design_gate: str = "",
-    unattended: bool = False,
-) -> str:
-    chain = len(tickets) > 1
+def render_kickoff(template: str, *, ref: str, branch: str, tickets: Sequence[TicketFact]) -> str:
     ids = ", ".join(t.id for t in tickets)
-    chain_line = f"This session is a chain of {len(tickets)} tickets, in order: {ids}.\n" if chain else ""
-    text = templates.session.format(ref=ref, branch=branch, chain_line=chain_line, tickets=_ticket_sections(tickets))
-    if chain and templates.chain:
-        text = text.rstrip("\n") + "\n" + templates.chain.format(chain=ids)
-    text = text.rstrip("\n") + "\n" + templates.sequence
-    if design_gate and templates.design_gate:
-        text = text.rstrip("\n") + "\n" + templates.design_gate.format(criteria=design_gate)
-    if unattended and templates.unattended:
-        text = text.rstrip("\n") + "\n" + templates.unattended
+    chain_line = f"This session is a chain of {len(tickets)} tickets, in order: {ids}.\n" if len(tickets) > 1 else ""
+    text = template.format(ref=ref, branch=branch, chain_line=chain_line, tickets=_ticket_sections(tickets))
     return text.rstrip("\n") + "\n"
 
 
