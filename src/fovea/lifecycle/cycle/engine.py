@@ -123,16 +123,33 @@ def _reviews_in(item: Any) -> list[str]:
 
 
 def prune(steps: list[Any], disabled: Collection[str]) -> list[Any]:
-    """Remove disabled reviews, and any block whose every review was disabled."""
+    """Remove disabled reviews, and the loops and blocks that leaves with nothing to do."""
     kept: list[Any] = []
     for item in steps:
         key, value = _split(item)
-        reviews = _reviews_in(item)
-        if reviews and all(name in disabled for name in reviews):
+        if key == "review" and str(value) in disabled:
             continue
         if key in ("parallel", "per_ticket"):
-            item = {key: prune(value, disabled)}
+            inner = prune(value, disabled)
+            if not inner:
+                continue
+            item = {key: inner}
         elif key == "loop":
-            item = {key: {**value, "steps": prune(value["steps"], disabled)}}
+            inner = prune(value["steps"], disabled)
+            item = {key: {**value, "steps": inner}}
+            lost_every_review = _reviews_in({key: value}) and not _reviews_in(item)
+            if lost_every_review and all(_split(s)[0] in ("triage", "repair") for s in inner):
+                continue
+        kept.append(item)
+    return kept
+
+
+def drop_ticket_reviews(steps: list[Any]) -> list[Any]:
+    """For a single ticket, whose own review would only repeat the whole-branch one."""
+    kept: list[Any] = []
+    for item in steps:
+        key, value = _split(item)
+        if key == "per_ticket":
+            item = {key: [s for s in value if not _reviews_in(s)]}
         kept.append(item)
     return kept

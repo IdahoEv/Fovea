@@ -78,7 +78,8 @@ def _stop(step: engine.Step, ctx: StepContext) -> str:
 def _body(step: engine.Step, ctx: StepContext) -> str:
     chain = len(ctx.ticket_ids) > 1
     if step.kind == engine.REVIEW_LOOP:
-        return _review_loop(step, ctx)
+        repair = _fill("repair", auto=step.arg["auto"], other=step.arg["else"])
+        return f"{_review_loop(step, ctx)}\n\n{repair}"
     if step.kind == "build":
         return _build(step, ctx)
     if step.kind == "stop":
@@ -100,6 +101,11 @@ def render(step: engine.Step, ctx: StepContext) -> str:
     if ctx.cycle == "unattended" and step.kind != "stop":
         lines += [_fill("unattended"), ""]
     lines += [_body(step, ctx), "", f"When done: `{done}`"]
+    if step.kind == engine.REVIEW_LOOP:
+        if step.arg["else"] == "ask":
+            lines.append("Add `--significant` if significant findings remain after the last round.")
+        else:
+            lines.append("After the last round, defer any significant findings that remain; do not ask.")
     if step.loop:
         lines.append("Add `--clean` if no actionable findings remain.")
         if step.round == step.max_rounds:

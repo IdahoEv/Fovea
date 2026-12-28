@@ -190,3 +190,69 @@ def test_unattended_cycle(next_: Next) -> None:
     assert "github-review-poll.sh" in texts[5]
     assert "unattended stop procedure" in texts[6]
     assert next_.record()["cycle"]["steps"][3]["loop"]["steps"][2]["repair"]["else"] == "defer"
+
+
+def reach(next_: Next, *done: str) -> str:
+    out = next_()
+    for step_id in done:
+        out = next_("--done", step_id)
+    return out
+
+
+def test_review_loop_offers_the_findings_question_and_states_the_repair_rule(next_: Next) -> None:
+    out = reach(next_, "1", "2", "3")
+
+    assert "--significant" in out and "--clean" not in out
+    assert "down to severity `all`" in out and "`ask`" in out
+    assert "## step 4.ask: stop" in next_("--done", "4", "--significant")
+
+
+def test_a_custom_repair_rule_reaches_the_review_loop(next_: Next) -> None:
+    user_config(
+        "cycles:\n  default:\n    - loop:\n        max_rounds: 2\n        steps:\n"
+        "          - review: local\n          - triage\n          - repair: {auto: none, else: defer}\n"
+    )
+
+    out = next_()
+
+    assert "down to severity `none`" in out
+    assert "defer any significant findings" in out and "--significant" not in out
+
+
+def test_interactive_github_step_carries_its_own_round_cap(next_: Next) -> None:
+    out = reach(next_, "1", "2", "3", "4", "5")
+
+    assert "do not start another round after round 3" in out
+
+
+def test_unattended_chain_reviews_each_ticket(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_ws(worktree, tickets=2)
+    user_config("reviews:\n  github:\n    unattended: true\n")
+
+    seen = Next(worktree, capsys).walk()
+
+    assert kinds(seen)[2:7] == ["build", "review-loop", "build", "review-loop", "review-loop"]
+    assert "on this ticket's changes only" in seen[3][1]
+
+
+def test_chain_with_local_review_disabled_still_builds_every_ticket(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_ws(worktree, tickets=2)
+    user_config("reviews:\n  local:\n    enabled: false\n")
+
+    seen = Next(worktree, capsys).walk()
+
+    assert kinds(seen).count("build") == 2
+
+
+def test_a_stalled_chain_is_not_marked_done(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_ws(worktree, tickets=2)
+
+    out = reach(Next(worktree, capsys), "1", "2")
+
+    assert "do not run `fovea next --done`" in out

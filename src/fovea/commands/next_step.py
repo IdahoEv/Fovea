@@ -42,7 +42,10 @@ def _snapshot(
     if not steps:
         raise ValueError(f"no cycles.{name} or cycles.default is configured")
     disabled = {n for n in extract_review_names(steps) if values.get(f"reviews.{n}.enabled") is False}
-    return name, engine.prune(steps, disabled)
+    steps = engine.prune(steps, disabled)
+    if name == "unattended" and len(record.get("tickets", [])) < 2:
+        steps = engine.drop_ticket_reviews(steps)
+    return name, steps
 
 
 def _ref(record: dict[str, Any]) -> str:

@@ -111,3 +111,18 @@ def test_prune_keeps_a_loop_that_never_had_a_review() -> None:
     steps = [{"loop": {"max_rounds": 2, "steps": [{"run": "make test"}]}}]
 
     assert engine.prune(steps, {"github"}) == steps
+
+
+def test_prune_keeps_the_other_work_around_a_disabled_review() -> None:
+    steps = [
+        {"per_ticket": ["build", REVIEW_LOOP]},
+        {"parallel": [{"review": "local"}, {"run": "make test"}]},
+    ]
+
+    assert engine.prune(steps, {"local"}) == [{"per_ticket": ["build"]}, {"parallel": [{"run": "make test"}]}]
+
+
+def test_ticket_reviews_can_be_dropped() -> None:
+    steps = [{"per_ticket": ["build", REVIEW_LOOP]}, REVIEW_LOOP]
+
+    assert engine.drop_ticket_reviews(steps) == [{"per_ticket": ["build"]}, REVIEW_LOOP]

@@ -196,6 +196,12 @@ cycles:
     - stop
     - per_ticket:
         - build
+        - loop:
+            max_rounds: 1
+            steps:
+              - review: local
+              - triage
+              - repair: {auto: all, else: defer}
     - loop:
         max_rounds: 3
         steps:
