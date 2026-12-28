@@ -1,0 +1,111 @@
+# ADR-0017: Declarative ticket cycle and multi-model review
+
+- **Status:** Proposed (2026-12-27)
+- **Milestone:** M2
+- **Sources:** Fovea#216, Fovea#215
+- **Related:** [0003](0003-records-and-state-ownership.md), [0006](0006-settings-layers-and-required-checks.md), [0008](0008-prompt-delivery-and-composition.md)
+
+## Decision
+
+A project declares its whole ticket cycle as nested blocks, and users can replace it. Fovea tracks the current step and hands out the next one with `fovea next`. A review step can run several models, including ones from other agent CLIs.
+
+## Cycle
+
+This is the default:
+
+```yaml
+cycles:
+  default:
+    - plan
+    - stop
+    - build
+    - loop:
+        max_rounds: 3
+        steps:
+          - review: local
+          - triage
+          - repair: {auto: all, else: ask}
+    - open-pr
+    - loop:
+        max_rounds: 3
+        steps:
+          - review: github
+          - triage
+          - repair: {auto: all, else: ask}
+    - stop
+```
+
+| Element | Meaning |
+|---|---|
+| `plan`, `build`, `open-pr` | Built-in steps |
+| `stop` | Wait for the user |
+| `review: <name>` | Run the reviewers in `reviews.<name>` |
+| `triage` | One session merges all findings and rates each `critical`, `major` or `minor` |
+| `repair` | `auto` (`all`, `major`, `critical`, `none`) is the lowest severity fixed without asking; `else` (`ask`, `defer`) covers the rest |
+| `run:`, `prompt:` | A custom shell command or prompt |
+| list | Steps in order |
+| `parallel` | Steps that don't edit the worktree, run together |
+| `loop` | Repeats until no actionable findings remain or `max_rounds` is reached; asks if significant findings remain |
+| `per_ticket` | Repeats once for each ticket in a chain |
+
+- To run local and GitHub review together, put both in `parallel` after `open-pr`.
+- To choose what gets repaired, set `repair: {auto: none, else: ask}`.
+- `cycles.chain` and `cycles.unattended` replace `chain.md` and `unattended.md`.
+- Merging stays outside the cycle.
+
+## Reviewers
+
+A **lens** is what a reviewer looks for, such as architecture. A **runner** is a launcher plus a model.
+
+```yaml
+runners:
+  deepseek: {launcher: opencode, model: <id>, family: deepseek}
+  glm:      {launcher: opencode, model: <id>, family: zhipu}
+reviews:
+  local:
+    runners: [deepseek, glm]
+    pick: 2
+    split: lens
+    require: [architecture]
+```
+
+- **Lenses:** the cycle selects them, adding to those in `require`. `DESIGN: unsound` from any runner stops the cycle.
+- **Split:** `lens` (default) starts one session per lens per model. `model` gives one session all the lenses.
+- **Choosing runners:** prefer a family other than the implementer's, then another model, then a fresh session of the same model. Picks differ in family where the pool allows. The report names the fallback used.
+- **No runners:** reviewers use the implementing session's model, so their `model: sonnet` pins go.
+- **Overrides:** runners named in the session win. If a named one is unavailable, stop and ask; otherwise take the next in the pool.
+
+## Settings layers
+
+These rules change ADR-0006:
+
+| Setting | Rule |
+|---|---|
+| `runners`, custom steps | User (U) and personal project (P) only, because they run commands and send code to model providers |
+| `cycles` | U and P beat the repo (R). R applies only where neither sets one |
+| `require` | Combined across layers |
+
+## Consequences
+
+- Cost grows fast: 2 models × 3 lenses × 3 rounds is 18 review sessions.
+- Without their own cycle, a user gets the repo's, which may have no stops.
+- Stops and step order remain instructions to the agent. `fovea merge` is still the only hard gate.
+- Position tracking lets another agent resume mid-cycle. It reverses the roadmap's "not approved" on step tracking, and custom steps and model per reviewer move into M2.
+- `workflow.plan_approval` is removed. #215 drops `order` and keeps the round timeout and manager prompt.
+- Local and GitHub review, now two procedures, become one loop.
+
+## Rejected
+
+| Option | Why not |
+|---|---|
+| Flat list of steps | Can't stop between review and repair |
+| DAG with `needs:` | Harder to write by hand; nested blocks cover the cases we have |
+| Agent follows the cycle from prose alone | I don't trust that with an arbitrary user cycle |
+
+## Build order
+
+1. Runners in today's local review. First test headless launches from each agent's sandbox, read-only enforcement and a common finding format.
+2. Declared cycles and `fovea next`.
+3. The combined review loop.
+
+Experiments (Fovea#207) and telemetry will settle the `split` default.
