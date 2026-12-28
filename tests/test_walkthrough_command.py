@@ -56,6 +56,18 @@ def test_local_plan_stops_when_the_base_was_never_fetched(repo: Path, capsys: py
     assert rc == 1 and "origin/main is missing" in out
 
 
+def test_local_plan_asks_the_remote_when_origin_head_is_unrecorded(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(tmp_path, "clone", "-q", "--bare", "--branch", "main", str(repo), "origin.git")
+    git(repo, "remote", "set-url", "origin", str(tmp_path / "origin.git"))
+    git(repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+    monkeypatch.setattr(github, "default_branch", lambda *args, **kwargs: "")
+    rc, out = run(capsys, "plan", "--local", "--dir", str(repo))
+    assert rc == 0, out
+    assert "base: origin/main" in out
+
+
 def test_local_diff_runs_from_a_subdirectory(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     rc, out = run(capsys, "diff", "--local", "src/a.py", "--dir", str(repo / "src"))
     assert rc == 0 and "+x = 1" in out
@@ -66,6 +78,7 @@ def fake_pr(monkeypatch: pytest.MonkeyPatch, changes: list[FileChange]) -> None:
     monkeypatch.setattr(github_pr, "view", lambda repo, number="", **kw: pr)
     monkeypatch.setattr(github_pr, "files", lambda repo, number, **kw: changes)
     monkeypatch.setattr(github_pr, "contents", lambda repo, path, ref, **kw: f"{path}@{ref[0]}")
+    monkeypatch.setattr(github_pr, "merge_base", lambda repo, base, head, **kw: "2" * 40, raising=False)
     ticket = TicketFact("github", "5", "u5", "Why", "Because", "open", ())
     monkeypatch.setattr(github_tracker, "fetch", lambda repo, number, **kw: ticket)
 
@@ -103,7 +116,7 @@ def test_pr_diff_uses_the_api_patch_and_falls_back_to_file_contents(
     rc, out = run(capsys, *args, "whole")
     assert rc == 0 and "+hello" in out
     rc, out = run(capsys, *args, "cut")
-    assert "cut@0" in out and "cut@1" in out
+    assert "cut@2" in out and "cut@1" in out, "before is read at the merge base, not the base tip"
     rc, out = run(capsys, *args, "other")
     assert rc == 1 and "does not change other" in out
 
@@ -119,6 +132,8 @@ def test_ticket_and_document_plans(
 ) -> None:
     fake_pr(monkeypatch, [])
     rc, out = run(capsys, "plan", "--dir", str(repo), "--", "ticket", "5")
+    assert rc == 0 and "kind: ticket" in out and "Because" in out
+    rc, out = run(capsys, "plan", "--dir", str(repo), "--", "https://github.com/o/r/issues/5")
     assert rc == 0 and "kind: ticket" in out and "Because" in out
     rc, out = run(capsys, "plan", "--dir", str(repo), "--", "AAA.md")
     assert rc == 0 and "kind: path" in out and "value: AAA.md" in out

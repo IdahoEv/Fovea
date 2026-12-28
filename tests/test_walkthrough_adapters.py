@@ -15,8 +15,8 @@ from fovea.adapters.worktree import diff
 
 
 class Gh:
-    def __init__(self, stdout: str, returncode: int = 0) -> None:
-        self.result = ex.CommandResult(returncode, stdout, "" if returncode == 0 else "no pull requests found")
+    def __init__(self, stdout: str, returncode: int = 0, stderr: str = "no pull requests found") -> None:
+        self.result = ex.CommandResult(returncode, stdout, "" if returncode == 0 else stderr)
         self.calls: list[list[str]] = []
 
     def __call__(self, argv: list[str], **kwargs: Any) -> ex.CommandResult:
@@ -57,11 +57,23 @@ def test_files_joins_pages_and_tolerates_a_missing_patch() -> None:
     assert (second.previous, second.patch) == ("b", "")
 
 
-def test_contents_quotes_the_path_and_returns_none_when_unreadable() -> None:
+def test_contents_quotes_the_path_and_returns_none_when_absent() -> None:
     gh = Gh("text")
     assert github_pr.contents("o/r", "a b?.md", "h1", run=gh) == "text"
     assert gh.calls[0][-1] == "repos/o/r/contents/a%20b%3F.md?ref=h1"
-    assert github_pr.contents("o/r", "a", "h1", run=Gh("", returncode=1)) is None
+    absent = Gh("", returncode=1, stderr="gh: Not Found (HTTP 404)")
+    assert github_pr.contents("o/r", "a", "h1", run=absent) is None
+
+
+def test_contents_reports_a_failed_read_rather_than_an_absent_file() -> None:
+    with pytest.raises(github.ForgeError, match="HTTP 403"):
+        github_pr.contents("o/r", "a", "h1", run=Gh("", returncode=1, stderr="gh: rate limit (HTTP 403)"))
+
+
+def test_merge_base_is_read_from_the_compare_api() -> None:
+    gh = Gh("abc\n")
+    assert github_pr.merge_base("o/r", "b1", "h1", run=gh) == "abc"
+    assert gh.calls[0][:3] == ["gh", "api", "repos/o/r/compare/b1...h1"]
 
 
 @pytest.fixture
@@ -89,9 +101,13 @@ def test_changes_reports_status_counts_and_patch(repo: Path) -> None:
     assert (found["bin.dat"].status, found["bin.dat"].additions) == ("added", -1)
 
 
-def test_commits_merge_base_and_contents(repo: Path) -> None:
+def test_commit_messages_carry_subject_and_body(repo: Path) -> None:
     assert "change things" in diff.commit_messages(repo, "base") and "because" in diff.commit_messages(repo, "base")
-    start = diff.merge_base(repo, "base")
-    assert diff.file_at(repo, start, "gone.txt") == "bye\n"
-    assert diff.file_at(repo, "HEAD", "gone.txt") is None
-    assert diff.file_at(repo, "HEAD", "bin.dat") is not None
+
+
+def test_a_file_that_is_not_utf8_does_not_fail_the_diff(repo: Path) -> None:
+    (repo / "latin.txt").write_bytes(b"caf\xe9\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "add latin-1")
+    found = {c.path: c for c in diff.changes(repo, "base")}
+    assert "+caf" in found["latin.txt"].patch

@@ -45,6 +45,7 @@ def test_two_targets_are_refused(root: Path, words: tuple[str, ...], kwargs: dic
     (("https://github.com/o/r/pull/8/files",), Target("pr", "8", repo="o/r")),
     (("the", "description", "text", "of", "ticket", "1234"), Target("ticket", "1234")),
     (("issue", "#5"), Target("ticket", "5")),
+    (("https://github.com/o/r/issues/5",), Target("ticket", "https://github.com/o/r/issues/5")),
     (("#5",), Target("ticket", "5")),
     (("sc-42",), Target("ticket", "sc-42")),
     (("docs/issue-12.md",), Target("path", "docs/issue-12.md")),

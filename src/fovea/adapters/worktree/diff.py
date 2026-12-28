@@ -15,7 +15,8 @@ _STATUSES = {"A": "added", "D": "deleted", "M": "modified", "R": "renamed", "C":
 
 
 def _git(cwd: str | Path, *args: str) -> str:
-    res = ex.run(["git", "--literal-pathspecs", *args], cwd=str(cwd))
+    # One file in another encoding must not fail the whole diff.
+    res = ex.run(["git", "--literal-pathspecs", *args], cwd=str(cwd), errors="replace")
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or f"git {args[0]} failed")
     return res.stdout
@@ -64,16 +65,3 @@ def changes(cwd: str | Path, base: str) -> list[FileChange]:
 
 def commit_messages(cwd: str | Path, base: str) -> str:
     return _git(cwd, "log", "--no-decorate", "--format=- %s%n%w(0,2,2)%b", f"{base}..HEAD").strip()
-
-
-def merge_base(cwd: str | Path, base: str, head: str = "HEAD") -> str:
-    return _git(cwd, "merge-base", base, head).strip()
-
-
-def file_at(cwd: str | Path, ref: str, path: str) -> str | None:
-    """The file's text at `ref`, or None when it does not exist there or is not text."""
-    try:
-        res = ex.run(["git", "cat-file", "blob", f"{ref}:{path}"], cwd=str(cwd))
-    except UnicodeDecodeError:
-        return None
-    return res.stdout if res.returncode == 0 else None

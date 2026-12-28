@@ -46,7 +46,11 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 def _local_base(root: str) -> str:
     """`origin/<default>`; never fetched, so a missing ref stops the run."""
-    base = git.origin_head_branch(root) or forge.default_branch(git.repo_slug(root), cwd=root)
+    base = (
+        git.origin_head_branch(root)
+        or git.remote_default_branch(root)
+        or forge.default_branch(git.repo_slug(root), cwd=root)
+    )
     if not base:
         raise WalkthroughError("cannot resolve the default branch")
     ref = f"origin/{base}"
@@ -124,7 +128,8 @@ def _local_plan(root: str, from_path: str) -> list[str]:
 
 
 def _ticket_plan(ref: str, root: str) -> list[str]:
-    provider = str(resolve("tracker.provider", runtime.settings_for(Path(root)), "github"))
+    # An issue URL names its own tracker, whatever the project is configured to use.
+    provider = "github" if "://" in ref else str(resolve("tracker.provider", runtime.settings_for(Path(root)), "github"))
     try:
         ticket: TicketFact = for_provider(provider).fetch("", ref, cwd=root)
     except (TrackerError, ValueError) as exc:
@@ -164,7 +169,8 @@ def _api_diff(root: str, args: argparse.Namespace) -> str:
     if _complete(change):
         return change.patch
     absent = "(not present, or not text)"
-    before = github_pr.contents(repo, change.previous or change.path, args.base, cwd=root)
+    start = github_pr.merge_base(repo, args.base, args.head, cwd=root)
+    before = github_pr.contents(repo, change.previous or change.path, start, cwd=root)
     after = github_pr.contents(repo, change.path, args.head, cwd=root)
     return "\n".join([
         "GitHub sent no complete patch; the whole file on each side follows.",

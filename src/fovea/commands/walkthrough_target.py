@@ -12,6 +12,7 @@ _PR_URL = re.compile(r"https?://[^/\s]+/([\w.-]+/[\w.-]+)/pull/(\d+)")
 _PR_WORDS = re.compile(r"\bPR\s*#?(\d+)\b", re.IGNORECASE)
 _TICKET = re.compile(r"(?:\b(?:ticket|issue)\s+#?|(?<!\S)#)((?:sc-)?\d+)\b|(?<!\S)(sc-\d+)\b", re.IGNORECASE)
 _URL = re.compile(r"https?://\S+")
+_ISSUE_URL = re.compile(r"https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+")
 
 
 class TargetError(Exception):
@@ -34,6 +35,8 @@ def _freeform(text: str, root: Path) -> Target:
         return Target("pr", found[1])
     if os.path.isfile(root / text):
         return Target("path", text)
+    if found := _ISSUE_URL.search(text):
+        return Target("ticket", found[0])
     if _URL.fullmatch(text):
         return Target("url", text)
     if found := _TICKET.search(text):

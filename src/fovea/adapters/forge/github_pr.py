@@ -79,6 +79,15 @@ def files(repo: str, number: int, *, run: Runner = ex.run, cwd: str | None = Non
     ]
 
 
+def merge_base(repo: str, base: str, head: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:
+    """The commit a PR's diff starts from, which is behind `base` once the base branch moves on."""
+    url = f"repos/{repo}/compare/{base}...{head}"
+    sha = _gh(["api", url, "--jq", ".merge_base_commit.sha"], run=run, cwd=cwd).strip()
+    if not sha:
+        raise ForgeError(f"GitHub names no merge base for {base}...{head}")
+    return sha
+
+
 def contents(repo: str, path: str, ref: str, *, run: Runner = ex.run, cwd: str | None = None) -> str | None:
     """The file at `ref`, or None when it does not exist there or is not text."""
     url = f"repos/{repo}/contents/{quote(path)}?ref={quote(ref)}"
@@ -86,4 +95,8 @@ def contents(repo: str, path: str, ref: str, *, run: Runner = ex.run, cwd: str |
         res = run(["gh", "api", "-H", "Accept: application/vnd.github.raw", url], cwd=cwd, timeout=_TIMEOUT)
     except UnicodeDecodeError:
         return None
-    return res.stdout if res.returncode == 0 else None
+    if res.returncode == 0:
+        return res.stdout
+    if "HTTP 404" in res.stderr:
+        return None
+    raise ForgeError(f"gh api contents of {path} failed: {res.stderr.strip()}")

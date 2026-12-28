@@ -45,6 +45,16 @@ def test_whitespace_only_patches_are_mechanical_except_where_indentation_matters
     assert not is_mechanical(change("a.ts", ""))
 
 
+def test_git_file_headers_do_not_hide_a_whitespace_only_patch() -> None:
+    headers = "diff --git a/a.js b/a.js\nindex 1..2 100644\n--- a/a.js\n+++ b/a.js\n"
+    assert is_mechanical(change("a.js", headers + "@@ -1 +1 @@\n-f( 1 )\n+f(1)\n"))
+
+
+def test_a_moved_line_is_not_a_whitespace_change() -> None:
+    moved = "@@ -1,3 +1,3 @@\n-unlock();\n write();\n+unlock();\n"
+    assert not is_mechanical(change("a.js", moved))
+
+
 def test_a_run_of_two_or_more_mechanical_files_is_one_step() -> None:
     steps = steps_of("src/a.py", "yarn.lock", "uv.lock", "z.md")
     assert [s.paths for s in steps] == [("src/a.py",), ("uv.lock", "yarn.lock"), ("z.md",)]

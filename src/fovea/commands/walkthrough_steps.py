@@ -36,14 +36,30 @@ def tree_key(path: str) -> tuple[tuple[int, str, str], ...]:
     return (*((0, x.casefold(), x) for x in folders), (1, name.casefold(), name))
 
 
+def _change_blocks(patch: str) -> list[dict[str, str]]:
+    """The removed and added text of each contiguous run of changed lines, whitespace dropped."""
+    blocks: list[dict[str, str]] = []
+    in_hunk = in_block = False
+    for line in patch.splitlines():
+        if line.startswith(("@@", "diff ")):
+            in_hunk, in_block = line.startswith("@@"), False
+        elif in_hunk and line.startswith(("-", "+")):
+            if not in_block:
+                blocks.append({"-": "", "+": ""})
+                in_block = True
+            blocks[-1][line[0]] += "".join(line[1:].split())
+        elif not line.startswith("\\"):
+            in_block = False
+    return blocks
+
+
 def _whitespace_only(change: FileChange) -> bool:
     name = PurePosixPath(change.path).name
     if name.endswith(_INDENTED_SUFFIXES) or name == "Makefile":
         return False
-    lines = [line for line in change.patch.splitlines() if line.startswith(("-", "+"))]
-    removed = "".join("".join(line[1:].split()) for line in lines if line.startswith("-"))
-    added = "".join("".join(line[1:].split()) for line in lines if line.startswith("+"))
-    return bool(lines) and removed == added
+    blocks = _change_blocks(change.patch)
+    # Compared block by block: a line moved past unchanged code is a behaviour change.
+    return bool(blocks) and all(block["-"] == block["+"] for block in blocks)
 
 
 def is_mechanical(change: FileChange) -> bool:
