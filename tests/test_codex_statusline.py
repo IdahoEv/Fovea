@@ -39,6 +39,15 @@ def test_the_snapshot_maps_to_a_status_input() -> None:
     )
 
 
+def test_another_limit_never_stands_in_for_the_account_quota() -> None:
+    limits = [
+        {"limit_id": "other", "primary_limit": {"used_percent": 99, "window_minutes": 300}},
+        {"limit_id": "codex", "primary_limit": {"used_percent": 40, "window_minutes": 10080}},
+    ]
+    status = adapter.status_input({"account": {"rate_limits": limits}}, now=1_000)
+    assert status.quota_5h is None and status.quota_7d == QuotaWindow(40, None)
+
+
 def test_missing_and_mistyped_snapshot_fields_are_left_out() -> None:
     assert adapter.status_input({"thread": {"model": 3}, "account": []}) == StatusInput("codex", "")
 

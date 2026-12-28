@@ -230,6 +230,7 @@ def _guidance(clone: Path) -> None:
     print("agy statusline: set in ~/.gemini/antigravity-cli/settings.json:")
     print('  "statusLine": {"type": "command", "command": "fovea statusline --tool agy", "enabled": true}')
     print("Codex statusline: needs Codex 0.171.0 or later; start a new Codex session to see it.")
+    print("  If Codex draws none, set ui.herdr.codex-statusline: both to keep the herdr footer.")
     print(f"Sandbox allowlist: Codex writable_roots and agy permission grants cover state root {state}")
     print(f"  and the git dirs of this clone and repos in install.repos ({config_root() / 'config.yaml'}) or --repo.")
     print("  agy launches also need `--add-dir` for those paths (terminal sandbox).")

@@ -1367,6 +1367,7 @@ def test_the_codex_statusline_waits_for_approval(dirs: dict[str, Path], capsys: 
     config = dirs["codex"] / "config.toml"
     assert not config.exists() or "status_line_provider" not in config.read_text(encoding="utf-8")
     assert "status_line_provider] = Fovea's statusline" in out
+    assert "ui.herdr.codex-statusline: both" in out
 
 
 def test_a_users_codex_statusline_is_reported_and_kept(
@@ -1378,4 +1379,5 @@ def test_a_users_codex_statusline_is_reported_and_kept(
     config.write_text(original, encoding="utf-8")
     rc, out = install(capsys, dirs, "--yes")
     assert rc == 0 and "Codex statusline not set" in out
+    assert "ui.herdr.codex-statusline: both" in out
     assert "mcp_servers.fovea" not in config.read_text(encoding="utf-8")

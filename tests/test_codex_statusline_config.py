@@ -67,6 +67,31 @@ def test_remove_keeps_what_was_changed_since_install() -> None:
     assert removed.text == changed and len(removed.kept) == 2
 
 
+@pytest.mark.parametrize("old, new", [
+    ('command = "fovea"', 'command = "/opt/bin/fovea"\nstartup_timeout_sec = 30'),
+    ('command = "fovea"', 'enabled = false\ncommand = "fovea"'),
+    ("[mcp_servers.fovea]", '[mcp_servers.fovea.tools.statusline]\napproval_mode = "approve"\n\n[mcp_servers.fovea]'),
+])
+def test_a_second_run_keeps_what_changed_under_an_owned_server(old: str, new: str) -> None:
+    edit = config.add("")
+    changed = edit.text.replace(old, new)
+    again = config.add(changed, owned=edit.added)
+    assert again.text == changed and again.added == []
+
+
+def test_remove_keeps_the_comments_above_the_next_table() -> None:
+    edit = config.add("")
+    following = "# notes on the next table\n[other]\na = 1\n"
+    removed = config.remove(f"{edit.text}\n{following}", edit.added, edit.created_tui)
+    assert removed.text == following
+
+
+def test_remove_keeps_a_trailing_comment() -> None:
+    edit = config.add("")
+    removed = config.remove(f"{edit.text}\n# mine\n", edit.added, edit.created_tui)
+    assert removed.text == "# mine\n"
+
+
 def test_a_selection_without_its_server_is_not_stranded_by_extra_subtables() -> None:
     edit = config.add("")
     text = edit.text + '\n[mcp_servers.fovea.tools.statusline]\napproval_mode = "approve"\n\n[other]\na = 1\n'
