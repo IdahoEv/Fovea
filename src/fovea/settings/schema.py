@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from fovea.settings.cycles import validate_cycle
+
 VALID_LAYERS = ("D", "U", "R", "P", "W")
 VALID_SURFACES = ("branch", "worktree", "session", "pr", "commit")
 VALID_FORMS = ("kebab", "words", "Title", "snake")
@@ -166,6 +168,7 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^hosts\.([A-Za-z0-9_-]+)\.(command|path)$"), _layers("U"), "str"),
     KeySpec(re.compile(r"^hosts\.([A-Za-z0-9_-]+)\.timeout$"), _layers("U"), "int_ge_1"),
     KeySpec(re.compile(r"^install\.repos$"), _layers("U"), "str_list"),
+    KeySpec(re.compile(r"^cycles\.(default|chain|unattended)$"), _layers("URP"), "cycle"),
     KeySpec(re.compile(r"^telemetry\.enabled$"), _layers("URP"), "bool"),
     KeySpec(re.compile(r"^telemetry\.log_path$"), _layers("UP"), "str"),
     KeySpec(re.compile(r"^telemetry\.pool$"), _layers("UP"), "str"),
@@ -249,4 +252,6 @@ def validate_value_type(spec: KeySpec, value: Any) -> str | None:
         if isinstance(value, (str, list, dict)):
             return None
         return "ui.templates entry must be a string, list, or mapping"
+    if kind == "cycle":
+        return validate_cycle(value)
     return None

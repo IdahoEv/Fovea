@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from fovea.contracts import CheckRequirement, ConfigIssue, SettingProvenance
+from fovea.settings.cycles import extract_review_names, is_cycle_key, validate_cycle
 from fovea.settings.layers import LayerData, SettingsContext
 from fovea.settings.schema import (
     RENAMED_KEYS,
@@ -18,6 +19,7 @@ from fovea.settings.schema import (
 
 _REVIEW_KEY_RE = re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$")
 _COND_KEY_RE = re.compile(r"^merge\.conditions\.(checks|approval|clean)\.required$")
+_CYCLE_LAYER_RANK = {"D": 0, "R": 1, "R (base branch)": 1, "U": 2, "P": 3, "W": 4, "flag": 5}
 
 
 def _is_required_check_key(key: str) -> bool:
@@ -132,7 +134,10 @@ def _effective_chain(ctx: SettingsContext) -> dict[str, list[SettingProvenance]]
                 continue
             if layer.code != "flag" and layer.code not in spec.allowed_layers:
                 continue
-            if validate_value_type(spec, val) is not None:
+            if spec.kind == "cycle":
+                if validate_cycle(val, allow_custom=(layer.code in ("U", "P"))) is not None:
+                    continue
+            elif validate_value_type(spec, val) is not None:
                 continue
 
             if layer.code == "R":
@@ -163,6 +168,11 @@ def _effective_chain(ctx: SettingsContext) -> dict[str, list[SettingProvenance]]
 
     if not base_inserted:
         _insert_base()
+
+    # ADR-0017: for cycles.*, U and P beat R (R applies only where neither sets one).
+    for key, provs in history.items():
+        if is_cycle_key(key) and len(provs) > 1:
+            provs.sort(key=lambda p: _CYCLE_LAYER_RANK.get(p.layer, 0))
 
     # Implicit source default for reviews.local and reviews.github when defined in upper layers
     review_names = {
@@ -405,7 +415,11 @@ def validate_context(ctx: SettingsContext) -> tuple[ConfigIssue, ...]:
                     )
                 )
                 continue
-            type_err = validate_value_type(spec, val)
+            type_err = (
+                validate_cycle(val, allow_custom=(layer_code in ("U", "P")))
+                if spec.kind == "cycle"
+                else validate_value_type(spec, val)
+            )
             if type_err is not None:
                 issues.append(
                     ConfigIssue(
@@ -429,6 +443,7 @@ def validate_context(ctx: SettingsContext) -> tuple[ConfigIssue, ...]:
         key=lambda n: (0 if n in ("local", "github", "human") else 1, n),
     )
     seen_source_reviewer: dict[tuple[str, str], tuple[str, SettingProvenance]] = {}
+    required_enabled_reviews: list[str] = []
     for rname in review_names:
         req_chain = history.get(f"reviews.{rname}.required", [])
         en_chain = history.get(f"reviews.{rname}.enabled", [])
@@ -437,6 +452,8 @@ def validate_context(ctx: SettingsContext) -> tuple[ConfigIssue, ...]:
 
         is_req = bool(req_chain[-1].value) if req_chain else False
         is_en = bool(en_chain[-1].value) if en_chain else True
+        if is_req and is_en:
+            required_enabled_reviews.append(rname)
 
         if is_req and not is_en:
             culprit = en_chain[-1] if (en_chain and not en_chain[-1].value) else req_chain[-1]
@@ -484,6 +501,27 @@ def validate_context(ctx: SettingsContext) -> tuple[ConfigIssue, ...]:
             )
         else:
             seen_source_reviewer[pair] = (rname, prov)
+
+    # Every effective cycle must include every effective required+enabled review.
+    if required_enabled_reviews:
+        for cycle_key in ("cycles.default", "cycles.chain", "cycles.unattended"):
+            cycle_chain = history.get(cycle_key)
+            if not cycle_chain:
+                continue
+            winner = cycle_chain[-1]
+            used_reviews = extract_review_names(winner.value)
+            for rname in required_enabled_reviews:
+                if rname not in used_reviews:
+                    issues.append(
+                        ConfigIssue(
+                            severity="error",
+                            layer=winner.layer,
+                            file=winner.file,
+                            line=winner.line,
+                            key=cycle_key,
+                            message=f"{cycle_key} omits required review {rname!r}",
+                        )
+                    )
 
     # Weakened-check warning: when R weakens a required check (or enabled check) set in U
     dismissed: list[dict[str, Any]] = []

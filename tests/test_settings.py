@@ -439,7 +439,13 @@ def test_cli_config_validate_and_explain(
     )
     (wt / ".fovea" / "config.yaml").write_text(
         "workflow:\n"
-        "  attempt_limit: 5\n",
+        "  attempt_limit: 5\n"
+        "cycles:\n"
+        "  default:\n"
+        "    - plan\n"
+        "    - build\n"
+        "    - review: audit\n"
+        "    - open-pr\n",
         encoding="utf-8",
     )
 

@@ -144,3 +144,23 @@ ui:
 telemetry:
   enabled: true
   pool: personal
+
+cycles:
+  default:
+    - plan
+    - stop
+    - build
+    - loop:
+        max_rounds: 3
+        steps:
+          - review: local
+          - triage
+          - repair: {auto: all, else: ask}
+    - open-pr
+    - loop:
+        max_rounds: 3
+        steps:
+          - review: github
+          - triage
+          - repair: {auto: all, else: ask}
+    - stop

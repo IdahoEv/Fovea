@@ -1,6 +1,6 @@
 # ADR-0017: Declarative ticket cycle and multi-model review
 
-- **Status:** Proposed (2026-12-27)
+- **Status:** Accepted (2026-12-27)
 - **Milestone:** M2
 - **Sources:** Fovea#216, Fovea#215
 - **Related:** [0003](0003-records-and-state-ownership.md), [0006](0006-settings-layers-and-required-checks.md), [0008](0008-prompt-delivery-and-composition.md)
@@ -117,14 +117,15 @@ ADR-0006's base-branch copy of a `required` review leaves out `runners`.
 - Stops and step order remain instructions to the agent. `fovea merge` is still the only hard gate.
 - Position tracking lets another agent resume mid-cycle. It reverses the "not approved" on step tracking in ADR-0003 and the roadmap, and custom steps and model per reviewer move into M2.
 - `workflow.plan_approval` is removed. #215 drops `order` and keeps the round timeout and manager prompt.
+- `cycles` replaces `reviews.<name>.{max_rounds,confirm_commits,unattended}` in settings. An unattended cycle is one with no `stop` step in its loop. `unattended` stays as an argument to `/*-review-cycle` so a caller can ignore configured `stop` steps for that run.
+- An unattended chain uses `cycles.unattended` (when set) with `per_ticket` — a single cycle definition, with no automatic merging of `cycles.chain` and `cycles.unattended`.
+- `workflow.design_gate` is removed; design gates are modeled as a conditional or prompt step inside a cycle.
+- Runtime removal of the superseded keys (`reviews.<name>.{max_rounds,confirm_commits,unattended}`, `workflow.design_gate`, `workflow.plan_approval`) stays with the cycle runner and combined review loop.
 - Local and GitHub review, now two procedures, become one loop.
 
 ## Open questions
 
-- Which of `reviews.<name>.{max_rounds,confirm_commits,unattended}` the cycle replaces, and which wins where both remain.
-- How an unattended chain combines `cycles.chain` and `cycles.unattended`; today's two prompts are both appended.
 - What a config change does to a cycle in progress, and whether `fovea next` replaces `fovea phase`.
-- Whether `workflow.design_gate` stays a setting applied to any cycle, becomes a conditional step or is removed.
 - How Fovea learns the implementing session's model and family, and what runner choice does without them.
 
 ## Rejected
