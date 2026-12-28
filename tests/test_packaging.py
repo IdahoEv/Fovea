@@ -22,7 +22,7 @@ print(len(assets.read_prompt("session-rules.md")) > 0)
 print(len(assets.commands()) > 0)
 print((root / "skills" / "start" / "SKILL.md").is_file())
 print((root / "skills" / "terse-docs" / "SKILL.md").is_file())
-print((root / "agents" / "pr-reviewer-architecture.md").is_file())
+print((root / "agents" / "pr-lens-architecture.md").is_file())
 print((root / "hooks" / "hooks.json").is_file())
 """
 
