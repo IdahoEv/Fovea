@@ -15,6 +15,7 @@ from fovea.commands import review_bots
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, schema
+from fovea.settings import layers
 
 PROVIDERS = Path(__file__).resolve().parents[1] / "assets" / "prompts" / "providers" / "bot"
 
@@ -117,6 +118,18 @@ def test_local_rounds_survive_a_legacy_rewrite_that_drops_the_workstream_id(
     )
     write_log([{**e, "workstream_id": created["id"]} for e in STARTED])
     paths.workstream_path(worktree).write_text(json.dumps({"version": 1, "tickets": []}), encoding="utf-8")
+
+    assert run(capsys, worktree, "--bare")[:2] == (0, "2 local*")
+
+
+def test_local_rounds_are_read_from_the_configured_log_dir(
+    gh_state: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log_events(worktree, STARTED)
+    paths.telemetry_log_dir().rename(tmp_path / "moved-log")
+    config = layers.config_root()
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "config.yaml").write_text(f"telemetry:\n  log_path: {tmp_path / 'moved-log'}\n", encoding="utf-8")
 
     assert run(capsys, worktree, "--bare")[:2] == (0, "2 local*")
 
