@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -16,7 +17,7 @@ from conftest import SYSTEM_PATH
 from fakes import install_fakes
 from fovea import cli
 from fovea.commands import handoff as handoff_cmd
-from fovea.contracts import AgentSessionFacts, LaunchResult
+from fovea.contracts import AgentSessionFacts, LaunchResult, LaunchSpec
 from fovea.lifecycle import attention
 from fovea.lifecycle import handoff as handoff_lc
 from fovea.lifecycle import lead as lifecycle_lead
@@ -279,12 +280,25 @@ def test_a_handoff_whose_waiter_died_cannot_be_claimed(
 
 
 def test_a_launched_codex_session_accepts_from_its_kickoff(
-    lead: str, worktree: Path, summary: Path, monkeypatch: pytest.MonkeyPatch,
+    lead: str, worktree: Path, summary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def launch(spec: object, open_display: object) -> LaunchResult:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    old_fovea = bin_dir / "fovea"
+    old_fovea.write_text("#!/bin/sh\nexit 91\n", encoding="utf-8")
+    old_fovea.chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), SYSTEM_PATH]))
+
+    def launch(spec: LaunchSpec, open_display: object) -> LaunchResult:
         new = start_launched(worktree, "codex")
-        assert cli.main(["prompt", "kickoff", "--session", new, "--dir", str(worktree)]) == 0
+        kickoff = Path(spec.kickoff_path).read_text(encoding="utf-8")
+        command = kickoff.split("1. Run `", 1)[1].split("`", 1)[0]
+        result = subprocess.run(
+            [*shlex.split(command), "--session", new], cwd=worktree, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        assert f"handoff: accepted from {lead}" in result.stdout
         return LaunchResult(tool="codex", launched=True, launcher_name="codex")
 
     monkeypatch.setattr("fovea.adapters.launcher.codex.launch", launch)

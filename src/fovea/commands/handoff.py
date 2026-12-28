@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import os
 import secrets
+import shlex
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -74,7 +76,9 @@ def _write_kickoff(record: Record, worktree: Path, caller: Record, summary: str,
     state_dir = paths.worktree_state_dir(worktree, env.state_root)
     saved = state_dir / "fovea-handoff-summary.md"
     atomic_write_text(saved, summary, root=env.state_root)
-    text = takeover.kickoff_text(record, worktree, [caller])
+    fovea_command = shlex.join([sys.executable, "-P", "-m", "fovea.cli"])
+    text = takeover.kickoff_text(record, worktree, [caller], fovea_command=fovea_command)
+    text += f"\nUse `{fovea_command}` for Fovea commands in this session."
     text += f"\nThe previous lead handed off to you. After step 1, read its summary: {saved}\n"
     kickoff = state_dir / "fovea-kickoff-handoff.md"
     atomic_write_text(kickoff, text, root=env.state_root)
