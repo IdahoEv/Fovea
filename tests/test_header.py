@@ -101,8 +101,9 @@ def test_another_current_host_is_named() -> None:
     assert found["detail"] == f"question 5m · {REMOTE}" and found["host"] == REMOTE
 
 
-def test_the_headline_holds_the_name_and_any_summary() -> None:
-    assert chosen(row("a", alert(), summary="Fix the login"))["headline"] == "a — Fix the login"
+def test_the_headline_is_the_summary_or_else_the_name() -> None:
+    assert chosen(row("a", alert(), summary="Fix the login"))["headline"] == "Fix the login"
+    assert chosen(row("a", alert(), summary="Fix the login", ticket="Is244"))["headline"] == "Is244 Fix the login"
     assert chosen(row("a", alert(), ticket="Is244"))["headline"] == "Is244 a"
 
 

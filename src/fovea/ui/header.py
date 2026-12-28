@@ -27,7 +27,8 @@ def _request_first(alerts: tuple[Alert, ...]) -> Alert:
 
 def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dict[str, Any]:
     alert = _request_first(row.alerts)
-    name = " ".join(p for p in (row.ticket, names.get(key_of(row), "").strip() or row.name) if p)
+    name = names.get(key_of(row), "").strip() or row.name
+    titled = " ".join(p for p in (row.ticket, name) if p)
     where = ""
     if row.stale:
         where = read_note(row, now)
@@ -37,8 +38,9 @@ def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dic
         "session_id": alert.session_id or row.session_id,
         "host": row.host,
         "project": row.project,
-        "name": name,
-        "headline": " — ".join(p for p in (name, row.summary) if p),
+        "name": titled,
+        # A summary restates the name in full words, so showing both repeats it.
+        "headline": " ".join(p for p in (row.ticket, row.summary or name) if p),
         "detail": " · ".join(p for p in (alert_text(alert, now), where) if p),
         "stale": row.stale,
     }

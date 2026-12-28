@@ -112,7 +112,7 @@ To show the most urgent `[!]` item across hosts, add this block to the `work` co
 { "id": "fovea-header", "type": "block", "size": { "px": 44 }, "content": { "mod": "fovea-header" } }
 ```
 
-The header is off until a layout has the block, and blank while nothing needs attention. It shows the item's name, summary, cause and waiting time, in the order `fovea list` uses; an alert from a stale host is dimmed and says when the host was read. Click it to jump, or to see the command to run when no terminal can safely be focused.
+The header is off until a layout has the block, and blank while nothing needs attention. It shows the item's ticket and summary (its name when it has none), cause and waiting time, in the order `fovea list` uses; an alert from a stale host is dimmed and says when the host was read. Click it to jump, or to see the command to run when no terminal can safely be focused.
 
 Codex gets a footer only when started with `codex --no-daemon`: a daemon session can't be matched to its pane.
 A `claude agents` view gets one when its title names exactly one background session.
