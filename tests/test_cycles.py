@@ -302,3 +302,18 @@ def test_mapping_valued_cycle_reports_cycle_error_not_unknown_keys() -> None:
     errs = _errors(_ctx(layer))
     assert any("cycles.default" in e and "non-empty list" in e for e in errs)
     assert not any("unknown setting key" in e for e in errs)
+
+
+def test_default_cycle_does_not_fail_for_custom_required_review() -> None:
+    r_layer = load_yaml_with_lines(
+        """
+reviews:
+  audit:
+    source: local
+    reviewer: security-audit
+    required: true
+""",
+        "repo.yaml",
+        "R",
+    )
+    assert _errors(_ctx(r_layer)) == []

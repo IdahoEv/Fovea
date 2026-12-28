@@ -502,6 +502,8 @@ def validate_context(ctx: SettingsContext) -> tuple[ConfigIssue, ...]:
             if not cycle_chain:
                 continue
             winner = cycle_chain[-1]
+            if winner.layer == "D":
+                continue
             used_reviews = extract_review_names(winner.value)
             for rname in required_enabled_reviews:
                 if rname not in used_reviews:
