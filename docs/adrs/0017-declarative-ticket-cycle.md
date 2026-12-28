@@ -56,6 +56,26 @@ cycles:
 - The current position is stored in the workstream record (ADR-0003).
 - Merging stays outside the cycle.
 
+## Commands
+
+Each command runs part of the declared cycle by hand.
+
+| Command | Reviewers | Runs |
+|---|---|---|
+| `/review-cycle`, `/review-round` | All in the project's review loops | The loop to its limit, or once |
+| `/local-review-cycle`, `/local-review-round` | Local only | Same |
+| `/github-review-cycle`, `/github-review-round` | GitHub only; requests a review if none is waiting | Same |
+| `/github-review-comments` | Unresolved PR comments, people's included | Triage and repair once; requests nothing |
+| `/open-pr` | None | Opens or updates the PR; requests nothing |
+
+| Case | Rule |
+|---|---|
+| Position | A command moves it only when it matches the current step |
+| No PR | GitHub commands open one |
+| `max_rounds` | Manual rounds count, but the limit never blocks one you ask for |
+| A single round | Full review; the narrowed design-and-correctness pass must be asked for |
+| Quick and Slow modes | Ways of asking under `repair`, in every command that repairs |
+
 ## Reviewers
 
 A **lens** is what a reviewer looks for, such as architecture. A **runner** is a launcher plus a model.
