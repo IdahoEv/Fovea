@@ -25,20 +25,34 @@ def summarize(
     repo: str = "",
     since: str = "",
 ) -> dict[str, Any]:
-    """Summarize project review telemetry grouped by lens."""
-    runs = [e for e in run_events if _matches(e, repo=repo, since=since)]
-    findings = [e for e in finding_events if _matches(e, repo=repo, since=since)]
+    """Summarize project review telemetry grouped by lens.
 
+    `findings_total` counts lens-attributed finding events from completed runs
+    (a cross-lens finding counts once per contributing lens).
+    """
+    runs = [e for e in run_events if _matches(e, repo=repo, since=since)]
     outcome_counts = {outcome: 0 for outcome in OUTCOMES}
     lens_runs: dict[str, int] = {}
+    completed_run_ids: set[str] = set()
     for run in runs:
         outcome = str(run.get("outcome") or "")
         if outcome in outcome_counts:
             outcome_counts[outcome] += 1
         if outcome == "completed":
-            for lens in run.get("lenses_run") or []:
-                if isinstance(lens, str) and lens:
-                    lens_runs[lens] = lens_runs.get(lens, 0) + 1
+            run_id = run.get("run_id")
+            if isinstance(run_id, str) and run_id:
+                completed_run_ids.add(run_id)
+            seen_lenses = dict.fromkeys(
+                lens for lens in (run.get("lenses_run") or []) if isinstance(lens, str) and lens
+            )
+            for lens in seen_lenses:
+                lens_runs[lens] = lens_runs.get(lens, 0) + 1
+
+    findings = [
+        e
+        for e in finding_events
+        if _matches(e, repo=repo, since=since) and e.get("run_id") in completed_run_ids
+    ]
 
     lens_data: dict[str, dict[str, Any]] = {}
 

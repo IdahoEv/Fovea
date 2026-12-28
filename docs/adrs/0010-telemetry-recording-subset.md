@@ -8,7 +8,7 @@
 
 ## Decision
 
-M1a implements recording only — no general analytics queries, reports, dashboards, SSH pulls, or legacy log imports — for a 10-event `schema_version: 0` subset (B8, E7: 7 lifecycle + 2 attention + `review.state`). `#280`'s requirement to append legacy v1 `events.jsonl` events is dropped.
+M1a implements recording only — no general analytics queries, reports, dashboards, SSH pulls, or legacy log imports — for a 10-event `schema_version: 0` subset (B8, E7: 7 lifecycle + 2 attention + `review.state`). `#280`'s requirement to append legacy v1 `events.jsonl` events is dropped. Two project-review events (`project_review.run`, `project_review.finding`) and `fovea project-review-report` were added later (12 events total).
 
 ### Storage, host identity, and common fields (B8)
 
@@ -19,7 +19,7 @@ M1a implements recording only — no general analytics queries, reports, dashboa
 | **Pool** | `telemetry.pool` setting (default `"personal"`, layers `UP`), written to every event's `pool` field. |
 | **Common fields** | `schema_version` (`0`), `event_id` (128-bit random), `type`, `time` (UTC ms), `logged_at`, `pool`, `host_id`, `seq`, `producer`, `producer_version`, `quality`, plus contextual `tool`, `session_id`, `workstream_id`, `repo`, `tickets`. |
 
-### M1a event catalog (7 lifecycle + 2 attention + 1 review event)
+### Event catalog (7 lifecycle + 2 attention + 1 review + 2 project review events)
 
 | Event | Trigger in `lifecycle/` | Required event-specific fields |
 |---|---|---|
@@ -36,7 +36,7 @@ M1a implements recording only — no general analytics queries, reports, dashboa
 | `project_review.run` | `fovea project-review-record` (called by `project-review-procedure`) | `run_id`, `outcome` (`completed`, `skipped`, `aborted`); optional `default_branch`, `head_sha`, `window_days`, `tracker_status`, `lenses_run`, `lenses_skipped`, `findings_count`, `closures_count` |
 | `project_review.finding` | `fovea project-review-record` (one event per contributing lens per finding) | `run_id`, `lens`, `severity` (`P0`–`P3`), `status` (`NEW`, `KNOWN`, `ALREADY TICKETED`), `finding_key` (SHA-1 hash, no raw title/body/path); optional `recurring` |
 
-`fovea project-review-report [--repo] [--since YYYY-MM-DD] [--format table|json]` aggregates `project_review.run` and `project_review.finding` by lens (runs, findings, findings/run, severity and status counts).
+`fovea project-review-report [--repo] [--since YYYY-MM-DD] [--format table|json]` aggregates `project_review.run` and `project_review.finding` from completed runs by lens (runs, lens-attributed findings, findings/run, severity and status counts).
 
 ### Record-destruction gate and transcript fallback (B8)
 

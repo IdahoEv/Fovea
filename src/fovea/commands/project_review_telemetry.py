@@ -6,30 +6,25 @@ import argparse
 import json
 import sys
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.commands import runtime
-from fovea.commands.project_review import finding_key
-from fovea.lifecycle.context import build_env
+from fovea.commands.project_review import finding_key, parse_findings_json
 from fovea.settings.resolve import resolve_all
 from fovea.telemetry import project_review as pr_telemetry
 from fovea.telemetry import query as telemetry_query
-from fovea.telemetry.events import TelemetryError
+from fovea.telemetry.events import TelemetryError, clean_context, clean_event_fields
 
 
 def _read_findings(source: str) -> dict[str, Any]:
     raw = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise ValueError(f"{source} is not a JSON object")
-    if not isinstance(data.get("findings"), list):
-        raise ValueError(f"{source} needs a .findings array")
-    closures = data.get("closures") or []
-    if not isinstance(closures, list) or not all(isinstance(item, dict) for item in (*data["findings"], *closures)):
-        raise ValueError(f"{source} .findings and .closures must be arrays of objects")
-    return data
+    return parse_findings_json(raw, source)
+
+
+def _clean_lens_list(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(item.strip() for item in values if item.strip()))
 
 
 def _finding_lenses(finding: dict[str, Any]) -> list[str]:
@@ -80,7 +75,7 @@ def handle_record(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         return runtime.fail(f"project-review-record: {exc}")
 
-    env = build_env(cwd, sink_factory=JsonlSink)
+    env = runtime.lifecycle_env(cwd)
     if not env.emitter.enabled:
         print(f"skipped\t{run_id}\ttelemetry disabled")
         return 0
@@ -96,8 +91,8 @@ def handle_record(args: argparse.Namespace) -> int:
     run_fields: dict[str, Any] = {
         "run_id": run_id,
         "outcome": args.outcome,
-        "lenses_run": list(args.lenses_run),
-        "lenses_skipped": list(args.lenses_skipped),
+        "lenses_run": _clean_lens_list(args.lenses_run),
+        "lenses_skipped": _clean_lens_list(args.lenses_skipped),
         "findings_count": len(findings),
         "closures_count": len(closures),
     }
@@ -111,12 +106,13 @@ def handle_record(args: argparse.Namespace) -> int:
         run_fields["tracker_status"] = args.tracker_status
 
     try:
-        env.emitter.emit("project_review.run", run_fields, context=context)
-        emitted = 0
+        clean_ctx = clean_context(context)
+        clean_run = clean_event_fields("project_review.run", run_fields)
+        prepared_findings: list[dict[str, Any]] = []
         for item in findings:
             lenses = _finding_lenses(item)
             if not lenses:
-                raise TelemetryError("project-review-record: finding missing lens")
+                raise TelemetryError("finding missing lens")
             key = str(item.get("key") or finding_key(str(item.get("title") or "")))
             base: dict[str, Any] = {
                 "run_id": run_id,
@@ -127,16 +123,24 @@ def handle_record(args: argparse.Namespace) -> int:
             if isinstance(item.get("recurring"), int) and not isinstance(item.get("recurring"), bool):
                 base["recurring"] = item["recurring"]
             for lens in lenses:
-                env.emitter.emit("project_review.finding", {**base, "lens": lens}, context=context)
-                emitted += 1
+                prepared_findings.append(clean_event_fields("project_review.finding", {**base, "lens": lens}))
+
+        env.emitter.emit("project_review.run", clean_run, context=clean_ctx)
+        for finding_fields in prepared_findings:
+            env.emitter.emit("project_review.finding", finding_fields, context=clean_ctx)
     except TelemetryError as exc:
         return runtime.fail(f"project-review-record: {exc}")
 
-    print(f"recorded\t{run_id}\t{emitted}")
+    print(f"recorded\t{run_id}\t{len(prepared_findings)}")
     return 0
 
 
 def handle_report(args: argparse.Namespace) -> int:
+    if args.since:
+        try:
+            date.fromisoformat(args.since)
+        except ValueError:
+            return runtime.fail(f"project-review-report: --since must be YYYY-MM-DD, got {args.since!r}")
     cwd = Path(args.dir).resolve()
     values = resolve_all(runtime.settings_for(cwd))
     log_dir = runtime.telemetry_log_dir(values)

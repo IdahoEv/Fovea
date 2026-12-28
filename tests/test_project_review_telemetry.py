@@ -181,11 +181,65 @@ def test_record_rejects_invalid_inputs(
 ) -> None:
     rc, _, err = _run(capsys, "project-review-record", "--outcome", "completed", "--dir", str(tmp_path))
     assert rc == 1 and "requires a findings JSON" in err
+    assert _events(state_root) == []
 
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"findings": [{"severity": "P1", "status": "NEW", "title": "x"}]}), encoding="utf-8")
     rc, _, err = _run(capsys, "project-review-record", str(bad), "--dir", str(tmp_path))
-    assert rc == 1 and "missing lens" in err
+    assert rc == 1 and "finding missing lens" in err
+    assert err.count("project-review-record:") == 1
+    assert _events(state_root) == []
+
+    partial = tmp_path / "partial.json"
+    partial.write_text(
+        json.dumps(
+            {
+                "findings": [
+                    {"lens": "quality", "severity": "P1", "status": "NEW", "title": "valid first"},
+                    {"lens": "docs", "severity": "P9", "status": "NEW", "title": "invalid second"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc, _, err = _run(capsys, "project-review-record", str(partial), "--dir", str(tmp_path))
+    assert rc == 1 and "severity" in err
+    assert _events(state_root) == []
+
+
+def test_record_deduplicates_lenses_and_drops_empty_lens_flags(
+    state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    f = tmp_path / "f.json"
+    f.write_text(json.dumps({"findings": []}), encoding="utf-8")
+    rc, _, _ = _run(
+        capsys,
+        "project-review-record",
+        str(f),
+        "--run-id",
+        "r-dedup",
+        "--lens-run",
+        "quality",
+        "--lens-run",
+        "quality",
+        "--lens-skipped",
+        "",
+        "--lens-skipped",
+        "plan",
+        "--lens-skipped",
+        "plan",
+        "--dir",
+        str(tmp_path),
+    )
+    assert rc == 0
+    ev = _events(state_root)[0]
+    assert ev["lenses_run"] == ["quality"]
+    assert ev["lenses_skipped"] == ["plan"]
+
+
+def test_report_rejects_invalid_since(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, _, err = _run(capsys, "project-review-report", "--since", "yesterday", "--dir", str(tmp_path))
+    assert rc == 1 and "YYYY-MM-DD" in err
 
 
 def test_report_groups_by_lens_and_filters_by_repo_and_since(
@@ -252,14 +306,60 @@ def test_report_since_filter_and_empty_state(
     assert "No lens data recorded." in table
 
     runs = [
-        {"type": "project_review.run", "time": "2026-12-01T10:00:00.000Z", "outcome": "completed", "lenses_run": ["a"]},
-        {"type": "project_review.run", "time": "2026-12-20T10:00:00.000Z", "outcome": "completed", "lenses_run": ["a"]},
+        {
+            "type": "project_review.run",
+            "run_id": "r1",
+            "time": "2026-12-01T10:00:00.000Z",
+            "outcome": "completed",
+            "lenses_run": ["a", "a"],
+        },
+        {
+            "type": "project_review.run",
+            "run_id": "r2",
+            "time": "2026-12-20T10:00:00.000Z",
+            "outcome": "completed",
+            "lenses_run": ["a", "a"],
+        },
+        {
+            "type": "project_review.run",
+            "run_id": "r3",
+            "time": "2026-12-21T10:00:00.000Z",
+            "outcome": "aborted",
+            "lenses_run": ["a"],
+        },
     ]
     findings = [
-        {"type": "project_review.finding", "time": "2026-12-01T10:00:00.000Z", "lens": "a", "severity": "P1", "status": "NEW"},
-        {"type": "project_review.finding", "time": "2026-12-20T10:00:00.000Z", "lens": "a", "severity": "P2", "status": "KNOWN"},
+        {
+            "type": "project_review.finding",
+            "run_id": "r1",
+            "time": "2026-12-01T10:00:00.000Z",
+            "lens": "a",
+            "severity": "P1",
+            "status": "NEW",
+        },
+        {
+            "type": "project_review.finding",
+            "run_id": "r2",
+            "time": "2026-12-20T10:00:00.000Z",
+            "lens": "a",
+            "severity": "P2",
+            "status": "KNOWN",
+        },
+        {
+            "type": "project_review.finding",
+            "run_id": "orphan",
+            "time": "2026-12-22T10:00:00.000Z",
+            "lens": "a",
+            "severity": "P0",
+            "status": "NEW",
+        },
     ]
     summary = pr_telemetry.summarize(runs, findings, since="2026-12-10")
-    assert summary["runs"]["total"] == 1
+    assert summary["runs"]["total"] == 2
+    assert summary["runs"]["completed"] == 1
+    assert summary["runs"]["aborted"] == 1
     assert summary["findings_total"] == 1
+    assert summary["lenses"][0]["runs"] == 1
+    assert summary["lenses"][0]["per_run"] == 1.0
     assert summary["lenses"][0]["severity"]["P2"] == 1
+    assert summary["lenses"][0]["severity"]["P0"] == 0

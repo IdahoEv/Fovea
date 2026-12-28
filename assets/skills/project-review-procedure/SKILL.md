@@ -99,9 +99,9 @@ Wait for all launched lenses, then synthesize centrally:
 ## 7. Inline report & cleanup
 
 1. Run snapshot cleanup (§3) and verify `<snapshot_dir>` is removed before emitting the report.
-2. Record telemetry for the run and each lens finding (non-repo state write under Fovea's telemetry log; pass one `--lens-run` per launched lens and one `--lens-skipped` per skipped lens, piping the findings JSON on stdin):
+2. Record telemetry for the run and each lens finding (non-repo state write under Fovea's telemetry log). Pipe the JSON schema from step 4 on stdin even when `Findings block: yes` is absent; pass one `--lens-run` per launched lens and omit `--lens-skipped` when no lenses were skipped:
    ```bash
-   fovea project-review-record - --outcome completed --repo "<owner>/<repo>" --branch "<default_branch>" --sha "<short_sha>" --window "<Window>" --tracker-status "<ok|unavailable>" --lens-run "<lens>" --lens-skipped "<lens>"
+   fovea project-review-record - --outcome completed --repo "<owner>/<repo>" --branch "<default_branch>" --sha "<short_sha>" --window "<Window>" --tracker-status "<ok|unavailable>" [--lens-run "<lens>" ...] [--lens-skipped "<lens>" ...]
    ```
    A telemetry failure is noted in the report footer and does not block the report.
 3. Emit the grouped inline report (read-only):
@@ -112,7 +112,7 @@ Wait for all launched lenses, then synthesize centrally:
    - **Verified clean & skipped:** Per-lens `Verified clean:` items, plus any sections/roles skipped because `project-review.md` was absent or unset.
 4. **Findings block (only when kickoff has `Findings block: yes`):** End the report with one fenced block tagged `project-review-findings`, holding JSON the apply step consumes and nothing else:
    ```project-review-findings
-   {"findings":[{"lens":"<lens name>","lenses":["<lens name>"],"severity":"P0-P3","status":"NEW|KNOWN|ALREADY TICKETED","title":"<short defect, no line numbers>","body":"<defect, evidence, minimal fix, markdown>"}],
+   {"findings":[{"lens":"<lens name>","lenses":["<lens name>"],"severity":"P0-P3","status":"NEW|KNOWN|ALREADY TICKETED","title":"<short defect, no line numbers>","body":"<defect, evidence, minimal fix, markdown>","recurring":<N, omit if not recurring>}],
     "closures":[{"issue":<number>,"action":"<triage action>","detail":"<why>","command":"<optional>"}]}
    ```
    `findings` mirrors the report's findings one-to-one (`lens` is the first contributing lens; `lenses` lists all contributing lenses so telemetry credits each one). `closures` is the triage lens's `Proposed actions:` (close-duplicate, close-resolved, comment, relabel, link), empty when no triage lens ran. `title` must be stable across sweeps for the same defect: no SHAs, counts or line numbers.
