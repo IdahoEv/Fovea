@@ -133,7 +133,12 @@ def plan(
         )
     if state_root is not None:
         # The statusline server reads Fovea's state, so a refused state root leaves it unwired too.
-        actions.append(Action("toml-statusline", str(codex.config_path(codex_dir)), key=codex_statusline.KEY))
+        actions.append(
+            Action(
+                "toml-statusline", str(codex.config_path(codex_dir)),
+                key=codex_statusline.KEY, value=codex_statusline.SELECTION,
+            )
+        )
         roots = [str(Path(state_root).expanduser().resolve()), *repo_git_dirs]
         actions.append(
             Action(

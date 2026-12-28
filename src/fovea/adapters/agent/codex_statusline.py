@@ -16,7 +16,7 @@ def _quota(limits: Any, minutes: int, now: float) -> QuotaWindow | None:
     snapshots = [values.obj(item) for item in limits] if isinstance(limits, list) else []
     # Per-model limits share window lengths, so they never stand in for the account's own.
     main = [item for item in snapshots if item.get("limit_id") == _MAIN_LIMIT]
-    for snapshot in main or snapshots:
+    for snapshot in main or [item for item in snapshots if not item.get("limit_id")]:
         for key in ("primary_limit", "secondary_limit"):
             window = values.obj(snapshot.get(key))
             if window.get("window_minutes") == minutes:

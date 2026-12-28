@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
+from pathlib import Path
 from typing import Any
 
+import pytest
+
+from fovea import cli
 from fovea.adapters.agent import codex_statusline as adapter
 from fovea.commands import codex_statusline as server
 from fovea.contracts import QuotaWindow, StatusInput
@@ -46,6 +51,34 @@ def test_another_limit_never_stands_in_for_the_account_quota() -> None:
     ]
     status = adapter.status_input({"account": {"rate_limits": limits}}, now=1_000)
     assert status.quota_5h is None and status.quota_7d == QuotaWindow(40, None)
+
+
+def test_a_model_s_limit_alone_is_not_the_account_quota() -> None:
+    limits = [{"limit_id": "codex_spark", "primary_limit": {"used_percent": 99, "window_minutes": 300}}]
+    assert adapter.status_input({"account": {"rate_limits": limits}}, now=1_000).quota_5h is None
+
+
+def test_an_unnamed_limit_is_the_account_quota() -> None:
+    limits = [{"primary_limit": {"used_percent": 7, "window_minutes": 300}}]
+    assert adapter.status_input({"account": {"rate_limits": limits}}, now=1_000).quota_5h == QuotaWindow(7, None)
+
+
+def test_the_codex_command_draws_the_thread_with_its_turn_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rollout = Path(__file__).parent / "fixtures" / "usage" / "codex-rollout.jsonl"
+    with sqlite3.connect(tmp_path / "state_5.sqlite") as db:
+        db.execute("CREATE TABLE threads (id TEXT, rollout_path TEXT)")
+        db.execute("INSERT INTO threads VALUES ('abc', ?)", (str(rollout),))
+    db.close()
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    snapshot = {"thread": {**SNAPSHOT["thread"], "workspace": {"cwd": str(tmp_path)}}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"jsonrpc": "2.0", **read(snapshot)}) + "\n"))
+
+    assert cli.main(["statusline", "--tool", "codex"]) == 0
+
+    line = drawn(json.loads(capsys.readouterr().out))
+    assert "GPT X" in line and "turn 36s" in line
 
 
 def test_missing_and_mistyped_snapshot_fields_are_left_out() -> None:

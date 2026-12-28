@@ -1361,6 +1361,14 @@ def test_install_selects_the_codex_statusline_and_uninstall_restores_it(dirs: di
     assert config.read_text(encoding="utf-8") == '# mine\nmodel = "x"\n'
 
 
+def test_the_dry_run_names_the_codex_statusline_selection(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = install(capsys, dirs, "--dry-run")[1]
+    (line,) = [line for line in out.splitlines() if line.startswith("toml-statusline")]
+    assert "'server': 'fovea'" in line and "None" not in line
+
+
 def test_the_codex_statusline_waits_for_approval(dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     rc, out = install(capsys, dirs)
     assert rc == 0, out

@@ -30,6 +30,14 @@ def test_add_then_remove_restores_the_file(original: str) -> None:
     assert removed.text.rstrip() == original.rstrip()
 
 
+def test_remove_keeps_a_tui_subtable_when_fovea_s_tui_table_is_last() -> None:
+    original = '[mcp_servers.fovea]\ncommand = "fovea"\nargs = ["statusline", "--tool", "codex"]\n' \
+        'env_vars = ["FOVEA_STATE_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "CODEX_HOME"]\n\n' \
+        "[tui.model_availability_nux]\nx = 1\n"
+    edit = config.add(original)
+    assert config.remove(edit.text, edit.added, edit.created_tui).text == original
+
+
 def test_a_second_run_changes_nothing() -> None:
     edit = config.add('model = "x"\n')
     again = config.add(edit.text, owned=edit.added)

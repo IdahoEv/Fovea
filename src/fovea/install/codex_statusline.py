@@ -17,7 +17,7 @@ from fovea.install.sandbox import UnusableAllowlistFile
 KEY = "tui.status_line_provider"
 SERVER = "server"
 PROVIDER = "provider"
-_SELECTION = {"server": "fovea", "tool": "statusline"}
+SELECTION = {"server": "fovea", "tool": "statusline"}
 # Codex hands an MCP server only a few variables; these relocate what Fovea reads.
 _SPEC = {
     "command": "fovea",
@@ -30,7 +30,7 @@ _SELECTION_LINE = 'status_line_provider = { server = "fovea", tool = "statusline
 _TUI_HEADER = re.compile(r"^[ \t]*\[[ \t]*tui[ \t]*\][^\n]*\n?", re.M)
 _HEADER = re.compile(r"^[ \t]*\[", re.M)
 _TRAILING_NOTES = re.compile(r"(?:^[ \t]*#[^\n]*\n?(?:^[ \t]*(?:#[^\n]*)?\n)*)\Z", re.M)
-_SELECTION_KEY =re.compile(r"^[ \t]*status_line_provider[ \t]*=[^\n]*\n?", re.M)
+_SELECTION_KEY = re.compile(r"^[ \t]*status_line_provider[ \t]*=[^\n]*\n?", re.M)
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,7 @@ def add(text: str, owned: Sequence[str] = ()) -> Edit:
     server, selection = _current(data)
     if server is not None and SERVER not in owned and server != _SPEC:
         raise UnusableAllowlistFile("mcp_servers.fovea is already defined")
-    if selection is not None and selection != _SELECTION:
+    if selection is not None and selection != SELECTION:
         raise UnusableAllowlistFile(f"{KEY} is already set")
     added: list[str] = []
     created_tui = False
@@ -98,7 +98,7 @@ def add(text: str, owned: Sequence[str] = ()) -> Edit:
         else:
             new = _append(new, "[tui]\n" + _SELECTION_LINE)
             created_tui = True
-        expected.setdefault("tui", {})["status_line_provider"] = _SELECTION
+        expected.setdefault("tui", {})["status_line_provider"] = SELECTION
         added.append(PROVIDER)
     if server is None:
         new = _append(new, _SERVER_BLOCK)
@@ -131,9 +131,8 @@ def _cut_selection(text: str, created_tui: bool) -> str:
     if not count:
         return _cut_tables(text, "tui.status_line_provider")
     if created_tui and not body.strip():
-        return _cut_tables(text[: header.end()] + text[end:], "tui") if not following else (
-            text[: header.start()] + text[end:]
-        )
+        head, tail = text[: header.start()].rstrip("\n"), text[end:]
+        return (head + "\n" if head else "") + ("\n" if head and tail else "") + tail
     return text[: header.end()] + body + text[end:]
 
 
@@ -145,7 +144,7 @@ def remove(text: str, added: Sequence[str], created_tui: bool) -> Edit:
     kept: list[str] = []
     new = text
     if PROVIDER in added and selection is not None:
-        if selection == _SELECTION:
+        if selection == SELECTION:
             new = _cut_selection(new, created_tui)
             expected["tui"].pop("status_line_provider")
         else:
