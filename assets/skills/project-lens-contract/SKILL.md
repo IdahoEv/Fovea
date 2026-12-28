@@ -6,7 +6,7 @@ user-invocable: false
 
 # Review Lens Contract
 
-A **lens** (`project-lens-*`) reviews a read-only snapshot of the default branch, not a diff — each lens examines one dimension of the same whole-project snapshot (`Lens: collect` or `Lens: triage`). Its diff-scoped counterpart for PR/workstream reviews is `pr-lens-*` under `pr-lens-contract`; `pr-lens-contract` does not apply here.
+A **project lens** (`project-lens-*`) reviews a read-only snapshot of the default branch, not a diff — each lens examines one dimension of the same whole-project snapshot (`Lens: collect` or `Lens: triage`). Its diff-scoped counterpart for PR/workstream reviews is `pr-lens-*` under `pr-lens-contract`; `pr-lens-contract` does not apply here.
 
 ## Inputs
 
