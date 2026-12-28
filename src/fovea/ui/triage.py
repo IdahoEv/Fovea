@@ -36,7 +36,7 @@ from fovea.ui.view import (
 HOST_LABEL_CHARS = 8
 MIN_SUMMARY_CHARS = 12
 LIVE_STATUSES = ("working", "waiting", "idle")
-GROUP_KEYS = ("project", "host")
+GROUP_KEYS = ("project", "host", "agent", "kind")
 GRAY, RESET = "\033[90m", "\033[0m"
 HOST_FRESH_SECONDS = 120
 

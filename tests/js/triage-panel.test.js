@@ -38,6 +38,40 @@ test("groups keep first-seen order, name what is missing, and put stale entries 
   ]);
 });
 
+test("grouping by agent and kind names missing agents, keeps helpers nested, and puts stale entries last", () => {
+  const data = payload(
+    entry("old", { stale: true, agent: "codex", kind: "worktree" }),
+    entry("w", { agent: "claude", kind: "workstream", helpers: [entry("h1", { agent: "codex", kind: "helper" })] }),
+    entry("none", { agent: "", kind: "worktree" }),
+    entry("s", { agent: "codex", kind: "standalone" }),
+  );
+  assert.deepEqual(titles(sectionsOf(data, { group: "agent" })), [
+    ["claude", ["w"]],
+    ["(no agent)", ["none"]],
+    ["codex", ["s"]],
+    ["Stale", ["old"]],
+  ]);
+  assert.deepEqual(titles(sectionsOf(data, { group: "kind" })), [
+    ["workstream", ["w"]],
+    ["worktree", ["none"]],
+    ["standalone", ["s"]],
+    ["Stale", ["old"]],
+  ]);
+});
+
+test("group control cycles through none, project, host, agent, and kind without a new read", async () => {
+  let runs = 0;
+  const panel = new TriagePanel(async () => (runs++, ok(payload(entry("a", { agent: "claude", kind: "standalone" })))));
+  await panel.read();
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    panel.cycle("group");
+    seen.push(panel.filter.group);
+  }
+  assert.deepEqual(seen, ["project", "host", "agent", "kind", ""]);
+  assert.equal(runs, 1);
+});
+
 test("project and host filters combine, and nothing left is no section", () => {
   const data = payload(entry("a"), entry("b", { project: "acme/b" }), entry("c", { host: "h2" }));
   assert.deepEqual(titles(sectionsOf(data, { project: "acme/a", host: "h2" })), [["", ["c"]]]);

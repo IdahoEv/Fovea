@@ -2,7 +2,7 @@
 // `read` is the fast local loop and `refresh` the slow network one; the UI only decides when each ticks.
 // The UI supplies `run(args)`, resolving to { code, stdout, stderr } of one `fovea` command.
 
-export const GROUPS = ["", "project", "host"];
+export const GROUPS = ["", "project", "host", "agent", "kind"];
 
 // A command the host never settles must not stop every later one.
 // Both outlast the UI's own command timeout, so a command that is only slow still lands.
