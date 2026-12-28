@@ -118,30 +118,54 @@ def _print_launch(outcome: launch.LaunchOutcome, kickoff: Path, worktree: Path) 
         print(f"Start an agent in the worktree and give it {kickoff}")
 
 
-def handle_start(args: argparse.Namespace) -> int:
-    ids = [t.strip().removeprefix("#") for t in str(args.tickets).split(",") if t.strip()]
+def fetch_tickets(main: Path, raw: str, ctx: SettingsContext) -> tuple[str, str, list[TicketFact]]:
+    ids = [t.strip().removeprefix("#") for t in raw.split(",") if t.strip()]
     if not ids:
-        return runtime.fail("give a ticket id")
-    directory = Path(args.dir).resolve()
-    main = Path(git.main_worktree(directory))
-    try:
-        ctx = runtime.settings_for(main)
-    except git.GitError as exc:
-        return runtime.fail(str(exc))
+        raise ValueError("give a ticket id")
     provider = str(resolve("tracker.provider", ctx) or "github")
     repo = git.repo_slug(main)
     try:
         tracker = for_provider(provider)
         tickets = [tracker.fetch(repo, i, cwd=str(main)) for i in ids]
     except TrackerError as exc:
-        return runtime.fail(f"tracker.provider={provider}: {exc}")
+        raise TrackerError(f"tracker.provider={provider}: {exc}") from exc
+    return provider, repo, tickets
 
-    slug = (
-        args.slug
+
+def ticket_slug(tickets: list[TicketFact], explicit: str = "") -> str:
+    return (
+        explicit
         or documents.slug_from_body(tickets[0].body)
         or documents.slug_from_title(tickets[0].title)
         or f"ticket {tickets[0].id}"
     )
+
+
+def mark_tickets_in_progress(
+    main: Path, provider: str, repo: str, tickets: list[TicketFact], branch: str, ctx: SettingsContext
+) -> None:
+    tracker = for_provider(provider)
+    in_progress = str(resolve(f"tracker.{provider}.in_progress_state", ctx) or "")
+    for ticket in tickets:
+        try:
+            tracker.mark_in_progress(repo, ticket.id, branch, state=in_progress, cwd=str(main))
+        except TrackerError as exc:
+            print(f"warning: could not mark {ticket.id} in progress: {exc}")
+
+
+def handle_start(args: argparse.Namespace) -> int:
+    directory = Path(args.dir).resolve()
+    main = Path(git.main_worktree(directory))
+    try:
+        ctx = runtime.settings_for(main)
+    except git.GitError as exc:
+        return runtime.fail(str(exc))
+    try:
+        provider, repo, tickets = fetch_tickets(main, str(args.tickets), ctx)
+    except (ValueError, TrackerError) as exc:
+        return runtime.fail(str(exc))
+
+    slug = ticket_slug(tickets, args.slug)
     naming = NamingContext(tickets=tuple(tickets), slug=slug, provider=provider, tags="[PLAN]")
     branch = surface_name("branch", naming, ctx)
     wt_name = surface_name("worktree", naming, ctx)
@@ -159,16 +183,11 @@ def handle_start(args: argparse.Namespace) -> int:
         print(line)
 
     env = runtime.lifecycle_env(worktree)
-    record = _ensure_workstream(worktree, branch, slug, tickets, env)
-    in_progress = str(resolve(f"tracker.{provider}.in_progress_state", ctx) or "")
-    for ticket in tickets:
-        try:
-            tracker.mark_in_progress(repo, ticket.id, branch, state=in_progress, cwd=str(main))
-        except TrackerError as exc:
-            print(f"warning: could not mark {ticket.id} in progress: {exc}")
+    record = ensure_workstream(worktree, branch, slug, tickets, env)
+    mark_tickets_in_progress(main, provider, repo, tickets, branch, ctx)
 
     kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff.md"
-    ref = tracker.describe_refs([t.id for t in tickets])
+    ref = for_provider(provider).describe_refs([t.id for t in tickets])
     atomic_write_text(
         kickoff,
         documents.render_kickoff(
@@ -207,8 +226,15 @@ def handle_start(args: argparse.Namespace) -> int:
     return 0 if outcome.result.launched or outcome.result.launcher_name == "none" else 1
 
 
-def _ensure_workstream(
-    worktree: Path, branch: str, slug: str, tickets: list[TicketFact], env: LifecycleEnv
+def ensure_workstream(
+    worktree: Path,
+    branch: str,
+    slug: str,
+    tickets: list[TicketFact],
+    env: LifecycleEnv,
+    *,
+    origin: str = "ticket",
+    from_session_id: str = "",
 ) -> dict[str, Any]:
     existing = workstream_lc.ensure_v0(worktree, env=env)
     if existing is not None:
@@ -227,9 +253,10 @@ def _ensure_workstream(
             slug=slug,
             tickets=entries,
             branch=branch,
-            origin="ticket",
+            origin=origin,
             env=env,
-            title=tickets[0].title,
+            title=tickets[0].title if tickets else "",
+            from_session_id=from_session_id,
         )
     except RecordError as exc:
         raise SystemExit(f"error: {exc}") from exc
