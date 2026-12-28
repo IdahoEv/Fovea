@@ -97,7 +97,7 @@ export default class Header extends View {
           .child(div().flex_none().font_semibold().text_color(stale ? t.dim : t.blocked).child("[!]"))
           .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(stale ? t.muted : t.foreground).child(headline)),
       )
-      .child(div().truncate().text_size(11).text_color(stale ? t.dim : t.muted).child(detail));
+      .child(div().truncate().text_color(stale ? t.dim : t.blocked).child(detail));
   }
 
   render() {
