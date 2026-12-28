@@ -58,6 +58,10 @@ def toplevel(cwd: str | Path) -> str:
     return _git_out(cwd, "rev-parse", "--show-toplevel")
 
 
+def is_bare(cwd: str | Path) -> bool:
+    return _git_out(cwd, "rev-parse", "--is-bare-repository") == "true"
+
+
 def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
     for url in _git_out(cwd, "config", "--get-all", f"remote.{remote}.url").splitlines():
         key = slug_from_remote_url(url)

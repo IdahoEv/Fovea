@@ -38,7 +38,7 @@ Rounds: <N from --rounds when given, else the reviews.local.max_rounds setting f
 Design context: <1–3 lines: the implementer's reasoning behind the diff's shape | omit the line entirely>
 ```
 
-Add nothing else: no opinions about the diff, no suggested reviewers, no prior verdicts. This session may already hold opinions about the change, and the manager's value is not inheriting them. The agent reads CLAUDE.md, so standing user preferences reach it anyway.
+Add nothing else: no opinions about the diff, no suggested lenses, no prior verdicts. This session may already hold opinions about the change, and the manager's value is not inheriting them. The agent reads CLAUDE.md, so standing user preferences reach it anyway.
 
 If the agent runs in the background, wait for its completion notice. Don't act on partial output.
 
