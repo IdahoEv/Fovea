@@ -60,7 +60,7 @@ def test_a_quota_warning_shows_only_when_nothing_else_needs_attention() -> None:
 def test_within_a_row_the_urgent_alert_is_the_one_described() -> None:
     found = chosen(row("a", alert("review", "2026-12-16T08:00:00Z"), alert("question", request="Which DB?")))
 
-    assert found["detail"] == 'question "Which DB?" 5m'
+    assert (found["cause"], found["request"], found["waiting"]) == ("Question", '"Which DB?"', "5m")
 
 
 def test_the_jump_goes_to_the_session_that_raised_the_alert() -> None:
@@ -92,13 +92,13 @@ def test_a_current_alert_outranks_a_stale_one_and_a_lone_stale_one_is_marked() -
     assert chosen(stale, row("current", alert("review")))["name"] == "current"
     found = chosen(stale)
     assert found["stale"] is True
-    assert found["detail"] == f"question 2h · {REMOTE}, read 1h ago"
+    assert (found["waiting"], found["where"]) == ("2h", f"{REMOTE}, read 1h ago")
 
 
 def test_another_current_host_is_named() -> None:
     found = chosen(row("a", alert(), host=REMOTE))
 
-    assert found["detail"] == f"question 5m · {REMOTE}" and found["host"] == REMOTE
+    assert found["where"] == REMOTE and found["host"] == REMOTE
 
 
 def test_the_headline_is_the_summary_or_else_the_name() -> None:
@@ -111,5 +111,13 @@ def test_the_panels_row_name_is_used_when_given() -> None:
     assert chosen(row("a", alert()), names={f"{LOCAL}:claude-a": "Login"})["headline"] == "Login"
 
 
-def test_an_alert_with_no_time_shows_no_waiting_time() -> None:
-    assert chosen(row("a", alert(since="")))["detail"] == "question"
+def test_an_alert_with_no_request_or_time_is_just_its_cause() -> None:
+    found = chosen(row("a", alert(since="")))
+
+    assert (found["cause"], found["request"], found["waiting"], found["where"]) == ("Question", "", "", "")
+
+
+def test_a_long_request_is_cut_as_in_the_list() -> None:
+    request = chosen(row("a", alert(request="x" * 200)))["request"]
+
+    assert request == f'"{"x" * 79}…"'

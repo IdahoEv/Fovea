@@ -8,7 +8,7 @@ from typing import Any
 from fovea.ui import hidden as ui_hidden
 from fovea.ui.panel import key_of
 from fovea.ui.triage import read_note
-from fovea.ui.view import QUOTA_CAUSE, URGENT_CAUSES, Alert, Row, alert_text, urgency_group
+from fovea.ui.view import QUOTA_CAUSE, URGENT_CAUSES, Alert, Row, age, quoted_request, urgency_group
 
 
 def _rank(alert: Alert) -> tuple[int, str]:
@@ -41,7 +41,10 @@ def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dic
         "name": titled,
         # A summary restates the name in full words, so showing both repeats it.
         "headline": " ".join(p for p in (row.ticket, row.summary or name) if p),
-        "detail": " · ".join(p for p in (alert_text(alert, now), where) if p),
+        "cause": alert.cause.capitalize(),
+        "request": quoted_request(alert),
+        "waiting": age(alert.since, now),
+        "where": where,
         "stale": row.stale,
     }
 

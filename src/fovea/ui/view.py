@@ -137,15 +137,17 @@ def age(since: str, now: str) -> str:
     return f"{seconds // 86400}d"
 
 
+def quoted_request(alert: Alert) -> str:
+    shown = alert.request
+    if not shown:
+        return ""
+    if len(shown) > LIST_REQUEST_CHARS:
+        shown = shown[: LIST_REQUEST_CHARS - 1].rstrip() + "…"
+    return f'"{shown}"'
+
+
 def alert_text(alert: Alert, now: str) -> str:
-    request = ""
-    if alert.request:
-        shown = alert.request
-        if len(shown) > LIST_REQUEST_CHARS:
-            shown = shown[: LIST_REQUEST_CHARS - 1].rstrip() + "…"
-        request = f' "{shown}"'
-    waited = age(alert.since, now)
-    return f"{alert.cause}{request}" + (f" {waited}" if waited else "")
+    return " ".join(p for p in (alert.cause, quoted_request(alert), age(alert.since, now)) if p)
 
 
 def session_status(session: Mapping[str, Any], running: str, now: str) -> tuple[str, str]:

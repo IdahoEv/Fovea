@@ -90,7 +90,7 @@ def test_the_header_is_empty_until_something_needs_attention(
     capsys.readouterr()
     found = output(capsys, "header")["alert"]
 
-    assert found["session_id"] == SID and found["detail"].startswith('question "Which DB?"')
+    assert found["session_id"] == SID and (found["cause"], found["request"]) == ("Question", '"Which DB?"')
 
 
 def test_jump_goes_to_the_terminal_on_the_owning_machine(tower: Tower, capsys: pytest.CaptureFixture[str]) -> None:

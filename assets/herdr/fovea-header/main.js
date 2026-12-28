@@ -86,7 +86,7 @@ export default class Header extends View {
   }
 
   item(t) {
-    const { headline, detail, stale } = this.alert;
+    const { headline, stale } = this.alert;
     return v_flex()
       .id("alert")
       .cursor_pointer()
@@ -97,7 +97,20 @@ export default class Header extends View {
           .child(div().flex_none().font_semibold().text_color(stale ? t.dim : t.blocked).child("[!]"))
           .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(stale ? t.muted : t.foreground).child(headline)),
       )
-      .child(div().truncate().text_color(stale ? t.dim : t.blocked).child(detail));
+      .child(this.status(t));
+  }
+
+  // Only the request gives way when space runs out, so the waiting time stays in view.
+  status(t) {
+    const { cause, request, waiting, where, stale } = this.alert;
+    const plain = stale ? t.dim : t.foreground;
+    const fixed = (text, color) => div().flex_none().text_color(color).child(text);
+    return h_flex()
+      .gap(6)
+      .child(fixed(request ? `${cause}:` : cause, plain).font_bold())
+      .children(request ? [div().min_w(0).truncate().text_color(stale ? t.dim : t.blocked).child(request)] : [])
+      .children(waiting ? [fixed(waiting, plain)] : [])
+      .children(where ? [fixed(`· ${where}`, plain)] : []);
   }
 
   render() {
