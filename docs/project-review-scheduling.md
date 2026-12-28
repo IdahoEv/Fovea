@@ -12,11 +12,11 @@ Everything here is per machine. Set it up again on each host that runs the sched
 | Fovea [installed](../README.md#install), and its plugin loaded in Claude Code | `claude plugin list` shows `fovea` |
 | `gh` logged in with read access to issues, plus write access if the run files tickets or opens a doc PR | `gh auth status` |
 | `fovea`, `claude`, `gh` and `git` on the scheduler's `PATH` | schedulers don't read your shell profile |
-| A clone of the project that can `git fetch origin` without prompting | `git fetch origin` |
+| A clone of the project that can `git fetch origin`, and `git push` if `doc-pr` is on, without prompting | `git fetch origin`, `git push --dry-run` |
 | The overlay, unless the repo commits its own settings file | `fovea project-config find project-review.md` |
 | The machine is on and awake at run time | |
 
-Give the schedule its own clone, or one you rarely touch. The review reads `origin/<default>`, but settings and `file:` output come from the checkout it starts in.
+Give the schedule its own clone, or one you rarely touch. The review reads `origin/<default>`, but settings and `file:` output come from the checkout it starts in. The run doesn't update that checkout: if the repo commits its settings or review-state docs, `git pull --ff-only` before runs, or they go stale.
 
 ## Stored prompt
 
@@ -72,8 +72,8 @@ Pick an interval per project, by how fast it changes:
 
 - Keep `Window:` at least as long as the interval. With a shorter window, commits made early in the interval don't open the gate.
 - A run with no commits in the window stops at the gate and delivers nothing.
-- Set `Activity globs:` to skip runs when only unrelated paths changed, such as generated files.
-- A finding left unticketed for three sweeps escalates one severity level, so a shorter interval escalates sooner.
+- `Activity globs:` lists the paths that trigger a run. Changes elsewhere, such as to generated files, don't open the gate.
+- When earlier sweeps are on record (review-state docs or history), a finding left unticketed for three of them escalates one severity level, so a shorter interval escalates sooner.
 
 ## Schedule it
 
@@ -99,4 +99,4 @@ A `-p` run can't answer a permission prompt, so anything the mode doesn't allow 
 
 ## First run
 
-Run `claude -p "/project-review-apply --force"` from the clone, with the same `PATH` the scheduler will use. `--force` skips the activity gate. Check that the report arrives on your delivery channel and that nothing was denied.
+Run `claude -p "/project-review-apply --force" --permission-mode auto` from the clone, with the same `PATH` the scheduler will use. `--force` skips the activity gate. Check that the report arrives on your delivery channel and that nothing was denied.
