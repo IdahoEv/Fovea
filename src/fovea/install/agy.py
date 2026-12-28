@@ -42,6 +42,8 @@ ROUTINE_FOVEA_COMMANDS: tuple[str, ...] = (
     "pending-actions",
     "project-review-config",
     "project-review-apply",
+    "project-review-record",
+    "project-review-report",
     "panel",
     "jump",
     "footer",

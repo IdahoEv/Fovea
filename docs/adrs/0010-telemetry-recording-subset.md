@@ -33,6 +33,10 @@ M1a implements recording only — no general analytics queries, reports, dashboa
 | `attention.opened` | `lifecycle.attention.raise_entry` | `wait_id`, `scope` (`session`, `workstream`), `cause` |
 | `attention.closed` | `lifecycle.attention.clear` | `wait_id`, `cleared_by`, `resolution` |
 | `review.state` | `lifecycle.reviews` (`start`, `accept`, `reset`, round/cycle summary, E7) | `source`, `change` (`planned`, `round_started`, `round_ended`, `accepted`, `reset`, `removed`, `summary`); except on `summary`, `status` (`planned`, `running`, `accepted`, `removed`) and `round`; optional `reviewer`, `head_sha`, `fixed`, `dismissed`, `deferred`, `findings_count` |
+| `project_review.run` | `fovea project-review-record` (called by `project-review-procedure`) | `run_id`, `outcome` (`completed`, `skipped`, `aborted`); optional `default_branch`, `head_sha`, `window_days`, `tracker_status`, `lenses_run`, `lenses_skipped`, `findings_count`, `closures_count` |
+| `project_review.finding` | `fovea project-review-record` (one event per contributing lens per finding) | `run_id`, `lens`, `severity` (`P0`–`P3`), `status` (`NEW`, `KNOWN`, `ALREADY TICKETED`), `finding_key` (SHA-1 hash, no raw title/body/path); optional `recurring` |
+
+`fovea project-review-report [--repo] [--since YYYY-MM-DD] [--format table|json]` aggregates `project_review.run` and `project_review.finding` by lens (runs, findings, findings/run, severity and status counts).
 
 ### Record-destruction gate and transcript fallback (B8)
 
