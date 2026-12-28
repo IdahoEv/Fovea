@@ -86,6 +86,15 @@ class PrFacts:
 
 
 @dataclass(frozen=True)
+class CommitCheck:
+    """One check run or commit status reported for a commit."""
+
+    name: str
+    status: str  # passing | failing | pending | unknown
+    url: str = ""
+
+
+@dataclass(frozen=True)
 class PrStatus:
     """One read of a PR's merge inputs. `unknown` means GitHub did not say, never that it passed."""
 

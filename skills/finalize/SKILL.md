@@ -29,7 +29,9 @@ Act on the exit code:
   stop. Write no report.
 - **2** — `stopped=<verdict>` with `reason=`: nothing was touched. Relay why (`no-pr`/`not-merged`:
   nothing to finalize yet; `local-commits`: work the PR never contained, named in `reason=`;
-  `not-on-base`: the base was rewritten or the merge reverted). Delete nothing.
+  `not-on-base`: the base was rewritten or the merge reverted; `pipeline_failed`: a post-merge
+  check on the base branch failed, named with its URL in `reason=`; `pipeline_pending`: post-merge
+  checks were still pending after waiting). Delete nothing.
 - **3** — `handoff=<reason>` with `detail=` and `done=` (steps already complete — don't redo
   them). Resolve just that reason (step 2), then re-run `fovea finish` (add `--ticket-closed`
   after a Shortcut close). Relay any closing notice printed after `done=`.
@@ -60,6 +62,8 @@ Act on the exit code:
   behind the merge. Report `detail=`; once the user has brought the base up to date, re-run
   `fovea finish`.
 - **`ticket-unreadable`** — `gh` failed on the issue or PR. Report the error.
+- **`checks-unreadable`** — `gh` failed to read post-merge checks on the merge commit. Report the
+  error and stop, deleting nothing.
 - **`locked`** — a background agent-view session holds the worktree and no calling session
   was identified, or it could not be shut down (see `detail=`). Don't force with `-f -f`. The user stops that session (`Ctrl+X` on its row
   in `claude agents`, or `claude stop <id>`), runs `git worktree unlock <worktree>`, then
