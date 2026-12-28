@@ -11,7 +11,9 @@ import pytest
 from fovea import cli
 from fovea.adapters.forge import github_pr
 from fovea.commands import review_bots
-from fovea.record import paths
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths, schema
 
 PROVIDERS = Path(__file__).resolve().parents[1] / "assets" / "prompts" / "providers" / "bot"
 
@@ -46,7 +48,12 @@ def answer(state: Path, name: str, value: Any) -> None:
 
 
 def log_events(worktree: Path, events: list[dict[str, Any]]) -> None:
-    (worktree / ".workstream.json").write_text(json.dumps({"id": "ws-1"}), encoding="utf-8")
+    record = {"schema_version": schema.SCHEMA_VERSION, "id": "ws-1"}
+    paths.workstream_path(worktree).write_text(json.dumps(record), encoding="utf-8")
+    write_log(events)
+
+
+def write_log(events: list[dict[str, Any]]) -> None:
     log = paths.telemetry_log_dir()
     log.mkdir(parents=True, exist_ok=True)
     rows = [{"type": "review.state", "workstream_id": "ws-1", "host_id": "h", **e} for e in events]
@@ -98,6 +105,19 @@ def test_local_rounds_come_from_this_workstreams_telemetry(
     log_events(worktree, events)
 
     assert run(capsys, worktree, "--bare")[:2] == (0, expected)
+
+
+def test_local_rounds_survive_a_legacy_rewrite_that_drops_the_workstream_id(
+    gh_state: Path, state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    created = workstream_lc.create(
+        worktree, slug="add widget", title="Add widget", tickets=[], branch="Is7-add-widget",
+        origin="ticket", env=LifecycleEnv(),
+    )
+    write_log([{**e, "workstream_id": created["id"]} for e in STARTED])
+    paths.workstream_path(worktree).write_text(json.dumps({"version": 1, "tickets": []}), encoding="utf-8")
+
+    assert run(capsys, worktree, "--bare")[:2] == (0, "2 local*")
 
 
 def test_local_overrides_telemetry_and_the_full_line_is_labelled(
@@ -182,6 +202,25 @@ def test_a_provider_with_no_completed_or_running_round_is_omitted(
     pr_world(gh_state, reviews=[], timeline=timeline, head="2026-01-01T00:00:00Z")
 
     assert run(capsys, worktree, "--bare", "--pr", "7")[:2] == (0, "0 local")
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [("ok", "0 local, 1 Copilot"), ("job was not started because Actions is disabled", "0 local")],
+)
+def test_a_review_or_unavailable_notice_answers_the_review_request(
+    gh_state: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+    body: str, expected: str,
+) -> None:
+    use_providers(monkeypatch, provider("copilot"))
+    pr_world(
+        gh_state,
+        reviews=[review("Copilot", "2026-01-01T02:00:00Z", body)],
+        timeline=[requested("Copilot", "2026-01-01T01:00:00Z")],
+        head="2026-01-01T00:00:00Z",
+    )
+
+    assert run(capsys, worktree, "--bare", "--pr", "7")[:2] == (0, expected)
 
 
 @pytest.mark.parametrize(("mode", "expected"), [("push", "0 local, 1 Copilot*"), ("none", "0 local, 1 Copilot")])

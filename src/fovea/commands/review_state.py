@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,8 @@ from fovea.adapters.forge import github_pr
 from fovea.adapters.forge.github import ForgeError
 from fovea.adapters.worktree import git
 from fovea.commands import review_bots, runtime
-from fovea.record import paths
+from fovea.record import query
+from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
 from fovea.telemetry import query as telemetry_query
 from fovea.ui import review_rounds
@@ -30,10 +30,10 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 def _workstream_id(worktree: Path) -> str:
     try:
-        record = json.loads(paths.workstream_path(worktree).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        read = query.read_workstream(worktree)
+    except (query.UnreadableRecord, RecordError, ValueError):
         return ""
-    return str(record.get("id") or "") if isinstance(record, dict) else ""
+    return str(read.record.get("id") or "") if read else ""
 
 
 def _local_rounds(worktree: Path, values: dict[str, Any]) -> str:
