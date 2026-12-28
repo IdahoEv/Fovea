@@ -109,6 +109,8 @@ def launch_session(
     role: str = "",
     purpose: str = "",
     permission_mode: str = "plan",
+    launch_id: str = "",
+    handoff_from: str = "",
 ) -> LaunchOutcome:
     """Write the pending-launch declaration under `<state-root>` before spawning, so whichever of the
     session's own start hook / first `fovea prompt` or this function sees the native ID first links it."""
@@ -129,9 +131,10 @@ def launch_session(
             message=f"no launcher; start an agent in {worktree} and give it {kickoff_path}",
         )
         return LaunchOutcome(none)
-    launch_id = secrets.token_hex(6)
+    launch_id = launch_id or secrets.token_hex(6)
     session_lc.prepare_launch(
-        worktree, tool=tool, env=env, workstream_id=workstream_id, role=role, purpose=purpose, launch_id=launch_id
+        worktree, tool=tool, env=env, workstream_id=workstream_id, role=role, purpose=purpose, launch_id=launch_id,
+        handoff_from=handoff_from,
     )
     log_dir = paths.worktree_state_dir(worktree, env.state_root)
     log_dir.mkdir(parents=True, exist_ok=True)

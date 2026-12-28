@@ -1,0 +1,196 @@
+"""`fovea handoff`: the lead passes its workstream to a launched agent, keeping it if that fails."""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from conftest import SYSTEM_PATH
+from fakes import install_fakes
+from fovea import cli
+from fovea.commands import handoff as handoff_cmd
+from fovea.contracts import AgentSessionFacts, LaunchResult
+from fovea.lifecycle import attention
+from fovea.lifecycle import handoff as handoff_lc
+from fovea.lifecycle import session as session_lc
+from fovea.lifecycle import workstream as workstream_lc
+from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import paths, query, store
+
+OLD = "claude-old"
+
+
+@pytest.fixture
+def ws(state_root: Path, worktree: Path) -> dict[str, Any]:
+    return workstream_lc.create(
+        worktree, slug="add widget", tickets=[{"provider": "github", "id": "7"}], branch="Is7-add-widget",
+        origin="ticket", env=LifecycleEnv(),
+    )
+
+
+@pytest.fixture
+def lead(ws: dict[str, Any], worktree: Path) -> str:
+    env = LifecycleEnv()
+    session_lc.start(
+        AgentSessionFacts(tool="claude", native_id="old", cwd=str(worktree), transcript_path="/t/old.jsonl"),
+        env=env,
+        declaration={"workstream_id": ws["id"], "role": "lead", "purpose_source": "launcher"},
+    )
+    attention.raise_session(OLD, cause="question", request="Which parser?", env=env)
+    return OLD
+
+
+@pytest.fixture
+def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bin_dir = tmp_path / "bin"
+    install_fakes(bin_dir)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), SYSTEM_PATH]))
+    monkeypatch.setenv("FAKE_CLAUDE_STATE", str(tmp_path / "claude.json"))
+    monkeypatch.setenv("FAKE_GH_STATE", str(tmp_path / "gh.json"))
+
+
+@pytest.fixture
+def summary(tmp_path: Path) -> Path:
+    path = tmp_path / "summary.md"
+    path.write_text("Stopped after the parser; tests pass.\n", encoding="utf-8")
+    return path
+
+
+def run(worktree: Path, summary: Path, *extra: str, agent: str = "claude", caller: str = OLD) -> int:
+    return cli.main(
+        ["handoff", agent, "--summary-file", str(summary), "--session", caller, "--dir", str(worktree), *extra]
+    )
+
+
+def session(sid: str) -> dict[str, Any]:
+    record = query.read_session(sid)
+    assert record is not None
+    return record
+
+
+def assert_still_lead() -> None:
+    old = session(OLD)
+    assert (old["state"], old["role"]) == ("open", "lead")
+    assert "handoff_to" not in old
+
+
+def test_handoff_swaps_the_lead_and_passes_the_summary(
+    lead: str, fake_claude: None, worktree: Path, summary: Path, state_root: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert run(worktree, summary) == 0
+    out = capsys.readouterr().out
+    old = session(lead)
+    assert (old["state"], old["end_reason"], old["role"]) == ("ended", "replaced", "helper")
+    assert all(entry.get("cleared_at") for entry in old["attention"])
+    (new,) = [s for s in query.list_sessions() if s["id"] != lead]
+    assert new["role"] == "lead" and "handoff_from" not in new
+    assert new["id"] in out
+
+    state_dir = paths.worktree_state_dir(worktree, state_root)
+    kickoff = (state_dir / "fovea-kickoff-handoff.md").read_text(encoding="utf-8")
+    saved = state_dir / "fovea-handoff-summary.md"
+    assert str(saved) in kickoff and "/t/old.jsonl" in kickoff and "github#7" in kickoff
+    assert saved.read_text(encoding="utf-8") == summary.read_text(encoding="utf-8")
+
+
+def test_resumed_old_lead_is_a_helper(
+    lead: str, fake_claude: None, worktree: Path, summary: Path
+) -> None:
+    assert run(worktree, summary) == 0
+    resumed = session_lc.reconcile(lead, env=LifecycleEnv(), clear_attention=False)
+    assert resumed.demoted and resumed.record["role"] == "helper"
+
+
+def test_failed_launch_keeps_the_old_lead(
+    lead: str, worktree: Path, summary: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "fovea.adapters.launcher.claude.launch",
+        lambda spec: LaunchResult(tool="claude", launched=False, launcher_name="bg", message="boom"),
+    )
+    assert run(worktree, summary) == 1
+    assert "boom" in capsys.readouterr().err
+    assert_still_lead()
+    assert not (paths.worktree_state_dir(worktree, state_root) / "fovea-pending-launch.json").exists()
+
+
+def test_unaccepted_handoff_times_out_and_a_late_session_stays_helper(
+    lead: str, worktree: Path, summary: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(handoff_cmd, "ACCEPT_WAIT_SECONDS", 0)
+    monkeypatch.setattr(
+        "fovea.adapters.launcher.claude.launch",
+        lambda spec: LaunchResult(tool="claude", launched=True, launcher_name="bg"),
+    )
+    assert run(worktree, summary) == 1
+    assert "did not accept" in capsys.readouterr().err
+    assert_still_lead()
+
+    env = LifecycleEnv()
+    late = AgentSessionFacts(tool="claude", native_id="late", cwd=str(worktree))
+    session_lc.start_from_pending(late, env=env)
+    assert "no longer open" in handoff_lc.accept("claude-late", env=env)
+    assert session("claude-late")["role"] == "helper"
+    assert_still_lead()
+
+
+def test_accept_is_ignored_for_a_session_without_a_handoff(lead: str) -> None:
+    assert handoff_lc.accept(lead, env=LifecycleEnv()) == ""
+
+
+@pytest.mark.parametrize("variable", ["FOVEA_REVIEW_RUNNER", "CLAUDE_CODE_REMOTE"])
+def test_unattended_and_remote_callers_are_refused(
+    lead: str, worktree: Path, summary: Path, variable: str, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv(variable, "true")
+    assert run(worktree, summary) == 1
+    assert "fovea takeover" in capsys.readouterr().err
+    assert_still_lead()
+
+
+def test_subagents_and_non_leads_are_refused(
+    lead: str, ws: dict[str, Any], worktree: Path, summary: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = LifecycleEnv()
+    for native, extra in (("sub", {"parent_id": lead}), ("helper", {})):
+        session_lc.start(
+            AgentSessionFacts(tool="claude", native_id=native, cwd=str(worktree)), env=env,
+            declaration={"workstream_id": ws["id"], "role": "helper", "purpose_source": "launcher", **extra},
+        )
+        assert run(worktree, summary, caller=f"claude-{native}") == 1
+        assert "fovea takeover" in capsys.readouterr().err
+    assert_still_lead()
+
+
+@pytest.mark.parametrize(("used", "resets_in", "code"), [(100, 600, 1), (100, -600, 0), (99, 600, 0)])
+def test_exhausted_quota_is_refused(
+    lead: str, fake_claude: None, worktree: Path, summary: Path, used: int, resets_in: int, code: int
+) -> None:
+    window = {"used_percentage": used, "resets_at": int(time.time()) + resets_in}
+    store.write_reading(lead, {"quota": {"5h": window}})
+    assert run(worktree, summary) == code
+
+
+@pytest.mark.parametrize(
+    ("agent", "extra"), [("claude", ["--launcher", "none"]), ("codex", ["--launcher", "bg"])]
+)
+def test_launcher_must_launch_the_named_agent(
+    lead: str, worktree: Path, summary: Path, agent: str, extra: list[str]
+) -> None:
+    assert run(worktree, summary, *extra, agent=agent) == 1
+    assert_still_lead()
+
+
+def test_empty_summary_is_refused(lead: str, worktree: Path, tmp_path: Path) -> None:
+    empty = tmp_path / "empty.md"
+    empty.write_text("\n", encoding="utf-8")
+    assert run(worktree, empty) == 1
+    assert_still_lead()

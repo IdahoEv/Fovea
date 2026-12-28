@@ -86,13 +86,14 @@ Starting a session never runs `lifecycle.lead.check` (B2). The lead check runs w
 
 **Takeover (`fovea takeover`):** replaces the lead on explicit request (after warning if the old lead is `running` or `"can't tell"`). It marks the old lead `state: ended`, `end_reason: replaced` and clears its earlier attention entries while keeping `role: lead` on the old record so a failed launch stays findable; launches the new session with the record, ticket, code, and old `transcript_path`; and once the new session record is created, `lifecycle.lead.assign_role` makes the new session `lead` and demotes the old record to `helper`.
 
+**Handoff (`/handoff <agent>`, `fovea handoff`):** the lead passes the workstream on while it can still write a summary. It launches the new session as `helper`, with the summary and its own `transcript_path`, and keeps `lead` until that session runs `fovea prompt kickoff`, which proves its model responds. The old record then becomes `ended`/`replaced` with its alerts cleared; no session is shut down. A failed launch, or no acceptance within 3 minutes, leaves the old lead in place. Unattended, remote, non-lead and quota-exhausted callers are refused and pointed to takeover.
+
 ## Consequences
 
 - Two simultaneous sessions in the same worktree (e.g., a launched `lead` and an ad-hoc terminal or `helper`) never collide on `role: lead`: the ad-hoc terminal does not auto-link by `cwd`, `fovea-pending-launch.json` is consumed once by the launched session (or expires after 60 s if the launch fails), and all `cwd` comparisons normalize symlinks with `realpath` (e.g. macOS `/tmp` → `/private/tmp`).
 
 ## Deferred
 
-- `/handoff <agent>` (cooperative handoff with a written summary before quota exhaustion) is M2 ([roadmap §M2][roadmap-m2]).
 - Cross-host takeover and remote session launch wait on M1b (`D5`, B9, B10).
 
 [i274]: https://github.com/IdahoEv/dotfiles/issues/274

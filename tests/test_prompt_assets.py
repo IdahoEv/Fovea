@@ -25,7 +25,7 @@ FEATURES: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" /
 M1A_BASIC = {
     "governor", "pick", "groom", "start", "implement", "discuss", "talk", "local-review-cycle", "open-pr",
     "github-review-comments", "sync", "merge", "finalize", "land", "remind",
-    "walkthrough",
+    "walkthrough", "handoff",
 }
 CLAUDE_ONLY = {"project-review", "project-review-apply", "prompt-audit"}
 PROCEDURE = {

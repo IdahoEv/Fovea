@@ -16,6 +16,7 @@ ROUTINE_FOVEA_COMMANDS: tuple[str, ...] = (
     "session",
     "dismiss",
     "takeover",
+    "handoff",
     "rename",
     "summary",
     "template",
