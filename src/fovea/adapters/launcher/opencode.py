@@ -50,7 +50,8 @@ def message(spec: LaunchSpec, kickoff: str) -> str:
     identity = ""
     if spec.native_id:
         sid = f"{TOOL}-{spec.native_id}"
-        identity = f"Your Fovea session ID is `{sid}`: run step 1 as `fovea prompt kickoff --session {sid}`.\n"
+        command = f"{spec.fovea_command} prompt kickoff --session {sid}"
+        identity = f"Your Fovea session ID is `{sid}`: run step 1 as `{command}`.\n"
     return f"{identity}{approval_rule(spec)}\n\n{kickoff}"
 
 

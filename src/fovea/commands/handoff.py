@@ -72,11 +72,12 @@ def _launcher(agent: str, explicit: str, cwd: str, calling_tool: str) -> str:
     return "bg" if agent == "claude" else agent
 
 
-def _write_kickoff(record: Record, worktree: Path, caller: Record, summary: str, env: LifecycleEnv) -> Path:
+def _write_kickoff(
+    record: Record, worktree: Path, caller: Record, summary: str, env: LifecycleEnv, *, fovea_command: str,
+) -> Path:
     state_dir = paths.worktree_state_dir(worktree, env.state_root)
     saved = state_dir / "fovea-handoff-summary.md"
     atomic_write_text(saved, summary, root=env.state_root)
-    fovea_command = shlex.join([sys.executable, "-P", "-m", "fovea.cli"])
     text = takeover.kickoff_text(record, worktree, [caller], fovea_command=fovea_command)
     text += f"\nUse `{fovea_command}` for Fovea commands in this session."
     text += f"\nThe previous lead handed off to you. After step 1, read its summary: {saved}\n"
@@ -134,7 +135,8 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail("the handoff summary is empty")
 
     caller_id, launch_id = str(caller["id"]), secrets.token_hex(6)
-    kickoff = _write_kickoff(record, worktree, caller, summary, env)
+    fovea_command = shlex.join([sys.executable, "-P", "-m", "fovea.cli"])
+    kickoff = _write_kickoff(record, worktree, caller, summary, env, fovea_command=fovea_command)
     handoff_lc.open_handoff(caller_id, launch_id, env=env)
     new_lead = ""
     try:
@@ -149,6 +151,7 @@ def handle(args: argparse.Namespace) -> int:
             purpose="implement",
             launch_id=launch_id,
             handoff_from=caller_id,
+            fovea_command=fovea_command,
         )
         if outcome.result.launched:
             new_lead = _await_new_lead(caller_id, launch_id, env)

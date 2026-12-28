@@ -147,6 +147,7 @@ class LaunchSpec:
     native_id: str = ""
     log_path: str = ""
     display: str = DISPLAY_HEADLESS
+    fovea_command: str = "fovea"
 
 
 @dataclass(frozen=True)

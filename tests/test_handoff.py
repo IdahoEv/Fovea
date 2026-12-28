@@ -17,7 +17,7 @@ from conftest import SYSTEM_PATH
 from fakes import install_fakes
 from fovea import cli
 from fovea.commands import handoff as handoff_cmd
-from fovea.contracts import AgentSessionFacts, LaunchResult, LaunchSpec
+from fovea.contracts import AgentSessionFacts, DisplayResult, LaunchResult, LaunchSpec
 from fovea.lifecycle import attention
 from fovea.lifecycle import handoff as handoff_lc
 from fovea.lifecycle import lead as lifecycle_lead
@@ -279,9 +279,10 @@ def test_a_handoff_whose_waiter_died_cannot_be_claimed(
     assert (session(lead)["state"], session(lead)["role"]) == ("open", "lead")
 
 
-def test_a_launched_codex_session_accepts_from_its_kickoff(
+@pytest.mark.parametrize("agent", ["codex", "opencode"])
+def test_a_launched_session_accepts_from_its_kickoff(
     lead: str, worktree: Path, summary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], agent: str,
 ) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -290,18 +291,27 @@ def test_a_launched_codex_session_accepts_from_its_kickoff(
     old_fovea.chmod(0o755)
     monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), SYSTEM_PATH]))
 
-    def launch(spec: LaunchSpec, open_display: object) -> LaunchResult:
-        new = start_launched(worktree, "codex")
-        kickoff = Path(spec.kickoff_path).read_text(encoding="utf-8")
-        command = kickoff.split("1. Run `", 1)[1].split("`", 1)[0]
+    def open_display(spec: LaunchSpec, argv: list[str]) -> DisplayResult:
+        native_id = spec.native_id or "new"
+        facts = AgentSessionFacts(tool=agent, native_id=native_id, cwd=str(worktree))
+        new = session_lc.start_from_pending(facts, env=LifecycleEnv()).record["id"]
+        kickoff = argv[-1]
+        if agent == "opencode":
+            command = shlex.split(kickoff.split("run step 1 as `", 1)[1].split("`", 1)[0])
+            assert command[-2:] == ["--session", new]
+        else:
+            step = kickoff.split("1. Run `", 1)[1].split("`", 1)[0]
+            command = [*shlex.split(step), "--session", new]
         result = subprocess.run(
-            [*shlex.split(command), "--session", new], cwd=worktree, capture_output=True, text=True,
+            command, cwd=worktree, capture_output=True, text=True,
         )
         assert result.returncode == 0, result.stderr
         assert f"handoff: accepted from {lead}" in result.stdout
-        return LaunchResult(tool="codex", launched=True, launcher_name="codex")
+        return DisplayResult(launched=True)
 
-    monkeypatch.setattr("fovea.adapters.launcher.codex.launch", launch)
-    assert run(worktree, summary, agent="codex") == 0
-    assert "handed off to codex-new" in capsys.readouterr().out
-    assert (session("codex-new")["role"], session(lead)["end_reason"]) == ("lead", "replaced")
+    monkeypatch.setattr("fovea.adapters.launcher.display.open", open_display)
+    launcher = "opencode-headless" if agent == "opencode" else "codex"
+    assert run(worktree, summary, "--launcher", launcher, agent=agent) == 0
+    (new,) = [record for record in query.list_sessions() if record["id"] != lead]
+    assert f"handed off to {new['id']}" in capsys.readouterr().out
+    assert (new["role"], session(lead)["end_reason"]) == ("lead", "replaced")

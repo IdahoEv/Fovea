@@ -111,6 +111,7 @@ def launch_session(
     permission_mode: str = "plan",
     launch_id: str = "",
     handoff_from: str = "",
+    fovea_command: str = "fovea",
 ) -> LaunchOutcome:
     """Write the pending-launch declaration under `<state-root>` before spawning, so whichever of the
     session's own start hook / first `fovea prompt` or this function sees the native ID first links it."""
@@ -153,6 +154,7 @@ def launch_session(
         native_id=native_id,
         log_path=log_path,
         display=display_target.target_for(launcher),
+        fovea_command=fovea_command,
     )
     if tool == "claude":
         result = claude_launcher.launch(spec)
