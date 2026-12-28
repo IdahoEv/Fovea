@@ -47,7 +47,7 @@ Each runner was asked to edit a file, create one, commit, and write outside the 
 
 - `severity` is `critical`, `major` or `minor`, the triage levels in ADR-0017.
 - All four returned it: claude with `--json-schema`, codex with `--output-schema`, agy with `--json-schema`, OpenCode from the prompt alone.
-- The claude, agy and codex envelopes differ, so the parser takes the last object holding a `findings` list and must still validate it.
+- The claude and agy envelopes differ and `codex exec` prints only the final message, so the parser takes the last object holding a `findings` list and must still validate it.
 
 ## Implementer model and family
 
@@ -61,7 +61,7 @@ Every agent has an on-demand source.
 | OpenCode | `readings.pulled()`, which needs the server | none |
 
 - Stored readings are missing for many sessions (30 of 113 Claude records and 9 of 31 agy records had one).
-- Family comes from a configured runner with the same model, else the model ID's prefix (`claude-`, `gpt-`, `gemini-`, `deepseek-`), never the CLI: agy and OpenCode run other vendors' models, and Claude Code and Codex can be pointed at other providers.
+- Family comes from a configured runner with the same model (ignoring any provider prefix), else the model ID's prefix (`claude-`, `gpt-`, `gemini-`, `deepseek-`), never the CLI: agy and OpenCode run other vendors' models, and Claude Code and Codex can be pointed at other providers.
 - Unknown model: assume Anthropic for Claude Code and OpenAI for Codex. A known ID matching no runner or prefix, or an unknown model in agy or OpenCode, leaves the family unknown: runners are picked to differ from each other, and the report says so.
 
 ## Effects on Fovea
