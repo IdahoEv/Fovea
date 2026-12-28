@@ -3,7 +3,16 @@ import json
 import pytest
 from aggregate import coverage, precision, recall
 from local_sources import transcript_findings, worktree_of
-from records import dedupe_local, lens_name, period, read_jsonl, reported, seen_bucket, valid_bot
+from records import (
+    dedupe_local,
+    last_round_sha,
+    lens_name,
+    period,
+    read_jsonl,
+    reported,
+    seen_bucket,
+    valid_bot,
+)
 from report import claim_key, judged_rows, local_in_window, read_judgments, themed_precision
 
 
@@ -60,6 +69,16 @@ def test_dedupe_local_keeps_equal_ids_from_later_cycles_apart():
     assert len(dedupe_local([start, finding, finding, start, finding])) == 2
     assert len(dedupe_local([finding, done, finding])) == 2
     assert len(dedupe_local([finding, {**done, "source": "bot"}, finding])) == 1
+
+
+def test_last_round_sha_takes_the_newest_cycle_not_the_highest_round():
+    def start(round_, ts, sha):
+        return {"event": "review.round", "state": "start", "round": round_, "ts": ts, "sha": sha}
+
+    events = [start(1, "1", "a"), start(3, "2", "b"), start(1, "3", "c")]
+
+    assert last_round_sha(events) == {1: "c"}
+    assert last_round_sha([]) == {}
 
 
 def test_seen_bucket_keeps_unverified_misses_out_of_seen():

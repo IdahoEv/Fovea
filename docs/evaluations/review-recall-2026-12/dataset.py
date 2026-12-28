@@ -16,7 +16,6 @@ class Dataset:
         data = Path(data_dir)
         events, self.bad_lines = read_jsonl(data / "legacy.jsonl")
         self.events = [e for e in events if e.get("event", "").startswith("review.")]
-        self.fovea, _ = read_jsonl(data / "fovea.jsonl")
         self.prs = [json.loads(p.read_text()) for p in sorted((data / "github").glob("*.json"))]
         self.logged_bot = {e["comment_id"]: e for e in self.events
                            if e.get("source") == "bot" and e.get("comment_id")}

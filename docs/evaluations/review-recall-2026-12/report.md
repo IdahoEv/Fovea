@@ -17,7 +17,7 @@ Follow-up: #247.
 
 ## Recall
 
-93 PRs had both sources. Of the 362 valid findings, 326 were valid by logged outcome, 27 by a later commit to the file, and 9 from the claim text alone.
+93 PRs had both sources. Of the 362 valid findings, 326 were valid by logged outcome, 27 by a later commit to the file, and 9 by GitHub thread state.
 
 | Miss theme | Missed / valid |
 | --- | --- |
@@ -32,7 +32,7 @@ Follow-up: #247.
 | Security | 11 / 14 |
 | Test gaps, prompt defect, other | 15 / 22 |
 
-Of 243 misses with a checkable commit, 179 (74%) were in code the reviewers had seen; the other 69 of 312 are unverified. The baseline reported 108 of 123 (88%).
+Of 257 misses with a checkable commit, 193 (75%) were in code the reviewers had seen; the other 55 of 312 are unverified. The baseline reported 108 of 123 (88%).
 
 The baseline recorded its recurring themes without counts: error paths, invocation context, new fields with no consumer, stale manifest, docs/command contract drift and unchecked design-doc claims. All six still recur.
 
@@ -50,7 +50,7 @@ The baseline recorded its recurring themes without counts: error paths, invocati
 
 A finding raised by two reviewers counts for both. Follow-up: #248.
 
-By theme, from a random sample of 400 local findings, drawn from 1,651 of the 1,912 (findings from a later review cycle that reused an ID were not sampled):
+By theme, from a random sample of 400 local findings, drawn from the 808 that had claim text before review cycles were counted separately (1,069 of 1,912 have text now):
 
 | Theme | Dismissed / sampled |
 | --- | --- |
@@ -73,8 +73,8 @@ By date of the PR's local review.
 | --- | --- | --- | --- |
 | to 11-18 (none) | 23 / 162 (14%) | 441 / 971 (45%) | 20 / 103 |
 | 11-18 to 11-23 (prompt fixes) | 6 / 37 (16%) | 44 / 126 (35%) | 6 / 18 |
-| 11-23 to 12-10 (retrieval, final-HEAD review) | 4 / 41 (10%) | 37 / 282 (13%) | 7 / 19 |
-| from 12-10 (full diff every round) | 17 / 122 (14%) | 126 / 533 (24%) | 31 / 103 |
+| 11-23 to 12-10 (retrieval, final-HEAD review) | 4 / 41 (10%) | 37 / 282 (13%) | 10 / 33 |
+| from 12-10 (full diff every round) | 17 / 122 (14%) | 126 / 533 (24%) | 28 / 103 |
 
 ## Limits
 
@@ -82,7 +82,8 @@ By date of the PR's local review.
 - Period is confounded with repo: the last one is all Fovea.
 - Claim text survives for 48% of logged local findings before 11-18, 81–90% from 11-18 to 12-10, and 62% after. 21 PRs with none are excluded. On the 87 PRs with complete logged text, recall is 46 / 333 (14%).
 - From 11-23, candidate matches include raw reviewer output recovered from transcripts, which favors later recall.
-- 26 PRs with Copilot findings had no local review recorded and are excluded.
+- 26 PRs with Copilot findings had no local review in the legacy log or transcripts and are excluded; Fovea's own log shows a local review for at least 4 of them.
+- 88 local findings have no triage verdict and count as not dismissed. Without the 87 of them not marked rejected, 648 of 1,825 (36%) were dismissed.
 - One model judged themes and matches from truncated claims, matching within one file. A recheck of 10 matches and 10 misses disputed one of each.
 - 62 unreadable log lines were skipped.
 

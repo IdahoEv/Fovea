@@ -57,6 +57,16 @@ def dedupe_local(events):
     return list(groups.values())
 
 
+def last_round_sha(events):
+    """{round: sha} for the newest round started; round numbers restart each cycle."""
+    starts = [e for e in events
+              if e["event"] == "review.round" and e.get("state") == "start" and e.get("sha")]
+    if not starts:
+        return {}
+    last = max(starts, key=lambda e: e["ts"])
+    return {int(last["round"]): last["sha"]}
+
+
 def seen_bucket(status):
     """Sort a diff-coverage status; an unchecked SHA says nothing either way."""
     if status.endswith("(SHA unverified)"):

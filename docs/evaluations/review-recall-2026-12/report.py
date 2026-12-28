@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aggregate import coverage, precision, recall
 from dataset import Dataset
-from records import period, seen_bucket
+from records import last_round_sha, period, seen_bucket
 from worklist import finding_id
 
 THEMES = {
@@ -62,8 +62,7 @@ def coverage_of_misses(data, reviewed, rows, repos_root):
         if row["matched"]:
             continue
         pr = prs[(row["repo"], row["number"])]
-        shas = {int(e["round"]): e["sha"] for e in data.branch_events(pr)
-                if e["event"] == "review.round" and e.get("state") == "start" and e.get("sha")}
+        shas = last_round_sha(data.branch_events(pr))
         status, _ = wf_review_gaps.check_diff_coverage(
             row["finding"], {"round_shas": shas, "ran_reviewers": {"local"}},
             str(repos_root / pr["repo"].split("/")[1] / "main"))
