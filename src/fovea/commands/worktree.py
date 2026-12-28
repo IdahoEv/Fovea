@@ -111,7 +111,9 @@ def handle(args: argparse.Namespace) -> int:
             return prune.handle(args)
         if args.worktree_cmd == "hook":
             return worktree_hook.handle(
-                args, create=create, remove=lambda main, path: _remove(main, path, force=False, cleanup_mode=False)
+                args,
+                create=create,
+                remove=lambda main, path, own: _remove(main, path, force=False, cleanup_mode=False, own_session=own),
             )
         if args.worktree_cmd == "add":
             path, seeded = create(directory, args.branch, name=args.name, base=args.base)
@@ -139,11 +141,13 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail(str(exc))
 
 
-def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> int:
+def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool, own_session: str = "") -> int:
     main = git.main_worktree(directory)
     env = runtime.lifecycle_env(directory)
     host = query.load_host(env.state_root)
-    attached = guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root)
+    attached = guard.without_caller(
+        guard.inspect_attachments(path, host, runtime.running_check(), root=env.state_root), own_session
+    )
     locked = {Path(item).resolve() for item in probes.locked_paths(main)}
     changed = git.changed_paths(path) if path.is_dir() else None
     guards = guard.collect_guards(attached, changed=changed, locked=path.resolve() in locked)
@@ -335,8 +339,9 @@ def _remove(directory: Path, path: Path, *, force: bool, cleanup_mode: bool) -> 
             f"refusing to remove {path}", guards,
             hint="stop sessions or run `fovea finish`/`fovea drop`, or use --cleanup to close Fovea state or --force to remove it anyway",
         )
-    fresh = guard.inspect_attachments(
-        path, query.load_host(env.state_root), runtime.running_check(), root=env.state_root
+    fresh = guard.without_caller(
+        guard.inspect_attachments(path, query.load_host(env.state_root), runtime.running_check(), root=env.state_root),
+        own_session,
     )
     if fresh.has_workstream or fresh.sessions:
         return runtime.fail(f"Fovea state appeared in {path} since the check; re-run the command")

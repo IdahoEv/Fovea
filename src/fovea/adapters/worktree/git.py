@@ -324,9 +324,15 @@ def worktree_includes(cwd: str | Path) -> list[str]:
     return [p for p in named if p in ignored]
 
 
-def delete_merged_branch(cwd: str | Path, branch: str) -> None:
-    """Delete `branch` only if git considers it merged, so unmerged commits are never lost."""
-    _git(cwd, "branch", "-d", branch)
+def mark_hook_branch(cwd: str | Path, branch: str) -> None:
+    """Git drops this setting along with the branch, so the mark cannot outlive it."""
+    _git(cwd, "config", f"branch.{branch}.foveahook", "true")
+
+
+def delete_hook_branch(cwd: str | Path, branch: str) -> None:
+    """Delete `branch` only if a hook created it and git considers it merged."""
+    if _git_out(cwd, "config", "--get", f"branch.{branch}.foveahook") == "true":
+        _git(cwd, "branch", "-d", branch)
 
 
 def push(cwd: str | Path, branch: str, remote: str = "origin") -> None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +114,17 @@ def inspect_attachments(
         alerts=alerts,
         pending=any(entry.cleanup is not None for entry in entries),
     )
+
+
+def without_caller(attached: Attachments, session_id: str) -> Attachments:
+    """Claude asks for removal from a session that may sit inside the worktree. Its own record holds
+    nothing to orphan unless it is linked or has open alerts."""
+    kept = tuple(
+        (record, state)
+        for record, state in attached.sessions
+        if record.get("id") != session_id or record.get("workstream_id") or attention.open_entries(record)
+    )
+    return replace(attached, sessions=kept)
 
 
 def collect_guards(

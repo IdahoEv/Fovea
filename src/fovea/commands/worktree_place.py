@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from fovea.adapters.worktree import git
@@ -36,15 +37,26 @@ def fovea_used(main: Path) -> bool:
     return any(paths.workstream_path(wt.path).is_file() for wt in git.list_worktrees(main, git_dirs=False))
 
 
+def _loose(text: str) -> str:
+    return re.sub(r"[\s_/-]", "-", text)
+
+
 def _strip_affixes(branch: str, ctx: SettingsContext) -> str:
     """The `{desc}` part of a branch that already follows the template, so it isn't decorated twice."""
-    for key in ("naming.worktree.template", "naming.branch.template"):
+    for key in ("naming.worktree.template", "naming.branch.template", "naming.base"):
         winner = explain_key(key, ctx)[0]
         if winner is None or winner.layer == "D":
             continue
-        prefix, found, suffix = str(winner.value).partition("{desc}")
-        wrapped = branch.startswith(prefix) and branch.endswith(suffix) and len(branch) > len(prefix + suffix)
-        return branch[len(prefix) : len(branch) - len(suffix)] if found and wrapped else branch
+        parts = re.split(r"\{desc(?::\w+)?\}", str(winner.value), maxsplit=1)
+        if len(parts) != 2:
+            return branch
+        prefix, suffix = parts
+        wrapped = (
+            len(branch) > len(prefix + suffix)
+            and _loose(branch).startswith(_loose(prefix))
+            and _loose(branch).endswith(_loose(suffix))
+        )
+        return branch[len(prefix) : len(branch) - len(suffix)] if wrapped else branch
     return branch
 
 

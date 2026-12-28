@@ -15,9 +15,10 @@ from pathlib import Path
 
 from fovea.adapters.worktree import git
 from fovea.commands import runtime, worktree_place
+from fovea.lifecycle import session as session_lc
 
 Create = Callable[[Path, str], tuple[Path, list[str]]]
-Remove = Callable[[Path, Path], int]
+Remove = Callable[[Path, Path, str], int]
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -30,7 +31,9 @@ def handle(args: argparse.Namespace, *, create: Create, remove: Remove) -> int:
     cwd = Path(str(payload.get("cwd") or "."))
     if args.event == "create":
         return _create(cwd, str(payload.get("name") or ""), create)
-    return _remove(Path(str(payload.get("worktree_path") or "")), remove)
+    native = str(payload.get("session_id") or "")
+    caller = session_lc.session_id_of("claude", native) if native else ""
+    return _remove(Path(str(payload.get("worktree_path") or "")), caller, remove)
 
 
 def _create(cwd: Path, name: str, create: Create) -> int:
@@ -41,7 +44,11 @@ def _create(cwd: Path, name: str, create: Create) -> int:
         taken = _taken_by(main, name)
         if taken:
             return runtime.fail(f"branch {name} is already checked out at {taken}; choose another name")
+        new = not git.branch_exists(main, name)
         target, seeded = create(main, name)
+        seeded = [*seeded, *_copy_included(main, target)]
+        if new:
+            git.mark_hook_branch(main, name)
     else:
         target, seeded = _claude_default(main, name, cwd)
     for line in seeded:
@@ -82,7 +89,11 @@ def _claude_default(main: Path, name: str, cwd: Path) -> tuple[Path, list[str]]:
     if target.is_dir() and any(Path(w.path) == target.resolve() for w in listed):
         return target, []
     git.fetch(main)
-    git.add_worktree(main, target, f"worktree-{slug}", _default_start(main, cwd))
+    branch = f"worktree-{slug}"
+    new = not git.branch_exists(main, branch)
+    git.add_worktree(main, target, branch, _default_start(main, cwd))
+    if new:
+        git.mark_hook_branch(main, branch)
     return target, _copy_included(main, target)
 
 
@@ -106,13 +117,13 @@ def _copy_included(main: Path, target: Path) -> list[str]:
     return done
 
 
-def _remove(path: Path, remove: Remove) -> int:
+def _remove(path: Path, caller: str, remove: Remove) -> int:
     if not path.is_dir():
         return 0
     worktrees = git.list_worktrees(path, git_dirs=False)
     main = Path(next((w for w in worktrees if w.is_main), worktrees[0]).path)
     branch = git.current_branch(path)
-    code = remove(main, path.resolve())
+    code = remove(main, path.resolve(), caller)
     if code == 0 and branch:
-        git.delete_merged_branch(main, branch)
+        git.delete_hook_branch(main, branch)
     return code

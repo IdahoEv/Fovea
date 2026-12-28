@@ -203,6 +203,8 @@ def test_create_elsewhere_fails_rather_than_report_a_deleted_worktree(
         ('naming:\n  branch:\n    template: "me/{desc}"\n', "me/foo", "me-foo"),
         ('naming:\n  worktree:\n    template: "wt-{desc}"\n', "wt-foo", "wt-foo"),
         ('naming:\n  base: "wip {desc}"\n', "foo", "wip-foo"),
+        ('naming:\n  base: "wip {desc}"\n', "wip-foo", "wip-foo"),
+        ('naming:\n  worktree:\n    template: "wt-{desc:snake}"\n', "wt-foo", "wt-foo"),
     ],
 )
 def test_templates_keep_directories_distinct_and_undoubled(
@@ -253,3 +255,44 @@ def test_included_files_are_not_passed_to_git_as_arguments(
     out = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1]
     assert (Path(out.strip()) / "cache" / "a b.txt").is_file()
     assert "cache/a b.txt" not in seen
+
+
+@pytest.mark.parametrize(("extra", "removed"), [({}, True), ({"workstream_id": "ws-9"}, False)])
+def test_remove_ignores_only_the_callers_own_unlinked_record(
+    extra: dict[str, str], removed: bool, repo: Path, state_root: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = Path(run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1].strip())
+    record = {"id": "claude-abc", "tool": "claude", "cwd": str(target), **extra}
+    (state_root / "sessions").mkdir(parents=True, exist_ok=True)
+    (state_root / "sessions" / "claude-abc.json").write_text(json.dumps(record), encoding="utf-8")
+    other = {"cwd": str(repo), "worktree_path": str(target)}
+    assert run_hook(monkeypatch, capsys, "remove", **other, session_id="someone-else")[0] != 0
+    assert (run_hook(monkeypatch, capsys, "remove", **other, session_id="abc")[0] == 0) is removed
+    assert target.exists() is not removed
+
+
+@pytest.mark.parametrize("fovea", [True, False])
+def test_remove_keeps_a_branch_the_hook_did_not_create(
+    fovea: bool, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if fovea:
+        project_config(repo)
+        git(repo, "add", ".fovea")
+        git(repo, "commit", "-q", "-m", "config")
+    branch = "release" if fovea else "worktree-release"
+    git(repo, "branch", branch)
+    target = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="release")[1].strip()
+    assert run_hook(monkeypatch, capsys, "remove", cwd=str(repo), worktree_path=target)[0] == 0
+    assert git(repo, "branch", "--list", branch) != ""
+
+
+def test_create_in_a_fovea_repo_still_honors_worktreeinclude(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project_config(repo)
+    (repo / ".gitignore").write_text("local.yml\n", encoding="utf-8")
+    (repo / ".worktreeinclude").write_text("local.yml\n", encoding="utf-8")
+    (repo / "local.yml").write_text("a: 1\n", encoding="utf-8")
+    out = run_hook(monkeypatch, capsys, "create", cwd=str(repo), name="topic")[1]
+    assert (Path(out.strip()) / "local.yml").is_file()
