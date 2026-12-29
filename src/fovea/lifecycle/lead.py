@@ -79,21 +79,19 @@ def _mark_replaced(now: str, cleared: list[dict[str, Any]]) -> Callable[[Record 
     return mutate
 
 
-def begin_takeover(workstream_id: str, *, env: LifecycleEnv, keep: str = "") -> list[Record]:
-    """Mark the current lead(s) `ended`/`replaced` and clear their earlier alerts, keeping `role: lead`
-    so a failed launch leaves them findable. The new lead's record demotes them when it is created.
-    `keep` is a lead that is itself taking over and stays open."""
-    replaced: list[Record] = []
+def retire(
+    session_id: str, *, env: LifecycleEnv, claim: Callable[[Record], bool] = lambda _rec: True
+) -> Record | None:
+    """Mark a lead `ended`/`replaced` and clear its alerts, unless `claim` rejects the locked record."""
     now = env.now()
-    for lead in leads_of(workstream_id, env):
-        if lead["id"] == keep:
-            continue
-        cleared: list[dict[str, Any]] = []
-        written = record_write.update_session(
-            lead["id"], _mark_replaced(now, cleared), root=env.state_root, now=now
-        )
-        if written is None:
-            continue
+    cleared: list[dict[str, Any]] = []
+    mark = _mark_replaced(now, cleared)
+
+    def mutate(rec: Record | None) -> Record | None:
+        return mark(rec) if rec is not None and claim(rec) else None
+
+    written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)
+    if written is not None:
         attention.emit_closed(
             env,
             cleared,
@@ -101,5 +99,12 @@ def begin_takeover(workstream_id: str, *, env: LifecycleEnv, keep: str = "") -> 
             resolution="cancelled",
             context=session_lc.session_context(written),
         )
-        replaced.append(written)
-    return replaced
+    return written
+
+
+def begin_takeover(workstream_id: str, *, env: LifecycleEnv, keep: str = "") -> list[Record]:
+    """Mark the current lead(s) `ended`/`replaced` and clear their earlier alerts, keeping `role: lead`
+    so a failed launch leaves them findable. The new lead's record demotes them when it is created.
+    `keep` is a lead that is itself taking over and stays open."""
+    replaced = [retire(lead["id"], env=env) for lead in leads_of(workstream_id, env) if lead["id"] != keep]
+    return [rec for rec in replaced if rec is not None]

@@ -142,6 +142,8 @@ def _apply_declaration(rec: Record, declaration: Record) -> bool:
         rec["herdr"] = declaration["herdr"]
     if declaration.get("launch_id"):
         rec["launch_id"] = declaration["launch_id"]
+    if declaration.get("handoff_from"):
+        rec["handoff_from"] = declaration["handoff_from"]
     if declaration.get("parent_id"):
         rec["parent_id"] = declaration["parent_id"]
     if declaration.get("parent_unresolved"):
@@ -185,6 +187,7 @@ def prepare_launch(
     role: str = "",
     purpose: str = "",
     launch_id: str = "",
+    handoff_from: str = "",
     herdr: dict[str, Any] | None = None,
 ) -> Path:
     """Declare a launch before the launcher spawns a session whose native ID is not yet known."""
@@ -196,6 +199,8 @@ def prepare_launch(
         declaration["purpose"] = purpose
     if launch_id:
         declaration["launch_id"] = launch_id
+    if handoff_from:
+        declaration["handoff_from"] = handoff_from
     if herdr:
         declaration["herdr"] = herdr
     return record_write.write_pending_launch(worktree, declaration, root=env.state_root)

@@ -55,6 +55,16 @@ remind:
   defaults: [style]
   settings: []
 
+handoff:
+  source: skills/handoff/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-launch]
+  providers: []
+  defaults: [style]
+  settings: [launch.launcher]
+
 walkthrough:
   source: skills/walkthrough/SKILL.md
   agents: [claude, opencode]

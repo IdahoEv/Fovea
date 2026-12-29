@@ -19,6 +19,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "session": ("session", "handle"),
     "dismiss": ("session", "handle_dismiss"),
     "takeover": ("takeover", "handle"),
+    "handoff": ("handoff", "handle"),
     "rename": ("describe", "handle"),
     "summary": ("describe", "handle"),
     "template": ("template", "handle"),
