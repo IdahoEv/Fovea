@@ -1,4 +1,4 @@
-"""Headless, read-only Claude runs for the lens and the judge."""
+"""Headless, read-only Claude runs, and the lens and matcher prompts."""
 
 import json
 import subprocess
@@ -6,18 +6,11 @@ import subprocess
 READ_ONLY = ("Read", "Glob", "Grep", "Bash(git diff:*)", "Bash(git log:*)",
              "Bash(git show:*)", "Bash(rg:*)", "Bash(grep:*)")
 
-TRIAGE_BAR = (
-    "Discard purely stylistic feedback, hypothetical concerns, extremely unlikely edge cases "
-    "and fixes whose cost exceeds their likely impact. Require stronger evidence for defensive "
-    "hardening than for a correctness, data-integrity, security or contract bug."
-)
-
-JUDGE_SCHEMA = {
-    "type": "object", "required": ["rows"],
+MATCH_SCHEMA = {
+    "type": "object", "required": ["rows"], "additionalProperties": False,
     "properties": {"rows": {"type": "array", "items": {
-        "type": "object", "required": ["id", "match", "verdict"],
-        "properties": {"id": {"type": "string"}, "match": {"type": ["string", "null"]},
-                       "verdict": {"enum": ["fix", "dismiss"]}}}}},
+        "type": "object", "required": ["id", "match"], "additionalProperties": False,
+        "properties": {"id": {"type": "string"}, "match": {"type": ["string", "null"]}}}}},
 }
 
 
@@ -31,17 +24,12 @@ def lens_prompt(base, sha, ticket):
             f"Ticket and acceptance criteria:\n{ticket}")
 
 
-def judge_prompt(base, sha, ticket, history, findings):
-    logged = [{"id": k, "path": v["path"], "line": v["line"], "claim": v["claim"]}
-              for k, v in history.items()]
+def match_prompt(targets, findings):
+    logged = [{"id": k, **v} for k, v in targets.items()]
     return (
-        f"Judge review findings on `git diff {base}...{sha}`; the checkout is at {sha}.\n\n"
-        f"Ticket:\n{ticket}\n\n"
-        "For every candidate return one row:\n"
-        "- match: the id of the logged finding that describes the same design defect in the "
-        "same place (same file, about 15 lines), else null. Judge the defect, not the wording.\n"
-        "- verdict: verify the candidate in the code, then `fix` or `dismiss` as the author "
-        f"triaging it before merge. {TRIAGE_BAR}\n\n"
+        "For every candidate return one row: `match` is the id of the logged finding that "
+        "describes the same design defect in the same place (same file, about 15 lines), "
+        "else null. Judge the defect, not the wording. Use no tools.\n\n"
         f"Logged findings:\n{json.dumps(logged)}\n\nCandidates:\n{json.dumps(findings)}"
     )
 

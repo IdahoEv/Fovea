@@ -15,6 +15,17 @@ def first_round_sha(events):
     return min(starts, key=lambda e: e["ts"])["sha"] if starts else None
 
 
+def first_report(reports, events):
+    """Findings of the lens run made during the first round, on unfixed code."""
+    starts = sorted(e["ts"] for e in events
+                    if e["event"] == "review.round" and e.get("state") == "start")
+    if not starts:
+        return None
+    end = starts[1] if len(starts) > 1 else "9999"
+    during = [r for r in reports if starts[0] <= r["ts"] < end]
+    return min(during, key=lambda r: r["ts"])["findings"] if during else None
+
+
 def ticket_number(branch):
     found = re.match(r"Is(\d+)", branch)
     return int(found[1]) if found else None
@@ -31,12 +42,13 @@ def has_commit(repo, sha):
     return done.returncode == 0
 
 
-def history(findings):
-    """Logged findings with enough text to be matched against."""
+def targets(findings):
+    """First-round fixed findings with enough text to be matched against."""
     return {
-        f"h{i}": {"path": f["path"], "line": f["line"], "claim": f["claim"] or f["reason"],
-                  "verdict": "dismissed" if is_dismissed(f) else f["verdict"]}
-        for i, f in enumerate(findings) if f["claim"] or f["reason"]
+        f"h{i}": {"path": f["path"], "line": f["line"], "claim": f["claim"]}
+        for i, f in enumerate(findings)
+        if f["claim"] and f["verdict"] == "fixed" and not is_dismissed(f)
+        and str(f["round"]) == "1"
     }
 
 
@@ -64,7 +76,7 @@ def select(events, data, repos_root):
         if has_commit(source, sha):
             yield {"repo": key[0], "branch": key[1], "sha": sha, "source": source,
                    "number": prs[key]["number"], "created": prs[key]["meta"]["createdAt"],
-                   "history": history(found)}
+                   "targets": targets(found), "rounds": rounds[key]}
 
 
 def checkout(case, work):

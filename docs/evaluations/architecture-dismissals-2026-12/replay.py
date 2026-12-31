@@ -1,6 +1,7 @@
-"""Replay the old and new architecture briefs on past PRs.
+"""Run the new architecture brief on past PRs and triage it beside the old findings.
 
-Raw output stays under --data; --out gets counts only. Finished runs are reused.
+The old arm is each PR's saved first-round lens report, so only the new brief is
+run. Raw output stays under --data; --out gets counts only. Finished runs are reused.
 """
 
 import argparse
@@ -12,12 +13,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import replay_agents as agents
+import triage
 from classify import load_events
-from replay_cases import checkout, select, ticket_number
-from replay_score import arm_score, lost, shuffled
+from replay_cases import checkout, first_report, select, ticket_number
+from replay_score import arm_score, found_targets, shuffled
 
 ROOT = Path(__file__).resolve().parents[3]
 BRIEF = "agents/pr-lens-architecture.md"
+ARMS = ("old", "new")
 
 
 class Budget:
@@ -56,52 +59,78 @@ def ticket(case, data):
     return f"{found['title']}\n\n{found['body']}"
 
 
-def run_case(case, args, briefs, budget):
+def saved_reports(data, dotfiles_lib):
+    from calibrate import raised_text
+
+    out = {}
+    for key, rows in raised_text(data, dotfiles_lib).items():
+        runs = {}
+        for row in rows:
+            runs.setdefault(row["ts"], []).append(row["text"])
+        out[key] = [{"ts": ts, "findings": found} for ts, found in runs.items()]
+    return out
+
+
+def as_line(finding):
+    return (f"{finding['severity']} | {finding['file']}:{finding['line']} | {finding['defect']} | "
+            f"{finding['failure']} | {finding['fix']}")
+
+
+def run_new(case, tree, base, args, budget, out):
+    contract = agents.body((ROOT / "assets/skills/pr-lens-contract/SKILL.md").read_text())
+    schema = json.loads((ROOT / "assets/schemas/findings.schema.json").read_text())
+    system = f"{contract}\n\n{agents.body(args.brief.read_text())}"
+    reply = cached(out / f"{args.tag}.json", budget, lambda: agents.run_claude(
+        agents.lens_prompt(base, case["sha"], ticket(case, args.data)), tree,
+        system, schema, args.model, 1.5))
+    return [as_line(f) for f in reply["findings"]]
+
+
+def ask(path, budget, runners, text, tree, schema):
+    """One judgement from the first available runner, as {id: row}."""
+    def make():
+        name, (reply, cost) = triage.first_available(
+            runners, lambda runner: triage.run(runner, text, tree, schema))
+        return {"runner": name, **reply}, cost
+
+    return {r["id"]: r for r in cached(path, budget, make)["rows"]}
+
+
+def run_case(case, args, runners, rules, budget):
     tree, base = checkout(case, args.work)
     out = args.data / "arch_replay" / tree.name
     out.mkdir(parents=True, exist_ok=True)
-    text = ticket(case, args.data)
-    contract = agents.body((ROOT / "assets/skills/pr-lens-contract/SKILL.md").read_text())
-    schema = json.loads((ROOT / "assets/schemas/findings.schema.json").read_text())
-    arms = {}
-    for arm, brief in briefs.items():
-        arms[arm] = cached(out / f"{arm}.json", budget, lambda brief=brief: agents.run_claude(
-            agents.lens_prompt(base, case["sha"], text), tree,
-            f"{contract}\n\n{agents.body(brief)}", schema, args.model, 1.5))["findings"]
-    findings, origin = shuffled(arms, seed=tree.name)
-    rows = []
+    arms = {"old": case["old"], "new": run_new(case, tree, base, args, budget, out)}
+    findings, origin = shuffled(
+        {a: [{"finding": line} for line in found] for a, found in arms.items()}, seed=tree.name)
+    verdicts, matches = {}, {}
     if findings:
-        rows = cached(out / f"judge-{args.tag}.json", budget, lambda: agents.run_claude(
-            agents.judge_prompt(base, case["sha"], text, case["history"], findings), tree,
-            "You judge code review findings. Do not edit anything.",
-            agents.JUDGE_SCHEMA, args.model, 1.5))["rows"]
-    verdicts = {r["id"]: r for r in rows}
-    missing = [f["id"] for f in findings if f["id"] not in verdicts]
+        text = triage.prompt(rules, base, case["sha"], ticket(case, args.data), findings)
+        verdicts = {i: r["verdict"] for i, r in ask(
+            out / f"triage-{args.tag}.json", budget, runners, text, tree, triage.SCHEMA).items()}
+    if findings and case["targets"]:
+        text = agents.match_prompt(case["targets"], findings)
+        matches = {i: r["match"] for i, r in ask(
+            out / f"match-{args.tag}.json", budget, runners, text, tree,
+            agents.MATCH_SCHEMA).items()}
+    missing = sorted(set(origin) - set(verdicts))
     if missing:
-        raise RuntimeError(f"{tree.name}: judge skipped {missing}")
-    history = {k: v["verdict"] for k, v in case["history"].items()}
-    scores = {arm: arm_score([verdicts[i] for i, a in origin.items() if a == arm], history)
-              for arm in briefs}
-    return tree.name, scores
-
-
-def totals(results, arm):
-    scores = [s[arm] for _, s in results]
-    out = {k: sum(s[k] for s in scores) for k in ("raised", "dismissed", "judge_dismissed")}
-    out["fixed_found"] = sum(len(s["fixed_found"]) for s in scores)
-    return out
+        raise RuntimeError(f"{tree.name}: triager skipped {missing}")
+    return tree.name, {a: {"score": arm_score(a, origin, verdicts),
+                           "found": found_targets(a, origin, matches, case["targets"])}
+                       for a in ARMS}
 
 
 def write_table(results, path):
     with open(path, "w", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\n")
-        writer.writerow(("brief", "prs", "raised", "dismissed", "dismissed_share",
-                         "judge_dismissed", "fixed_found"))
-        for arm in ("old", "new"):
-            t = totals(results, arm)
-            writer.writerow((arm, len(results), t["raised"], t["dismissed"],
-                             f"{t['dismissed'] / max(t['raised'], 1):.0%}",
-                             t["judge_dismissed"], t["fixed_found"]))
+        writer.writerow(("brief", "prs", "raised", "dismissed", "dismissed_share", "fixed_found"))
+        for arm in ARMS:
+            raised = sum(r[arm]["score"][0] for _, r in results)
+            dismissed = sum(r[arm]["score"][1] for _, r in results)
+            found = sum(len(r[arm]["found"]) for _, r in results)
+            writer.writerow((arm, len(results), raised, dismissed,
+                             f"{dismissed / max(raised, 1):.0%}", found))
 
 
 def main():
@@ -110,28 +139,36 @@ def main():
     parser.add_argument("--repos", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--model", default="sonnet")
-    parser.add_argument("--tag", default="v1", help="names the new brief's runs")
-    parser.add_argument("--limit", type=int)
-    parser.add_argument("--max-cost", type=float, default=60.0)
+    parser.add_argument("--dotfiles-lib", required=True)
+    parser.add_argument("--model", default="sonnet", help="model for the lens")
+    parser.add_argument("--runner", action="append", help="triager launcher:model, in order")
+    parser.add_argument("--tag", default="new", help="names one revision of the new brief")
+    parser.add_argument("--brief", type=Path, default=ROOT / BRIEF)
+    parser.add_argument("--max-cost", type=float, default=20.0)
     args = parser.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)
-    old = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:{BRIEF}"],
-                         check=True, capture_output=True, text=True).stdout
-    briefs = {"old": old, "new": (ROOT / BRIEF).read_text()}
+    runners = [triage.parse_runner(r)
+               for r in args.runner or ("claude:sonnet", "codex:gpt-6.2-sol")]
+    rules = triage.triage_rules(
+        (ROOT / "assets/skills/local-review-cycle-procedure/SKILL.md").read_text())
+    reports = saved_reports(args.data, args.dotfiles_lib)
+    cases = []
+    for case in select(load_events(args.data), args.data, args.repos):
+        old = first_report(reports.get((case["repo"], case["branch"]), []), case["rounds"])
+        if old is not None:
+            cases.append({**case, "old": old})
     budget = Budget(args.max_cost)
-    cases = list(select(load_events(args.data), args.data, args.repos))[: args.limit]
     results, failed = [], []
     with ThreadPoolExecutor(max_workers=4) as pool:
-        jobs = {pool.submit(run_case, c, args, briefs, budget): c for c in cases}
-        for job, case in jobs.items():
+        jobs = [(c, pool.submit(run_case, c, args, runners, rules, budget)) for c in cases]
+        for case, job in jobs:
             try:
                 results.append(job.result())
             except Exception as error:
                 failed.append(f"{case['repo']}#{case['number']}: {error}")
     write_table(results, args.out / "replay.csv")
-    for name, scores in results:
-        gone = lost(scores["old"]["fixed_found"], scores["new"]["fixed_found"])
+    for name, result in results:
+        gone = result["old"]["found"] - result["new"]["found"]
         if gone:
             print("lost", name, sorted(gone))
     print(f"{len(results)} PRs, ${budget.spent:.2f}, {len(failed)} failed", *failed, sep="\n")

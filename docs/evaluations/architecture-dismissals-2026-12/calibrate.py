@@ -63,7 +63,8 @@ def raised_text(data, dotfiles_lib):
         report = wf_backfill.read_transcript(str(path))["report"] or ""
         key = worktree_of(report, head.get("cwd", ""), head.get("gitBranch"))
         for line in report.splitlines():
-            out[key] += [{"path": relative(f["path"]), "line": f["line"], "text": line}
+            out[key] += [{"path": relative(f["path"]), "line": f["line"], "text": line,
+                      "ts": head.get("timestamp", "")}
                          for f in wf_backfill.parse_report(line)]
     return out
 

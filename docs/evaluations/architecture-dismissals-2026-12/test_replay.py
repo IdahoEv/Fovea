@@ -1,5 +1,5 @@
-from replay_cases import first_round_sha, ticket_number
-from replay_score import arm_score, lost, shuffled
+from replay_cases import first_report, first_round_sha, ticket_number
+from replay_score import arm_score, found_targets, shuffled
 
 
 def start(ts, sha, **kw):
@@ -29,23 +29,27 @@ def test_shuffled_hides_the_arm_but_keeps_it_recoverable():
     assert sorted(origin.values()) == ["new", "old", "old"]
 
 
-HISTORY = {"h1": "fixed", "h2": "dismissed", "h3": "fixed"}
+def test_first_report_keeps_only_the_first_round_run():
+    rounds = [start("2026-11-01T10", "a"), start("2026-11-01T12", "b")]
+    later = {"ts": "2026-11-01T13", "findings": ["fix-round"]}
+    first = {"ts": "2026-11-01T11", "findings": ["first"]}
+
+    assert first_report([later, first], rounds) == ["first"]
+    assert first_report([later], rounds) is None
+    assert first_report([first], []) is None
 
 
-def test_arm_score_prefers_the_logged_verdict_over_the_judge():
-    judged = [
-        {"match": "h1", "verdict": "dismiss"},
-        {"match": "h2", "verdict": "fix"},
-        {"match": None, "verdict": "dismiss"},
-        {"match": None, "verdict": "fix"},
-    ]
+def test_arm_score_counts_only_dismissals_for_that_arm():
+    origin = {"f0": "old", "f1": "old", "f2": "new"}
+    verdicts = {"f0": "dismiss", "f1": "defer", "f2": "fix"}
 
-    score = arm_score(judged, HISTORY)
-
-    assert (score["raised"], score["dismissed"]) == (4, 2)
-    assert score["judge_dismissed"] == 2
-    assert score["fixed_found"] == {"h1"}
+    assert arm_score("old", origin, verdicts) == (2, 1)
+    assert arm_score("new", origin, verdicts) == (1, 0)
 
 
-def test_lost_lists_fixed_findings_only_the_old_brief_found():
-    assert lost({"h1", "h3"}, {"h3"}) == {"h1"}
+def test_found_targets_ignores_unmatched_and_unknown_ids():
+    origin = {"f0": "old", "f1": "new", "f2": "new"}
+    matches = {"f0": "h1", "f1": None, "f2": "h9"}
+
+    assert found_targets("old", origin, matches, {"h1"}) == {"h1"}
+    assert found_targets("new", origin, matches, {"h1"}) == set()

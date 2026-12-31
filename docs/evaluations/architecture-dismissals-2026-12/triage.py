@@ -57,10 +57,10 @@ def prompt(rules, base, sha, ticket, findings):
     )
 
 
-def _codex(text, cwd, model):
+def _codex(text, cwd, model, output_schema):
     with tempfile.TemporaryDirectory() as scratch:
         schema, reply = Path(scratch, "schema.json"), Path(scratch, "reply.json")
-        schema.write_text(json.dumps(SCHEMA))
+        schema.write_text(json.dumps(output_schema))
         done = subprocess.run(
             ["codex", "exec", "-m", model, "-c", "model_reasoning_effort=medium", "--ephemeral",
              "-s", "read-only", "--output-schema", str(schema), "-o", str(reply), "-"],
@@ -70,14 +70,14 @@ def _codex(text, cwd, model):
         return json.loads(reply.read_text()), 0.0
 
 
-def run(runner, text, cwd, budget=2.0):
+def run(runner, text, cwd, schema=SCHEMA, budget=2.0):
     """(structured reply, dollars); Codex reports no dollar cost."""
     launcher, model = runner
     try:
         if launcher == "codex":
-            return _codex(text, cwd, model)
+            return _codex(text, cwd, model, schema)
         return agents.run_claude(
-            text, cwd, "You triage code review findings. Do not edit anything.",
-            SCHEMA, model, budget)
+            text, cwd, "You assess code review findings. Do not edit anything.",
+            schema, model, budget)
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         raise RunnerUnavailable(str(error)) from error
