@@ -76,12 +76,14 @@ def run_cli(
     so tests that only read exit codes and output call this instead of `python -m fovea.cli`."""
     out, err = io.StringIO(), io.StringIO()
     done: dict[str, object] = {}
+    entered = threading.Event()
 
     def call() -> None:
         # Swap by hand and restore only while the streams are still ours: an abandoned worker
         # waking after a timeout must not clobber whatever a later test has installed.
         saved_out, saved_err = sys.stdout, sys.stderr
         sys.stdout, sys.stderr = out, err
+        entered.set()
         try:
             try:
                 code: object = cli.main(argv)
@@ -111,6 +113,9 @@ def run_cli(
             patch.setenv(var, value)
         patch.chdir(cwd)
         worker.start()
+        # The bound is armed only once the worker owns the streams: a join that expires first
+        # abandons it before the swap, and it would steal a later test's stdout.
+        entered.wait()
         worker.join(timeout)
     if worker.is_alive():
         sys.stdout, sys.stderr = real_out, real_err

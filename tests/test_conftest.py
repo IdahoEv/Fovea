@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -55,17 +56,26 @@ def test_run_cli_bounds_a_hung_call(monkeypatch: pytest.MonkeyPatch, tmp_path: P
 
 
 def test_run_cli_timeout_leaves_later_streams_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """An abandoned worker waking after the timeout must not clobber a later test's streams."""
+    """An abandoned worker waking after a timeout must not clobber a later test's streams — not
+    by swapping late after a timeout that fired before its entry, nor by restoring its redirect."""
+    class LateStart(threading.Thread):
+        def run(self) -> None:
+            time.sleep(0.1)  # the timeout fires before the worker reaches its stream swap
+            super().run()
+
     def slow_main(argv: list[str]) -> int:
         time.sleep(0.3)
         return 0
 
+    monkeypatch.setattr(threading, "Thread", LateStart)
     monkeypatch.setattr(conftest.cli, "main", slow_main)
     with pytest.raises(subprocess.TimeoutExpired):
-        conftest.run_cli(["sync"], cwd=tmp_path, env={}, timeout=0.05)
+        conftest.run_cli(["sync"], cwd=tmp_path, env={}, timeout=0)
     later = io.StringIO()
     monkeypatch.setattr(sys, "stdout", later)
-    time.sleep(0.5)  # let the abandoned worker wake and try to restore its redirect
+    time.sleep(0.2)
+    assert sys.stdout is later  # mid-run: the worker must not hold its swap over a later stream
+    time.sleep(0.4)  # let the abandoned worker wake and try to restore its redirect
     assert sys.stdout is later
 
 
