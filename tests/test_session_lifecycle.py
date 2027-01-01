@@ -11,7 +11,7 @@ import pytest
 
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention, lead
+from fovea.lifecycle import attention, lead, sweep
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -60,13 +60,17 @@ def ws(worktree: Path, env: LifecycleEnv) -> dict[str, Any]:
 
 
 class FakeProbe:
-    def __init__(self, tool: str, *, env_id: str = "", listed: list[str] | None = None) -> None:
+    def __init__(self, tool: str, *, env_id: str = "", listed: list[str] | None = None, headless: bool = False) -> None:
         self.tool = tool
         self._env_id = env_id
         self._listed = listed
+        self._headless = headless
 
     def env_native_id(self) -> str:
         return self._env_id
+
+    def headless_run(self) -> bool:
+        return self._headless
 
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return self._listed
@@ -287,7 +291,7 @@ def test_unlinked_session_with_open_alert_survives_end(env: LifecycleEnv, worktr
     session_lc.end("claude-asker", reason="unknown", env=env)
     rec = query.read_session("claude-asker")
     assert rec is not None and rec["state"] == "ended" and attention.open_entries(rec)
-    assert session_lc.sweep_unlinked(running_check=lambda r: session_lc.NOT_RUNNING, env=env) == []
+    assert sweep.run(running_check=lambda r: session_lc.NOT_RUNNING, env=env).destroyed == []
 
     session_lc.start(facts("claude", "quiet", worktree), env=env)
     session_lc.end("claude-quiet", reason="exit", env=env)

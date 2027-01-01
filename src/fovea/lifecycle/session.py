@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention, subagent
+from fovea.lifecycle import attention, subagent, throwaway
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.record import write as record_write
@@ -36,6 +36,10 @@ class AgentProbe(Protocol):
     tool: str
 
     def env_native_id(self) -> str: ...
+
+    def headless_run(self) -> bool:
+        """Whether this CLI call runs inside a one-shot agent run (`claude -p`); such a caller is throwaway."""
+        ...
 
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         """Native IDs the agent lists for `cwd`, newest first; None when the tool keeps no such list."""
@@ -98,6 +102,24 @@ def _repo_for(cwd: str) -> str:
     root = paths.find_worktree_root(cwd) if cwd else None
     gitdir = paths.git_dir(root) if root is not None else None
     return paths.repo_slug(gitdir) if gitdir is not None else (Path(cwd).name if cwd else "")
+
+
+def _unrecorded_stub(facts: AgentSessionFacts) -> Record:
+    """Never written: stands in for the record a throwaway run does not get."""
+    stub: Record = {
+        "id": session_id_of(facts.tool, facts.native_id),
+        "tool": facts.tool,
+        "native_id": facts.native_id,
+        "state": "open",
+        "unrecorded": True,
+    }
+    if facts.cwd:
+        stub["cwd"] = facts.cwd
+    return stub
+
+
+def is_unrecorded(record: Record) -> bool:
+    return bool(record.get("unrecorded"))
 
 
 def _new_record(facts: AgentSessionFacts, now: str) -> Record:
@@ -226,6 +248,8 @@ def start(
     """Create (or refresh) the record for a session, applying a launcher declaration on creation."""
     now = env.now()
     sid = session_id_of(facts.tool, facts.native_id)
+    if query.read_session(sid, env.state_root) is None and not throwaway.should_record(facts, declaration):
+        return StartResult(_unrecorded_stub(facts), False, False, ())
     outcome: dict[str, bool] = {"created": False, "linked": False}
 
     def mutate(rec: Record | None) -> Record:
@@ -276,12 +300,19 @@ def _recovered_declaration(existing: Record, pending: Record | None) -> Record |
     return _preserving_existing_link(pending, existing)
 
 
-def start_from_pending(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
-    """First sight of a session: consume a matching pending launch for its worktree, else stay unlinked."""
+def start_from_pending(facts: AgentSessionFacts, *, env: LifecycleEnv, create: bool = True) -> StartResult:
+    """First sight of a session: consume a matching pending launch for its worktree, else stay unlinked.
+
+    With `create` off, an unseen session records only through a declaration, never on its own facts:
+    agy's print-mode signal exists only on the SessionStart payload, so a later event cannot re-derive
+    the headless decision its start was denied for.
+    """
     existing = query.read_session(session_id_of(facts.tool, facts.native_id), env.state_root)
     if existing is not None:
         return start(facts, env=env)
     declaration = _take_pending_launch(facts.cwd, facts.tool, env)
+    if declaration is None and not create:
+        return StartResult(_unrecorded_stub(facts), False, False, ())
     return start(facts, env=env, declaration=declaration, link_reason="declared")
 
 
@@ -328,6 +359,14 @@ def start_after_clear(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartRe
     old = _find_clear_predecessor(facts, env.state_root)
     if old is None:
         return start(facts, env=env)
+    if not throwaway.should_record(facts, None):
+        # The cleared record still ends; a throwaway successor just gets no record of its own.
+        end(old["id"], reason="clear", env=env, destroy_unlinked=False)
+        latest = query.read_session(old["id"], env.state_root)
+        # A linked predecessor keeps its ended record, as in an interactive `/clear` that carries nothing.
+        if latest is not None and not latest.get("workstream_id") and not attention.open_entries(latest):
+            destroy(old["id"], env=env)
+        return StartResult(_unrecorded_stub(facts), False, False, ())
 
     end(old["id"], reason="clear", env=env, destroy_unlinked=False)
     carried: dict[str, bool] = {"linked": False}
@@ -364,6 +403,8 @@ def start_fork(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
     )
     if original is None or query.read_session(new_id, env.state_root) is not None:
         return start(facts, env=env)
+    if not throwaway.should_record(facts, None):
+        return StartResult(_unrecorded_stub(facts), False, False, ())
     carried: dict[str, bool] = {"linked": False}
 
     def mutate(rec: Record | None) -> Record:
@@ -653,7 +694,16 @@ def resolve_calling(
     pid, started = process if process is not None else (None, "")
 
     def facts_for(native_id: str) -> AgentSessionFacts:
-        return AgentSessionFacts(tool=tool, native_id=native_id, cwd=cwd, pid=pid, process_started_at=started)
+        return AgentSessionFacts(
+            tool=tool, native_id=native_id, cwd=cwd, pid=pid, process_started_at=started,
+            headless=probe.headless_run(),
+        )
+
+    def throwaway_error(record: Record) -> CallingSessionError:
+        return CallingSessionError(
+            f"the calling {tool} session {record['id']} is a throwaway run (headless or a scratch folder); "
+            "it gets no record"
+        )
 
     def ensure(native_id: str, via: str) -> Resolution:
         existing = query.read_session(session_id_of(tool, native_id), env.state_root)
@@ -680,6 +730,8 @@ def resolve_calling(
                 result = start_from_pending(facts_for(native_id), env=env)
         else:
             result = start_from_pending(facts_for(native_id), env=env)
+        if is_unrecorded(result.record):
+            raise throwaway_error(result.record)
         return Resolution(result.record, result.created, via, result.messages)
 
     if explicit_id:
@@ -704,6 +756,8 @@ def resolve_calling(
             return ensure(unrecorded[0], "pending")
     if unrecorded:
         result = start(facts_for(unrecorded[0]), env=env)
+        if is_unrecorded(result.record):
+            raise throwaway_error(result.record)
         return Resolution(result.record, result.created, "agent-list", result.messages)
 
     candidates = _open_for(tool, cwd, env.state_root)
@@ -770,21 +824,3 @@ def release_for_close(
             destroy(rec["id"], env=env, tickets=tickets)
             report.destroyed.append(rec["id"])
     return report
-
-
-def sweep_unlinked(*, running_check: RunningCheck, env: LifecycleEnv) -> list[str]:
-    """Destroy unlinked records whose session was removed, or ended / confirmed not running,
-    unless an alert is still open."""
-    destroyed: list[str] = []
-    for rec in query.list_sessions(env.state_root):
-        if rec.get("workstream_id"):
-            continue
-        state = running_check(rec)
-        gone = state == REMOVED or (state == NOT_RUNNING) or (rec.get("state") == "ended" and state != RUNNING)
-        if not gone:
-            continue
-        if attention.open_entries(rec) and state != REMOVED:
-            continue
-        destroy(rec["id"], env=env)
-        destroyed.append(rec["id"])
-    return destroyed

@@ -28,6 +28,9 @@ class Probe:
     def env_native_id(self) -> str:
         return self.caller
 
+    def headless_run(self) -> bool:
+        return False
+
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return []
 

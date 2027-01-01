@@ -20,6 +20,8 @@ RUNNING = "running"
 NOT_RUNNING = "not_running"
 UNKNOWN = "unknown"
 BACKGROUND_KINDS = ("bg", "background")
+# `claude -p` runs through the SDK CLI entrypoint; interactive and `--bg` runs report `cli`.
+HEADLESS_ENTRYPOINT = "sdk-cli"
 
 Runner = Callable[..., ex.CommandResult]
 Killer = Callable[[int, int], None]
@@ -41,6 +43,12 @@ def config_dir(env: Mapping[str, str] | None = None) -> Path:
 def env_native_id(env: Mapping[str, str] | None = None) -> str:
     source = os.environ if env is None else env
     return source.get("CLAUDE_CODE_SESSION_ID", "").strip()
+
+
+def headless_run(env: Mapping[str, str] | None = None) -> bool:
+    """Print mode (`claude -p`): the payload is identical to an interactive run, only this env differs."""
+    source = os.environ if env is None else env
+    return source.get("CLAUDE_CODE_ENTRYPOINT", "").strip() == HEADLESS_ENTRYPOINT
 
 
 def process_files(env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
@@ -351,6 +359,7 @@ def facts_from_payload(payload: Mapping[str, Any], env: Mapping[str, str] | None
         entry=str(payload.get("source") or "startup"),
         end_reason=str(payload.get("reason") or ""),
         previous_native_id=previous,
+        headless=headless_run(env),
     )
 
 
