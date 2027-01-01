@@ -23,6 +23,7 @@ class Step:
     ticket_prefix: str = ""
     defers: bool = False
     reviews: tuple[str, ...] = ()
+    review_group: str = ""
 
 
 @dataclass(frozen=True)
@@ -81,11 +82,41 @@ def pending(
 
 def _walk_list(items: list[Any], prefix: str, frame: Step, progress: _Progress) -> list[Step]:
     after = frame.after
+    preceding: list[str] = []
+    group_id = ""
     for index, item in enumerate(items, start=1):
-        found = _walk(item, f"{prefix}{index}", replace(frame, after=after), progress)
+        step_id = f"{prefix}{index}"
+        key, _value = split_step(item)
+        item_frame = replace(frame, after=after)
+        if not frame.loop:
+            if key in ("review", "parallel"):
+                item_reviews = reviews_in(item)
+                if item_reviews:
+                    if not preceding:
+                        group_id = step_id
+                    preceding.extend(item_reviews)
+                    item_frame = replace(
+                        item_frame,
+                        reviews=tuple(dict.fromkeys(preceding)),
+                        review_group=group_id,
+                    )
+            elif key in ("triage", "repair"):
+                if preceding:
+                    item_frame = replace(
+                        item_frame,
+                        reviews=tuple(dict.fromkeys(preceding)),
+                        review_group=group_id,
+                    )
+            else:
+                preceding.clear()
+                group_id = ""
+        found = _walk(item, step_id, item_frame, progress)
         if found:
             return found
-        after = split_step(item)[0]
+        if not frame.loop and key == "repair":
+            preceding.clear()
+            group_id = ""
+        after = key
     return []
 
 
@@ -133,13 +164,44 @@ def _walk_loop(value: dict[str, Any], step_id: str, frame: Step, progress: _Prog
 
 
 def prune(steps: list[Any], disabled: Collection[str]) -> list[Any]:
-    """Remove disabled reviews, and the loops and blocks that leaves with nothing to do."""
+    """Remove disabled reviews, and the loops, blocks, and bare triage/repair steps left without one."""
     kept: list[Any] = []
+    had_reviews = False
+    kept_reviews = False
     for item in steps:
         key, value = split_step(item)
-        if key == "review" and str(value) in disabled:
+        if key == "review":
+            had_reviews = True
+            if str(value) in disabled:
+                continue
+            kept_reviews = True
+            kept.append(item)
             continue
-        if key in ("parallel", "per_ticket"):
+        if key == "parallel":
+            orig_reviews = reviews_in(item)
+            inner = prune(value, disabled)
+            if orig_reviews:
+                had_reviews = True
+                if any(reviews_in(s) for s in inner):
+                    kept_reviews = True
+            if not inner:
+                continue
+            kept.append({key: inner})
+            continue
+        if key in ("triage", "repair"):
+            if had_reviews and not kept_reviews:
+                if key == "repair":
+                    had_reviews = False
+                    kept_reviews = False
+                continue
+            kept.append(item)
+            if key == "repair":
+                had_reviews = False
+                kept_reviews = False
+            continue
+        had_reviews = False
+        kept_reviews = False
+        if key == "per_ticket":
             inner = prune(value, disabled)
             if not inner:
                 continue

@@ -139,3 +139,44 @@ def test_ticket_reviews_can_be_dropped() -> None:
     steps = [{"per_ticket": ["build", REVIEW_LOOP]}, REVIEW_LOOP]
 
     assert engine.drop_ticket_reviews(steps) == [{"per_ticket": ["build"]}, REVIEW_LOOP]
+
+
+def test_steps_outside_a_loop_take_preceding_reviews_and_reset_between_groups() -> None:
+    steps = [
+        {"review": "local"},
+        "triage",
+        REPAIR,
+        "open-pr",
+        {"parallel": [{"review": "local"}, {"review": "github"}]},
+        "triage",
+        REPAIR,
+    ]
+
+    r1 = engine.pending(steps, [])[0]
+    t1 = engine.pending(steps, ["1"])[0]
+    rep1 = engine.pending(steps, ["1", "2"])[0]
+    assert (r1.reviews, r1.review_group) == (("local",), "1")
+    assert (t1.reviews, t1.review_group) == (("local",), "1")
+    assert (rep1.reviews, rep1.review_group) == (("local",), "1")
+
+    t2 = engine.pending(steps, ["1", "2", "3", "4", "5.1", "5.2"])[0]
+    rep2 = engine.pending(steps, ["1", "2", "3", "4", "5.1", "5.2", "6"])[0]
+    assert (t2.reviews, t2.review_group) == (("local", "github"), "5")
+    assert (rep2.reviews, rep2.review_group) == (("local", "github"), "5")
+
+
+def test_prune_drops_orphaned_bare_triage_and_repair_when_preceding_reviews_disabled() -> None:
+    steps = [
+        "build",
+        {"review": "github"},
+        "triage",
+        REPAIR,
+        "open-pr",
+        {"review": "local"},
+        "triage",
+        REPAIR,
+    ]
+
+    assert engine.prune(steps, {"github"}) == ["build", "open-pr", {"review": "local"}, "triage", REPAIR]
+    # Bare triage/repair with no preceding review is preserved.
+    assert engine.prune(["triage", REPAIR], {"github"}) == ["triage", REPAIR]

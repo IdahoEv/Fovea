@@ -45,8 +45,8 @@ def _fields(step: engine.Step, ctx: StepContext, *, base_override: str = "") -> 
         "base": base_override or _base(step, ctx),
         "round": step.round or 1,
         "max_rounds": step.max_rounds or 1,
-        # Steps outside a loop share one folder, so a later triage finds the review's findings.
-        "dir": f"$(fovea state-dir)/{paths.review_dir_name(step.loop or 'once')}",
+        # Non-loop review groups share one folder keyed by the group's first review step id.
+        "dir": f"$(fovea state-dir)/{paths.review_dir_name(step.loop or step.review_group or 'once')}",
         "CLAUDE_PLUGIN_ROOT": assets.clone_root(),
     }
 
@@ -177,6 +177,8 @@ def repair(
             )
         names = ", ".join(f"`{name}`" for name in github)
         text += "\n\n" + fill("repair-github", names=names, request=request, **fields)
+    if not step.loop:
+        return _with_review_end(text, step, ctx, "When this review finishes", base_override=base_override)
     if step.round and step.round == step.max_rounds:
         when = "When this round finishes" if standalone else "This is the last round, so the loop ends here"
         return _with_loop_end(text, step, ctx, when, base_override=base_override)
@@ -184,11 +186,9 @@ def repair(
     return _with_loop_end(text, step, ctx, when, base_override=base_override)
 
 
-def _with_loop_end(
+def _with_review_end(
     text: str, step: engine.Step, ctx: StepContext, when: str, *, base_override: str = ""
 ) -> str:
-    if not step.loop:
-        return text
     fields = _fields(step, ctx, base_override=base_override)
     ends = []
     if _sources(step, ctx, "local"):
@@ -196,6 +196,14 @@ def _with_loop_end(
     if _sources(step, ctx, "github"):
         ends.append(fill("loop-end-github", **fields))
     return "\n\n".join([text, f"{when}:", "\n".join(ends)]) if ends else text
+
+
+def _with_loop_end(
+    text: str, step: engine.Step, ctx: StepContext, when: str, *, base_override: str = ""
+) -> str:
+    if not step.loop:
+        return text
+    return _with_review_end(text, step, ctx, when, base_override=base_override)
 
 
 def clean_hint(step: engine.Step, ctx: StepContext) -> str:

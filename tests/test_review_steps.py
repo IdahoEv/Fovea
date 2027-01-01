@@ -174,3 +174,71 @@ def test_every_deferred_finding_is_filed(next_: Next) -> None:
 
     assert "File each finding it marks `deferred`" in triage
     assert "file each deferred one" in repair
+
+
+def test_steps_outside_a_loop_get_preceding_sources_and_github_repair_instructions(next_: Next) -> None:
+    user_config(
+        "cycles:\n  default:\n"
+        "    - review: local\n"
+        "    - triage\n"
+        "    - repair: {auto: all, else: ask}\n"
+        "    - open-pr\n"
+        "    - review: github\n"
+        "    - triage\n"
+        "    - repair: {auto: all, else: ask}\n"
+    )
+
+    local_review = next_()
+    assert "/review-1/r1-local.md" in local_review
+
+    local_triage = next_("--done", "1")
+    assert "Sources: local" in local_triage
+    assert "/review-1/r1-*.md" in local_triage
+
+    local_repair = next_("--done", "2")
+    assert "Sources: local" in local_repair
+    assert "full test suite" in local_repair and "--review L ok" in local_repair
+    assert "1. Push." not in local_repair
+
+    next_("--done", "3")
+    gh_review = next_("--done", "4")
+    assert "/review-5/r1-github.md" in gh_review
+
+    gh_triage = next_("--done", "5")
+    assert "Sources: github" in gh_triage
+    assert "Bots: copilot" in gh_triage
+    assert "/review-5/r1-*.md" in gh_triage
+
+    gh_repair = next_("--done", "6")
+    assert "Sources: github" in gh_repair
+    assert "Bots: copilot" in gh_repair
+    assert "1. Push." in gh_repair
+    assert "planned GitHub actions" in gh_repair
+    assert "--review-summary G" in gh_repair
+    assert "Do not run `fovea request-review`." in gh_repair
+    assert "fovea phase --review G ok" in gh_repair
+
+
+def test_parallel_reviews_outside_a_loop_feed_shared_triage_and_repair(next_: Next) -> None:
+    user_config(
+        "cycles:\n  default:\n"
+        "    - parallel:\n"
+        "        - review: local\n"
+        "        - review: github\n"
+        "    - triage\n"
+        "    - repair: {auto: major, else: ask}\n"
+    )
+
+    reviews = next_()
+    assert "/review-1/r1-local.md" in reviews
+    assert "/review-1/r1-github.md" in reviews
+
+    next_("--done", "1.1")
+    triage = next_("--done", "1.2")
+    assert "Sources: local, github" in triage
+    assert "Bots: copilot" in triage
+
+    repair = next_("--done", "2")
+    assert "Sources: local, github" in repair
+    assert "1. Push." in repair and "full test suite" in repair
+    assert "Do not run `fovea request-review`." in repair
