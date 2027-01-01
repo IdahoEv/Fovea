@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -310,7 +312,7 @@ def _render_matching(
 
     # For `/review-round` on a multi-loop cycle, any remaining non-matching loops still run once without moving position.
     if plan.spec.scope == "all" and plan.spec.single_round:
-        matched_group = pending_steps[0].group_id
+        matched_group = re.sub(r"\.t\d+\.", ".t1.", pending_steps[0].group_id)
         extra = [seg for seg in plan.segments if seg.loop_id != matched_group]
         if extra:
             lines += [
@@ -418,9 +420,10 @@ def handle(args: argparse.Namespace) -> int:
             )
             record = position.set_run(str(worktree), run_override, env=env)
             pending_steps = position.pending(record, session_id=session_id)
-        elif record is not None and position.active_run(record, session_id=session_id) is not None:
-            record = position.clear_run(str(worktree), env=env)
         step_ctx = next_step.make_step_context(record, values, session_id, cycle_name=cycle_name)
+        if not plan.matches_position:
+            # Do not destroy or leak an active cycle run override during standalone rendering.
+            step_ctx = replace(step_ctx, run={})
     except (session_lc.CallingSessionError, query.UnreadableRecord, RecordError, ValueError) as exc:
         return runtime.fail(str(exc))
 

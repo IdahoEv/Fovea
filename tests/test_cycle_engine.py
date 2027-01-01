@@ -191,3 +191,20 @@ def test_non_loop_stop_between_triage_and_repair_preserves_sources_and_prunes_cl
     rep = engine.pending(steps, ["1", "2", "3", "4"])[0]
     assert (rep.kind, rep.reviews, rep.review_group) == ("repair", ("github",), "2")
     assert engine.prune(steps, {"github"}) == ["build"]
+
+
+def test_has_review_after_walks_into_nested_per_ticket_containers() -> None:
+    steps = [
+        {
+            "per_ticket": [
+                "build",
+                REVIEW_LOOP,
+                "open-pr",
+                {"loop": {"max_rounds": 2, "steps": [{"review": "github"}, "triage", REPAIR]}},
+            ]
+        },
+        "stop",
+    ]
+
+    assert engine.has_review_after(steps, "1.t1.3") is True
+    assert engine.has_review_after([{"per_ticket": ["build", REVIEW_LOOP, "open-pr"]}, "stop"], "1.t1.3") is False

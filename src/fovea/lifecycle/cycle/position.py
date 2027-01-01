@@ -133,6 +133,8 @@ def _freeze_entered_loop_offsets(rec: Record, source_of: Callable[[str], str] | 
             default=0,
         )
         offsets[step.loop] = unconsumed
+        for src in sources:
+            baseline[src] = max(int(baseline.get(src, 0)), _recorded_for_source(rec, src))
         changed = True
         # Under an active `/review-cycle`, never let prior manual rounds skip an entered loop completely.
         if (
@@ -240,21 +242,6 @@ def set_run(worktree: str, run: dict[str, Any], *, env: LifecycleEnv) -> Record:
     return written
 
 
-def clear_run(worktree: str, *, env: LifecycleEnv) -> Record:
-    """Remove any transient manual-command run override from the active cycle."""
-    unchanged: list[Record] = []
-
-    def mutate(rec: Record) -> Record | None:
-        if "cycle" not in rec or "run" not in rec["cycle"]:
-            unchanged.append(rec)
-            return None
-        del rec["cycle"]["run"]
-        return rec
-
-    written = record_write.update_workstream(worktree, mutate, root=env.state_root, now=env.now())
-    return unchanged[0] if written is None else written
-
-
 def advance(
     worktree: str,
     step_id: str,
@@ -297,11 +284,37 @@ def advance(
         if clean:
             cycle["exited"].append(step.loop)
         declared_cap = step.declared_max_rounds or step.max_rounds
-        ends_loop = clean or (bool(declared_cap) and step.round >= declared_cap)
+        effective_cap = max(declared_cap, step.max_rounds)
+        ends_loop = clean or (bool(effective_cap) and step.round >= effective_cap)
         if significant and not step.defers and ends_loop and step.loop not in cycle["ask"]:
             cycle["ask"].append(step.loop)
 
-        # Update cumulative in-cycle round baseline whenever a loop or non-loop review group finishes.
+        run = cycle.get("run")
+        if isinstance(run, Mapping):
+            nxt_with_run = pending(rec, session_id=session_id)
+            # Record any in-loop `stop` steps bypassed by `--unattended` so clearing `run` never resurrects them.
+            if run.get("unattended") and step.loop:
+                left_round = (
+                    not nxt_with_run
+                    or nxt_with_run[0].loop != step.loop
+                    or nxt_with_run[0].round != step.round
+                )
+                for stop_id in engine.loop_stops(cycle["steps"], step.loop, step.round):
+                    if stop_id not in cycle["done"] and (left_round or stop_id < nxt_with_run[0].id):
+                        cycle["done"].append(stop_id)
+            if cycle_cmds.run_finished(run, nxt_with_run, completed=step, cycle_steps=cycle["steps"]):
+                del cycle["run"]
+                ended[0] = True
+            else:
+                # If `/review-cycle` leaves an earlier capped loop to advance past it, exit that loop permanently.
+                if (
+                    run.get("scope") == "all"
+                    and step.loop
+                    and (not nxt_with_run or nxt_with_run[0].loop != step.loop)
+                    and step.loop not in cycle["exited"]
+                ):
+                    cycle["exited"].append(step.loop)
+
         after_step = pending(rec, session_id=session_id)
         left_group = bool(step.group_id) and (not after_step or after_step[0].group_id != step.group_id)
         if left_group:

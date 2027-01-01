@@ -61,12 +61,57 @@ def reviews_in(item: Any) -> list[str]:
 
 
 def has_review_after(steps: list[Any], step_id: str) -> bool:
-    """True when any sibling step after top-level or nested `step_id` contains a review."""
-    parts = step_id.split(".")
-    if not parts or not parts[0].isdigit():
+    """True when any later step in the same container (or an enclosing one) contains a review."""
+    tokens = step_id.split(".")
+
+    def _walk(items: list[Any], pos: int) -> bool:
+        if pos >= len(tokens) or not tokens[pos].isdigit():
+            return False
+        idx = int(tokens[pos])
+        if idx < 1 or idx > len(items):
+            return False
+        if any(reviews_in(item) for item in items[idx:]):
+            return True
+        if pos + 1 >= len(tokens):
+            return False
+        key, value = split_step(items[idx - 1])
+        if key == "per_ticket" and tokens[pos + 1].startswith("t"):
+            return _walk(value, pos + 2)
+        if key == "loop" and tokens[pos + 1].startswith("r"):
+            return _walk(value["steps"], pos + 2)
+        if key == "parallel":
+            return _walk(value, pos + 1)
         return False
-    top_idx = int(parts[0])
-    return any(reviews_in(item) for item in steps[top_idx:])
+
+    return _walk(steps, 0)
+
+
+def loop_stops(steps: list[Any], loop_id: str, round_number: int) -> list[str]:
+    """All `stop` step ids directly inside `loop_id` for `round_number`, in order."""
+    tokens = loop_id.split(".")
+
+    def _find_loop(items: list[Any], pos: int) -> list[Any] | None:
+        if pos >= len(tokens) or not tokens[pos].isdigit():
+            return None
+        idx = int(tokens[pos])
+        if idx < 1 or idx > len(items):
+            return None
+        key, value = split_step(items[idx - 1])
+        if pos + 1 == len(tokens):
+            return list(value["steps"]) if key == "loop" else None
+        if key == "per_ticket" and tokens[pos + 1].startswith("t"):
+            return _find_loop(value, pos + 2)
+        if key == "loop" and tokens[pos + 1].startswith("r"):
+            return _find_loop(value["steps"], pos + 2)
+        if key == "parallel":
+            return _find_loop(value, pos + 1)
+        return None
+
+    body = _find_loop(steps, 0)
+    if not body:
+        return []
+    prefix = f"{loop_id}.r{round_number}."
+    return [f"{prefix}{i}" for i, item in enumerate(body, start=1) if split_step(item)[0] == "stop"]
 
 
 def pending(
