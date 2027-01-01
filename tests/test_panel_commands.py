@@ -81,6 +81,18 @@ def test_the_panel_holds_the_same_rows_as_list(tower: Tower, capsys: pytest.Capt
     assert found["agy-r1"]["name"] == "repo"
 
 
+def test_the_header_is_empty_until_something_needs_attention(
+    tower: Tower, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert output(capsys, "header") == {"alert": None}
+
+    assert cli.main(["phase", "--attn", "--cause", "question", "--request", "Which DB?", "--session", SID]) == 0
+    capsys.readouterr()
+    found = output(capsys, "header")["alert"]
+
+    assert found["session_id"] == SID and (found["cause"], found["request"]) == ("Question", '"Which DB?"')
+
+
 def test_jump_goes_to_the_terminal_on_the_owning_machine(tower: Tower, capsys: pytest.CaptureFixture[str]) -> None:
     output(capsys, "panel")
 

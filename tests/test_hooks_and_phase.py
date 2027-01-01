@@ -105,6 +105,45 @@ def test_permission_prompt_reply_and_stop_cycle(
     assert rec is not None and attention.open_entries(rec) == [] and rec["activity"]["value"] == "waiting"
 
 
+def test_an_answered_dialog_clears_its_alerts_at_once(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = {"session_id": "c9", "cwd": str(worktree)}
+    run_hook("SessionStart", {**base, "source": "startup"}, capsys)
+    attention.raise_session("claude-c9", cause="question", request="Which one?", env=LifecycleEnv())
+    attention.raise_session("claude-c9", cause="quota", request="Low", env=LifecycleEnv())
+    run_hook("PermissionRequest", {**base, "tool_name": "AskUserQuestion"}, capsys)
+
+    run_hook("PostToolUse", {**base, "tool_name": "AskUserQuestion"}, capsys)
+
+    rec = query.read_session("claude-c9")
+    assert rec is not None and rec["activity"]["value"] == "working"
+    assert [e["cause"] for e in attention.open_entries(rec)] == ["quota"]
+    assert {e["cleared_by"] for e in events("attention.closed")} == {"reply"}
+
+
+def test_only_dialog_tools_report_their_completion() -> None:
+    root = Path(__file__).parents[1]
+    hooks = json.loads((root / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    [group] = hooks["PostToolUse"]
+    assert group["matcher"] == "AskUserQuestion|ExitPlanMode"
+    assert [h["command"] for h in group["hooks"]] == ["fovea-hook PostToolUse"]
+
+
+def test_non_dialog_post_tool_use_leaves_open_alerts_alone(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = {"session_id": "c10", "cwd": str(worktree)}
+    run_hook("SessionStart", {**base, "source": "startup"}, capsys)
+    attention.raise_session("claude-c10", cause="question", request="Which one?", env=LifecycleEnv())
+
+    run_hook("PostToolUse", {**base, "tool_name": "Bash"}, capsys)
+
+    rec = query.read_session("claude-c10")
+    assert rec is not None and [e["cause"] for e in attention.open_entries(rec)] == ["question"]
+    assert events("attention.closed") == []
+
+
 def test_end_then_resume_reopens_and_keeps_link(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

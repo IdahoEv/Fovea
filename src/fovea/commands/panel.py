@@ -1,4 +1,4 @@
-"""`fovea panel`, `fovea jump` and `fovea footer`: what the herdr views show and where Enter goes."""
+"""`fovea panel`, `header`, `jump` and `footer`: what the herdr views show and where Enter goes."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from fovea.record.query import HostState
 from fovea.record.schema import utc_now
 from fovea.settings.layers import load_context
 from fovea.settings.resolve import resolve_all
-from fovea.ui import footer, jump, panel, statusline, triage, view
+from fovea.ui import footer, header, jump, panel, statusline, triage, view
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -30,6 +30,8 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     pane.add_argument("--host", default="")
     pane.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
     pane.add_argument("--show-hidden", action="store_true", help="Also list hidden rows, marked hidden")
+
+    subparsers.add_parser("header", help="The most urgent alert as JSON for the herdr header")
 
     go = subparsers.add_parser("jump", help="The live terminal of a session, or how to resume it")
     go.add_argument("id", help="<tool>-<native_id> or ws-<id> (its lead), as in fovea list's id column")
@@ -46,6 +48,16 @@ def _panel(args: argparse.Namespace) -> int:
         listing.rows, listing.data.now, group_by=args.group_by, project=args.project, host=args.host,
         names=snapshot.panel_names(listing), details=snapshot.panel_details(listing),
         local_host=triage.host_label(listing.host_id), hidden=listing.hidden, show_hidden=args.show_hidden,
+    )
+    print(json.dumps(found))
+    return 0
+
+
+def _header() -> int:
+    listing = snapshot.build_listing(refresh=False)
+    found = header.model(
+        listing.rows, listing.data.now, names=snapshot.panel_names(listing),
+        local_host=triage.host_label(listing.host_id), hidden=listing.hidden,
     )
     print(json.dumps(found))
     return 0
@@ -239,6 +251,8 @@ def _footer(args: argparse.Namespace) -> int:
 def handle(args: argparse.Namespace) -> int:
     if args.command == "panel":
         return _panel(args)
+    if args.command == "header":
+        return _header()
     if args.command == "jump":
         return _jump(args)
     return _footer(args)

@@ -80,7 +80,7 @@ Each host needs at least one of these keys to be read. A host that can't be read
 
 ### herdr panel and footer
 
-With herdr-app installed, `fovea install` also writes two mods. Open the Triage List from the command palette ("Fovea Triage"). To drive the list from the keyboard, add `"cmd-j": "fovea.list"` to the `global` section of herdr's `keys.json`. Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
+With herdr-app installed, `fovea install` also writes three mods. Open the Triage List from the command palette ("Fovea Triage"). To drive the list from the keyboard, add `"cmd-j": "fovea.list"` to the `global` section of herdr's `keys.json`. Clicking a row jumps to its terminal; `fovea jump <id>` does the same check from a shell.
 
 To keep the list in the sidebar, add this block to the `sidebar-lists` node of a cloned layout:
 
@@ -105,6 +105,14 @@ Each row has a gray × (red on hover) to the right of ⓘ that opens a confirmat
 - **Drop** shows the full `fovea drop` summary and its confirmation digest, so it refuses if facts changed after the summary was shown.
 - **Finish** runs `fovea finish` on the merged workstream. **Finish (ticket closed)** is the default when the workstream has a Shortcut ticket: close that ticket by hand first; plain **Finish** and **Hide** are also offered.
 - **Forget** and remote rows behave as the table says; remote rows are never mutated from this machine, only shown the command to run there. **Forget** deletes the workstream record and index entry only: linked session records are kept but unlinked, and files and branches are untouched.
+
+To show the most urgent `[!]` item across hosts, add this block to the `work` column of a cloned layout, above or below its tab bar:
+
+```json
+{ "id": "fovea-header", "type": "block", "size": { "px": 44 }, "content": { "mod": "fovea-header" } }
+```
+
+The header is off until a layout has the block, and blank while nothing needs attention. It shows the item's ticket and summary (its name when it has none), cause and waiting time, in the order `fovea list` uses; an alert from a stale host is dimmed and says when the host was read. Click it to jump, or to see the command to run when no terminal can safely be focused.
 
 Codex gets a footer only when started with `codex --no-daemon`: a daemon session can't be matched to its pane.
 A `claude agents` view gets one when its title names exactly one background session.

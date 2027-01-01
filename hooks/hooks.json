@@ -5,6 +5,9 @@
     "PermissionRequest": [{"hooks": [{"type": "command", "command": "fovea-hook PermissionRequest"}]}],
     "Notification": [{"hooks": [{"type": "command", "command": "fovea-hook Notification"}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "fovea-hook UserPromptSubmit"}]}],
+    "PostToolUse": [
+      { "matcher": "AskUserQuestion|ExitPlanMode", "hooks": [{ "type": "command", "command": "fovea-hook PostToolUse" }] }
+    ],
     "Stop": [{"hooks": [{"type": "command", "command": "fovea-hook Stop"}]}],
     "WorktreeCreate": [{"hooks": [{"type": "command", "command": "fovea-hook WorktreeCreate"}]}],
     "WorktreeRemove": [{"hooks": [{"type": "command", "command": "fovea-hook WorktreeRemove"}]}]

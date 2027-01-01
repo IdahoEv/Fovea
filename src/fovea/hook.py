@@ -24,6 +24,7 @@ EVENTS = {
     "permissionrequest": "permission-request",
     "notification": "notification",
     "userpromptsubmit": "user-prompt-submit",
+    "posttooluse": "post-tool-use",
     "stop": "stop",
 }
 # The hook layer may not import git code, so these run as CLI commands.
@@ -40,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
         "event",
         nargs="?",
         default="",
-        help="SessionStart, SessionEnd, PermissionRequest, Notification, UserPromptSubmit, Stop, or Worktree*",
+        help="SessionStart, SessionEnd, PermissionRequest, Notification, UserPromptSubmit, PostToolUse, Stop, or Worktree*",
     )
     parser.add_argument("--tool", default=claude.TOOL, help="Agent tool name (claude, codex or agy have hooks)")
     return parser
@@ -89,6 +90,11 @@ def _adopt_parked(facts: AgentSessionFacts, env: LifecycleEnv, os_env: Mapping[s
         attention.clear_session(
             parked_id, cleared_by="reply", resolution="answered", env=env, keep=attention.DERIVED_CAUSES
         )
+
+
+def _dialog_answered(sid: str, env: LifecycleEnv) -> None:
+    attention.clear_session(sid, cleared_by="reply", resolution="answered", env=env, keep=attention.DERIVED_CAUSES)
+    session_lc.set_activity(sid, "working", env=env)
 
 
 def on_session_start(facts: AgentSessionFacts, env: LifecycleEnv) -> str:
@@ -177,6 +183,9 @@ def dispatch(
         session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
         if not parent:
             _capture(facts, env, os_env)
+    elif event == "post-tool-use":
+        if payload.get("tool_name") in ("AskUserQuestion", "ExitPlanMode"):
+            _dialog_answered(sid, env)
     elif event == "stop":
         session_lc.set_activity(sid, "idle", env=env)
     return _title_output(event, sid, tool, facts.cwd)
