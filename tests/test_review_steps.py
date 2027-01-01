@@ -217,6 +217,7 @@ def test_steps_outside_a_loop_get_preceding_sources_and_github_repair_instructio
     assert "--review-summary G" in gh_repair
     assert "Do not run `fovea request-review`." in gh_repair
     assert "fovea phase --review G ok" in gh_repair
+    assert "clean exit" not in gh_repair and "round cap" not in gh_repair
 
 
 def test_parallel_reviews_outside_a_loop_feed_shared_triage_and_repair(next_: Next) -> None:

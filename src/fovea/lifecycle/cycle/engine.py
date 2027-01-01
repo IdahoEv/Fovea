@@ -25,6 +25,10 @@ class Step:
     reviews: tuple[str, ...] = ()
     review_group: str = ""
 
+    @property
+    def group_id(self) -> str:
+        return self.loop or self.review_group
+
 
 @dataclass(frozen=True)
 class _Progress:
@@ -222,7 +226,9 @@ def drop_ticket_reviews(steps: list[Any]) -> list[Any]:
     for item in steps:
         key, value = split_step(item)
         if key == "per_ticket":
-            item = {key: [s for s in value if not reviews_in(s)]}
+            without_loops = [s for s in value if not (split_step(s)[0] == "loop" and reviews_in(s))]
+            ticket_reviews = {name for s in without_loops for name in reviews_in(s)}
+            item = {key: prune(without_loops, ticket_reviews) if ticket_reviews else without_loops}
         kept.append(item)
     return kept
 

@@ -140,6 +140,9 @@ def test_ticket_reviews_can_be_dropped() -> None:
 
     assert engine.drop_ticket_reviews(steps) == [{"per_ticket": ["build"]}, REVIEW_LOOP]
 
+    bare_steps = [{"per_ticket": ["build", {"review": "local"}, "triage", REPAIR]}, REVIEW_LOOP]
+    assert engine.drop_ticket_reviews(bare_steps) == [{"per_ticket": ["build"]}, REVIEW_LOOP]
+
 
 def test_steps_outside_a_loop_take_preceding_reviews_and_reset_between_groups() -> None:
     steps = [

@@ -363,3 +363,31 @@ def test_review_plan_honors_workflow_unattended_without_a_workstream_record(
     out = plan("local-review-cycle")
     assert "cycle: unattended" in out
     assert "record them as deferred" in out
+
+
+def test_non_loop_groups_do_not_duplicate_in_review_round_and_stop_local_cycle_at_boundary(
+    env: tuple[Next, Plan]
+) -> None:
+    next_, plan = env
+    user_config(
+        "cycles:\n  default:\n"
+        "    - review: local\n"
+        "    - triage\n"
+        "    - repair: {auto: all, else: ask}\n"
+        "    - review: github\n"
+        "    - triage\n"
+        "    - repair: {auto: all, else: ask}\n"
+    )
+    next_()
+
+    rr = plan("review-round")
+    assert "position: matches step 1" in rr
+    assert "## review-round: local" not in rr
+    assert "## review-round: github (1 round)" in rr
+
+    plan("local-review-cycle")
+    next_("--done", "1")
+    next_("--done", "2")
+    done_local = next_("--done", "3")
+    assert "review run complete — stop here (next cycle step: 4: review)" in done_local
+    assert "run" not in next_.record()["cycle"]

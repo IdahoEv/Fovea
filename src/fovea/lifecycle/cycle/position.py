@@ -200,18 +200,21 @@ def _run_finished(run: Mapping[str, Any], next_steps: list[engine.Step], *, comp
     if not next_steps:
         return True
     target_loop = str(run.get("target_loop") or "")
+    target_group = str(run.get("target_group") or target_loop)
     single_round = bool(run.get("single_round", False))
     scope = str(run.get("scope") or "")
     nxt = next_steps[0]
     if single_round:
         if not target_loop:
-            return completed.kind == "repair" or nxt.kind not in _REVIEW_KINDS
+            return completed.kind == "repair" or nxt.group_id != target_group
         target_round = int(run.get("target_round") or completed.round or 0)
         return nxt.loop != target_loop or nxt.round != target_round
     if scope == "all":
         return nxt.kind not in (*_REVIEW_KINDS, "open-pr") and not (nxt.kind == "stop" and nxt.arg == "findings")
     if target_loop:
         return nxt.loop != target_loop and not (nxt.kind == "stop" and nxt.id == f"{target_loop}.ask")
+    if target_group:
+        return nxt.group_id != target_group
     return nxt.kind not in _REVIEW_KINDS
 
 

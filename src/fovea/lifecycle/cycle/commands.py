@@ -259,6 +259,7 @@ def build_run_override(
         "scope": plan.spec.scope,
         "single_round": plan.spec.single_round,
         "target_loop": first.loop,
+        "target_group": first.group_id,
         "target_round": first.round or 1,
         "mode": plan.mode,
         "unattended": plan.unattended,

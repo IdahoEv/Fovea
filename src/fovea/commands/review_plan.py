@@ -219,8 +219,8 @@ def _render_matching(
 
     # For `/review-round` on a multi-loop cycle, any remaining non-matching loops still run once without moving position.
     if plan.spec.scope == "all" and plan.spec.single_round:
-        matched_loop = pending_steps[0].loop
-        extra = [seg for seg in plan.segments if seg.loop_id != matched_loop]
+        matched_group = pending_steps[0].group_id
+        extra = [seg for seg in plan.segments if seg.loop_id != matched_group]
         if extra:
             lines += [
                 "",

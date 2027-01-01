@@ -46,7 +46,7 @@ def _fields(step: engine.Step, ctx: StepContext, *, base_override: str = "") -> 
         "round": step.round or 1,
         "max_rounds": step.max_rounds or 1,
         # Non-loop review groups share one folder keyed by the group's first review step id.
-        "dir": f"$(fovea state-dir)/{paths.review_dir_name(step.loop or step.review_group or 'once')}",
+        "dir": f"$(fovea state-dir)/{paths.review_dir_name(step.group_id or 'once')}",
         "CLAUDE_PLUGIN_ROOT": assets.clone_root(),
     }
 
@@ -194,7 +194,13 @@ def _with_review_end(
     if _sources(step, ctx, "local"):
         ends.append(fill("loop-end-local", **fields))
     if _sources(step, ctx, "github"):
-        ends.append(fill("loop-end-github", **fields))
+        if step.loop:
+            ends.append(fill("loop-end-github", **fields))
+        else:
+            ends.append(
+                f"- GitHub: run `fovea phase --review G ok --session {ctx.session}`, "
+                "unless you pushed code that no review will see."
+            )
     return "\n\n".join([text, f"{when}:", "\n".join(ends)]) if ends else text
 
 
