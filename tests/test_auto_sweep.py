@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +32,7 @@ def test_a_refresh_without_a_marker_triggers_one_detached_sweep(
     resolver: SettingsResolver, spawned: list[list[str]]
 ) -> None:
     assert auto_sweep.maybe_trigger(resolver) is True
-    assert spawned == [["fovea", "session", "sweep"]]
+    assert spawned == [[sys.executable, "-m", "fovea.cli", "session", "sweep"]]
     assert read_json(marker())["last_run"] > 0
 
 
@@ -39,7 +40,7 @@ def test_the_interval_elapsing_gates_the_next_trigger(resolver: SettingsResolver
     clock = [1000.0]
     assert auto_sweep.maybe_trigger(resolver, clock=clock.pop) is True
     assert auto_sweep.maybe_trigger(resolver, clock=lambda: 1000.0 + 10) is False
-    assert spawned == [["fovea", "session", "sweep"]]
+    assert spawned == [[sys.executable, "-m", "fovea.cli", "session", "sweep"]]
 
     assert auto_sweep.maybe_trigger(resolver, clock=lambda: 1000.0 + auto_sweep.DEFAULT_INTERVAL_SECONDS) is True
     assert len(spawned) == 2

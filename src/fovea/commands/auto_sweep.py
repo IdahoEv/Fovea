@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -54,5 +55,5 @@ def maybe_trigger(resolver: SettingsResolver, *, clock: Callable[[], float] | No
         if not _due(marker, now, interval):
             return False
         atomic_write_json(marker, {"last_run": now})
-    _spawn(["fovea", "session", "sweep"], marker.parent / "sweep.log")
+    _spawn([sys.executable, "-m", "fovea.cli", "session", "sweep"], marker.parent / "sweep.log")
     return True

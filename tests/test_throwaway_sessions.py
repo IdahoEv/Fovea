@@ -175,6 +175,23 @@ def test_a_headless_clear_ends_the_predecessor_but_creates_no_record(
     assert query.read_session("claude-before") is None
 
 
+def test_a_headless_clear_keeps_a_linked_predecessor_for_its_workstream(
+    worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = LifecycleEnv()
+    workstream_id = "ws-" + "ab12cd34ef56"
+    session_lc.prepare_launch(worktree, tool="claude", workstream_id=workstream_id, role="lead", env=env)
+    session_lc.start_from_pending(AgentSessionFacts(tool="claude", native_id="lead1", cwd=str(worktree)), env=env)
+
+    cleared = {"session_id": "after", "cwd": str(worktree), "source": "clear", "previous_session_id": "lead1"}
+    rc, _ = run_hook("SessionStart", cleared, capsys, os_env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+    assert rc == 0 and query.read_session("claude-after") is None
+    # A linked record is never destroyed by a clear: it stays ended for its workstream, as interactively.
+    before = query.read_session("claude-lead1")
+    assert before is not None and before["state"] == "ended" and before["end_reason"] == "clear"
+    assert before["workstream_id"] == workstream_id
+
+
 def test_resuming_without_a_record_prints_context_instead_of_failing(
     worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

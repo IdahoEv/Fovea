@@ -356,7 +356,8 @@ def start_after_clear(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartRe
         # The cleared record still ends; a throwaway successor just gets no record of its own.
         end(old["id"], reason="clear", env=env, destroy_unlinked=False)
         latest = query.read_session(old["id"], env.state_root)
-        if latest is not None and not attention.open_entries(latest):
+        # A linked predecessor keeps its ended record, as in an interactive `/clear` that carries nothing.
+        if latest is not None and not latest.get("workstream_id") and not attention.open_entries(latest):
             destroy(old["id"], env=env)
         return StartResult(_unrecorded_stub(facts), False, False, ())
 
