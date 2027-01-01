@@ -83,6 +83,18 @@ def test_other_alert_causes_survive_a_dead_session(env: LifecycleEnv, worktree: 
     assert rec is not None and attention.open_entries(rec)
 
 
+def test_a_derived_alert_beside_a_dead_permission_keeps_the_record(env: LifecycleEnv, worktree: Path) -> None:
+    started(env, "capped", str(worktree))
+    attention.raise_session("claude-capped", cause="quota", request="quota", env=env)
+    attention.raise_session("claude-capped", cause="permission", request="Allow Bash?", env=env)
+    report = sweep.run(running_check=lambda r: session_lc.NOT_RUNNING, env=env)
+
+    assert [e["cause"] for e in report.cancelled] == ["permission"]
+    assert report.destroyed == []
+    rec = query.read_session("claude-capped")
+    assert rec is not None and [e["cause"] for e in attention.open_entries(rec)] == ["quota"]
+
+
 def test_a_removed_session_is_destroyed_even_with_an_open_alert(env: LifecycleEnv, worktree: Path) -> None:
     started(env, "gone", str(worktree))
     attention.raise_session("claude-gone", cause="question", request="Which DB?", env=env)

@@ -24,10 +24,12 @@ def _dead_permission(record: Record, state: str) -> bool:
     )
 
 
-def _cancel_dead_permissions(session_id: str, *, env: LifecycleEnv) -> list[dict[str, Any]]:
-    keep = tuple(cause for cause in attention.SESSION_CAUSES if cause != "permission")
+def _cancel_dead_permissions(record: Record, *, env: LifecycleEnv) -> list[dict[str, Any]]:
+    # Only `permission` can never be answered on a dead session; every other open cause,
+    # derived ones included, follows its own state and keeps its entry.
+    keep = tuple({str(e.get("cause")) for e in attention.open_entries(record) if e.get("cause") != "permission"})
     return attention.clear_session(
-        session_id, cleared_by="sweep", resolution="cancelled", env=env, keep=keep
+        str(record["id"]), cleared_by="sweep", resolution="cancelled", env=env, keep=keep
     )
 
 
@@ -52,7 +54,7 @@ def run(*, running_check: session_lc.RunningCheck, env: LifecycleEnv) -> SweepRe
         sid = str(rec["id"])
         state = running_check(rec)
         if _dead_permission(rec, state):
-            report.cancelled.extend(_cancel_dead_permissions(sid, env=env))
+            report.cancelled.extend(_cancel_dead_permissions(rec, env=env))
             rec = query.read_session(sid, env.state_root) or rec
         if attention.open_entries(rec) and state != session_lc.REMOVED:
             continue
