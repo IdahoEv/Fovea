@@ -197,6 +197,15 @@ def threads(config: Path) -> list[Thread] | None:
     return [Thread(str(r[0]), str(r[1] or ""), str(r[2] or ""), int(r[3] or 0), str(r[4] or "")) for r in rows]
 
 
+def worktree_native_ids(worktree: Path, config: Path) -> list[str]:
+    """Threads the user started in the worktree."""
+    return [
+        t.id
+        for t in threads(config) or []
+        if t.cwd and Path(t.cwd).resolve() == worktree and not rollout_parent(t.transcript_path)
+    ]
+
+
 def _lock_states(config: Path, prober: Prober) -> dict[str, str | None]:
     locks = config / LOCKS_DIR
     if not locks.is_dir():

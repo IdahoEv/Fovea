@@ -69,6 +69,8 @@ def _review_action(env: LifecycleEnv, worktree: Path, source: str, value: str, r
 
 
 def handle(args: argparse.Namespace) -> int:
+    if conflict := runtime.session_tool_conflict(args):
+        return runtime.fail(conflict)
     cwd = str(Path(args.dir).resolve())
     env = runtime.lifecycle_env(cwd)
     stage = STAGES.get(str(args.stage).upper(), "") if args.stage else ""
