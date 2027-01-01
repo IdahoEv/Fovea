@@ -8,8 +8,6 @@ from collections.abc import Collection
 from dataclasses import dataclass, replace
 from typing import Any
 
-REVIEW_LOOP = "review-loop"
-
 
 @dataclass(frozen=True)
 class Step:
@@ -24,6 +22,7 @@ class Step:
     ticket: int = 0
     ticket_prefix: str = ""
     defers: bool = False
+    reviews: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -84,33 +83,20 @@ def _walk(item: Any, step_id: str, frame: Step, progress: _Progress) -> list[Ste
 
 
 def _walk_loop(value: dict[str, Any], step_id: str, frame: Step, progress: _Progress) -> list[Step]:
-    if step_id in progress.exited:
-        return []
-    max_rounds = int(value["max_rounds"])
-    defers = any(k == "repair" and v["else"] == "defer" for k, v in map(_split, value["steps"]))
-    standard = _standard_review(value["steps"])
-    if standard is not None:
-        if step_id not in progress.done:
-            arg = {"review": standard[0], "max_rounds": max_rounds, **standard[1]}
-            # Its own loop, so a findings question can follow it.
-            return [replace(frame, id=step_id, kind=REVIEW_LOOP, arg=arg, defers=defers)]
-    else:
+    if step_id not in progress.exited:
+        max_rounds = int(value["max_rounds"])
+        defers = any(k == "repair" and v["else"] == "defer" for k, v in map(_split, value["steps"]))
+        reviews = tuple(dict.fromkeys(_reviews_in({"loop": value})))
         for number in range(1, max_rounds + 1):
-            inner = replace(frame, loop=step_id, round=number, max_rounds=max_rounds, defers=defers)
+            inner = replace(
+                frame, loop=step_id, round=number, max_rounds=max_rounds, defers=defers, reviews=reviews
+            )
             if found := _walk_list(value["steps"], f"{step_id}.r{number}.", inner, progress):
                 return found
     ask_id = f"{step_id}.ask"
     if step_id in progress.ask and ask_id not in progress.done:
         return [replace(frame, id=ask_id, kind="stop", arg="findings", loop="")]
     return []
-
-
-def _standard_review(steps: list[Any]) -> tuple[str, dict[str, str]] | None:
-    """The review name and repair rule of a plain review, triage, repair loop body."""
-    keys = [_split(s)[0] for s in steps]
-    if keys != ["review", "triage", "repair"]:
-        return None
-    return str(steps[0]["review"]), dict(steps[2]["repair"])
 
 
 def _reviews_in(item: Any) -> list[str]:

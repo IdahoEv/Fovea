@@ -121,7 +121,7 @@ def test_frontmatter_schema() -> None:
         assert meta.get("name") == name and meta.get("description"), name
         assert set(meta) <= {"name", "description", "user-invocable"}, f"{name}: unknown keys {set(meta)}"
     agent_names = {p.stem for p in AGENTS.glob("*.md")}
-    assert len(agent_names) == 14
+    assert len(agent_names) == 15
     for path in AGENTS.glob("*.md"):
         meta = frontmatter(path)
         assert meta.get("name") == path.stem, path
@@ -215,7 +215,7 @@ def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
         for path in PROMPTS.joinpath(folder).glob("*.md")
         for span in re.findall(r"`(/[^`\n]*)`", path.read_text(encoding="utf-8"))
     }
-    assert {"local-review-cycle", "open-pr", "github-review-comments", "land", "start"} <= named
+    assert {"open-pr", "land", "start"} <= named
     for name in sorted(named):
         assert name in REGISTRY, f"kickoff names /{name}, which is not a registered command"
         assert "opencode" in REGISTRY[name]["agents"], f"kickoff names /{name}, which OpenCode cannot run"
@@ -388,11 +388,11 @@ jq -r "$filter" "$STATE/$fixture"
 """
 
 
-def _pr(reviews: list[dict[str, Any]]) -> str:
+def _pr(reviews: list[dict[str, Any]], threads: list[dict[str, Any]] | None = None) -> str:
     import json
 
     pr = {"author": {"login": "me"}, "reviews": {"nodes": reviews}, "comments": {"nodes": []},
-          "reviewThreads": {"nodes": []}}
+          "reviewThreads": {"nodes": threads or []}}
     return json.dumps({"data": {"repository": {"pullRequest": pr}}})
 
 
@@ -418,6 +418,7 @@ def _fake_fovea(tmp_path: Path, providers: str, path: Path | None = None) -> Pat
 
 def _poll_with_review(
     tmp_path: Path, body: str, providers: str | None = None, author: str = "bot", gh_script: str = FAKE_GH,
+    threads: list[dict[str, Any]] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     gh = tmp_path / "gh"
     gh.write_text(gh_script, encoding="utf-8")
@@ -425,7 +426,7 @@ def _poll_with_review(
     _fake_fovea(tmp_path, providers if providers is not None else _providers_json("copilot", "coderabbit"))
     (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
     review = {"author": {"login": author}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
-    (tmp_path / "review.json").write_text(_pr([review]), encoding="utf-8")
+    (tmp_path / "review.json").write_text(_pr([review], threads), encoding="utf-8")
     script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
     env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
            "STATE": str(tmp_path), "POLL_INTERVAL": "0", "POLL_TIMEOUT": "5"}
@@ -543,6 +544,26 @@ def test_review_poll_escapes_provider_patterns_before_inserting_them_in_jq(tmp_p
     unavailable = tmp_path / "unavailable"
     unavailable.mkdir()
     assert _poll_with_review(unavailable, 'quota "exceeded"', providers=custom).returncode == 4
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+@pytest.mark.parametrize(("last_comment", "exit_code"), [
+    ("Fixed.\n\n_🤖 Claude-generated comment_", 3),
+    ("Please rename this.", 0),
+    ("> _🤖 Claude-generated comment_\n\nStill broken.", 0),
+])
+def test_review_poll_ignores_a_thread_the_agent_has_answered(
+    tmp_path: Path, last_comment: str, exit_code: int
+) -> None:
+    thread = {
+        "isResolved": False,
+        "comments": {"nodes": [{"author": {"login": "me"}, "createdAt": "2025-12-31T00:00:00Z"}]},
+        "latest": {"nodes": [{"body": last_comment}]},
+    }
+
+    res = _poll_with_review(tmp_path, "LGTM", threads=[thread])
+
+    assert res.returncode == exit_code, res.stdout + res.stderr
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
@@ -824,16 +845,19 @@ def test_script_audit_scans_every_shipped_asset_folder(tmp_path: Path) -> None:
     assert offenders == ["assets/data/commands.yaml:3: data-helper.sh"]
 
 
-def test_unattended_review_step_handles_first_review_poll_exits() -> None:
-    text = (PROMPTS / "steps" / "review-github-unattended.md").read_text(encoding="utf-8")
+def test_github_review_step_handles_every_poll_exit() -> None:
+    text = (PROMPTS / "steps" / "review-github.md").read_text(encoding="utf-8")
     assert "${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.sh" in text
-    assert "unattended stop procedure" in text
     exits = {line.strip().split("**")[1]: line for line in text.splitlines() if line.strip().startswith("- **")}
-    assert "run `/github-review-comments automatically`" in exits["0"]
-    assert "`fovea phase --review G" not in text
-    assert "stop" in exits["3"].lower()
-    assert '"reviewer sign-off"' in exits["3"]
-    assert "unattended stop procedure records the round accepted" in exits["3"]
-    assert "stop and report" in exits["any other exit"].lower()
+    assert "review activity" in exits["0"]
+    assert "sign-off" in exits["3"] and "--review G next" in exits["3"]
+    assert "--attn" in exits["any other exit"] and "ask" in exits["any other exit"]
     assert "Then print" not in text and "Do not merge" not in text
     assert "github-review-repair-agent" not in text
+
+
+def test_triage_agent_never_writes_outside_the_worktree() -> None:
+    text = (ROOT / "agents" / "review-triage-agent.md").read_text(encoding="utf-8")
+    assert "Never commit, push" in text and "write to GitHub" in text
+    for severity in ("critical", "major", "minor"):
+        assert f"`{severity}`" in text

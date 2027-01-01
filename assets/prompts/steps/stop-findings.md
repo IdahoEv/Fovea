@@ -1,1 +1,1 @@
-The review loop reached its last round with significant findings left. Run `fovea phase --attn --cause question --request "<the remaining findings>; fix, defer or stop?" --session $session`, then ask and act on the answer.
+The review loop ended with significant findings left. Run `fovea phase --attn --cause question --request "<the remaining findings>; fix, defer or stop?" --session $session`, then ask and act on the answer.

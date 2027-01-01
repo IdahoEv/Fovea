@@ -1,0 +1,176 @@
+"""Review-loop step text: leaving a loop, accepting a round, and what each agent launch carries."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from fovea.record import paths
+from test_next_command import PARALLEL, Next, make_ws, reach, reach_github_review, user_config
+
+GITHUB_OPEN = "reviews:\n  github:\n    trigger: open\n"
+GITHUB_LOOP = (
+    "cycles:\n  default:\n    - loop:\n        max_rounds: 2\n        steps:\n"
+    "          - review: github\n          - triage\n          - repair: {auto: all, else: ask}\n"
+)
+
+
+@pytest.fixture
+def next_(state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]) -> Next:
+    make_ws(worktree)
+    return Next(worktree, capsys)
+
+
+def test_a_mixed_loop_keeps_reviewing_locally_when_no_github_review_will_come(next_: Next) -> None:
+    user_config(GITHUB_OPEN + PARALLEL)
+
+    next_()
+    for step_id in ("1.r1.1.1", "1.r1.1.2"):
+        next_("--done", step_id)
+    repair = next_("--done", "1.r1.2")
+
+    assert "if this round changed no code, and not otherwise." in repair
+    assert "no new GitHub review will come" not in repair
+
+    later = next_("--done", "1.r1.3")
+
+    assert "No new GitHub review will come" in later and "skip steps 2 and 3" in later
+
+
+def test_a_github_loop_leaves_when_no_review_will_come(next_: Next) -> None:
+    user_config(GITHUB_OPEN + GITHUB_LOOP)
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert "or if no new GitHub review will come" in repair
+    assert "pushed code that no review will see" in repair
+    assert "do not run `fovea request-review`" in repair.lower()
+
+
+def test_a_failed_push_stops_the_github_step(next_: Next) -> None:
+    user_config(GITHUB_LOOP)
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert "--request \"Push failed: <error>\"" in repair and "stop without `--done`" in repair
+
+
+def test_sign_off_in_a_loop_is_accepted_only_when_the_loop_ends(next_: Next) -> None:
+    out = reach_github_review(next_)
+
+    assert "fovea phase --review G next" in out
+    assert "fovea phase --review G ok" not in out
+
+
+def test_two_github_reviews_push_and_post_once(next_: Next) -> None:
+    user_config(
+        "reviews:\n  second:\n    source: github\n"
+        "cycles:\n  default:\n    - loop:\n        max_rounds: 1\n        steps:\n"
+        "          - parallel:\n              - review: github\n              - review: second\n"
+        "          - triage\n          - repair: {auto: all, else: ask}\n"
+    )
+
+    repair = reach(next_, "1.r1.1.1", "1.r1.1.2", "1.r1.2")
+
+    assert repair.count("1. Push.") == 1 and "`github`, `second`" in repair
+
+
+def test_repair_carries_the_whole_agent_kickoff(next_: Next) -> None:
+    user_config("reviews:\n  github:\n    reviewer: copilot\n" + PARALLEL)
+
+    next_()
+    for step_id in ("1.r1.1.1", "1.r1.1.2"):
+        next_("--done", step_id)
+    triage = next_()
+    repair = next_("--done", "1.r1.2")
+
+    for text, mode in ((triage, "triage"), (repair, "repair")):
+        for line in (f"Mode: {mode}", "BASE: ", "Findings: ", "Ledger: ", "Bots: copilot"):
+            assert line in text
+
+
+def test_reset_drops_the_previous_review_ledgers(next_: Next) -> None:
+    next_()
+    state = paths.worktree_state_dir(next_.worktree)
+    folder = state / paths.review_dir_name("4")
+    folder.mkdir(parents=True)
+    (folder / "ledger.md").write_text("old", encoding="utf-8")
+    (state / "review-report.json").write_text("{}", encoding="utf-8")
+
+    next_()
+    assert (folder / "ledger.md").exists()
+    next_("--reset")
+
+    assert not folder.exists()
+    assert (state / "review-report.json").exists()
+
+
+def test_sign_off_outside_a_loop_is_accepted_at_once(next_: Next) -> None:
+    user_config("cycles:\n  default:\n    - review: github\n")
+
+    assert "fovea phase --review G ok --session claude-n1" in next_()
+
+
+LOCAL_LOOP = GITHUB_LOOP.replace("review: github", "review: local")
+
+
+def test_the_full_suite_passes_before_the_local_round_is_accepted(next_: Next) -> None:
+    user_config(LOCAL_LOOP)
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert repair.index("full test suite") < repair.index("--review L ok")
+    assert "Fix and commit any new failure" in repair
+
+
+def test_a_failed_reviewer_is_not_an_empty_result(next_: Next) -> None:
+    user_config(LOCAL_LOOP)
+
+    assert "failed or timed out" in next_()
+
+
+def test_an_unsound_design_is_not_skipped_for_want_of_findings(next_: Next) -> None:
+    user_config(LOCAL_LOOP)
+
+    assert "no findings file has a finding or `DESIGN: unsound`" in reach(next_, "1.r1.1")
+
+
+def test_deferred_findings_are_marked_before_actions_are_planned(next_: Next) -> None:
+    user_config(GITHUB_LOOP.replace("else: ask", "else: defer"))
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert "mark them `deferred` before it plans GitHub actions" in repair
+
+
+def test_the_github_summary_counts_this_round_only(next_: Next) -> None:
+    user_config(GITHUB_LOOP)
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert "/r1-*.md" in repair.split("--review-summary G")[0].split("3. Record")[1]
+
+
+def test_a_human_review_saves_its_findings_for_triage(next_: Next) -> None:
+    user_config("reviews:\n  owner:\n    source: human\n" + GITHUB_LOOP.replace("review: github", "review: owner"))
+
+    assert "/review-1/r1-owner.md" in next_()
+
+
+def test_a_failed_review_request_stops_the_github_step(next_: Next) -> None:
+    user_config(GITHUB_LOOP)
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert "If `fovea request-review` fails" in repair and "do not run `--done`" in repair
+
+
+def test_every_deferred_finding_is_filed(next_: Next) -> None:
+    user_config(LOCAL_LOOP)
+
+    triage = reach(next_, "1.r1.1")
+    repair = next_("--done", "1.r1.2")
+
+    assert "File each finding it marks `deferred`" in triage
+    assert "file each deferred one" in repair

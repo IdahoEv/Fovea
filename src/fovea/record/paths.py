@@ -101,6 +101,11 @@ def worktree_state_dir(worktree: str | Path, root: Path | None = None) -> Path:
     return (root or state_root()) / "worktrees" / worktree_digest(worktree)
 
 
+def review_dir_name(key: str) -> str:
+    """The folder in a worktree state dir holding one review loop's findings and ledger."""
+    return f"review-{key}"
+
+
 def clear_worktree_state(worktree: str | Path, root: Path | None = None) -> None:
     """Remove per-worktree scratch state when its worktree is removed or a path is reused."""
     target = worktree_state_dir(worktree, root)
@@ -152,6 +157,11 @@ def find_worktree_root(start: str | Path) -> Path | None:
         if (candidate / ".git").exists():
             return candidate
     return None
+
+
+def in_worktree(cwd: str | Path, worktree: Path) -> bool:
+    """Whether `worktree` is the innermost one holding `cwd`, so a nested worktree's sessions stay its own."""
+    return find_worktree_root(cwd) == worktree.resolve()
 
 
 def git_dir(worktree: str | Path) -> Path | None:

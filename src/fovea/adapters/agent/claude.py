@@ -83,6 +83,18 @@ def parked_sessions(files: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]
     return found
 
 
+def worktree_native_ids(in_worktree: Callable[[str], bool], env: Mapping[str, str] | None = None) -> list[str]:
+    """Sessions of live Claude processes working in the worktree."""
+    return [
+        str(d["sessionId"])
+        for d in process_files(env)
+        if d.get("sessionId")
+        and isinstance(d.get("cwd"), str)
+        and in_worktree(d["cwd"])
+        and pid_alive(d["pid"])
+    ]
+
+
 def process_for_session(native_id: str, env: Mapping[str, str] | None = None) -> tuple[int, str] | None:
     for data in session_files(process_files(env), native_id):
         return int(data["pid"]), str(data.get("procStart", ""))

@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 from collections.abc import Iterable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -72,6 +73,7 @@ def settings_for(
 
 class ClaudeProbe:
     tool = "claude"
+    unknown_may_be_live = True
     can_schedule_shutdown = True
 
     def __init__(self) -> None:
@@ -90,6 +92,13 @@ class ClaudeProbe:
 
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return None
+
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
+        return claude.worktree_native_ids(partial(paths.in_worktree, worktree=worktree))
+
+    def hidden_native_ids(self) -> set[str]:
+        files = claude.process_files()
+        return claude.spare_native_ids(files) | set(claude.parked_sessions(files))
 
     def running_state(self, record: Record, caller_native_id: str = "") -> str:
         if caller_native_id and record.get("native_id") == caller_native_id:
@@ -122,6 +131,7 @@ class ClaudeProbe:
 
 class OpenCodeProbe:
     tool = "opencode"
+    unknown_may_be_live = True
     can_schedule_shutdown = False
 
     def __init__(self, expected: Iterable[Record] = ()) -> None:
@@ -157,6 +167,12 @@ class OpenCodeProbe:
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return opencode.listed_native_ids(cwd)
 
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
+        return opencode.worktree_native_ids(worktree, partial(paths.in_worktree, worktree=worktree))
+
+    def hidden_native_ids(self) -> set[str]:
+        return set()
+
     def running_state(self, record: Record, caller_native_id: str = "") -> str:
         return opencode.running_state(
             str(record.get("native_id", "")),
@@ -177,6 +193,8 @@ class OpenCodeProbe:
 
 class CodexProbe:
     tool = "codex"
+    # A live thread holds its writer lock, so one with no lock file is a past thread.
+    unknown_may_be_live = False
     can_schedule_shutdown = False
 
     def __init__(self, locks: AgentLocks | None = None) -> None:
@@ -188,6 +206,12 @@ class CodexProbe:
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         # Codex keeps every past thread; guessing the caller from a directory's history would mislink.
         return None
+
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
+        return codex.worktree_native_ids(partial(paths.in_worktree, worktree=worktree), codex.config_dir())
+
+    def hidden_native_ids(self) -> set[str]:
+        return set()
 
     def running_state(self, record: Record, caller_native_id: str = "") -> str:
         native = str(record.get("native_id", ""))
@@ -206,6 +230,7 @@ class CodexProbe:
 
 class AgyProbe:
     tool = "agy"
+    unknown_may_be_live = True
     can_schedule_shutdown = False
 
     def __init__(self) -> None:
@@ -224,6 +249,12 @@ class AgyProbe:
 
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return agy.listed_native_ids(cwd)
+
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
+        return agy.worktree_native_ids(partial(paths.in_worktree, worktree=worktree))
+
+    def hidden_native_ids(self) -> set[str]:
+        return set()
 
     def running_state(self, record: Record, caller_native_id: str = "") -> str:
         native = str(record.get("native_id", ""))
@@ -286,8 +317,10 @@ def running_check(
     return check
 
 
-def add_session_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--session", default="", help="Calling session ID (<tool>-<native_id>)")
+def add_session_args(
+    parser: argparse.ArgumentParser, session_help: str = "Calling session ID (<tool>-<native_id>)",
+) -> None:
+    parser.add_argument("--session", default="", help=session_help)
     parser.add_argument("--tool", default="", choices=["", *KNOWN_TOOLS], help="Calling agent tool")
     parser.add_argument("--dir", default=".", help="Working directory (default: current)")
 
@@ -298,25 +331,54 @@ def calling_tool(args: SessionArgs) -> str:
     return str(args.tool or detect.calling_tool(os.environ))
 
 
+def session_tool_conflict(args: SessionArgs) -> str:
+    """Why `--session` and `--tool` can't both be meant, or "" when they agree."""
+    prefix = str(args.session).partition("-")[0]
+    if not args.session or not args.tool or prefix == args.tool:
+        return ""
+    return (
+        f"--session {args.session} is a {prefix} session but --tool is {args.tool}; "
+        "--session names the calling (new) session, not the lead being replaced"
+    )
+
+
+def process_of(tool: str, native: str, locks: AgentLocks | None) -> tuple[int, str] | None:
+    if not native:
+        return None
+    if tool == "claude":
+        return claude.process_for_session(native)
+    if tool != "codex":
+        return None
+    live = (locks or AgentLocks()).codex().get(native)
+    return (live.pid, claude.process_start(live.pid)) if live and live.pid else None
+
+
+def no_probe() -> session_lc.CallingSessionError:
+    return session_lc.CallingSessionError(
+        "cannot tell which agent is calling; pass --tool claude|opencode|codex|agy, "
+        "or --session <tool>-<native_id> naming the calling session"
+    )
+
+
+def calling_native_id(args: SessionArgs) -> str:
+    """The calling session's native ID from `--session` or its environment; "" when neither names it."""
+    if args.session:
+        return str(args.session).partition("-")[2]
+    probe = probe_for(calling_tool(args))
+    return probe.env_native_id() if probe is not None else ""
+
+
 def resolve_session(
     args: SessionArgs, env: LifecycleEnv, locks: AgentLocks | None = None
 ) -> session_lc.Resolution:
+    if conflict := session_tool_conflict(args):
+        raise session_lc.CallingSessionError(conflict)
     tool = calling_tool(args)
     probe = probe_for(tool)
     if probe is None:
-        raise session_lc.CallingSessionError(
-            "cannot tell which agent is calling; pass --session <tool>-<native_id> or --tool claude|opencode|codex|agy"
-        )
+        raise no_probe()
     cwd = str(Path(args.dir).resolve())
-    process: tuple[int, str] | None = None
-    if tool == "claude":
-        native = str(args.session).partition("-")[2] if args.session else claude.env_native_id()
-        process = claude.process_for_session(native) if native else None
-    elif tool == "codex":
-        native = str(args.session).partition("-")[2] if args.session else codex.env_native_id()
-        live = (locks or AgentLocks()).codex().get(native) if native else None
-        started = claude.process_start(live.pid) if live and live.pid else ""
-        process = (live.pid, started) if live and live.pid else None
+    process = process_of(tool, calling_native_id(args), locks)
     resolution = session_lc.resolve_calling(
         cwd=cwd, probe=probe, env=env, explicit_id=str(args.session or ""), process=process
     )
