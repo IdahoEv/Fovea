@@ -27,7 +27,7 @@ Also fixed a smoke isolation leak found on re-run: `scripts/smoke` did not set `
 | Clone, `uv tool install -e`, `hosts.tower` | Pass: `hosts.tower` added, `fovea refresh` reports `tower: read`, tower sessions listed | Pass: clone and install at `ff72eeb` |
 | Old mods and wrappers gone, `fovea install` clean | Pass: wrappers already removed while dogfooding; a second install left the manifest unchanged | Pass: old files moved to `~/fovea-cutover-backup/`; second install left the manifest unchanged |
 | 19 ADR-0011 helpers absent; `config validate`, `snapshot`, `list` work without `~/.local/bin` | Pass | Pass |
-| Fovea-launched Codex session: record and `jump` | Pass: `fovea discuss --launcher codex-herdr`, panel click attached | **Fail**: `no Herdr window at ~/.config/herdr-app/herdr-app.sock` |
+| Fovea-launched Codex session: record and `jump` | Pass: `fovea discuss --launcher codex-herdr`, panel click attached | **Fail**: `no Herdr window at ~/.config/herdr-app/herdr-app.sock`, from `hc exec` and from a tower terminal shown on the Mac |
 | Fovea-launched agy session: record and `jump` | Pass | **Fail**, same cause |
 | Hand-started Codex and agy: record and `jump` from the Mac | — | Pass: `hc attach tower/t16` and `tower/t17`, panel click showed each |
 
