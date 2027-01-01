@@ -13,6 +13,7 @@ from fovea.adapters.worktree import git
 from fovea.commands import review_bots, runtime
 from fovea.install import assets
 from fovea.install import opencode as oc
+from fovea.lifecycle import handoff as handoff_lc
 from fovea.lifecycle import lead
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
@@ -154,6 +155,10 @@ def handle(args: argparse.Namespace) -> int:
     record = result.record
     tool = str(record.get("tool", ""))
     out: list[str] = [f"session_id: {record['id']}", *result.messages]
+    if name == "kickoff" and (accepted := handoff_lc.accept(str(record["id"]), env=env)):
+        record = query.read_session(str(record["id"]), env.state_root) or record
+        out[1] = session_lc.role_line(record)
+        out.append(accepted)
 
     worktree = runtime.worktree_of(directory)
     if name in DELIVERY_COMMANDS and not record.get("workstream_id") and worktree is not None:

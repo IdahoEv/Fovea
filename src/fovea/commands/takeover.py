@@ -37,13 +37,16 @@ def _workstream(worktree: Path, env: LifecycleEnv) -> dict[str, Any]:
     return record
 
 
-def kickoff_text(record: dict[str, Any], worktree: Path, replaced: list[dict[str, Any]]) -> str:
+def kickoff_text(
+    record: dict[str, Any], worktree: Path, replaced: list[dict[str, Any]], *, fovea_command: str = "fovea",
+) -> str:
     tickets = ", ".join(f"{t.get('provider')}#{t.get('id')}" for t in record.get("tickets", [])) or "none"
     lines = [
         f"You are taking over as lead of workstream {record['id']} ({record.get('slug', '')}).",
         "",
-        "1. Run `fovea prompt kickoff` and follow what it prints.",
+        f"1. Run `{fovea_command} prompt kickoff` and follow what it prints.",
         "2. Read the previous lead's transcript (below) and the branch history before changing anything.",
+        f"3. Run `{fovea_command} next` to get the current step of the ticket cycle, and continue from there.",
         "",
         f"Worktree: {worktree}",
         f"Branch: {record.get('branch', '')}",

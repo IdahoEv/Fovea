@@ -45,6 +45,7 @@ Subagents on Claude Code and OpenCode cannot prompt the user directly. When a su
 | `/local-review-cycle` | `subagent`, `nested-subagent` | `parallel-subagents`, `ask-user`, `phase-display` | `claude`, `opencode` (B3, B5) | `codex`, `agy` |
 | `/open-pr` | — | `background-wait`, `session-launch`, `phase-display` | `claude`, `opencode` | `codex`, `agy` |
 | `/github-review-comments` | `subagent` (Automatic mode) | `ask-user`, `background-wait`, `phase-display` | `claude`, `opencode` | `codex`, `agy` |
+| `/handoff` | — | `session-launch` | `claude`, `opencode` | `codex`, `agy` |
 | `/merge` | — | — | `claude`, `opencode` | `codex`, `agy` |
 | `/sync` | — | — | `claude`, `opencode` | `codex`, `agy` |
 | `/finalize`, `/land` | — | `session-close`, `phase-display`, `ask-user` | `claude`, `opencode` (B4, B8) | `codex`, `agy` |

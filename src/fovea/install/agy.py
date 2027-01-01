@@ -13,9 +13,11 @@ BACKEND = "agy"
 ROUTINE_FOVEA_COMMANDS: tuple[str, ...] = (
     "config",
     "phase",
+    "next",
     "session",
     "dismiss",
     "takeover",
+    "handoff",
     "rename",
     "summary",
     "template",

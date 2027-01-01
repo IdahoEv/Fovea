@@ -153,7 +153,7 @@ def test_no_bot_name_or_login_is_hardcoded_outside_providers() -> None:
         ROOT / "src" / "fovea" / "commands" / "review_state.py",
         ROOT / "src" / "fovea" / "ui" / "review_rounds.py",
         ROOT / "src" / "fovea" / "adapters" / "forge" / "github_pr.py",
-        ROOT / "assets" / "prompts" / "kickoff" / "sequence.md",
+        ROOT / "assets" / "prompts" / "steps" / "review-github.md",
     ]
     offenders = [
         str(path.relative_to(ROOT))

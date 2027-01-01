@@ -42,4 +42,4 @@ A push or `gh` failure stops: report the error and how to fix it (for example `g
 
 ### 4. Relay
 
-Print the PR URL and whether it was created or updated, and which review was requested. Then follow the kickoff's sequence (usually `/github-review-comments`).
+Print the PR URL and whether it was created or updated, and which review was requested. After a stalled chain's `--draft`, stop. In a ticket cycle's `open-pr` step, run its `fovea next --done` command; outside a cycle, follow with `/github-review-comments`.

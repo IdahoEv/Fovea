@@ -25,7 +25,7 @@ FEATURES: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" /
 M1A_BASIC = {
     "governor", "pick", "groom", "start", "implement", "discuss", "talk", "local-review-cycle", "open-pr",
     "github-review-comments", "sync", "merge", "finalize", "land", "remind",
-    "walkthrough",
+    "walkthrough", "handoff",
 }
 CLAUDE_ONLY = {"project-review", "project-review-apply", "prompt-audit"}
 PROCEDURE = {
@@ -125,8 +125,10 @@ def test_frontmatter_schema() -> None:
     for path in AGENTS.glob("*.md"):
         meta = frontmatter(path)
         assert meta.get("name") == path.stem, path
-        for key in ("description", "tools", "model"):
+        for key in ("description", "tools"):
             assert meta.get(key), f"{path.stem}: missing {key}"
+        # Lenses run on the implementing session's model unless a runner names another.
+        assert bool(meta.get("model")) != ("-lens-" in path.stem), f"{path.stem}: model pin"
         assert set(meta) <= {"name", "description", "tools", "model", "skills", "use_when", "color"}, path.stem
         if path.stem.startswith(("pr-lens-", "project-lens-")):
             assert meta.get("use_when"), f"{path.stem}: lenses need use_when"
@@ -209,7 +211,8 @@ def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
 def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
     named = {
         span.strip("/").split()[0]
-        for path in PROMPTS.joinpath("kickoff").glob("*.md")
+        for folder in ("kickoff", "steps")
+        for path in PROMPTS.joinpath(folder).glob("*.md")
         for span in re.findall(r"`(/[^`\n]*)`", path.read_text(encoding="utf-8"))
     }
     assert {"local-review-cycle", "open-pr", "github-review-comments", "land", "start"} <= named
@@ -821,8 +824,8 @@ def test_script_audit_scans_every_shipped_asset_folder(tmp_path: Path) -> None:
     assert offenders == ["assets/data/commands.yaml:3: data-helper.sh"]
 
 
-def test_unattended_kickoff_handles_first_review_poll_exits() -> None:
-    text = (PROMPTS / "kickoff" / "unattended.md").read_text(encoding="utf-8")
+def test_unattended_review_step_handles_first_review_poll_exits() -> None:
+    text = (PROMPTS / "steps" / "review-github-unattended.md").read_text(encoding="utf-8")
     assert "${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.sh" in text
     assert "unattended stop procedure" in text
     exits = {line.strip().split("**")[1]: line for line in text.splitlines() if line.strip().startswith("- **")}

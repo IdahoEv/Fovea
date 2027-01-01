@@ -113,7 +113,6 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^review\.independent$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^warnings\.dismissed_checks$"), _layers("P"), "dismissed_checks"),
     KeySpec(re.compile(r"^merge\.conditions\.(checks|approval|clean)\.required$"), _layers("URPW"), "bool"),
-    KeySpec(re.compile(r"^workflow\.plan_approval$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^workflow\.user_merges$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^workflow\.design_gate$"), _layers("URPW"), "str"),
     KeySpec(re.compile(r"^workflow\.attempt_limit$"), _layers("URPW"), "int_ge_1"),
