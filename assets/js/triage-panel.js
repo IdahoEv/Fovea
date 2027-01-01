@@ -90,6 +90,7 @@ export class TriagePanel {
     this.notice = null;
     this.detail = null;
     this.filter = { group: "", project: "", host: "" };
+    this.hostLabel = "";
     this.reading = null;
     this.readDeadline = 0;
     this.abandonRead = null;
@@ -138,6 +139,7 @@ export class TriagePanel {
     if (asked !== this.reads) return;
     this.data = data ?? this.data;
     this.error = error;
+    this.rememberHost();
   }
 
   async toggleShowHidden() {
@@ -181,10 +183,16 @@ export class TriagePanel {
     // Hosts are chosen by ID, because a host's name can change between reads.
     const values = name === "group" ? GROUPS : ["", ...(name === "host" ? choices.map((h) => h.id) : choices)];
     this.filter[name] = next(values, this.filter[name]);
+    this.rememberHost();
+  }
+
+  // A filtered host with no rows left drops out of the list but still needs its name.
+  rememberHost() {
+    this.hostLabel = this.data?.hosts.find((h) => h.id === this.filter.host)?.name ?? this.hostLabel;
   }
 
   hostName() {
-    return this.data?.hosts.find((h) => h.id === this.filter.host)?.name ?? this.filter.host;
+    return this.filter.host && this.hostLabel;
   }
 
   // `{terminal}` to focus, `{argv, folder, machine?, name, space}` to open, `{}` with a notice to read, or null when a later

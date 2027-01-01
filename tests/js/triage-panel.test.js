@@ -615,6 +615,20 @@ test("a host filter survives the host changing its name, and is labelled by the 
   assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
 });
 
+test("a filtered host with no rows left keeps its name in the label", async () => {
+  const replies = [
+    ok({ ...payload(entry("a")), hosts: [{ id: "h1", name: "laptop" }] }),
+    ok({ ...payload(), hosts: [] }),
+  ];
+  const panel = new TriagePanel(async () => replies.shift());
+  await panel.read();
+  panel.cycle("host");
+  await panel.read();
+  assert.equal(panel.hostName(), "laptop");
+  panel.cycle("host");
+  assert.equal(panel.hostName(), "");
+});
+
 test("session-less alerts of different workstreams on one host are told apart", () => {
   const alert = (detail_id) => ({ host: "h1", session_id: "", detail_id });
   assert.notEqual(alertKey(alert("ws-a")), alertKey(alert("ws-b")));
