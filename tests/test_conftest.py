@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import subprocess
@@ -51,6 +52,21 @@ def test_run_cli_bounds_a_hung_call(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     monkeypatch.setattr(conftest.cli, "main", hung_main)
     with pytest.raises(subprocess.TimeoutExpired):
         conftest.run_cli(["sync"], cwd=tmp_path, env={}, timeout=0.5)
+
+
+def test_run_cli_timeout_leaves_later_streams_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An abandoned worker waking after the timeout must not clobber a later test's streams."""
+    def slow_main(argv: list[str]) -> int:
+        time.sleep(0.3)
+        return 0
+
+    monkeypatch.setattr(conftest.cli, "main", slow_main)
+    with pytest.raises(subprocess.TimeoutExpired):
+        conftest.run_cli(["sync"], cwd=tmp_path, env={}, timeout=0.05)
+    later = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", later)
+    time.sleep(0.5)  # let the abandoned worker wake and try to restore its redirect
+    assert sys.stdout is later
 
 
 def test_real_git_dir_is_remembered_once_path_is_edited(monkeypatch: pytest.MonkeyPatch) -> None:

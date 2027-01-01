@@ -12,7 +12,6 @@ import sys
 import tempfile
 import threading
 from collections.abc import Iterator, Mapping
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -79,20 +78,29 @@ def run_cli(
     done: dict[str, object] = {}
 
     def call() -> None:
+        # Swap by hand and restore only while the streams are still ours: an abandoned worker
+        # waking after a timeout must not clobber whatever a later test has installed.
+        saved_out, saved_err = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = out, err
         try:
-            with redirect_stdout(out), redirect_stderr(err):
+            try:
                 code: object = cli.main(argv)
-            done["code"] = 0 if code is None else int(code)
-        except SystemExit as exc:  # argparse usage errors exit before main can return
-            if exc.code is None:
-                done["code"] = 0
-            elif isinstance(exc.code, int):
-                done["code"] = exc.code
-            else:
-                err.write(f"{exc.code}\n")  # an uncaught exit message goes to stderr in a spawned run
-                done["code"] = 1
-        except Exception as exc:  # re-raised below, so a failing call keeps its traceback
-            done["exc"] = exc
+            except SystemExit as exc:  # argparse usage errors exit before main can return
+                code = exc.code
+            except Exception as exc:  # re-raised below, so a failing call keeps its traceback
+                done["exc"] = exc
+                return
+        finally:
+            if sys.stdout is out:
+                sys.stdout = saved_out
+            if sys.stderr is err:
+                sys.stderr = saved_err
+        if code is None:
+            code = 0
+        elif not isinstance(code, int):
+            err.write(f"{code}\n")  # an uncaught exit message goes to stderr in a spawned run
+            code = 1
+        done["code"] = code
 
     # Env and cwd stay patched on the calling side so a timeout unwinds them; the interpreter's
     # stdout swap cannot, so restore it by hand if the thread outlives the call.
