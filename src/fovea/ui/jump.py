@@ -24,6 +24,8 @@ class Target:
     # A new terminal that shows the running session without starting a second copy.
     argv: tuple[str, ...] = ()
     folder: str = ""
+    # Where `argv` runs when that is another host.
+    machine: str = ""
 
     def to_dict(self) -> dict[str, str]:
         return asdict(self)
@@ -110,10 +112,14 @@ def resolve(
             command = f"cd {shlex.quote(cwd)} && {command}"
     command = _on(machine, command)
     argv: tuple[str, ...] = ()
-    if not (machine or stale or found.get("ambiguous")):
+    if not (stale or found.get("ambiguous")):
         argv = _view_of(session, job, running)
-    folder = cwd if argv and Path(cwd).is_dir() else ""
-    return Target(sid, reason=reason, command=command, warning=warning, argv=argv, folder=folder)
+    # Another host's folders can't be checked from here.
+    folder = cwd if argv and (machine or Path(cwd).is_dir()) else ""
+    return Target(
+        sid, reason=reason, command=command, warning=warning, argv=argv, folder=folder,
+        machine=machine if argv else "",
+    )
 
 
 def _view_of(session: Mapping[str, Any], job: str, running: str) -> tuple[str, ...]:

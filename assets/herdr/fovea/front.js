@@ -1,12 +1,12 @@
 // Puts a jump's target in front of the user.
 import { panes, run, spaces } from "herdr";
 
-// A new tab in this computer's space of that name, made with it if there is none.
-function openTab({ argv, folder, name, space }) {
+// A new tab in that machine's space of that name, made with it if there is none.
+function openTab({ argv, folder, name, space, machine = "" }) {
   const tab = { argv, ...(folder ? { folder } : {}) };
-  const found = spaces().find((s) => s.name === space && !s.machine);
+  const found = spaces().find((s) => s.name === space && (s.machine || "") === machine);
   if (found) run("tab.new", { space: found.id, name, ...tab });
-  else run("space.new", { name: space, tab: name, machine: "", ...tab });
+  else run("space.new", { name: space, tab: name, machine, ...tab });
 }
 
 // A terminal without a pane, such as a sub-agent, can only be peeked at.

@@ -376,13 +376,24 @@ def test_an_opencode_session_without_a_pane_opens_on_the_shared_server(tmp_path:
 
 @pytest.mark.parametrize(("join", "options"), [
     ({"terminal": "t3"}, {}),
-    ({"job": "j7"}, {"machine": "tower"}),
+    ({"ambiguous": "several terminals match this session"}, {"machine": "tower"}),
+    ({"job": "j7"}, {"machine": "tower", "stale": "tower is unreachable"}),
     ({"ambiguous": "several terminals report this session"}, {}),
     (None, {"stale": "old report"}),
     (None, {"running": "removed"}),
 ])
 def test_nothing_is_opened_when_a_second_copy_or_wrong_host_could_result(join: Any, options: dict[str, Any]) -> None:
     assert jump.resolve({**session("a"), "tool": "opencode"}, join, resume=resume, **options).argv == ()
+
+
+@pytest.mark.parametrize(("tool", "join", "argv"), [
+    ("claude", {"job": "j7"}, ("claude", "attach", "j7")),
+    ("opencode", None, ("opencode", "--session", "a")),
+])
+def test_a_viewable_session_on_another_host_opens_there(tool: str, join: Any, argv: tuple[str, ...]) -> None:
+    found = jump.resolve({**session("a"), "tool": tool}, join, resume=resume, machine="tower")
+
+    assert (found.argv, found.machine, found.folder) == (argv, "tower", "/w/repo")
 
 
 def test_an_agent_that_would_have_to_resume_is_not_opened() -> None:

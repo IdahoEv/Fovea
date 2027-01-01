@@ -178,7 +178,7 @@ export class TriagePanel {
     this.filter[name] = next(values, this.filter[name]);
   }
 
-  // `{terminal}` to focus, `{argv, folder, name, space}` to open, `{}` with a notice to read, or null when a later
+  // `{terminal}` to focus, `{argv, folder, machine?, name, space}` to open, `{}` with a notice to read, or null when a later
   // click took over.
   async jump(entry) {
     // A remote check is slow; an earlier click must not take focus from a later one.
@@ -192,12 +192,12 @@ export class TriagePanel {
     try {
       const target = JSON.parse(await this.fovea(["jump", id, "--host", entry.host, "--json"]));
       if (asked !== this.jumps) return null;
-      const { terminal, argv, folder } = target;
+      const { terminal, argv, folder, machine } = target;
       if (!terminal && !argv?.length) return note([target.reason, target.warning, target.command].filter(Boolean));
       this.notice = null;
       if (terminal) return { terminal };
       const space = ["Fovea", entry.project?.split("/").pop()].filter(Boolean).join(" ");
-      return { argv, folder, name: entry.name, space };
+      return { argv, folder, ...(machine ? { machine } : {}), name: entry.name, space };
     } catch (e) {
       return asked === this.jumps ? note([String(e.message ?? e)]) : null;
     }

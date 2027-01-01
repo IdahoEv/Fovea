@@ -209,6 +209,13 @@ test("a jump to a session with no pane asks for one to be opened", async () => {
   assert.equal((await panel.jump(entry("b", { project: "" }))).space, "Fovea");
 });
 
+test("a jump to a viewable session on another host names the machine to open it on", async () => {
+  const argv = ["claude", "attach", "j7"];
+  const panel = new TriagePanel(async () => ok({ terminal: "", argv, folder: "/w", machine: "tower" }));
+  const found = await panel.jump(entry("a", { project: "owner/repo" }));
+  assert.deepEqual(found, { argv, folder: "/w", machine: "tower", name: "a", space: "Fovea repo" });
+});
+
 test("a jump without a terminal leaves a notice", async () => {
   const panel = new TriagePanel(async () => ok({ terminal: "", reason: "stopped", warning: "", command: "resume" }));
   assert.deepEqual(await panel.jump(entry("a")), {});
