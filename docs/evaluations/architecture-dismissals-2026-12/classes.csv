@@ -1,0 +1,9 @@
+class,meaning,dismissed,share
+deliberate,"chosen by ticket, plan, ADR or convention",53,24%
+no-present-failure,"speculative, hypothetical or future-only",46,21%
+guarded,"already handled, tested or factually wrong",34,15%
+cost,cost of the change exceeds its impact,27,12%
+style,"style, naming or placement preference",21,9%
+duplication,small duplication with little drift risk,20,9%
+out-of-scope,"deferred, outside the ticket or pre-existing",20,9%
+other,"none of the above, or no usable reason",3,1%
