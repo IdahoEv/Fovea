@@ -271,7 +271,7 @@ def test_a_remote_join_is_addressed_on_its_owning_machine() -> None:
 
 
 @pytest.mark.parametrize(("join", "reason"), [
-    (None, "no verified herdr terminal"),
+    (None, "it runs outside herdr"),
     ({"ambiguous": "several terminals match this session"}, "several terminals match this session"),
 ])
 def test_a_missing_or_ambiguous_join_offers_resume_with_a_warning(join: Any, reason: str) -> None:
@@ -285,6 +285,43 @@ def test_a_stopped_session_resumes_in_its_folder_without_a_warning() -> None:
     found = resolve(None, running="not_running")
 
     assert (found.command, found.warning) == ("cd /w/repo && claude --resume a", "")
+
+
+@pytest.mark.parametrize(("extra", "running"), [({"state": "ended"}, "unknown"), ({}, "not_running")])
+def test_an_ended_session_says_so_and_how_to_resume_it(extra: dict[str, str], running: str) -> None:
+    found = jump.resolve(session("a", **extra), None, resume=resume, running=running)
+
+    assert (found.reason, found.command) == ("this session has ended", "cd /w/repo && claude --resume a")
+
+
+@pytest.mark.parametrize("running", ["running", "unknown"])
+def test_a_finished_recorded_terminal_is_reported_gone(running: str) -> None:
+    assert resolve({"gone": "t3"}, running=running).reason == "its terminal is gone"
+
+
+def test_a_session_with_a_herdr_terminal_that_did_not_join_is_only_unverified() -> None:
+    recorded = session("a", herdr={"core_id": "c", "terminal": "t3"})
+
+    assert jump.resolve(recorded, None, resume=resume, running="running").reason == "no verified herdr terminal"
+    assert resolve(None).reason == "no verified herdr terminal"
+
+
+@pytest.mark.parametrize(("machine", "command"), [
+    ("", "fovea takeover --dir '/w/my repo'"), ("tower", "on tower: fovea takeover --dir '/w/my repo'"),
+])
+def test_a_workstream_without_a_session_says_how_to_give_it_one(machine: str, command: str) -> None:
+    found = jump.unstaffed("ws-1", "/w/my repo", machine=machine)
+
+    assert (found.reason, found.command, found.argv) == ("this workstream has no agent", command, ())
+
+
+def test_a_stopped_session_is_not_listed_as_working_in_a_worktree() -> None:
+    snap = snapshot(LOCAL, [session("a", cwd="/w/other")], unlinked_worktrees=[{"path": "/w/other", "branch": "b"}])
+    snap["running_checks"][0]["state"] = "not_running"
+
+    entries = model(snap)["sections"][0]["entries"]
+
+    assert [(e["kind"], e["outcome"]) for e in entries] == [("worktree", "")]
 
 
 def test_stale_data_never_jumps() -> None:

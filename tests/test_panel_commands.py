@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,8 @@ from fovea.adapters.ui import herdr
 from fovea.commands import panel, readings, snapshot
 from fovea.commands import terminals as terminal_join
 from fovea.contracts import StatusInput
+from fovea.record import query
+from fovea.record.query import WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.ui import footer, tags
 from fovea.ui.join import Join
@@ -312,6 +315,18 @@ def test_jump_gives_no_terminal_to_a_session_that_is_not_running(
     monkeypatch.setattr(claude, "running_state", lambda *a, **k: "not_running")
 
     assert output(capsys, "jump", SID, "--json")["terminal"] == ""
+
+
+def test_jump_on_a_workstream_without_a_session_gives_the_takeover_command(
+    tower: Tower, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = WorkstreamEntry("ws-0123456789ab", "/w/repo", "ok", "", {"id": "ws-0123456789ab"}, None, "", "")
+    recorded = query.load_host()
+    monkeypatch.setattr(query, "load_host", lambda *a, **k: replace(recorded, workstreams=(empty,)))
+
+    found = output(capsys, "jump", "ws-0123456789ab", "--json")
+
+    assert (found["reason"], found["command"]) == ("this workstream has no agent", "fovea takeover --dir /w/repo")
 
 
 def test_a_reported_native_id_cannot_extend_the_resume_command(

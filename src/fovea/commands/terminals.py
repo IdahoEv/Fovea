@@ -101,6 +101,8 @@ def local_join(
         terminals = herdr.terminals()
     except herdr.HerdrError:
         return LocalJoin(core_id)
+    live = frozenset(t.terminal for t in terminals)
+    recorded = open_sessions
     if tools:
         terminals = [t for t in terminals if t.tool in tools]
     # A background session needs its job ID even with no terminal of its tool open.
@@ -130,7 +132,23 @@ def local_join(
             break
         # Dropping a stopped claimant can surface another one, so join again.
         states.update({sid: check(by_id[sid]) for sid in unchecked})
-    return LocalJoin(core_id, tuple(wanted(_with_jobs(found, evidence))), tuple(terminals))
+    joins = _with_gone(_with_jobs(found, evidence), recorded, core_id=core_id, live=live)
+    return LocalJoin(core_id, tuple(wanted(joins)), tuple(terminals))
+
+
+def _with_gone(
+    found: Sequence[join.Join], sessions: Sequence[Mapping[str, Any]], *, core_id: str, live: Collection[str]
+) -> tuple[join.Join, ...]:
+    joined = {j.session_id: j for j in found}
+    for session in sessions:
+        herdr_at = session.get("herdr")
+        if not isinstance(herdr_at, Mapping) or herdr_at.get("core_id") != core_id:
+            continue
+        sid, address = str(session.get("id", "")), str(herdr_at.get("terminal", ""))
+        current = joined.get(sid)
+        if address and address not in live and (current is None or not current.terminal):
+            joined[sid] = replace(current or join.Join(sid), gone=address)
+    return tuple(joined.values())
 
 
 def _with_jobs(found: list[join.Join], evidence: Mapping[str, join.Evidence]) -> tuple[join.Join, ...]:

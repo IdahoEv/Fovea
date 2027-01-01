@@ -327,7 +327,7 @@ def _worktree_output(
     worktree: dict[str, Any], data: Gathered, host_id: str, *, titled: bool = True
 ) -> tuple[dict[str, Any], str]:
     path = str(worktree["path"])
-    here = view.open_sessions_in(path, view.unlinked_sessions(data.host))
+    here = view.open_sessions_in(path, view.unlinked_sessions(data.host), data.running)
     tree = _tree(path)
     ctx = data.resolver.display(path)
     found = detail.worktree_detail(
@@ -412,7 +412,7 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
         )
         text = detail.render_workstream_detail(found)
     elif worktree is not None:
-        here = view.open_sessions_in(str(worktree.get("path", "")), view.unlinked_sessions(host))
+        here = view.open_sessions_in(str(worktree.get("path", "")), view.unlinked_sessions(host), running)
         found = detail.worktree_detail(
             worktree, here, running, now, resume_command, host=label, readings=host.readings,
         )

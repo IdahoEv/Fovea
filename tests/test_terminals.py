@@ -127,6 +127,22 @@ def test_a_failed_hc_leaves_sessions_unjoined(
     assert output(capsys, "snapshot", "--host-json")["joins"] == []
 
 
+@pytest.mark.parametrize(("core", "address", "gone"), [
+    (CORE, "t7", "t7"), (CORE, "t1", None), ("another-core", "t7", None),
+])
+def test_a_recorded_terminal_of_this_core_that_is_no_longer_live_is_reported_gone(
+    hc: FakeHc, state_root: Path, capsys: pytest.CaptureFixture[str], core: str, address: str, gone: str | None
+) -> None:
+    hc.terminals["t1"] = terminal(foreground={"argv": ["/bin/zsh"], "pid": 1})
+    path = state_root / "sessions" / f"{SID}.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**record, "herdr": {"core_id": core, "terminal": address}}), encoding="utf-8")
+
+    joins = output(capsys, "snapshot", "--host-json")["joins"]
+
+    assert next((j.get("gone") for j in joins), None) == gone
+
+
 def claude_file(tmp_path: Path, pid: int) -> None:
     path = tmp_path / "claude-config" / "sessions" / f"{pid}.json"
     path.write_text(json.dumps({"pid": pid, "sessionId": NATIVE}), encoding="utf-8")

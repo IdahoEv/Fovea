@@ -723,14 +723,22 @@ def unlinked_sessions(host: HostState) -> list[dict[str, Any]]:
     return [s for s in host.sessions if str(s.get("workstream_id", "")) not in known]
 
 
-def open_sessions_in(folder: str, sessions: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    return [s for s in sessions if s.get("state") != "ended" and _inside(str(s.get("cwd", "")), folder)]
+def open_sessions_in(
+    folder: str, sessions: Sequence[Mapping[str, Any]], running: Mapping[str, str]
+) -> list[Mapping[str, Any]]:
+    return [
+        s for s in sessions
+        if s.get("state") != "ended" and running.get(str(s.get("id", ""))) not in STOPPED
+        and _inside(str(s.get("cwd", "")), folder)
+    ]
 
 
-def worktree_row(worktree: Mapping[str, Any], unlinked_sessions: Sequence[Mapping[str, Any]]) -> Row:
+def worktree_row(
+    worktree: Mapping[str, Any], unlinked_sessions: Sequence[Mapping[str, Any]], running: Mapping[str, str]
+) -> Row:
     """A worktree no record covers, noting any open session working in its folder without a link."""
     path = str(worktree.get("path", ""))
-    here = [session_name(s) for s in open_sessions_in(path, unlinked_sessions)]
+    here = [session_name(s) for s in open_sessions_in(path, unlinked_sessions, running)]
     note = f"unlinked session{'s' if len(here) > 1 else ''} here: {', '.join(here)}" if here else ""
     return Row(
         kind="worktree",
@@ -796,5 +804,5 @@ def build_rows(
         row = standalone_row(session, state, now, dir_exists, reading=reading, ctx=ctx)
         if row is not None:
             rows.append(row)
-    rows.extend(worktree_row(w, standalone) for w in unlinked_worktrees)
+    rows.extend(worktree_row(w, standalone, running) for w in unlinked_worktrees)
     return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))

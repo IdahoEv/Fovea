@@ -28,16 +28,38 @@ class Target:
         return asdict(self)
 
 
-def _no_terminal_reason(session: Mapping[str, Any], found: Mapping[str, Any], *, shared: bool) -> str:
+def _ended(session: Mapping[str, Any], running: str) -> bool:
+    return session.get("state") == "ended" or running in STOPPED
+
+
+def _no_terminal_reason(
+    session: Mapping[str, Any], found: Mapping[str, Any], *, running: str, shared: bool
+) -> str:
     ambiguous = str(found.get("ambiguous", ""))
     if ambiguous:
         return ambiguous
+    if _ended(session, running):
+        return "this session has ended"
+    if found.get("gone"):
+        return "its terminal is gone"
     if session.get("tool") == "codex":
         if shared:
             return "no verified herdr terminal (Codex runs in shared daemon mode; restart with --no-daemon to link a terminal)"
         if not isinstance(session.get("herdr"), Mapping):
             return "no herdr terminal recorded for this Codex session (started outside herdr, for example in an editor)"
+    if running == "running" and not isinstance(session.get("herdr"), Mapping):
+        return "it runs outside herdr"
     return "no verified herdr terminal"
+
+
+def unstaffed(ident: str, path: str, *, machine: str = "") -> Target:
+    """A workstream with no session to jump to."""
+    command = f"fovea takeover --dir {shlex.quote(path)}" if path else ""
+    return Target(ident, reason="this workstream has no agent", command=_on(machine, command))
+
+
+def _on(machine: str, command: str) -> str:
+    return f"on {machine}: {command}" if command and machine else command
 
 
 def resolve(
@@ -56,20 +78,18 @@ def resolve(
     terminal = str(found.get("terminal", ""))
     if terminal and not stale:
         return Target(sid, f"{machine}/{terminal}" if machine else terminal)
-    reason = stale or _no_terminal_reason(session, found, shared=shared)
+    reason = stale or _no_terminal_reason(session, found, running=running, shared=shared)
     job = str(found.get("job", ""))
     cwd = str(session.get("cwd", ""))
     if job:
         command, warning = f"claude attach {shlex.quote(job)}", ""
     else:
         command = resume(str(session.get("tool", "")), str(session.get("native_id", "")))
-        ended = session.get("state") == "ended" or running in STOPPED
-        warning = SECOND_COPY if command and (stale or not ended) else ""
+        warning = SECOND_COPY if command and (stale or not _ended(session, running)) else ""
         # Agents find a session to resume from the folder it ran in.
         if command and cwd:
             command = f"cd {shlex.quote(cwd)} && {command}"
-    if command and machine:
-        command = f"on {machine}: {command}"
+    command = _on(machine, command)
     argv: tuple[str, ...] = ()
     if not (machine or stale or found.get("ambiguous")):
         argv = _view_of(session, job, running)

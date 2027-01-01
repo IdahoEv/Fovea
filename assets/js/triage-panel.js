@@ -187,9 +187,10 @@ export class TriagePanel {
       this.notice = { title: entry.name, lines };
       return {};
     };
-    if (!entry.session_id) return note(["no session to jump to"]);
+    const id = entry.session_id || (entry.detail_id?.startsWith("ws-") ? entry.detail_id : "");
+    if (!id) return note(["no session to jump to"]);
     try {
-      const target = JSON.parse(await this.fovea(["jump", entry.session_id, "--host", entry.host, "--json"]));
+      const target = JSON.parse(await this.fovea(["jump", id, "--host", entry.host, "--json"]));
       if (asked !== this.jumps) return null;
       const { terminal, argv, folder } = target;
       if (!terminal && !argv?.length) return note([target.reason, target.warning, target.command].filter(Boolean));

@@ -36,6 +36,7 @@ def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dic
         where = row.host
     return {
         "session_id": alert.session_id or row.session_id,
+        "detail_id": row.workstream_id,
         "host": row.host,
         "project": row.project,
         "name": titled,

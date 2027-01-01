@@ -213,8 +213,19 @@ test("a jump without a terminal leaves a notice", async () => {
   const panel = new TriagePanel(async () => ok({ terminal: "", reason: "stopped", warning: "", command: "resume" }));
   assert.deepEqual(await panel.jump(entry("a")), {});
   assert.deepEqual(panel.notice, { title: "a", lines: ["stopped", "resume"] });
-  assert.deepEqual(await panel.jump(entry("b", { session_id: "" })), {});
+  assert.deepEqual(await panel.jump(entry("b", { session_id: "", detail_id: "/w/repo" })), {});
   assert.deepEqual(panel.notice.lines, ["no session to jump to"]);
+});
+
+test("a jump on a workstream without a session asks fovea about the workstream", async () => {
+  const calls = [];
+  const panel = new TriagePanel(async (args) => {
+    calls.push(args);
+    return ok({ terminal: "", reason: "this workstream has no agent", command: "fovea takeover" });
+  });
+  await panel.jump(entry("a", { session_id: "", detail_id: "ws-1" }));
+  assert.deepEqual(calls, [["jump", "ws-1", "--host", "h1", "--json"]]);
+  assert.deepEqual(panel.notice.lines, ["this workstream has no agent", "fovea takeover"]);
 });
 
 test("closing the detail drops a show that is still running", async () => {

@@ -72,7 +72,7 @@ def _local_target(ident: str) -> jump.Target | None:
     recorded = query.load_host()
     named = _session_of(recorded, ident)
     if named is None:
-        return None
+        return _unstaffed(recorded, ident)
     listed = shadows.resolve(recorded, tools=(str(named.get("tool", "")),))
     host = listed.host
     session = _session_of(host, listed.row_of(ident)) or named
@@ -87,6 +87,11 @@ def _local_target(ident: str) -> jump.Target | None:
     return jump.resolve(
         session, joins.get(str(session["id"])), resume=snapshot.resume_command, running=check(session), shared=shared
     )
+
+
+def _unstaffed(host: HostState, ident: str, *, machine: str = "") -> jump.Target | None:
+    entry = next((w for w in host.workstreams if w.id == ident), None)
+    return jump.unstaffed(ident, entry.path, machine=machine) if entry else None
 
 
 def _state_check(locks: AgentLocks) -> Callable[[Mapping[str, Any]], str]:
@@ -121,7 +126,7 @@ def _remote_target(ident: str, cached: dict[str, Any]) -> jump.Target | None:
     host, running = triage.host_state(found)
     session = _session_of(host, ident)
     if session is None:
-        return None
+        return _unstaffed(host, ident, machine=str(found.get("machine", "")))
     sid = str(session["id"])
     joins = {str(j.get("session_id", "")): j for j in found.get("joins", [])}
     return jump.resolve(
