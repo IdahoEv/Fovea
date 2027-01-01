@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from conftest import SYSTEM_PATH, git, make_repo
+from conftest import SYSTEM_PATH, git, make_repo, run_cli
 from fovea.commands import merge as merge_cmd
 from fovea.lifecycle import merge as merge_lc
 from fovea.lifecycle import sync_gate as sg
@@ -137,11 +137,9 @@ def merge_world(
     )
 
 
-def env_for(world: SimpleNamespace) -> dict[str, str]:
+def env_overrides(world: SimpleNamespace) -> dict[str, str]:
     return {
-        **os.environ,
         "PATH": os.pathsep.join([str(world.bin), SYSTEM_PATH]),
-        "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", ""),
         "GH_LOG": str(world.gh_log),
         "GH_PR_DIR": str(world.pr_dir),
         "FOVEA_MERGE_RETRY_DELAY": "0",
@@ -149,7 +147,20 @@ def env_for(world: SimpleNamespace) -> dict[str, str]:
     }
 
 
+def env_for(world: SimpleNamespace) -> dict[str, str]:
+    return {
+        **os.environ,
+        **env_overrides(world),  # the spawned child must run under the same env as the in-process call
+        "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+    }
+
+
 def run_merge(world: SimpleNamespace, *args: str) -> subprocess.CompletedProcess[str]:
+    return run_cli(["merge", "--dir", str(world.wt), *args], cwd=world.wt, env=env_overrides(world))
+
+
+def run_merge_spawned(world: SimpleNamespace, *args: str) -> subprocess.CompletedProcess[str]:
+    """The real `python -m fovea.cli` spawn, kept for a couple of tests so the child wiring stays covered."""
     return subprocess.run(
         [sys.executable, "-m", "fovea.cli", "merge", "--dir", str(world.wt), *args],
         cwd=world.wt,
@@ -406,7 +417,7 @@ def test_base_branch_required_check_keeps_base_location(tmp_path: Path) -> None:
 
 def test_success_merges_verifies_and_deletes_remote_branch(merge_world: SimpleNamespace) -> None:
     head = view(merge_world)
-    result = run_merge(merge_world)
+    result = run_merge_spawned(merge_world)
     assert result.returncode == 0, result.stdout + result.stderr
     calls = gh_calls(merge_world)
     assert f"pr merge 5 --merge --match-head-commit {head}" in calls
@@ -477,7 +488,7 @@ def test_configured_squash_method_is_used(merge_world: SimpleNamespace) -> None:
 def test_invalid_configured_method_is_usage_error(merge_world: SimpleNamespace) -> None:
     write_user_config(env_for(merge_world), "git:\n  merge_method: yolo\n")
     view(merge_world)
-    result = run_merge(merge_world)
+    result = run_merge_spawned(merge_world)
     assert result.returncode == 1
     assert "git.merge_method" in result.stderr
     assert "pr merge" not in gh_calls(merge_world)

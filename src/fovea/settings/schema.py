@@ -115,6 +115,7 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^workflow\.user_merges$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^workflow\.design_gate$"), _layers("URPW"), "str"),
     KeySpec(re.compile(r"^workflow\.attempt_limit$"), _layers("URPW"), "int_ge_1"),
+    KeySpec(re.compile(r"^sessions\.sweep_interval$"), _layers("URPW"), "int_ge_1"),
     KeySpec(re.compile(r"^commits\.pause_outside_ticket$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^safety\.keep_tests$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^safety\.protect_default_branch$"), _layers("URPW"), "bool"),

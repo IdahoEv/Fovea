@@ -1,5 +1,6 @@
 """Tests for `fovea sync`. Fixtures are throwaway repos with a bare local origin, driven through
-the real CLI with a stub `gh` and no dotfiles helpers on PATH."""
+the CLI in-process (a few tests keep the real `python -m fovea.cli` spawn), with a stub `gh` and
+no dotfiles helpers on PATH."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import SYSTEM_PATH, git, make_repo
+from conftest import SYSTEM_PATH, git, make_repo, run_cli
 from fovea.commands.sync import handle as sync_handle
 from fovea.lifecycle import pr as pr_lc
 from fovea.lifecycle import workstream as workstream_lc
@@ -73,11 +74,21 @@ def sync_world(
     return SimpleNamespace(repo=repo, origin=origin, tmp=tmp_path, bin=bin_dir)
 
 
+def _stub_path() -> str:
+    return os.pathsep.join([os.environ.get("FOVEA_SYNC_TEST_BIN", "/nonexistent"), SYSTEM_PATH])
+
+
 def sync(wt: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
-    stub_bin = os.environ.get("FOVEA_SYNC_TEST_BIN", "/nonexistent")
+    result = run_cli(["sync", "--dir", str(wt), *args], cwd=wt, env={"PATH": _stub_path()})
+    kv = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    return result, kv
+
+
+def sync_spawned(wt: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    """The real `python -m fovea.cli` spawn, kept for a couple of tests so the child wiring stays covered."""
     env = {
         **os.environ,
-        "PATH": os.pathsep.join([stub_bin, SYSTEM_PATH]),
+        "PATH": _stub_path(),
         "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", ""),
     }
     result = subprocess.run(
@@ -160,7 +171,7 @@ def open_pr_body(**overrides: object) -> str:
 def test_up_to_date_prints_one_line_and_pushes_nothing(sync_world: SimpleNamespace) -> None:
     wt = worktree(sync_world)
     before = remote_head(sync_world, "feat")
-    result, _ = sync(wt)
+    result, _ = sync_spawned(wt)
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(result.stdout.strip().splitlines()) == 1
     assert "up to date" in result.stdout
@@ -606,7 +617,7 @@ def test_rebase_finish_reports_files_when_the_next_commit_conflicts(sync_world: 
 def test_invalid_sync_method_is_a_usage_error(sync_world: SimpleNamespace) -> None:
     wt = worktree(sync_world)
     set_sync_method("yolo")
-    result, _ = sync(wt)
+    result, _ = sync_spawned(wt)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "git.sync_method" in result.stderr
 

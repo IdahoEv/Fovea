@@ -124,6 +124,8 @@ class AgentSessionFacts:
     entry: str = "startup"
     end_reason: str = ""
     previous_native_id: str = ""
+    # A one-shot run nobody answers (`claude -p`, agy print mode); such a session is never recorded.
+    headless: bool = False
 
 
 DISPLAY_HEADLESS = "headless"

@@ -56,7 +56,12 @@ def payload_cwd(payload: Mapping[str, Any]) -> str:
 
 
 def facts_from_payload(payload: Mapping[str, Any], env: Mapping[str, str] | None = None) -> AgentSessionFacts:
-    """Facts from a hook payload (camelCase protojson on stdin); the environment fills a missing ID."""
+    """Facts from a hook payload (camelCase protojson on stdin); the environment fills a missing ID.
+
+    Print mode is identified by the payload carrying the initial prompt: `--print` sessions start
+    with one, a fresh interactive conversation does not. Fovea's own `--prompt-interactive`
+    launches stay recorded through their pending launch declaration.
+    """
     native_id = str(payload.get("conversationId") or env_native_id(env))
     transcript = payload.get("transcriptPath")
     return AgentSessionFacts(
@@ -64,6 +69,7 @@ def facts_from_payload(payload: Mapping[str, Any], env: Mapping[str, str] | None
         native_id=native_id,
         cwd=payload_cwd(payload),
         transcript_path=transcript if isinstance(transcript, str) else "",
+        headless=bool(str(payload.get("lastUserInput") or "").strip()),
     )
 
 
