@@ -198,6 +198,7 @@ def test_build_launch_enforces_read_only_controls() -> None:
 
     oc_argv, oc_env = rr.build_launch("opencode", "p", "deepseek")
     assert "--standalone" in oc_argv and "--agent" in oc_argv
+    assert "--archived" in oc_argv
     assert "OPENCODE_CONFIG_CONTENT" in oc_env
 
     agy_argv, _ = rr.build_launch("agy", "p", "gemini")

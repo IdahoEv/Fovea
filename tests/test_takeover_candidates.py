@@ -74,3 +74,26 @@ def test_claude_session_parked_behind_a_job_is_not_a_candidate(ws: dict[str, Any
     assert takeover(worktree, "--tool", "claude") == 0
     found = query.read_session("claude-forked")
     assert found is not None and found["role"] == "lead"
+
+
+def test_inferred_current_lead_is_told_how_to_name_another_session(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record("claude", "me", worktree, ws["id"])
+    claude_process("me", worktree)
+    assert takeover(worktree, "--tool", "claude") == 0
+    out = capsys.readouterr().out
+    assert "already lead" in out and "--session" in out
+    assert takeover(worktree, "--session", "claude-me") == 0
+    assert "--session" not in capsys.readouterr().out
+
+
+def test_ended_record_of_a_live_session_is_reopened_as_lead(ws: dict[str, Any], worktree: Path) -> None:
+    record("claude", "old", worktree, ws["id"])
+    back = record("claude", "back", worktree)
+    session_lc.end(back, reason="replaced", env=ENV, destroy_unlinked=False)
+    claude_process("back", worktree)
+    assert takeover(worktree, "--tool", "claude") == 0
+    found = query.read_session(back)
+    assert found is not None
+    assert (found["state"], found["role"], found.get("end_reason") or "") == ("open", "lead", "")

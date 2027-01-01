@@ -264,7 +264,7 @@ def build_launch(launcher: str, prompt: str, model: str, schema_path: Path | Non
         return argv, {}
     if launcher == "opencode":
         agent = {"mode": "primary", "permissions": _DENY_ALL_BUT_READING}
-        argv = ["opencode", "run", "--standalone", "-m", model, "--agent", "fovea-reviewer", prompt]
+        argv = ["opencode", "run", "--standalone", "--archived", "-m", model, "--agent", "fovea-reviewer", prompt]
         return argv, {"OPENCODE_CONFIG_CONTENT": json.dumps({"agents": {"fovea-reviewer": agent}})}
     if launcher == "agy":
         deny = {"permissions": {"deny": ["write_file(*)", "command(*)"]}}

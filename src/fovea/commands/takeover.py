@@ -115,6 +115,8 @@ def _take_over_here(
         caller = session_lc.session_id_of(tool, native)
         if _is_lead(caller, workstream_id, env):
             print(f"already lead of workstream {workstream_id}; nothing to take over")
+            if found:
+                print("found by worktree; if you are a different, new session, pass --session <tool>-<native_id> naming it")
             return _print_role(caller, workstream_id, worktree, args, env)
         if refusal := _running_lead(caller, workstream_id, args, env):
             return refusal
