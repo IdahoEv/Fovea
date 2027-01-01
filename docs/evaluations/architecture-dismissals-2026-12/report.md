@@ -51,3 +51,5 @@ The committed brief is softer than the replayed one: only "deliberate or out of 
 ## Reproduce
 
 `classify.py` rebuilds `classes.csv`; `replay.py` writes `replay.csv`; `calibrate.py` checks a triager against logged verdicts. All need the private recall data, which is not committed.
+
+`replay.csv` came from the brief at commit `dc5b21d`; pass that file with `--brief`. Lens output is cached by `--tag`, not by brief content, so any other brief needs a new `--tag`.

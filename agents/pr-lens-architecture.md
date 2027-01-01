@@ -16,7 +16,7 @@ Follow the pr-lens-contract skill: the caller's diff scope, finding-line format,
 
 A design concern is a finding when it has a cost or risk you can name and a credible alternative is worth its price. Before reporting one, try to disprove it. Drop it if either holds:
 
-- **Deliberate or out of scope.** The ticket, plan, ADR, a comment, the file's convention or the PR description chooses it, defers it or excludes it. Read them first. The same applies to a problem this diff neither adds nor worsens. A comment or PR description added by this diff explains a choice but does not drop the concern by itself, and the pre-1.0.0 rule above yields only to the exception it names.
+- **Deliberate or out of scope.** The ticket, plan, ADR, a comment, the file's convention or the PR description chooses it, defers it or excludes it. Read them first. The same applies to a problem this diff neither adds nor worsens. A comment, plan, ADR or PR description added or changed by this diff explains a choice but does not drop the concern by itself, and the pre-1.0.0 rule above yields only to the exception it names.
 - **Already handled.** A guard, validator, loader, test or caller covers it. Look for one before claiming the gap.
 
 Weigh these, and report only when the consequence still justifies the fix:
