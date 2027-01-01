@@ -31,6 +31,7 @@ ROUTINE_FOVEA_COMMANDS: tuple[str, ...] = (
     "prompt",
     "start",
     "discuss",
+    "iterate",
     "state-dir",
     "open-pr",
     "request-review",

@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import atexit
 import functools
+import io
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+import threading
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from fovea import cli
 
 AGENT_ENV_VARS = (
     "HC_TERMINAL_ID",
@@ -63,6 +67,64 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
 def git(cwd: Path, *args: str) -> str:
     res = subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
     return res.stdout.strip()
+
+
+def run_cli(
+    argv: list[str], cwd: Path, env: Mapping[str, str], timeout: float = 120
+) -> subprocess.CompletedProcess[str]:
+    """The CLI run in this process: one interpreter spawn per call was the suite's dominant cost,
+    so tests that only read exit codes and output call this instead of `python -m fovea.cli`."""
+    out, err = io.StringIO(), io.StringIO()
+    done: dict[str, object] = {}
+    entered = threading.Event()
+
+    def call() -> None:
+        # Swap by hand and restore only while the streams are still ours: an abandoned worker
+        # waking after a timeout must not clobber whatever a later test has installed.
+        saved_out, saved_err = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = out, err
+        entered.set()
+        try:
+            try:
+                code: object = cli.main(argv)
+            except SystemExit as exc:  # argparse usage errors exit before main can return
+                code = exc.code
+            except BaseException as exc:  # re-raised below, so a failing call keeps its traceback
+                done["exc"] = exc
+                return
+        finally:
+            if sys.stdout is out:
+                sys.stdout = saved_out
+            if sys.stderr is err:
+                sys.stderr = saved_err
+        if code is None:
+            code = 0
+        elif not isinstance(code, int):
+            err.write(f"{code}\n")  # an uncaught exit message goes to stderr in a spawned run
+            code = 1
+        done["code"] = code
+
+    # Env and cwd stay patched on the calling side so a timeout unwinds them; the interpreter's
+    # stdout swap cannot, so restore it by hand if the thread outlives the call.
+    real_out, real_err = sys.stdout, sys.stderr
+    worker = threading.Thread(target=call, daemon=True)
+    with pytest.MonkeyPatch.context() as patch:
+        for var, value in env.items():
+            patch.setenv(var, value)
+        patch.chdir(cwd)
+        worker.start()
+        # The bound is armed only once the worker owns the streams: a join that expires first
+        # abandons it before the swap, and it would steal a later test's stdout.
+        entered.wait()
+        worker.join(timeout)
+    if worker.is_alive():
+        sys.stdout, sys.stderr = real_out, real_err
+        raise subprocess.TimeoutExpired(argv, timeout)
+    if "exc" in done:
+        raise done["exc"]
+    return subprocess.CompletedProcess(
+        argv, int(done["code"]), stdout=out.getvalue(), stderr=err.getvalue()
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -124,9 +186,22 @@ def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def sweep_detached_offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[str]]]:
+    """No test launches the real detached sweep; the recorded commands are asserted where it matters."""
+    spawned: list[list[str]] = []
+    monkeypatch.setattr("fovea.commands.auto_sweep.Popen", lambda command, **_: spawned.append(command))
+    yield spawned
+
+
+@pytest.fixture(autouse=True)
 def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("HERDR_APP_HOME", str(tmp_path / "herdr-app"))
     xdg_state = tmp_path / "xdg-state"
+    # The throwaway-session rule treats `tempfile`'s root as scratch; point it inside this test's
+    # own dir so the suite's cwds are not "temp folders", and temp-cwd tests use tmpdir/.
+    tmpdir = tmp_path / "tmpdir"
+    tmpdir.mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmpdir))
     for var in AGENT_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv("FOVEA_STATE_DIR", raising=False)
