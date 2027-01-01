@@ -6,6 +6,6 @@ Discuss, research, or brainstorm with the owner. Do not edit code or open PRs un
 
 - `/start <ticket>` launches a new, separate session for that ticket; this session stays a discussion.
 - Any other ask to implement ("agreed, begin implementing it", "make a ticket for that and start work on it") converts this session in place, keeping its context (talk promotion):
-  - No ticket (`origin: talk`): run `fovea promote --slug "<topic>" --session <id>`.
+  - No ticket (`origin: talk`): run `fovea promote --session <id>`; add `--slug "<name>"` only if the owner names one or the command asks.
   - With ticket(s) (`origin: ticket`): file the ticket first if needed, then run `fovea promote <ticket> --session <id>` (comma-separated for a chain).
   - After promoting, work in the printed worktree using absolute paths and pass `--dir <worktree> --session <id>` to `fovea` commands.

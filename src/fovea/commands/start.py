@@ -267,7 +267,8 @@ def handle_discuss(args: argparse.Namespace) -> int:
     directory = Path(args.dir).resolve()
     main = Path(git.main_worktree(directory))
     ctx = runtime.settings_for(main)
-    naming = NamingContext(slug=args.topic.lower(), tags="[TALK]")
+    topic = " ".join(str(args.topic).split())
+    naming = NamingContext(slug=topic.lower(), tags="[TALK]")
     label = surface_name("session", naming, ctx)
     env = runtime.lifecycle_env(main)
     placement = decide_session_placement(args, env, force_launch=bool(args.launcher))
@@ -289,6 +290,7 @@ def handle_discuss(args: argparse.Namespace) -> int:
     )
     if placement.action == "in_place":
         session_lc.set_purpose(placement.session_id, "talk", source="user", env=env)
+        session_lc.set_goal(placement.session_id, topic, source="user", env=env)
         print(f"dir={main}")
         print(f"kickoff={kickoff}")
         print(f"placement={placement.action}")
@@ -297,7 +299,7 @@ def handle_discuss(args: argparse.Namespace) -> int:
         return 0
     with _without_guard_override():
         outcome = launch.launch_session(
-            launcher=launcher, worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk",
+            launcher=launcher, worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk", goal=topic,
             permission_mode="default",
         )
     print(f"dir={main}")

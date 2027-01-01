@@ -175,6 +175,7 @@ def handle(args: argparse.Namespace) -> int:
     if not str(args.description).strip() and not str(args.slug).strip():
         return runtime.fail("give a description or --slug for /iterate")
 
+    topic = " ".join(str(args.description).split())
     slug = iterate_slug(str(args.description), str(args.slug))
     naming = NamingContext(slug=slug, tags="[ITERATE]")
     branch = surface_name("branch", naming, ctx)
@@ -252,6 +253,7 @@ def handle(args: argparse.Namespace) -> int:
     if placement.action == "in_place":
         session_lc.link(placement.session_id, record["id"], "lead", reason="iterate", env=env)
         session_lc.set_purpose(placement.session_id, "iterate", source="user", env=env)
+        session_lc.set_goal(placement.session_id, topic, source="user", env=env)
         print(f"session={placement.session_id}")
         print("launched=in_place")
         return 0
@@ -265,6 +267,7 @@ def handle(args: argparse.Namespace) -> int:
             workstream_id=record["id"],
             role="lead",
             purpose="iterate",
+            goal=topic,
             permission_mode=args.permission_mode,
         )
     start._print_launch(outcome, kickoff, worktree)

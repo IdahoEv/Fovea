@@ -8,12 +8,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fovea.contracts import NamingContext, TicketFact, TreeState
+from fovea.contracts import TreeState
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve, resolve_all
 from fovea.ui import tags as tag_rules
-from fovea.ui.names import derive_key, format_text
+from fovea.ui.names import format_text
+from fovea.ui.row_names import session_name, workstream_key, workstream_label, workstream_name
 
 GLYPHS = {"workstream": "≋", "standalone": "◇", "helper": "↳", "worktree": "○", "host": "?"}
 URGENT_CAUSES = ("permission", "question")
@@ -399,23 +400,6 @@ def merge_readiness(
     return Readiness(not remaining, tuple(remaining), remaining == [TEAMMATE_APPROVAL])
 
 
-def workstream_key(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
-    tickets = tuple(
-        TicketFact(provider=str(t.get("provider", "")), id=str(t.get("id", "")))
-        for t in record.get("tickets", [])
-        if isinstance(t, dict)
-    )
-    if not tickets or settings_ctx is None:
-        return ""
-    return derive_key(NamingContext(tickets=tickets, slug=str(record.get("slug", ""))), settings_ctx)
-
-
-def workstream_name(record: Mapping[str, Any], settings_ctx: SettingsContext | None) -> str:
-    key = workstream_key(record, settings_ctx)
-    label = str(record.get("slug") or record.get("title") or record.get("id", ""))
-    return f"{key} {label}".strip()
-
-
 def current_pr_number(record: Mapping[str, Any]) -> int:
     """The open PR, or the merged one while the work is done; a closed or superseded PR isn't current."""
     pr = tag_rules.open_pr(dict(record))
@@ -490,15 +474,6 @@ def outcome(row: Row) -> str:
     return row.note
 
 
-def session_name(session: Mapping[str, Any]) -> str:
-    if session.get("goal"):
-        return str(session["goal"])
-    named_from = str(session.get("finished_cwd") or session.get("cwd", ""))
-    purpose = str(session.get("purpose", ""))
-    where = Path(named_from).name if named_from else ""
-    return " ".join(p for p in (purpose, where) if p) or str(session.get("id", ""))
-
-
 def _agent(session: Mapping[str, Any] | None, running: str) -> str:
     if session is None or session.get("state") == "ended" or running in STOPPED:
         return ""
@@ -528,7 +503,7 @@ def helper_row(
         agent=_agent(session, running),
         tool=str(session.get("tool", "")),
         role=str(session.get("purpose", "")),
-        name=session_name(session),
+        name=session_name(session, reading),
         tags=tuple(tag_rules.session_tags(dict(session), attention=bool(alerts))),
         status=status,
         group=group,
@@ -641,8 +616,7 @@ def workstream_row(
         path=entry.path,
         done=done,
         ticket=workstream_key(record, ctx or SettingsContext(layers=())),
-        goal=(format_text(str(record.get("slug", "")), "words") or str(record.get("title", ""))
-              if entry.status == "ok" or entry.cleanup else entry.id),
+        goal=_goal(record) if entry.status == "ok" or entry.cleanup else entry.id,
         pr=current_pr_number(record),
         pr_url=_current_pr_url(record),
         ticket_url=_ticket_url(record),
@@ -652,6 +626,11 @@ def workstream_row(
         shortcut_tickets=shortcut_tickets,
         **usage,
     )
+
+
+def _goal(record: Mapping[str, Any]) -> str:
+    label = workstream_label(record) if record else ""
+    return format_text(label, "words") if label == record.get("slug") else label
 
 
 def _main_checkout(path: str, common_dir: str) -> bool:
@@ -697,7 +676,7 @@ def standalone_row(
         agent=_agent(session, running),
         tool=str(session.get("tool", "")),
         role=str(session.get("purpose", "")),
-        name=session_name(session),
+        name=session_name(session, reading),
         tags=tuple(tag_rules.session_tags(dict(session), attention=bool(alerts))),
         status=status,
         group=group,
@@ -727,10 +706,17 @@ def open_sessions_in(folder: str, sessions: Sequence[Mapping[str, Any]]) -> list
     return [s for s in sessions if s.get("state") != "ended" and _inside(str(s.get("cwd", "")), folder)]
 
 
-def worktree_row(worktree: Mapping[str, Any], unlinked_sessions: Sequence[Mapping[str, Any]]) -> Row:
+def worktree_row(
+    worktree: Mapping[str, Any],
+    unlinked_sessions: Sequence[Mapping[str, Any]],
+    readings: Mapping[str, Any] | None = None,
+) -> Row:
     """A worktree no record covers, noting any open session working in its folder without a link."""
     path = str(worktree.get("path", ""))
-    here = [session_name(s) for s in open_sessions_in(path, unlinked_sessions)]
+    here = [
+        session_name(s, (readings or {}).get(str(s.get("id", ""))))
+        for s in open_sessions_in(path, unlinked_sessions)
+    ]
     note = f"unlinked session{'s' if len(here) > 1 else ''} here: {', '.join(here)}" if here else ""
     return Row(
         kind="worktree",
@@ -796,5 +782,5 @@ def build_rows(
         row = standalone_row(session, state, now, dir_exists, reading=reading, ctx=ctx)
         if row is not None:
             rows.append(row)
-    rows.extend(worktree_row(w, standalone) for w in unlinked_worktrees)
+    rows.extend(worktree_row(w, standalone, readings_map) for w in unlinked_worktrees)
     return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))

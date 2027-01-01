@@ -8,6 +8,7 @@ from typing import Any
 
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
+from fovea.ui.row_names import workstream_key
 from fovea.ui.templates import TemplateValue
 from fovea.ui.view import (
     GLYPHS,
@@ -17,7 +18,6 @@ from fovea.ui.view import (
     disposition,
     outcome,
     row_id,
-    workstream_key,
 )
 
 NOT_COLLECTED = "Fovea doesn't collect this yet"
