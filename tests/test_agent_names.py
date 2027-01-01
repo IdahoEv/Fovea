@@ -51,6 +51,20 @@ def test_views_know_the_agents_own_session_names(
     assert names == NAMES
 
 
+def test_an_opencode_placeholder_title_is_no_name(
+    named_sessions: None, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = sqlite3.connect(tmp_path / "data" / "opencode" / "opencode.db")
+    conn.execute("UPDATE session_v2 SET title = 'New session - 2026-01-02T03:04:05.000Z'")
+    conn.commit()
+    conn.close()
+
+    assert cli.main(["list", "--json", "--no-refresh"]) == 0
+
+    entries = json.loads(capsys.readouterr().out)["entries"]
+    assert {row["session_id"]: row["name"] for row in entries}["opencode-o1"] == repo.name
+
+
 def test_a_name_alone_is_not_a_quota_reading(
     named_sessions: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
