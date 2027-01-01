@@ -114,7 +114,7 @@ def test_the_group_header_filter_choices_and_header_agree_on_the_name() -> None:
     found = panel.model(rows(), NOW, group_by="host", local_host=LOCAL[:8])
 
     assert [s["title"] for s in found["sections"]] == ["tower", "laptop"]
-    assert found["hosts"] == ["laptop", "tower"]
+    assert found["hosts"] == [{"id": LOCAL[:8], "name": "laptop"}, {"id": REMOTE[:8], "name": "tower"}]
     assert "tower" in triage.render_list(rows(), NOW, group_by="host")
     assert header.model(rows(), NOW, local_host=LOCAL[:8])["alert"]["where"] == "tower"
     assert panel.model(rows(), NOW, host="tower")["sections"][0]["entries"][0]["host"] == REMOTE[:8]

@@ -122,7 +122,10 @@ def model(
     return {
         "read_at": now,
         "projects": sorted({r.project for r in rows if r.project}),
-        "hosts": sorted({r.host_display for r in rows if r.host_display}),
+        "hosts": [
+            {"id": host_id, "name": label}
+            for label, host_id in sorted({(r.host_display, r.host) for r in rows if r.host})
+        ],
         "sections": [
             {
                 "title": title, "stale": old,

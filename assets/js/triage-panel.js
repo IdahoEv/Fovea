@@ -20,7 +20,7 @@ function groupTitle(entry, group) {
 
 // Mirrors `fovea panel --group-by --project --host`, so a click needs no new read.
 export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
-  const matches = (entry) => (!project || entry.project === project) && (!host || entry.host_name === host);
+  const matches = (entry) => (!project || entry.project === project) && (!host || entry.host === host);
   const groups = new Map();
   const stale = [];
   for (const entry of data.sections.flatMap((section) => section.entries).filter(matches)) {
@@ -63,6 +63,9 @@ export function tagChars(sections) {
 
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 const escape = (value) => value.replace(/[&<>]/g, (c) => ESCAPES[c]);
+
+// A workstream's own alert names no session, so the workstream is what tells two apart.
+export const alertKey = (alert) => (alert ? `${alert.host}:${alert.session_id}:${alert.detail_id}` : "");
 
 // One document for the whole detail, so a selection can run across it.
 export function detailHtml(rows) {
@@ -174,8 +177,14 @@ export class TriagePanel {
   }
 
   cycle(name) {
-    const values = name === "group" ? GROUPS : ["", ...(this.data?.[`${name}s`] ?? [])];
+    const choices = this.data?.[`${name}s`] ?? [];
+    // Hosts are chosen by ID, because a host's name can change between reads.
+    const values = name === "group" ? GROUPS : ["", ...(name === "host" ? choices.map((h) => h.id) : choices)];
     this.filter[name] = next(values, this.filter[name]);
+  }
+
+  hostName() {
+    return this.data?.hosts.find((h) => h.id === this.filter.host)?.name ?? this.filter.host;
   }
 
   // `{terminal}` to focus, `{argv, folder, machine?, name, space}` to open, `{}` with a notice to read, or null when a later

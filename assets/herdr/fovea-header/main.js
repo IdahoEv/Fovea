@@ -5,7 +5,7 @@ import { h_flex, TextView, v_flex } from "gpui-base";
 import { checking, exec, theme, window as appWindow } from "herdr";
 
 import { front } from "./front.js";
-import { detailHtml, TriagePanel } from "./triage-panel.js";
+import { alertKey, detailHtml, TriagePanel } from "./triage-panel.js";
 import { button } from "./widgets.js";
 
 const READ_MS = 10000;
@@ -70,7 +70,7 @@ export default class Header extends View {
   }
 
   identity() {
-    return this.alert ? `${this.alert.host}:${this.alert.session_id}` : "";
+    return alertKey(this.alert);
   }
 
   jump(cx) {

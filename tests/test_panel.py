@@ -101,7 +101,7 @@ def test_grouping_gives_one_titled_section_per_host() -> None:
     )
 
     assert sorted(s["title"] for s in found["sections"]) == ["laptop", "tower"]
-    assert found["hosts"] == ["laptop", "tower"] and found["projects"] == ["acme/widget"]
+    assert [h["name"] for h in found["hosts"]] == ["laptop", "tower"] and found["projects"] == ["acme/widget"]
 
 
 def test_grouping_by_agent_names_missing_keeps_helpers_nested_and_stale_separate() -> None:

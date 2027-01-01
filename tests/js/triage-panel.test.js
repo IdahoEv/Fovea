@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TriagePanel, detailHtml, sectionsOf, tagChars, visibleRows } from "../../assets/js/triage-panel.js";
+import { TriagePanel, alertKey, detailHtml, sectionsOf, tagChars, visibleRows } from "../../assets/js/triage-panel.js";
 
 const entry = (id, extra = {}) => ({
-  key: id, session_id: id, detail_id: id, name: id, host: "h1", host_name: extra.host ?? "h1", project: "acme/a", stale: false, ...extra,
+  key: id, session_id: id, detail_id: id, name: id, host: "h1", project: "acme/a", stale: false, ...extra,
 });
 const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
 const failed = (stderr) => ({ code: 1, stdout: "", stderr });
 const payload = (...entries) => ({
   projects: ["acme/a", "acme/b"],
-  hosts: ["h1", "h2"],
+  hosts: [{ id: "h1", name: "laptop" }, { id: "h2", name: "tower" }],
   sections: [{ title: "", stale: false, entries }],
 });
 const titles = (sections) => sections.map((s) => [s.title, s.entries.map((e) => e.key)]);
@@ -601,4 +601,22 @@ test("a refresh that never settles does not stop later ones", async () => {
   calls[0].resolve(failed("late"));
   assert.equal(await hung, false);
   assert.equal(panel.refreshError, "");
+});
+
+test("a host filter survives the host changing its name, and is labelled by the current one", async () => {
+  const named = (name) => ok({ ...payload(entry("a", { host_name: name })), hosts: [{ id: "h1", name }] });
+  const replies = [named("laptop"), named("box")];
+  const panel = new TriagePanel(async () => replies.shift());
+  await panel.read();
+  panel.cycle("host");
+  assert.equal(panel.hostName(), "laptop");
+  await panel.read();
+  assert.equal(panel.hostName(), "box");
+  assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
+});
+
+test("session-less alerts of different workstreams on one host are told apart", () => {
+  const alert = (detail_id) => ({ host: "h1", session_id: "", detail_id });
+  assert.notEqual(alertKey(alert("ws-a")), alertKey(alert("ws-b")));
+  assert.equal(alertKey(null), "");
 });
