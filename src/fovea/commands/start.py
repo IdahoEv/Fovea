@@ -18,8 +18,10 @@ from fovea.adapters.tracker import TrackerError, for_provider
 from fovea.adapters.worktree import git
 from fovea.commands import launch, runtime
 from fovea.commands import worktree as worktree_cmd
+from fovea.commands.session_placement import decide_session_placement
 from fovea.contracts import NamingContext, TicketFact
 from fovea.install import assets
+from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
@@ -161,10 +163,17 @@ def handle_start(args: argparse.Namespace) -> int:
     wt_name = surface_name("worktree", naming, ctx)
     label = surface_name("session", naming, ctx)
 
+    main_env = runtime.lifecycle_env(main)
+    placement = decide_session_placement(args, main_env, force_launch=bool(args.launcher))
+    if placement.action == "ask":
+        print("placement=ask")
+        print(f"reason={placement.reason}")
+        return 2
     launcher = _launcher(args, ctx)
-    blocked = memory_guard("fovea start", force=args.force, launcher=launcher)
-    if blocked:
-        return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
+    if placement.action == "launch":
+        blocked = memory_guard("fovea start", force=args.force, launcher=launcher)
+        if blocked:
+            return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
     try:
         worktree, seeded = worktree_cmd.create(main, branch, name=wt_name)
     except git.GitError as exc:
@@ -189,9 +198,16 @@ def handle_start(args: argparse.Namespace) -> int:
     print(f"branch={branch}")
     print(f"workstream={record['id']}")
     print(f"kickoff={kickoff}")
+    print(f"placement={placement.action}")
     existing_lead = _has_open_lead(record["id"])
     if existing_lead and not args.relaunch:
         print(f"lead={existing_lead} (already open; pass --relaunch to start another)")
+        return 0
+    if placement.action == "in_place":
+        session_lc.link(placement.session_id, record["id"], "lead", reason="start", env=env)
+        session_lc.set_purpose(placement.session_id, "implement", source="user", env=env)
+        print(f"session={placement.session_id}")
+        print("launched=in_place")
         return 0
     with _without_guard_override():
         outcome = launch.launch_session(
@@ -253,11 +269,17 @@ def handle_discuss(args: argparse.Namespace) -> int:
     ctx = runtime.settings_for(main)
     naming = NamingContext(slug=args.topic.lower(), tags="[TALK]")
     label = surface_name("session", naming, ctx)
-    launcher = _launcher(args, ctx)
-    blocked = memory_guard("fovea discuss", force=args.force, launcher=launcher)
-    if blocked:
-        return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
     env = runtime.lifecycle_env(main)
+    placement = decide_session_placement(args, env, force_launch=bool(args.launcher))
+    if placement.action == "ask":
+        print("placement=ask")
+        print(f"reason={placement.reason}")
+        return 2
+    launcher = _launcher(args, ctx)
+    if placement.action == "launch":
+        blocked = memory_guard("fovea discuss", force=args.force, launcher=launcher)
+        if blocked:
+            return runtime.fail(f"memory guard blocked the launch:\n{blocked}", code=MEM_GUARD_BLOCKED)
     kickoff = paths.worktree_state_dir(main, env.state_root) / f"fovea-kickoff-discuss-{surface_name('branch', naming, ctx)}.md"
     about = f"\n{args.about}\n" if args.about else ""
     atomic_write_text(
@@ -265,6 +287,14 @@ def handle_discuss(args: argparse.Namespace) -> int:
         assets.read_prompt("kickoff", "discuss.md").format(topic=args.topic, about=about),
         root=env.state_root,
     )
+    if placement.action == "in_place":
+        session_lc.set_purpose(placement.session_id, "talk", source="user", env=env)
+        print(f"dir={main}")
+        print(f"kickoff={kickoff}")
+        print(f"placement={placement.action}")
+        print(f"session={placement.session_id}")
+        print("launched=in_place")
+        return 0
     with _without_guard_override():
         outcome = launch.launch_session(
             launcher=launcher, worktree=main, kickoff_path=kickoff, label=label, env=env, purpose="talk",

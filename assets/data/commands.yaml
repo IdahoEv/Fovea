@@ -115,6 +115,16 @@ talk:
   defaults: [naming, style]
   settings: [launch.launcher, naming]
 
+iterate:
+  source: skills/iterate/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-launch, phase-display]
+  providers: [tracker]
+  defaults: [naming, style]
+  settings: [launch.launcher, naming, iterate, reviews]
+
 local-review-cycle:
   source: skills/local-review-cycle/SKILL.md
   agents: [claude, opencode]
