@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ import pytest
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.host import name as adapter
 from fovea.commands import host_name
-from fovea.ui import header, panel, triage
+from fovea.ui import header, panel, triage, values
 from test_panel import LOCAL, NOW, REMOTE, alert, session, snapshot
 
 
@@ -91,6 +92,22 @@ def test_another_host_without_a_configured_name_still_shows_no_id() -> None:
 @pytest.mark.parametrize("wanted", ["tower", REMOTE[:4]])
 def test_the_host_filter_takes_a_name_or_an_id(wanted: str) -> None:
     assert [r.session_id for r in triage.filter_rows(rows(), host=wanted)] == ["claude-b"]
+
+
+@pytest.mark.parametrize("wanted", ["tower", REMOTE[:4], REMOTE])
+def test_the_panel_filter_takes_a_name_or_an_id(wanted: str) -> None:
+    [section] = panel.model(rows(), NOW, host=wanted)["sections"]
+
+    assert [e["session_id"] for e in section["entries"]] == ["claude-b"]
+
+
+@pytest.mark.parametrize("item", ["host", "disposition"])
+def test_display_templates_name_the_host(item: str) -> None:
+    row = replace(rows()[0], status="ended", stale=True)
+
+    shown = str(values.session_items(row, {}, NOW)[item].value.text)
+
+    assert row.host_name in shown and row.host not in shown
 
 
 def test_the_group_header_filter_choices_and_header_agree_on_the_name() -> None:

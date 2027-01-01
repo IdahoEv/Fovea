@@ -12,7 +12,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
@@ -212,7 +212,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     shape.add_argument("--json", action="store_true")
     shape.add_argument("--table", action="store_true", help="The same text as JSON label and value rows")
     runtime.add_session_args(show)
-    show.add_argument("--host", default="", help="The entry of the host whose ID starts with this")
+    show.add_argument("--host", default="", help="The entry of this host: its name, or how its ID starts")
 
     snap = subparsers.add_parser("snapshot", help="Machine-readable host snapshot")
     snap.add_argument("--host-json", action="store_true", required=True)
@@ -285,8 +285,15 @@ def _entry_settings(entry: WorkstreamEntry, resolver: SettingsResolver) -> Setti
         return None
 
 
+class HostRef(NamedTuple):
+    """The host a detail describes: the ID it is matched by and the name people read."""
+
+    host: str
+    host_name: str
+
+
 def _workstream_output(
-    entry: WorkstreamEntry, data: Gathered, host_id: str, shown: str = "", *, titled: bool = True,
+    entry: WorkstreamEntry, data: Gathered, here: HostRef, shown: str = "", *, titled: bool = True,
     warned: set[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
     pr_entry = _pr_entry(entry)
@@ -295,7 +302,7 @@ def _workstream_output(
     found = detail.workstream_detail(
         entry, targets.linked_sessions(data.host, entry.id), data.running, ctx, data.now, resume_command,
         pr_entry, tree=tree,
-        project=pr_cache.repo_slug_of(entry.path) if entry.path else "", host=host_id,
+        project=pr_cache.repo_slug_of(entry.path) if entry.path else "", **here._asdict(),
         readings=data.host.readings, settings_fallback=ctx,
     )
     _attach_memory_detail(found, data.memory)
@@ -304,7 +311,7 @@ def _workstream_output(
 
 
 def _session_output(
-    session: dict[str, Any], data: Gathered, host_id: str, *, titled: bool = True
+    session: dict[str, Any], data: Gathered, here: HostRef, *, titled: bool = True
 ) -> tuple[dict[str, Any], str]:
     entry = targets.workstream_of(data.host, session)
     cwd = str(session.get("cwd", ""))
@@ -316,7 +323,7 @@ def _session_output(
     ctx = (data.settings.get(entry.id) if entry is not None else None) or data.resolver.display(folder)
     found = detail.session_detail(
         session, data.running.get(str(session.get("id")), "unknown"), data.now, resume_command,
-        tree=tree, host=host_id, reading=data.host.readings.get(str(session.get("id", ""))),
+        tree=tree, **here._asdict(), reading=data.host.readings.get(str(session.get("id", ""))),
         ctx=ctx,
     )
     _attach_memory_detail(found, data.memory)
@@ -325,7 +332,7 @@ def _session_output(
     text = detail.render_session_detail(found, header=header)
     if entry is not None:
         found["workstream"], ws_text = _workstream_output(
-            entry, data, host_id, str(session.get("id", "")), titled=titled, warned=warned
+            entry, data, here, str(session.get("id", "")), titled=titled, warned=warned
         )
         slug = found["workstream"]["slug"]
         text += f"\n  workstream: {entry.id} ({slug or 'unknown'}) at {entry.path}\n{ws_text}"
@@ -333,14 +340,14 @@ def _session_output(
 
 
 def _worktree_output(
-    worktree: dict[str, Any], data: Gathered, host_id: str, *, titled: bool = True
+    worktree: dict[str, Any], data: Gathered, here: HostRef, *, titled: bool = True
 ) -> tuple[dict[str, Any], str]:
     path = str(worktree["path"])
-    here = view.open_sessions_in(path, view.unlinked_sessions(data.host), data.running)
+    sessions = view.open_sessions_in(path, view.unlinked_sessions(data.host), data.running)
     tree = _tree(path)
     ctx = data.resolver.display(path)
     found = detail.worktree_detail(
-        worktree, here, data.running, data.now, resume_command, tree=tree, host=host_id,
+        worktree, sessions, data.running, data.now, resume_command, tree=tree, **here._asdict(),
         readings=data.host.readings, ctx=ctx,
     )
     _attach_memory_detail(found, data.memory)
@@ -351,20 +358,21 @@ def _worktree_output(
 def _output(
     args: argparse.Namespace, data: Gathered, worktree: dict[str, Any] | None
 ) -> tuple[dict[str, Any], str] | None:
-    host_id = host_name.local_name()
+    host_id = JsonlSink(paths.telemetry_dir()).host_id()
+    here = HostRef(triage.host_label(host_id), host_name.local_name())
     if worktree:
-        return _worktree_output(worktree, data, host_id, titled=not args.json)
+        return _worktree_output(worktree, data, here, titled=not args.json)
     target = targets.resolve(args.id, data.host, data.settings, args, data.locks)
     if target is not None:
         kind, obj = target
         render = _workstream_output if kind == "workstream" else _session_output
-        return render(obj, data, host_id, titled=not args.json)
+        return render(obj, data, here, titled=not args.json)
     unreadable = _unreadable_session(args.id)
     if unreadable is not None:
         _attach_memory_detail(unreadable, data.memory)
         return unreadable, detail.render_unreadable_session(unreadable)
     worktree = show_scope.unlinked_worktree(data.host, args.id, args.dir, data.resolver) if args.id else None
-    return _worktree_output(worktree, data, host_id, titled=not args.json) if worktree else None
+    return _worktree_output(worktree, data, here, titled=not args.json) if worktree else None
 
 
 def _shown(args: argparse.Namespace, found: dict[str, Any], text: str) -> str:
@@ -373,9 +381,17 @@ def _shown(args: argparse.Namespace, found: dict[str, Any], text: str) -> str:
     return json.dumps(detail_table.table_rows(text)) if args.table else text
 
 
-def cached_host(label: str) -> dict[str, Any] | None:
-    """Another host's last collected snapshot, by host ID prefix."""
-    found = [s for s in query.list_cache_hosts() if str(s.get("host_id", "")).startswith(label)]
+def is_local_host(wanted: str) -> bool:
+    local_id = JsonlSink(paths.telemetry_dir()).host_id()
+    return local_id.startswith(wanted) or wanted == host_name.local_name()
+
+
+def cached_host(wanted: str) -> dict[str, Any] | None:
+    """Another host's last collected snapshot, by its name or how its ID starts."""
+    found = [
+        s for s in query.list_cache_hosts()
+        if str(s.get("host_id", "")).startswith(wanted) or wanted == triage.remote_name(s)
+    ]
     return max(found, key=lambda s: str(s.get("read_at", ""))) if found else None
 
 
@@ -393,6 +409,7 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
         sessions, running = join.apply(host.sessions, running, snapshot.get("joins", []))
         host = replace(host, sessions=sessions)
     label = triage.remote_name(snapshot)
+    owner = HostRef(triage.host_label(str(snapshot.get("host_id", ""))), label)
     session = next((s for s in host.sessions if s.get("id") == args.id), None)
     entry = next((w for w in host.workstreams if w.id == args.id), None)
     worktrees = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
@@ -410,20 +427,20 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
     worktree = matches[0] if matches else None
     if session is not None:
         found = detail.session_detail(
-            session, running.get(args.id, "unknown"), now, resume_command, host=label,
+            session, running.get(args.id, "unknown"), now, resume_command, **owner._asdict(),
             reading=host.readings.get(args.id),
         )
         text = detail.render_session_detail(found)
     elif entry is not None:
         found = detail.workstream_detail(
             entry, targets.linked_sessions(host, entry.id), running, None, now, resume_command, None,
-            host=label, readings=host.readings,
+            **owner._asdict(), readings=host.readings,
         )
         text = detail.render_workstream_detail(found)
     elif worktree is not None:
         here = view.open_sessions_in(str(worktree.get("path", "")), view.unlinked_sessions(host), running)
         found = detail.worktree_detail(
-            worktree, here, running, now, resume_command, host=label, readings=host.readings,
+            worktree, here, running, now, resume_command, **owner._asdict(), readings=host.readings,
         )
         text = detail.render_worktree_detail(found)
     else:
@@ -455,7 +472,7 @@ def _as_listed(host: HostState, ident: str) -> HostState:
 
 
 def _show(args: argparse.Namespace) -> int:
-    if args.host and not JsonlSink(paths.telemetry_dir()).host_id().startswith(args.host):
+    if args.host and not is_local_host(args.host):
         snapshot = cached_host(args.host)
         return _remote_show(args, snapshot) if snapshot else runtime.fail(f"no host {args.host} has reported")
     host, resolver = query.load_host(), SettingsResolver()

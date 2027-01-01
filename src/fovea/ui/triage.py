@@ -209,12 +209,7 @@ def _last_seen(row: Row) -> Row:
 
 def filter_rows(rows: list[Row], *, project: str = "", host: str = "") -> list[Row]:
     """Exact project (`owner/repo`); host by name or ID prefix."""
-    def on_host(row: Row) -> bool:
-        if not host or host == row.host_name:
-            return True
-        return bool(row.host) and (host.startswith(row.host) or row.host.startswith(host))
-
-    return [r for r in rows if (not project or r.project == project) and on_host(r)]
+    return [r for r in rows if (not project or r.project == project) and (not host or r.is_on(host))]
 
 
 def _clip(text: str, limit: int) -> str:

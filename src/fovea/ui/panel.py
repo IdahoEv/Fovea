@@ -108,7 +108,7 @@ def model(
     hidden_map = hidden or {}
     shown = [
         r for r in rows
-        if (not project or r.project == project) and (not host or host in (r.host, r.host_display))
+        if (not project or r.project == project) and (not host or r.is_on(host))
         and (show_hidden or not ui_hidden.is_hidden(r, hidden_map))
     ]
     groups: dict[str, list[Row]] = {}

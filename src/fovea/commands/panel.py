@@ -27,7 +27,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     pane = subparsers.add_parser("panel", help="The Triage List as JSON for the herdr panel")
     pane.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR and host state")
     pane.add_argument("--project", default="")
-    pane.add_argument("--host", default="")
+    pane.add_argument("--host", default="", help="Only entries of this host: its name, or how its ID starts")
     pane.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
     pane.add_argument("--show-hidden", action="store_true", help="Also list hidden rows, marked hidden")
 
@@ -35,7 +35,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
     go = subparsers.add_parser("jump", help="The live terminal of a session, or how to resume it")
     go.add_argument("id", help="<tool>-<native_id> or ws-<id> (its lead), as in fovea list's id column")
-    go.add_argument("--host", default="", help="The host whose ID starts with this")
+    go.add_argument("--host", default="", help="The host: its name, or how its ID starts")
     go.add_argument("--json", action="store_true")
 
     foot = subparsers.add_parser("footer", help="The statusline of the agent in a herdr terminal")
@@ -136,7 +136,7 @@ def _remote_target(ident: str, cached: dict[str, Any]) -> jump.Target | None:
 
 
 def _jump(args: argparse.Namespace) -> int:
-    if args.host and not JsonlSink(paths.telemetry_dir()).host_id().startswith(args.host):
+    if args.host and not snapshot.is_local_host(args.host):
         cached = snapshot.cached_host(args.host)
         if cached is None:
             return runtime.fail(f"no host {args.host} has reported")

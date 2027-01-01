@@ -34,7 +34,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
         "remove", help="Plan or run a Triage List row's remove action: hide, dismiss, drop, finish or forget"
     )
     p.add_argument("id", help="ws-<id>, session ID, worktree path, or host:<label>")
-    p.add_argument("--host", default="", help="The host whose ID starts with this")
+    p.add_argument("--host", default="", help="The host: its name, or how its ID starts")
     p.add_argument(
         "--plan", action="store_true", help="Print the choices and warnings as JSON (default without --action)"
     )
@@ -57,20 +57,16 @@ def _matches(row: Row, ident: str) -> bool:
     return False
 
 
-def _on_host(row: Row, host: str) -> bool:
-    return not host or (bool(row.host) and (host.startswith(row.host) or row.host.startswith(host)))
-
-
 def _resolve(rows: list[Row], ident: str, host: str) -> Row:
     flat: list[Row] = []
     for row in rows:
         flat.append(row)
         flat.extend(row.helpers)
-    found = [r for r in flat if _matches(r, ident) and _on_host(r, host)]
+    found = [r for r in flat if _matches(r, ident) and (not host or r.is_on(host))]
     if not found:
         raise LookupError(f"no row found for {ident}" + (f" on host {host}" if host else ""))
     if len(found) > 1:
-        hosts = ", ".join(sorted({r.host for r in found}))
+        hosts = ", ".join(sorted({r.host_display for r in found}))
         raise LookupError(f"{ident} matches several rows on {hosts}; pass --host")
     return found[0]
 
@@ -197,7 +193,7 @@ def _remove(args: argparse.Namespace) -> int:
     if args.action not in offered:
         if not local and args.action in remove_plan.MUTATING:
             return runtime.fail(
-                f"{args.id} belongs to host {row.host}; nothing remote is changed. "
+                f"{args.id} belongs to host {row.host_display}; nothing remote is changed. "
                 "Run the command for that host there",
                 REFUSED,
             )

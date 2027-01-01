@@ -116,6 +116,12 @@ class Row:
     def host_display(self) -> str:
         return self.host_name or self.host
 
+    def is_on(self, wanted: str) -> bool:
+        """Whether `wanted` is this row's host: its name, or how its ID starts."""
+        if wanted == self.host_name:
+            return True
+        return bool(self.host) and (wanted.startswith(self.host) or self.host.startswith(wanted))
+
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["helpers"] = [h.to_dict() for h in self.helpers]
@@ -478,7 +484,8 @@ def disposition(row: Row, now: str) -> str:
     if row.last_activity:
         text += f" ({row.last_activity})"
     if row.stale:
-        read = f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
+        name = row.host_display
+        read = f"{name}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{name}, never read"
         text += f" [{read}]"
     return text
 

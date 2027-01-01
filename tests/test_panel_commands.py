@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -101,6 +102,34 @@ def test_jump_goes_to_the_terminal_on_the_owning_machine(tower: Tower, capsys: p
 
     assert output(capsys, "jump", "agy-r1", "--host", REMOTE[:8], "--json")["terminal"] == "tower/t3"
     assert output(capsys, "jump", SID, "--json")["terminal"] == "t1"
+
+
+def test_jump_and_show_take_either_hosts_name(
+    tower: Tower, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(socket, "gethostname", lambda: "box.local")
+    output(capsys, "panel")
+
+    assert output(capsys, "jump", "agy-r1", "--host", "tower", "--json")["terminal"] == "tower/t3"
+    assert output(capsys, "jump", SID, "--host", "box", "--json")["terminal"] == "t1"
+    assert output(capsys, "show", "agy-r1", "--host", "tower", "--json")["id"] == "agy-r1"
+    assert output(capsys, "show", SID, "--host", "box", "--json")["id"] == SID
+
+
+def test_show_keeps_the_host_id_beside_the_name_it_prints(
+    tower: Tower, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(socket, "gethostname", lambda: "box.local")
+    output(capsys, "panel")
+
+    remote = output(capsys, "show", "agy-r1", "--host", "tower", "--json")
+    local = output(capsys, "show", SID, "--json")
+    assert (remote["host"], remote["host_name"]) == (REMOTE[:8], "tower")
+    assert local["host_name"] == "box" and local["host"] != "box" and len(local["host"]) == 8
+
+    assert cli.main(["show", "agy-r1", "--host", "tower"]) == 0
+    text = capsys.readouterr().out
+    assert "host: tower" in text and REMOTE[:8] not in text
 
 
 def test_a_second_session_in_the_same_folder_is_not_given_the_first_ones_terminal(
