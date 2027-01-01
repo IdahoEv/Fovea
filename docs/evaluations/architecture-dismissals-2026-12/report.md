@@ -46,7 +46,7 @@ The committed brief is softer than the replayed one: only "deliberate or out of 
 - The fixed findings were logged from the same first-round reviews as the saved reports, so the saved arm's count is not a measure of recall.
 - The fixed findings can include round 1 of a later review cycle on the same branch, whose code the replayed commit may not hold.
 - "Fixed" means the reviewing session changed code, not that the finding was right.
-- Only 12 of 54 replayable PRs had a first-round report.
+- Only 12 of 54 replayable PRs had a first-round report. Only PRs with a dismissed architecture finding were eligible, which likely raises the saved arm's dismissed share.
 
 ## Reproduce
 
