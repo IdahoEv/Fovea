@@ -156,3 +156,21 @@ def test_a_human_review_saves_its_findings_for_triage(next_: Next) -> None:
     user_config("reviews:\n  owner:\n    source: human\n" + GITHUB_LOOP.replace("review: github", "review: owner"))
 
     assert "/review-1/r1-owner.md" in next_()
+
+
+def test_a_failed_review_request_stops_the_github_step(next_: Next) -> None:
+    user_config(GITHUB_LOOP)
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert "If `fovea request-review` fails" in repair and "do not run `--done`" in repair
+
+
+def test_every_deferred_finding_is_filed(next_: Next) -> None:
+    user_config(LOCAL_LOOP)
+
+    triage = reach(next_, "1.r1.1")
+    repair = next_("--done", "1.r1.2")
+
+    assert "File each finding it marks `deferred`" in triage
+    assert "file each deferred one" in repair

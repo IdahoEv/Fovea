@@ -17,7 +17,7 @@ _REST = {
     "ask": (
         "ask which to fix: one self-contained question listing each, after `fovea phase --attn --cause question "
         '--request "Which findings should be fixed?" --session {session}`. Have the agent fix the chosen ones '
-        "and record the others as dismissed or deferred"
+        "and record the others as dismissed or deferred; file each deferred one under the project's bookkeeping rule"
     ),
     "defer": (
         "do not ask: record them as deferred (have the agent mark them `deferred` before it plans GitHub actions), "
@@ -128,7 +128,11 @@ def repair(step: engine.Step, ctx: StepContext) -> str:
     if github := _sources(step, ctx, "github"):
         request = "Do not run `fovea request-review`."
         if any(_requests(ctx, name) for name in github):
-            request = "If you pushed and another round remains, run `fovea request-review`."
+            request = (
+                "If you pushed and another round remains, run `fovea request-review`. If `fovea request-review` fails, "
+                f'run `fovea phase --attn --cause question --request "Review request failed" --session {ctx.session}`, '
+                "ask, and do not run `--done`."
+            )
         names = ", ".join(f"`{name}`" for name in github)
         text += "\n\n" + fill("repair-github", names=names, request=request, **fields)
     if step.round and step.round == step.max_rounds:
