@@ -13,14 +13,14 @@ const next = (values, current) => values[(values.indexOf(current) + 1) % values.
 
 function groupTitle(entry, group) {
   if (!group) return "";
-  const raw = String(entry[group] ?? "");
+  const raw = String(entry[group === "host" ? "host_name" : group] ?? "");
   const value = group === "agent" ? raw.replace(/\?$/, "") : raw;
   return value || `(no ${group})`;
 }
 
 // Mirrors `fovea panel --group-by --project --host`, so a click needs no new read.
 export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
-  const matches = (entry) => (!project || entry.project === project) && (!host || entry.host === host);
+  const matches = (entry) => (!project || entry.project === project) && (!host || entry.host_name === host);
   const groups = new Map();
   const stale = [];
   for (const entry of data.sections.flatMap((section) => section.entries).filter(matches)) {

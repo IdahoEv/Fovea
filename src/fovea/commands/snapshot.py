@@ -18,7 +18,16 @@ from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
-from fovea.commands import collect, discovery, pr_cache, runtime, shadows, show_scope, targets
+from fovea.commands import (
+    collect,
+    discovery,
+    host_name,
+    pr_cache,
+    runtime,
+    shadows,
+    show_scope,
+    targets,
+)
 from fovea.commands import readings as usage_readings
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
@@ -190,7 +199,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst.add_argument("--all", action="store_true", help="Expand every helper")
     lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR and host state")
     lst.add_argument("--project", default="", help="Only entries of this owner/repo")
-    lst.add_argument("--host", default="", help="Only entries of the host whose ID starts with this")
+    lst.add_argument("--host", default="", help="Only entries of this host: its name, or how its ID starts")
     lst.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
     lst.add_argument("--width", type=int, default=None, help="Fit lines to this width (default: the terminal's)")
 
@@ -342,7 +351,7 @@ def _worktree_output(
 def _output(
     args: argparse.Namespace, data: Gathered, worktree: dict[str, Any] | None
 ) -> tuple[dict[str, Any], str] | None:
-    host_id = triage.host_label(JsonlSink(paths.telemetry_dir()).host_id())
+    host_id = host_name.local_name()
     if worktree:
         return _worktree_output(worktree, data, host_id, titled=not args.json)
     target = targets.resolve(args.id, data.host, data.settings, args, data.locks)
@@ -383,7 +392,7 @@ def _remote_show(args: argparse.Namespace, snapshot: dict[str, Any]) -> int:
     else:
         sessions, running = join.apply(host.sessions, running, snapshot.get("joins", []))
         host = replace(host, sessions=sessions)
-    label = triage.host_label(str(snapshot.get("host_id", "")))
+    label = triage.remote_name(snapshot)
     session = next((s for s in host.sessions if s.get("id") == args.id), None)
     entry = next((w for w in host.workstreams if w.id == args.id), None)
     worktrees = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
@@ -510,7 +519,7 @@ def build_listing(*, refresh: bool) -> Listing:
     rows = triage.build(
         [snapshot, *query.list_cache_hosts()], now=data.now, settings=data.settings, prs=pr_cache.entries(prs),
         projects=projects, local_host=host_id, settings_fallback=default_settings,
-        settings_for=data.resolver.display,
+        settings_for=data.resolver.display, local_name=host_name.local_name(),
     )
     data = replace(data, memory=_memory_values(data))
     rows = _attach_list_memory(rows, data.memory, triage.host_label(host_id))

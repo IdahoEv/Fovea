@@ -65,6 +65,7 @@ def _entry(
         "remove_id": remove_id(row),
         "session_id": row.session_id,
         "host": row.host,
+        "host_name": row.host_display,
         "project": row.project,
         "kind": row.kind,
         "glyph": row.glyph,
@@ -107,7 +108,7 @@ def model(
     hidden_map = hidden or {}
     shown = [
         r for r in rows
-        if (not project or r.project == project) and (not host or r.host == host)
+        if (not project or r.project == project) and (not host or host in (r.host, r.host_display))
         and (show_hidden or not ui_hidden.is_hidden(r, hidden_map))
     ]
     groups: dict[str, list[Row]] = {}
@@ -121,7 +122,7 @@ def model(
     return {
         "read_at": now,
         "projects": sorted({r.project for r in rows if r.project}),
-        "hosts": sorted({r.host for r in rows if r.host}),
+        "hosts": sorted({r.host_display for r in rows if r.host_display}),
         "sections": [
             {
                 "title": title, "stale": old,

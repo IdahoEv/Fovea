@@ -82,7 +82,9 @@ class Row:
     summary: str = ""
     status_since: str = ""
     project: str = ""
+    # `host` is the ID rows are matched by; `host_name` is only for people.
     host: str = ""
+    host_name: str = ""
     workstream_id: str = ""
     session_id: str = ""
     path: str = ""
@@ -109,6 +111,10 @@ class Row:
     revision: str = ""
     main_checkout: bool = False
     shortcut_tickets: bool = False
+
+    @property
+    def host_display(self) -> str:
+        return self.host_name or self.host
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)

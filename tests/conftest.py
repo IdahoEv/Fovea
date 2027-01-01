@@ -170,6 +170,16 @@ def opencode_unlisted(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def tailscale_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test names this computer after the real tailnet; tests that need a name pass their own runner."""
+
+    def offline(*_: object, **__: object) -> object:
+        raise OSError("Tailscale is offline in tests")
+
+    monkeypatch.setattr("fovea.adapters.host.name._run", offline)
+
+
+@pytest.fixture(autouse=True)
 def ssh_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test repos have GitHub SSH remotes, so a real fetch can stall on the network or an SSH agent."""
     monkeypatch.setenv("GIT_SSH_COMMAND", "false")

@@ -43,7 +43,10 @@ def prs() -> dict[str, Any]:
 
 
 def rows_of(*snapshots: dict[str, Any], prs: dict[str, Any] | None = None) -> list[Any]:
-    return triage.build(list(snapshots), now=NOW, prs=prs, dir_exists=lambda path: True)
+    return triage.build(
+        list(snapshots), now=NOW, prs=prs, dir_exists=lambda path: True,
+        local_host="4f1c2a9e0b7d4c3e8a6f5b2d1c0e9f8a", local_name="laptop",
+    )
 
 
 def assert_golden(name: str, text: str) -> None:
@@ -124,6 +127,7 @@ def test_workstream_project_prefers_the_caller_mapping(snapshot: dict[str, Any])
 def second_host(snapshot: dict[str, Any]) -> dict[str, Any]:
     other = copy.deepcopy(snapshot)
     other["host_id"] = "9b8a7c6d5e4f30211203f4e5d6c7b8a9"
+    other["machine"] = "tower"
     other["workstreams"] = [w for w in other["workstreams"] if w["id"] == "ws-aaaaaaaaaaa4"]
     other["sessions"] = [s for s in other["sessions"] if s["id"] == "claude-docs"]
     other["running_checks"] = [{"session_id": "claude-docs", "state": "running"}]
@@ -144,7 +148,7 @@ def test_filter_by_project_and_host(snapshot: dict[str, Any]) -> None:
 def test_group_by_host_orders_groups_by_their_most_urgent_entry(snapshot: dict[str, Any]) -> None:
     text = triage.render_list(rows_of(snapshot, second_host(snapshot)), NOW, group_by="host")
     headers = [line for line in text.splitlines() if not line.startswith(" ")]
-    assert headers == ["4f1c2a9e (8)", "9b8a7c6d (1)"]
+    assert headers == ["laptop (8)", "tower (1)"]
 
 
 def test_group_by_agent_counts_rows_names_missing_and_keeps_helpers_nested(
@@ -190,7 +194,7 @@ def every_source(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     )
     old = second_host(snapshot)
     old["read_at"] = "2026-12-11T11:45:00Z"
-    newer = {"schema_version": 99, "host_id": "7e6d5c4b3a2910f8e7d6c5b4a3928170", "read_at": "2026-12-11T11:58:00Z"}
+    newer = {"schema_version": 99, "host_id": "7e6d5c4b3a2910f8e7d6c5b4a3928170", "machine": "attic", "read_at": "2026-12-11T11:58:00Z"}
     return [local, old, newer]
 
 
@@ -262,7 +266,7 @@ def test_list_row_template_keeps_grouping_and_stale_section(
         rows, NOW, group_by="host", width=100, settings={}, default_settings=screen_settings()
     )
     assert "Stale (" in text
-    assert "4f1c2a9e (" in text
+    assert "laptop (" in text
     assert "forgotten" in text
 
 

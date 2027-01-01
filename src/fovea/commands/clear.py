@@ -125,7 +125,7 @@ def _clear_stale() -> int:
     if not stale:
         print("no stale entries")
         return 0
-    hosts = ", ".join(triage.host_label(str(snap.get("host_id", ""))) for _, snap in stale)
+    hosts = ", ".join(triage.remote_name(snap) for _, snap in stale)
     print(f"cleared {len(stale)} stale host report(s): {hosts}")
     return 0
 

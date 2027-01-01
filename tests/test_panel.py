@@ -95,10 +95,13 @@ def test_workstream_and_helper_roles_come_from_their_sessions() -> None:
 
 
 def test_grouping_gives_one_titled_section_per_host() -> None:
-    found = model(snapshot(LOCAL, [session("a")]), snapshot(REMOTE, [session("b")]), group_by="host")
+    found = model(
+        snapshot(LOCAL, [session("a")], machine="laptop"), snapshot(REMOTE, [session("b")], machine="tower"),
+        group_by="host",
+    )
 
-    assert sorted(s["title"] for s in found["sections"]) == ["4f1c2a9e", "9b8a7c6d"]
-    assert found["hosts"] == ["4f1c2a9e", "9b8a7c6d"] and found["projects"] == ["acme/widget"]
+    assert sorted(s["title"] for s in found["sections"]) == ["laptop", "tower"]
+    assert found["hosts"] == ["laptop", "tower"] and found["projects"] == ["acme/widget"]
 
 
 def test_grouping_by_agent_names_missing_keeps_helpers_nested_and_stale_separate() -> None:

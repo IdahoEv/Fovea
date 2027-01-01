@@ -28,6 +28,7 @@ def snapshot() -> dict[str, Any]:
 def remote(snapshot: dict[str, Any], read_at: str) -> dict[str, Any]:
     other = copy.deepcopy(snapshot)
     other["host_id"] = REMOTE
+    other["machine"] = "tower"
     other["read_at"] = read_at
     other["workstreams"] = [w for w in other["workstreams"] if w["id"] == "ws-aaaaaaaaaaa2"]
     other["sessions"] = [
@@ -39,6 +40,7 @@ def remote(snapshot: dict[str, Any], read_at: str) -> dict[str, Any]:
 
 def build(*snapshots: dict[str, Any], **options: Any) -> list[view.Row]:
     options.setdefault("dir_exists", lambda path: True)
+    options.setdefault("local_host", LOCAL)
     return triage.build(list(snapshots), now=NOW, **options)
 
 
@@ -99,7 +101,7 @@ def test_an_old_host_report_moves_to_the_stale_section_with_its_read_time(snapsh
 
     text = triage.render_list(rows, NOW)
     tail = text.split("\nStale (2)\n", 1)[1].splitlines()
-    assert tail and all(line.startswith("  ") and "[9b8a7c6d, read 10m ago]" in line for line in tail)
+    assert tail and all(line.startswith("  ") and "[tower, read 10m ago]" in line for line in tail)
 
 
 def test_stale_entries_supply_no_current_status_or_readiness(snapshot: dict[str, Any]) -> None:

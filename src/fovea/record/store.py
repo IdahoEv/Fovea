@@ -24,6 +24,10 @@ def write_cache_host(host_id: str, data: dict[str, Any], root: Path | None = Non
     return path
 
 
+def write_host_name(data: dict[str, Any], root: Path | None = None) -> None:
+    atomic_write_json(paths.host_name_path(root), data, root=root)
+
+
 @contextmanager
 def host_cache_lock(root: Path | None = None) -> Iterator[None]:
     """Held while comparing and replacing cached host entries or the host bindings."""

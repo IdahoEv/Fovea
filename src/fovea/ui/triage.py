@@ -34,6 +34,7 @@ from fovea.ui.view import (
 )
 
 HOST_LABEL_CHARS = 8
+THIS_COMPUTER, OTHER_COMPUTER = "This computer", "Other computer"
 MIN_SUMMARY_CHARS = 12
 LIVE_STATUSES = ("working", "waiting", "idle")
 GROUP_KEYS = ("project", "host", "agent", "kind")
@@ -43,6 +44,11 @@ HOST_FRESH_SECONDS = 120
 
 def host_label(host_id: str) -> str:
     return host_id[:HOST_LABEL_CHARS]
+
+
+def remote_name(snapshot: Mapping[str, Any]) -> str:
+    """The `hosts.<name>` another host's report was collected under."""
+    return str(snapshot.get("machine", "")) or OTHER_COMPUTER
 
 
 def host_state(snapshot: Mapping[str, Any]) -> tuple[HostState, dict[str, str]]:
@@ -108,9 +114,9 @@ def latest_per_host(snapshots: Sequence[Mapping[str, Any]]) -> list[Mapping[str,
     return list(latest.values())
 
 
-def _unknown_host(label: str, why: str, read_at: str) -> Row:
-    return Row(kind="host", glyph=GLYPHS["host"], agent="", name=f"host {label}", tags=(), status="unknown",
-               group=LATE_GROUP, last_activity=why, host=label, stale=True, read_at=read_at)
+def _unknown_host(label: str, name: str, why: str, read_at: str) -> Row:
+    return Row(kind="host", glyph=GLYPHS["host"], agent="", name=f"host {name}", tags=(), status="unknown",
+               group=LATE_GROUP, last_activity=why, host=label, host_name=name, stale=True, read_at=read_at)
 
 
 def build(
@@ -124,6 +130,7 @@ def build(
     local_host: str = "",
     settings_fallback: SettingsContext | None = None,
     settings_for: Callable[[str], SettingsContext | None] | None = None,
+    local_name: str = "",
 ) -> list[Row]:
     """Rows from the newest snapshot of each host, in urgency order, with unsubstantiated hosts' rows last
     as the stale section. Directories are checked only on `local_host` (every host when it is unset).
@@ -134,16 +141,18 @@ def build(
     for snapshot in latest_per_host(snapshots):
         host_id = str(snapshot.get("host_id", ""))
         label, read_at = host_label(host_id), str(snapshot.get("read_at", ""))
+        local = not local_host or host_id == local_host
+        # `local` also covers an unknown local ID, which is not enough to call a host this one.
+        name = (local_name or THIS_COMPUTER) if host_id == local_host else remote_name(snapshot)
         why = unreadable(snapshot)
         if why:
-            rows.append(_unknown_host(label, why, read_at))
+            rows.append(_unknown_host(label, name, why, read_at))
             continue
         host, running = host_state(snapshot)
         exists = dir_exists if not local_host or host_id == local_host else _anywhere
         unlinked = [w for w in snapshot.get("unlinked_worktrees", []) if isinstance(w, dict)]
         carried = snapshot.get("projects")
         known = {**(carried if isinstance(carried, dict) else {}), **(projects or {})}
-        local = not local_host or host_id == local_host
         stale = is_stale(snapshot, now)
         verified: dict[str, str] = {}
         if not stale:
@@ -158,7 +167,7 @@ def build(
             settings_fallback=settings_fallback if local else None,
             settings_for=settings_for if local else None,
         )
-        rows.extend(_on_host(_on_terminal(row, verified), label, stale, read_at) for row in built)
+        rows.extend(_on_host(_on_terminal(row, verified), label, name, stale, read_at) for row in built)
     return sorted(rows, key=lambda r: (r.stale, r.group, r.since or "~", r.name))
 
 
@@ -171,15 +180,15 @@ def _anywhere(path: str) -> bool:
     return True
 
 
-def _on_host(row: Row, label: str, stale: bool, read_at: str) -> Row:
+def _on_host(row: Row, label: str, name: str, stale: bool, read_at: str) -> Row:
     """Only a stale entry carries its own read time; a current one was read with the list."""
     read_at = read_at if stale else ""
     if stale:
         row = _last_seen(row)
     helpers = tuple(
-        replace(_last_seen(h) if stale else h, host=label, stale=stale, read_at=read_at) for h in row.helpers
+        replace(_last_seen(h) if stale else h, host=label, host_name=name, stale=stale, read_at=read_at) for h in row.helpers
     )
-    return replace(row, host=label, stale=stale, read_at=read_at, helpers=helpers)
+    return replace(row, host=label, host_name=name, stale=stale, read_at=read_at, helpers=helpers)
 
 
 def _last_seen(row: Row) -> Row:
@@ -199,9 +208,11 @@ def _last_seen(row: Row) -> Row:
 
 
 def filter_rows(rows: list[Row], *, project: str = "", host: str = "") -> list[Row]:
-    """Exact project (`owner/repo`); host by ID prefix."""
+    """Exact project (`owner/repo`); host by name or ID prefix."""
     def on_host(row: Row) -> bool:
-        return not host or (bool(row.host) and (host.startswith(row.host) or row.host.startswith(host)))
+        if not host or host == row.host_name:
+            return True
+        return bool(row.host) and (host.startswith(row.host) or row.host.startswith(host))
 
     return [r for r in rows if (not project or r.project == project) and on_host(r)]
 
@@ -213,7 +224,8 @@ def _clip(text: str, limit: int) -> str:
 
 
 def read_note(row: Row, now: str) -> str:
-    return f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
+    name = row.host_display
+    return f"{name}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{name}, never read"
 
 
 def status_text(row: Row, now: str, *, brief: bool = False) -> str:
@@ -418,7 +430,7 @@ def _group_header(name: str, count: int, width: int) -> str:
 
 
 def group_title(row: Row, group_by: str) -> str:
-    value = str(getattr(row, group_by))
+    value = row.host_display if group_by == "host" else str(getattr(row, group_by))
     if group_by == "agent":
         value = value.removesuffix("?")
     return value or f"(no {group_by})"

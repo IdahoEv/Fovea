@@ -86,7 +86,7 @@ def entry_values(
         "disposition": disposition(row, now),
         "git.sync": sync_glyphs(tree) if tree else "",
         "goal": row.goal or row.name,
-        "host": row.host,
+        "host": row.host_display,
         "id": row_id(row),
         "kind": row.glyph,
         "kind.helper": row.glyph if row.kind == "helper" else "",
