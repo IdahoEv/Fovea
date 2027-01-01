@@ -189,6 +189,7 @@ The first column is the identifier to pass to `fovea show`; `fovea jump` takes o
 | `/groom` | Identify unready tickets and groom them interactively |
 | `/start <ticket list>`, `/implement` | Launch one or more workstreams, in parallel |
 | `/walkthrough` | Explain a PR, ticket or document one step at a time |
+| `/handoff <agent>` | Pass the workstream to another agent with a written summary |
 | `/open-pr` | Open a pull request |
 | `/finalize` | Clean up a finished workstream |
 | `/land` | Merge and finalize in one step |

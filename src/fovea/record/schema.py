@@ -172,6 +172,10 @@ def session_errors(data: dict[str, Any]) -> list[str]:
     chk.paired("summary", "summary_source", SUMMARY_SOURCES_SESSION)
     chk.string("previous_id")
     chk.string("transcript_path")
+    chk.string("handoff_to")
+    chk.string("handoff_from")
+    if "handoff_pid" in data and not (isinstance(data["handoff_pid"], int) and data["handoff_pid"] > 0):
+        chk.errors.append("'handoff_pid' must be a positive integer")
     if "process" in data:
         proc = data["process"]
         if (
