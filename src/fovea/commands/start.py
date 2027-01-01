@@ -201,6 +201,7 @@ def handle_start(args: argparse.Namespace) -> int:
     print(f"placement={placement.action}")
     if placement.action == "in_place":
         session_lc.link(placement.session_id, record["id"], "lead", reason="start", env=env)
+        session_lc.set_purpose(placement.session_id, "implement", source="user", env=env)
         print(f"session={placement.session_id}")
         print("launched=in_place")
         return 0
