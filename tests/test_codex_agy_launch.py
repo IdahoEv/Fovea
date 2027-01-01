@@ -54,6 +54,14 @@ def test_a_codex_caller_without_a_terminal_id_uses_a_running_herdr() -> None:
         assert display_target.target_for(tool, env={}, platform="linux", herdr_running=lambda: True) == DISPLAY_NONE
 
 
+@pytest.mark.parametrize("term_program", ["Apple_Terminal", "iTerm.app"])
+def test_a_codex_caller_prefers_a_running_herdr_over_a_macos_terminal(term_program: str) -> None:
+    daemon = {"CODEX_THREAD_ID": "abc", "TERM_PROGRAM": term_program}
+    for tool in ("codex", "agy"):
+        assert display_target.target_for(tool, env=daemon, platform="darwin", herdr_running=lambda: True) == DISPLAY_HERDR
+        assert display_target.target_for(tool, env=daemon, platform="darwin", herdr_running=lambda: False) == DISPLAY_TERMINAL
+
+
 def test_codex_and_agy_argv_and_message(tmp_path: Path) -> None:
     kickoff = tmp_path / "kickoff.md"
     kickoff.write_text("Step 1: run fovea prompt kickoff", encoding="utf-8")

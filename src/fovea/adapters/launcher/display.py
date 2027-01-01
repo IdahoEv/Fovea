@@ -45,11 +45,11 @@ def target_for(
     if launcher in ("codex", "agy"):
         if source.get("HC_TERMINAL_ID", "").strip():
             return DISPLAY_HERDR
-        if platform == "darwin" and source.get("TERM_PROGRAM") in ("Apple_Terminal", "iTerm.app"):
-            return DISPLAY_TERMINAL
-        # A shared-daemon Codex caller has no terminal of its own to name, even with herdr running.
+        # A shared daemon has no terminal ID to name, and its TERM_PROGRAM is whoever started it.
         if source.get("CODEX_THREAD_ID", "").strip() and herdr_running():
             return DISPLAY_HERDR
+        if platform == "darwin" and source.get("TERM_PROGRAM") in ("Apple_Terminal", "iTerm.app"):
+            return DISPLAY_TERMINAL
         return DISPLAY_NONE
     # The tab always opens in Terminal.app; Apple_Terminal/iTerm.app callers signal a plain
     # macOS GUI terminal, while tmux/vscode set TERM_PROGRAM too and must not auto-open a tab.
