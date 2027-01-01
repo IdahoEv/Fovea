@@ -27,7 +27,13 @@ Runner = Callable[..., ex.CommandResult]
 Spawner = Callable[..., Any]
 
 
-def target_for(launcher: str, *, env: Mapping[str, str] | None = None, platform: str = sys.platform) -> str:
+def target_for(
+    launcher: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    platform: str = sys.platform,
+    herdr_running: Callable[[], bool] = lambda: False,
+) -> str:
     """Explicit launcher suffixes win; auto prefers herdr, then a macOS GUI terminal."""
     if launcher == "opencode-headless":
         return DISPLAY_HEADLESS
@@ -41,6 +47,9 @@ def target_for(launcher: str, *, env: Mapping[str, str] | None = None, platform:
             return DISPLAY_HERDR
         if platform == "darwin" and source.get("TERM_PROGRAM") in ("Apple_Terminal", "iTerm.app"):
             return DISPLAY_TERMINAL
+        # A shared-daemon Codex caller has no terminal of its own to name, even with herdr running.
+        if source.get("CODEX_THREAD_ID", "").strip() and herdr_running():
+            return DISPLAY_HERDR
         return DISPLAY_NONE
     # The tab always opens in Terminal.app; Apple_Terminal/iTerm.app callers signal a plain
     # macOS GUI terminal, while tmux/vscode set TERM_PROGRAM too and must not auto-open a tab.

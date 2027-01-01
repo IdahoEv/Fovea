@@ -14,6 +14,7 @@ from fovea.adapters.launcher import claude as claude_launcher
 from fovea.adapters.launcher import codex as codex_launcher
 from fovea.adapters.launcher import display as display_target
 from fovea.adapters.launcher import opencode as opencode_launcher
+from fovea.adapters.ui import herdr
 from fovea.contracts import DISPLAY_TERMINAL, AgentSessionFacts, LaunchResult, LaunchSpec
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -153,7 +154,7 @@ def launch_session(
         launch_id=launch_id,
         native_id=native_id,
         log_path=log_path,
-        display=display_target.target_for(launcher),
+        display=display_target.target_for(launcher, herdr_running=lambda: bool(herdr.local_core_id())),
         fovea_command=fovea_command,
     )
     if tool == "claude":

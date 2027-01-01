@@ -1415,6 +1415,20 @@ def test_a_users_codex_statusline_is_reported_and_kept(
     original = '[tui]\nstatus_line_provider = "default"\n'
     config.write_text(original, encoding="utf-8")
     rc, out = install(capsys, dirs, "--yes")
-    assert rc == 0 and "Codex statusline not set" in out
+    assert rc == 0 and "Codex setting not applied" in out
     assert "ui.herdr.codex-statusline: both" in out
     assert "mcp_servers.fovea" not in config.read_text(encoding="utf-8")
+
+
+def test_install_adds_the_thread_id_to_the_codex_title_and_uninstall_restores_it(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = dirs["codex"] / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    original = '[tui]\nstatus_line_provider = "default"\nterminal_title = ["git-branch"]\n'
+    config.write_text(original, encoding="utf-8")
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["tui"]["terminal_title"] == ["git-branch", "thread-id"]
+    assert run(capsys, "uninstall")[0] == 0
+    assert config.read_text(encoding="utf-8") == original
