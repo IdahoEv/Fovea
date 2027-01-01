@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,21 @@ def _title(raw: Any) -> str:
     """OpenCode's placeholder title for an unnamed session is no name."""
     title = values.text(raw)
     return "" if title.startswith("New session - ") else title
+
+
+def titles(native_ids: Collection[str], db: Path | None = None) -> dict[str, str]:
+    """The titles of those sessions that have one; empty when unreadable."""
+    marks = ",".join("?" * len(native_ids))
+    try:
+        conn = sqlite3.connect(f"{(db or db_path()).as_uri()}?mode=ro", uri=True, timeout=0.5)
+        try:
+            query = f"SELECT id, title FROM session_v2 WHERE id IN ({marks})"
+            rows = conn.execute(query, tuple(native_ids)).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {str(native_id): title for native_id, raw in rows if (title := _title(raw))}
 
 
 def _read(native_id: str, db: Path) -> tuple[Mapping[str, Any], float | None, str, Messages] | None:

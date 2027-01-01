@@ -84,7 +84,7 @@ def session_detail(
         "pr_number": 0,
         "pr_url": "",
         "ticket_url": "",
-        "has_reading": reading is not None,
+        "has_reading": bool(usage),
         "model": usage.get("model", ""),
         "effort": usage.get("effort", ""),
         "context_percent": usage.get("context_percent"),

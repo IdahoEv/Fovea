@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,23 @@ def _thread(native_id: str, config: Path) -> tuple[str, str, str]:
     found = dict(row) if row else {}
     rollout, model, effort = (str(found.get(key) or "") for key in ("rollout_path", "model", "reasoning_effort"))
     return rollout, model, effort
+
+
+def thread_names(native_ids: Collection[str], config: Path | None = None) -> dict[str, str]:
+    """The names of those threads that have one; empty when unreadable."""
+    db = codex.state_db(config or codex.config_dir())
+    if db is None:
+        return {}
+    marks = ",".join("?" * len(native_ids))
+    try:
+        conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=0.5)
+        try:
+            rows = conn.execute(f"SELECT id, name FROM threads WHERE id IN ({marks})", tuple(native_ids)).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {str(native_id): name for native_id, raw in rows if (name := values.text(raw))}
 
 
 def _display_name(model_id: str, config: Path) -> str:
