@@ -205,7 +205,9 @@ def dispatch_agy(event_name: str, payload: Mapping[str, Any], env: LifecycleEnv,
     if parent:
         _declare_subagent(facts, parent, env)
     if event:
-        result = session_lc.start_from_pending(facts, env=env)
+        # Only the start may found a record: agy's print-mode signal lives in the SessionStart
+        # payload alone, so a later event cannot tell a denied print run from an interactive one.
+        result = session_lc.start_from_pending(facts, env=env, create=event == "session-start")
         if event != "session-start" and session_lc.is_unrecorded(result.record):
             return "{}"
     if event == "user-prompt-submit":

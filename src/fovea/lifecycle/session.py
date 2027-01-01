@@ -300,12 +300,19 @@ def _recovered_declaration(existing: Record, pending: Record | None) -> Record |
     return _preserving_existing_link(pending, existing)
 
 
-def start_from_pending(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
-    """First sight of a session: consume a matching pending launch for its worktree, else stay unlinked."""
+def start_from_pending(facts: AgentSessionFacts, *, env: LifecycleEnv, create: bool = True) -> StartResult:
+    """First sight of a session: consume a matching pending launch for its worktree, else stay unlinked.
+
+    With `create` off, an unseen session records only through a declaration, never on its own facts:
+    agy's print-mode signal exists only on the SessionStart payload, so a later event cannot re-derive
+    the headless decision its start was denied for.
+    """
     existing = query.read_session(session_id_of(facts.tool, facts.native_id), env.state_root)
     if existing is not None:
         return start(facts, env=env)
     declaration = _take_pending_launch(facts.cwd, facts.tool, env)
+    if declaration is None and not create:
+        return StartResult(_unrecorded_stub(facts), False, False, ())
     return start(facts, env=env, declaration=declaration, link_reason="declared")
 
 

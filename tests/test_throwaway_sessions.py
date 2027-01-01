@@ -104,6 +104,32 @@ def test_agy_print_mode_creates_no_record(worktree: Path, capsys: pytest.Capture
     assert rc == 0 and query.read_session("agy-a1") is not None
 
 
+def test_a_later_agy_event_without_the_prompt_still_creates_no_record(
+    worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Print mode shows only in the SessionStart payload; later events carry no lastUserInput.
+    rc, _ = run_hook(
+        "SessionStart", {"conversationId": "p2", "cwd": str(worktree), "lastUserInput": "go"}, capsys, tool="agy"
+    )
+    assert rc == 0 and query.read_session("agy-p2") is None
+    for event, extra in (("PreInvocation", {"invocationNum": 0}), ("Stop", {})):
+        rc, _ = run_hook(event, {"conversationId": "p2", "cwd": str(worktree), **extra}, capsys, tool="agy")
+        assert rc == 0 and query.read_session("agy-p2") is None
+
+
+def test_a_later_agy_event_of_a_launched_conversation_still_records(
+    worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workstream_id = "ws-" + "ab12cd34ef56"
+    session_lc.prepare_launch(worktree, tool="agy", workstream_id=workstream_id, role="lead", env=LifecycleEnv())
+    rc, _ = run_hook(
+        "PreInvocation", {"conversationId": "l2", "cwd": str(worktree), "invocationNum": 0}, capsys, tool="agy"
+    )
+    assert rc == 0
+    rec = query.read_session("agy-l2")
+    assert rec is not None and rec["workstream_id"] == workstream_id
+
+
 def test_codex_exec_cannot_be_told_apart_so_it_records(worktree: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # Verified on codex-cli 0.172.0: `codex exec` sends the same payload and env as an interactive
     # start, so its record appears and is removed by the sweep once the run exits.
