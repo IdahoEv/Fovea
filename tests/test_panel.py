@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -393,7 +394,23 @@ def test_nothing_is_opened_when_a_second_copy_or_wrong_host_could_result(join: A
 def test_a_viewable_session_on_another_host_opens_there(tool: str, join: Any, argv: tuple[str, ...]) -> None:
     found = jump.resolve({**session("a"), "tool": tool}, join, resume=resume, machine="tower")
 
-    assert (found.argv, found.machine, found.folder) == (argv, "tower", "/w/repo")
+    assert (found.argv[-len(argv):], found.machine, found.folder) == (argv, "tower", "")
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_a_view_on_another_host_runs_in_the_session_folder_while_it_exists(tmp_path: Path, removed: bool) -> None:
+    folder, start, tools = tmp_path / "it's here", tmp_path / "start", tmp_path / "bin"
+    for made in (start, tools, *(() if removed else (folder,))):
+        made.mkdir()
+    (tools / "claude").write_text('#!/bin/sh\npwd\necho "$@"\n')
+    (tools / "claude").chmod(0o755)
+    found = jump.resolve({**session("a"), "cwd": str(folder)}, {"job": "j7"}, resume=resume, machine="tower")
+
+    ran = subprocess.run(
+        found.argv, cwd=start, env={"PATH": f"{tools}:/usr/bin:/bin"}, capture_output=True, text=True, check=True
+    )
+
+    assert ran.stdout.splitlines() == [str(start if removed else folder), "attach j7"]
 
 
 def test_an_agent_that_would_have_to_resume_is_not_opened() -> None:

@@ -114,12 +114,22 @@ def resolve(
     argv: tuple[str, ...] = ()
     if not (stale or found.get("ambiguous")):
         argv = _view_of(session, job, running)
-    # Another host's folders can't be checked from here.
-    folder = cwd if argv and (machine or Path(cwd).is_dir()) else ""
+    folder = ""
+    if argv and machine:
+        argv = _in_folder(cwd, argv)
+    elif argv and Path(cwd).is_dir():
+        folder = cwd
     return Target(
         sid, reason=reason, command=command, warning=warning, argv=argv, folder=folder,
         machine=machine if argv else "",
     )
+
+
+def _in_folder(folder: str, argv: tuple[str, ...]) -> tuple[str, ...]:
+    """For another host, whose folders can't be checked from here: herdr fails a tab given a removed one."""
+    if not (folder and argv):
+        return argv
+    return ("sh", "-c", 'cd -- "$1" 2>/dev/null; shift; exec "$@"', "sh", folder, *argv)
 
 
 def _view_of(session: Mapping[str, Any], job: str, running: str) -> tuple[str, ...]:
