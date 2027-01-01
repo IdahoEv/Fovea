@@ -9,9 +9,11 @@ from pathlib import Path
 import pytest
 
 from fovea import cli
+from fovea.commands import panel
 from fovea.contracts import AgentSessionFacts
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import query
 
 NAMES = {"codex-c1": "pane rows", "opencode-o1": "footer colors"}
 
@@ -55,3 +57,13 @@ def test_a_name_alone_is_not_a_quota_reading(
     assert cli.main(["show", "codex-c1"]) == 0
     out = capsys.readouterr().out
     assert "pane rows" in out and "quota:" not in out
+
+
+def test_the_footer_names_a_codex_session_by_its_thread(named_sessions: None, tmp_path: Path) -> None:
+    user = tmp_path / "xdg-config" / "fovea" / "config.yaml"
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text("ui:\n  herdr:\n    codex-statusline: both\n", encoding="utf-8")
+
+    lines = panel._footer_lines(query.load_host(), "codex-c1", local=True)
+
+    assert "pane rows" in " ".join(str(span["text"]) for line in lines for span in line)
