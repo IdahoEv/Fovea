@@ -124,9 +124,22 @@ def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def sweep_detached_offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[str]]]:
+    """No test launches the real detached sweep; the recorded commands are asserted where it matters."""
+    spawned: list[list[str]] = []
+    monkeypatch.setattr("fovea.commands.auto_sweep.Popen", lambda command, **_: spawned.append(command))
+    yield spawned
+
+
+@pytest.fixture(autouse=True)
 def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("HERDR_APP_HOME", str(tmp_path / "herdr-app"))
     xdg_state = tmp_path / "xdg-state"
+    # The throwaway-session rule treats `tempfile`'s root as scratch; point it inside this test's
+    # own dir so the suite's cwds are not "temp folders", and temp-cwd tests use tmpdir/.
+    tmpdir = tmp_path / "tmpdir"
+    tmpdir.mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmpdir))
     for var in AGENT_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv("FOVEA_STATE_DIR", raising=False)

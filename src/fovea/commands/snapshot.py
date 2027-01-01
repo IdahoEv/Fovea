@@ -18,7 +18,16 @@ from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
-from fovea.commands import collect, discovery, pr_cache, runtime, shadows, show_scope, targets
+from fovea.commands import (
+    auto_sweep,
+    collect,
+    discovery,
+    pr_cache,
+    runtime,
+    shadows,
+    show_scope,
+    targets,
+)
 from fovea.commands import readings as usage_readings
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
@@ -485,6 +494,10 @@ class Listing:
 
 def build_listing(*, refresh: bool) -> Listing:
     data = gather(listing=True)
+    try:
+        auto_sweep.maybe_trigger(data.resolver)
+    except Exception as exc:  # a failed trigger must never break the view
+        print(f"warning: session sweep not triggered: {exc}", file=sys.stderr)
     prs = pr_cache.targets(data.host)
     if refresh and pr_cache.refresh(prs, now=data.now).settled:
         data = gather(resolver=data.resolver, locks=data.locks, listing=True, check=data.check)

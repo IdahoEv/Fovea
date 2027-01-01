@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention, subagent
+from fovea.lifecycle import attention, subagent, throwaway
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
 from fovea.record import write as record_write
@@ -98,6 +98,24 @@ def _repo_for(cwd: str) -> str:
     root = paths.find_worktree_root(cwd) if cwd else None
     gitdir = paths.git_dir(root) if root is not None else None
     return paths.repo_slug(gitdir) if gitdir is not None else (Path(cwd).name if cwd else "")
+
+
+def _unrecorded_stub(facts: AgentSessionFacts) -> Record:
+    """Never written: stands in for the record a throwaway run does not get."""
+    stub: Record = {
+        "id": session_id_of(facts.tool, facts.native_id),
+        "tool": facts.tool,
+        "native_id": facts.native_id,
+        "state": "open",
+        "unrecorded": True,
+    }
+    if facts.cwd:
+        stub["cwd"] = facts.cwd
+    return stub
+
+
+def is_unrecorded(record: Record) -> bool:
+    return bool(record.get("unrecorded"))
 
 
 def _new_record(facts: AgentSessionFacts, now: str) -> Record:
@@ -226,6 +244,8 @@ def start(
     """Create (or refresh) the record for a session, applying a launcher declaration on creation."""
     now = env.now()
     sid = session_id_of(facts.tool, facts.native_id)
+    if query.read_session(sid, env.state_root) is None and not throwaway.should_record(facts, declaration):
+        return StartResult(_unrecorded_stub(facts), False, False, ())
     outcome: dict[str, bool] = {"created": False, "linked": False}
 
     def mutate(rec: Record | None) -> Record:
@@ -770,21 +790,3 @@ def release_for_close(
             destroy(rec["id"], env=env, tickets=tickets)
             report.destroyed.append(rec["id"])
     return report
-
-
-def sweep_unlinked(*, running_check: RunningCheck, env: LifecycleEnv) -> list[str]:
-    """Destroy unlinked records whose session was removed, or ended / confirmed not running,
-    unless an alert is still open."""
-    destroyed: list[str] = []
-    for rec in query.list_sessions(env.state_root):
-        if rec.get("workstream_id"):
-            continue
-        state = running_check(rec)
-        gone = state == REMOVED or (state == NOT_RUNNING) or (rec.get("state") == "ended" and state != RUNNING)
-        if not gone:
-            continue
-        if attention.open_entries(rec) and state != REMOVED:
-            continue
-        destroy(rec["id"], env=env)
-        destroyed.append(rec["id"])
-    return destroyed

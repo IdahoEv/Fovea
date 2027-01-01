@@ -12,7 +12,7 @@ from typing import Any, TextIO
 from fovea.adapters.agent import codex as codex_agent
 from fovea.commands import runtime
 from fovea.contracts import StopResult
-from fovea.lifecycle import attention, lead
+from fovea.lifecycle import attention, lead, sweep
 from fovea.lifecycle import close as close_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
@@ -150,7 +150,10 @@ def print_closing_notice(session_id: str, *, out: TextIO | None = None) -> None:
 
 def _sweep(args: argparse.Namespace) -> int:
     env = runtime.lifecycle_env(args.dir)
-    for sid in session_lc.sweep_unlinked(running_check=runtime.running_check(), env=env):
+    report = sweep.run(running_check=runtime.running_check(), env=env)
+    for entry in report.cancelled:
+        print(f"cancelled: {entry.get('wait_id', '')} (permission; session confirmed not running)")
+    for sid in report.destroyed:
         print(f"destroyed: {sid}")
     return 0
 

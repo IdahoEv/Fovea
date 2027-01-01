@@ -285,6 +285,8 @@ def facts_from_payload(
     with_process: bool = True,
 ) -> AgentSessionFacts:
     native_id = str(payload.get("session_id") or env_native_id(env))
+    # `codex exec` sends the same payload and env as an interactive start (verified on codex-cli
+    # 0.172.0), so there is no headless marker to read here; a finished exec run is swept instead.
     config = config_dir(env)
     live = Liveness(UNKNOWN)
     if native_id and with_process:

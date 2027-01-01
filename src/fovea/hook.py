@@ -166,6 +166,8 @@ def dispatch(
         session_lc.end(sid, reason=claude.end_reason(facts.end_reason), env=env)
         return ""
     record = _ensure(facts, env)
+    if session_lc.is_unrecorded(record):
+        return _title_output(event, sid, tool, facts.cwd)
     if event == "permission-request":
         _permission(record, payload, env)
     elif event == "notification":
@@ -201,7 +203,9 @@ def dispatch_agy(event_name: str, payload: Mapping[str, Any], env: LifecycleEnv,
     if parent:
         _declare_subagent(facts, parent, env)
     if event:
-        session_lc.start_from_pending(facts, env=env)
+        result = session_lc.start_from_pending(facts, env=env)
+        if event != "session-start" and session_lc.is_unrecorded(result.record):
+            return "{}"
     if event == "user-prompt-submit":
         session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
         if not parent:
