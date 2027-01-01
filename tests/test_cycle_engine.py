@@ -73,12 +73,25 @@ def test_significant_findings_after_the_last_round_ask_before_moving_on() -> Non
     assert ids(steps, ["1.r1.1", "1.ask"], ask=["1"]) == ["2"]
 
 
-def test_a_standard_review_loop_is_one_step() -> None:
+def test_a_review_loop_hands_out_review_triage_and_repair() -> None:
+    assert walk([REVIEW_LOOP], exited=[])[:3] == ["review", "triage", "repair"]
     step = engine.pending([REVIEW_LOOP], [])[0]
+    assert (step.id, step.round, step.max_rounds, step.reviews) == ("1.r1.1", 1, 3, ("local",))
 
-    assert (step.id, step.kind) == ("1", "review-loop")
-    assert step.arg == {"review": "local", "max_rounds": 3, "auto": "all", "else": "ask"}
-    assert ids([REVIEW_LOOP], ["1"]) == []
+
+def test_steps_in_a_loop_know_every_review_in_it() -> None:
+    both = {"parallel": [{"review": "local"}, {"review": "github"}]}
+    steps = [{"loop": {"max_rounds": 2, "steps": [both, "triage", REPAIR]}}]
+
+    assert ids(steps) == ["1.r1.1.1", "1.r1.1.2"]
+    triage = engine.pending(steps, ["1.r1.1.1", "1.r1.1.2"])[0]
+    assert (triage.kind, triage.reviews) == ("triage", ("local", "github"))
+
+
+def test_a_loop_left_early_still_asks_about_significant_findings() -> None:
+    ask = engine.pending([REVIEW_LOOP, "build"], ["1.r1.1"], exited=["1"], ask=["1"])[0]
+
+    assert (ask.id, ask.arg) == ("1.ask", "findings")
 
 
 def test_per_ticket_repeats_for_each_ticket() -> None:

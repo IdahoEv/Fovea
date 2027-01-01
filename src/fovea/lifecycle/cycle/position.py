@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import shutil
 from typing import Any
 
 from fovea.lifecycle import reviews
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.lifecycle.cycle import engine
+from fovea.record import paths
 from fovea.record import write as record_write
 from fovea.record.write import Record
 
-_REVIEW_KINDS = (engine.REVIEW_LOOP, "review", "triage", "repair")
+_REVIEW_KINDS = ("review", "triage", "repair")
 
 
 def pending(record: Record) -> list[engine.Step]:
@@ -40,11 +42,19 @@ def _sync_stage(worktree: str, record: Record, *, env: LifecycleEnv) -> Record:
     return reviews.set_stage(worktree, stage, env=env)
 
 
+def _drop_review_folders(worktree: str, env: LifecycleEnv) -> None:
+    """A new cycle reuses step ids, so an old ledger would suppress its findings."""
+    for folder in paths.worktree_state_dir(worktree, env.state_root).glob(paths.review_dir_name("*")):
+        if folder.is_dir():
+            shutil.rmtree(folder)
+
+
 def start(worktree: str, name: str, steps: list[Any], *, env: LifecycleEnv, reset: bool = False) -> Record:
     """Snapshot `steps` as the workstream's cycle; an existing snapshot is kept unless `reset`."""
 
     def mutate(rec: Record) -> Record:
         if reset or "cycle" not in rec:
+            _drop_review_folders(worktree, env)
             rec["cycle"] = {"name": name, "steps": steps, "done": [], "exited": [], "ask": [], "heads": {}}
         return rec
 
@@ -78,16 +88,16 @@ def advance(
             raise ValueError(f"--clean needs a step inside a loop; {step_id!r} is not")
         if clean and step.kind == "review":
             raise ValueError(f"--clean is not for a review step; finish the round's reviews first ({step_id!r})")
-        own_loop = step.id if step.kind == engine.REVIEW_LOOP else ""
-        if significant and not (step.loop or own_loop):
+        if significant and not step.loop:
             raise ValueError(f"--significant needs a step inside a loop; {step_id!r} is not")
         cycle["done"].append(step_id)
         if head:
             cycle["heads"][step_id] = head
         if clean:
             cycle["exited"].append(step.loop)
-        if significant and not step.defers and (own_loop or step.round == step.max_rounds):
-            cycle["ask"].append(own_loop or step.loop)
+        ends_loop = clean or step.round == step.max_rounds
+        if significant and not step.defers and ends_loop and step.loop not in cycle["ask"]:
+            cycle["ask"].append(step.loop)
         return rec
 
     written = record_write.update_workstream(worktree, mutate, root=env.state_root, now=env.now())

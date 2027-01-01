@@ -74,6 +74,9 @@ def _print_steps(record: dict[str, Any], values: dict[str, Any], session_id: str
         done=tuple(cycle["done"]),
         heads=cycle["heads"],
     )
+    if len(steps) > 1:
+        print()
+        print(step_text.together(steps, ctx))
     for step in steps:
         print()
         print(step_text.render(step, ctx))
