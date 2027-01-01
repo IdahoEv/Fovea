@@ -43,6 +43,13 @@ def test_items_added_after_install_survive_uninstall() -> None:
     assert title(config.remove(changed, edit.added, edit.created_tui).text) == ["activity", "git-branch"]
 
 
+def test_a_title_trimmed_to_the_thread_id_returns_to_codex_default_not_off() -> None:
+    edit = config.add("")
+    trimmed = '[tui]\nterminal_title = ["thread-id"]\n'
+
+    assert title(config.remove(trimmed, edit.added, edit.created_tui).text) is None
+
+
 @pytest.mark.parametrize("original", [
     "[tui]\nterminal_title = []\n",
     '[tui]\nterminal_title = "x"\n',

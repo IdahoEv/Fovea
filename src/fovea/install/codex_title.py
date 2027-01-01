@@ -66,7 +66,8 @@ def remove(text: str, added: Sequence[str], created_tui: bool) -> Edit:
     if not added or not isinstance(items, list) or ITEM not in items:
         return Edit(text)
     expected = copy.deepcopy(data)
-    if WHOLE_KEY in added and items == [*DEFAULT, ITEM]:
+    # An empty list turns titles off, so with nothing left the line goes and Codex's default returns.
+    if items == [ITEM] or (WHOLE_KEY in added and items == [*DEFAULT, ITEM]):
         new = codex_toml.sub_in_tui(text, _WHOLE_LINE, "", drop_empty=created_tui)
         if new is None:
             raise UnusableAllowlistFile(f"cannot edit this layout of {KEY}")
