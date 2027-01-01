@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Iterator, Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -69,21 +70,47 @@ def git(cwd: Path, *args: str) -> str:
     return res.stdout.strip()
 
 
-def run_cli(argv: list[str], cwd: Path, env: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
+def run_cli(
+    argv: list[str], cwd: Path, env: Mapping[str, str], timeout: float = 120
+) -> subprocess.CompletedProcess[str]:
     """The CLI run in this process: one interpreter spawn per call was the suite's dominant cost,
     so tests that only read exit codes and output call this instead of `python -m fovea.cli`."""
     out, err = io.StringIO(), io.StringIO()
+    done: dict[str, object] = {}
+
+    def call() -> None:
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code: object = cli.main(argv)
+            done["code"] = 0 if code is None else int(code)
+        except SystemExit as exc:  # argparse usage errors exit before main can return
+            if exc.code is None:
+                done["code"] = 0
+            elif isinstance(exc.code, int):
+                done["code"] = exc.code
+            else:
+                err.write(f"{exc.code}\n")  # an uncaught exit message goes to stderr in a spawned run
+                done["code"] = 1
+        except Exception as exc:  # re-raised below, so a failing call keeps its traceback
+            done["exc"] = exc
+
+    # Env and cwd stay patched on the calling side so a timeout unwinds them; the interpreter's
+    # stdout swap cannot, so restore it by hand if the thread outlives the call.
+    real_out, real_err = sys.stdout, sys.stderr
+    worker = threading.Thread(target=call, daemon=True)
     with pytest.MonkeyPatch.context() as patch:
         for var, value in env.items():
             patch.setenv(var, value)
         patch.chdir(cwd)
-        try:
-            with redirect_stdout(out), redirect_stderr(err):
-                code = cli.main(argv)
-        except SystemExit as exc:  # argparse usage errors exit before main can return
-            code = exc.code
+        worker.start()
+        worker.join(timeout)
+    if worker.is_alive():
+        sys.stdout, sys.stderr = real_out, real_err
+        raise subprocess.TimeoutExpired(argv, timeout)
+    if "exc" in done:
+        raise done["exc"]
     return subprocess.CompletedProcess(
-        argv, code if isinstance(code, int) else 0, stdout=out.getvalue(), stderr=err.getvalue()
+        argv, int(done["code"]), stdout=out.getvalue(), stderr=err.getvalue()
     )
 
 

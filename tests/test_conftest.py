@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,27 @@ def test_system_path_survives_an_inherited_environment() -> None:
     )
     parent, child = probe.stdout.splitlines()
     assert child == parent
+
+
+def test_run_cli_reports_a_failed_exit_message(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """`start` raises SystemExit carrying the error text; a spawned run exits 1 and prints it."""
+    def failing_main(argv: list[str]) -> int:
+        raise SystemExit("error: no such workstream")
+
+    monkeypatch.setattr(conftest.cli, "main", failing_main)
+    res = conftest.run_cli(["start"], cwd=tmp_path, env={})
+    assert res.returncode == 1
+    assert "error: no such workstream" in res.stderr
+
+
+def test_run_cli_bounds_a_hung_call(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The spawned helpers this replaces timed out at 120s; the in-process call keeps a bound."""
+    def hung_main(argv: list[str]) -> int:
+        time.sleep(30)
+
+    monkeypatch.setattr(conftest.cli, "main", hung_main)
+    with pytest.raises(subprocess.TimeoutExpired):
+        conftest.run_cli(["sync"], cwd=tmp_path, env={}, timeout=0.5)
 
 
 def test_real_git_dir_is_remembered_once_path_is_edited(monkeypatch: pytest.MonkeyPatch) -> None:
