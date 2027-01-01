@@ -82,6 +82,15 @@ class TestSessionPlacement:
         assert decision.action == "launch"
         assert decision.session_id == "claude-abc"
 
+    def test_purpose_only_session_launches(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        def fake_resolve(args: Any, env: Any) -> Any:
+            return type("Res", (), {"record": {"id": "claude-gov", "purpose": "governor"}})()
+
+        monkeypatch.setattr(runtime, "resolve_session", fake_resolve)
+        decision = decide_session_placement(_args(session="claude-gov", directory=str(tmp_path)), LifecycleEnv())
+        assert decision.action == "launch"
+        assert decision.session_id == "claude-gov"
+
     def test_unroled_session_runs_in_place(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         def fake_resolve(args: Any, env: Any) -> Any:
             return type("Res", (), {"record": {"id": "claude-xyz"}})()
@@ -204,10 +213,33 @@ class TestIterateCommand:
             raise session_lc.CallingSessionError("ambiguous session")
 
         monkeypatch.setattr(runtime, "resolve_session", fake_resolve)
+        monkeypatch.setattr(start, "memory_guard", lambda *a, **kw: "")
         rc = cli.main(["iterate", "cleanup docs", "--dir", str(repo)])
         assert rc == 2
         out = capsys.readouterr().out
         assert "placement=ask" in out
+
+    def test_in_place_respects_existing_lead_without_relaunch(
+        self, repo: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        env = LifecycleEnv()
+        session_lc.start(AgentSessionFacts(tool="agy", native_id="caller2", cwd=str(repo)), env=env)
+        linked: list[str] = []
+
+        def fake_resolve(args: Any, _env: Any) -> Any:
+            rec = query.read_session("agy-caller2", state_root)
+            assert rec is not None
+            return type("Res", (), {"record": rec})()
+
+        monkeypatch.setattr(runtime, "resolve_session", fake_resolve)
+        monkeypatch.setattr(start, "_has_open_lead", lambda ws_id: "claude-existing-lead")
+        monkeypatch.setattr(session_lc, "link", lambda *a, **kw: linked.append("linked"))
+        rc = cli.main(["iterate", "cleanup docs", "--session", "agy-caller2", "--dir", str(repo)])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "lead=claude-existing-lead (already open; pass --relaunch to start another)" in out
+        assert "launched=in_place" not in out
+        assert linked == []
 
     def test_list_queue_filters_by_label(
         self, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

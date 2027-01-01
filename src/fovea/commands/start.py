@@ -199,15 +199,15 @@ def handle_start(args: argparse.Namespace) -> int:
     print(f"workstream={record['id']}")
     print(f"kickoff={kickoff}")
     print(f"placement={placement.action}")
+    existing_lead = _has_open_lead(record["id"])
+    if existing_lead and not args.relaunch:
+        print(f"lead={existing_lead} (already open; pass --relaunch to start another)")
+        return 0
     if placement.action == "in_place":
         session_lc.link(placement.session_id, record["id"], "lead", reason="start", env=env)
         session_lc.set_purpose(placement.session_id, "implement", source="user", env=env)
         print(f"session={placement.session_id}")
         print("launched=in_place")
-        return 0
-    existing_lead = _has_open_lead(record["id"])
-    if existing_lead and not args.relaunch:
-        print(f"lead={existing_lead} (already open; pass --relaunch to start another)")
         return 0
     with _without_guard_override():
         outcome = launch.launch_session(

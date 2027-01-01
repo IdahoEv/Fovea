@@ -245,16 +245,15 @@ def handle(args: argparse.Namespace) -> int:
         except (Unsupported, TrackerError) as exc:
             print(f"warning: could not fetch iterate queue: {exc}")
 
+    existing_lead = start._has_open_lead(record["id"])
+    if existing_lead and not args.relaunch:
+        print(f"lead={existing_lead} (already open; pass --relaunch to start another)")
+        return 0
     if placement.action == "in_place":
         session_lc.link(placement.session_id, record["id"], "lead", reason="iterate", env=env)
         session_lc.set_purpose(placement.session_id, "iterate", source="user", env=env)
         print(f"session={placement.session_id}")
         print("launched=in_place")
-        return 0
-
-    existing_lead = start._has_open_lead(record["id"])
-    if existing_lead and not args.relaunch:
-        print(f"lead={existing_lead} (already open; pass --relaunch to start another)")
         return 0
     with start._without_guard_override():
         outcome = launch.launch_session(

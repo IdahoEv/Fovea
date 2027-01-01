@@ -38,6 +38,9 @@ def decide_session_placement(
     role = record.get("role")
     if isinstance(role, str) and role.strip():
         return PlacementDecision(action="launch", session_id=session_id, reason=f"caller has role {role.strip()}")
+    purpose = record.get("purpose")
+    if isinstance(purpose, str) and purpose.strip():
+        return PlacementDecision(action="launch", session_id=session_id, reason=f"caller has purpose {purpose.strip()}")
     if record.get("workstream_id"):
         return PlacementDecision(action="launch", session_id=session_id, reason="caller is linked to a workstream")
     return PlacementDecision(action="in_place", session_id=session_id, reason="caller has no role")
