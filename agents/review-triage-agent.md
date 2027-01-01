@@ -25,6 +25,8 @@ Return the findings table, then the dismissed findings with reasons. A real find
 
 ## Repair mode
 
+Read the findings files and the ledger first.
+
 1. Fix every open finding at the severities you were given, and any finding named for you. Leave the rest `open`.
 2. Write a failing test first for behavior bugs when practical. Make the smallest adequate fix.
 3. Run the project's formatter, linter, type checker and fast tests. Never skip or weaken a test.
@@ -32,7 +34,9 @@ Return the findings table, then the dismissed findings with reasons. A real find
 
 Return: the findings table; one line per fix (`file:line` and what changed); test status; `Files changed: yes|no` with every path; and, if files changed, a proposed commit message with no trailer.
 
-With GitHub sources, also return **planned GitHub actions**, one numbered row each: kind (`react +1`, `react -1`, `reply`, `resolve-thread`, `review-body-resolve`, `pr-comment`), the ids needed to post it, and for replies and comments the exact body ending `_🤖 Claude-generated comment_`. Follow each bot provider module's reply etiquette, `${CLAUDE_PLUGIN_ROOT}/assets/prompts/providers/bot/<name>.md`.
+With GitHub sources, also return **planned GitHub actions**, one numbered row each: kind (`react +1`, `react -1`, `reply`, `resolve-thread`, `review-body-resolve`, `pr-comment`), the ids needed to post it, and for replies and comments the exact body ending `_🤖 Claude-generated comment_`. Read the module for each bot in `Bots:` under `${CLAUDE_PLUGIN_ROOT}/assets/prompts/providers/bot/` for its reply etiquette and review-body resolution.
+
+Bot threads by verdict: `fixed` react +1; `dismissed` react -1 and reply why; `deferred` reply where it is tracked or why. Resolve all three, or the next poll returns on them; plan nothing for `open`. A human's comment gets a reply only, never a resolve.
 
 ## Hard boundaries
 

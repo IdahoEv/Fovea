@@ -58,25 +58,75 @@ def _scope(step: engine.Step, ctx: StepContext) -> str:
     return "Scope: the whole chain." if len(ctx.ticket_ids) > 1 else "Scope: the whole branch."
 
 
+def _requests(ctx: StepContext, name: str) -> bool:
+    trigger = ctx.values.get(f"reviews.{name}.trigger", "request")
+    return trigger == "request" and ctx.values.get(f"reviews.{name}.request", True) is not False
+
+
+def _comes_after_a_push(ctx: StepContext, name: str) -> bool:
+    return ctx.values.get(f"reviews.{name}.trigger") == "push" or _requests(ctx, name)
+
+
+def _expected_review(step: engine.Step, ctx: StepContext, name: str) -> str:
+    if (step.round or 1) > 1:
+        if _comes_after_a_push(ctx, name):
+            return "The last push brings the next review."
+        return "No new GitHub review will come: write that to the findings file below, and skip steps 2 and 3."
+    return (
+        f"A first review is coming if `/open-pr` requested it (`reviews.{name}.request` is not false and "
+        f"`reviews.{name}.trigger` is `request`) or the trigger is `push` or `open`. If none is coming, run "
+        f'`fovea phase --attn --cause question --request "No review is coming" --session {ctx.session}`, '
+        "then pause and say so."
+    )
+
+
+def _kickoff(step: engine.Step, ctx: StepContext, mode: str) -> str:
+    bots = [str(ctx.values.get(f"reviews.{n}.reviewer") or "") for n in _sources(step, ctx, "github")]
+    return fill(
+        "review-kickoff",
+        mode=mode,
+        sources=", ".join(step.reviews) or "none",
+        bots=", ".join(dict.fromkeys(b for b in bots if b)) or "none",
+        **_fields(step, ctx),
+    )
+
+
 def review(step: engine.Step, ctx: StepContext) -> str:
     name = str(step.arg)
     source = ctx.source_of(name)
     if source not in ("local", "github"):
         return fill("review-human", review=name, session=ctx.session)
-    return fill(f"review-{source}", review=name, scope=_scope(step, ctx), **_fields(step, ctx))
+    extra: dict[str, object] = {"scope": _scope(step, ctx)}
+    if source == "github":
+        # A loop accepts the round when it ends; a lone step has nothing later to do it.
+        accept = "" if step.loop else f", then `fovea phase --review G ok --session {ctx.session}`"
+        extra = {"expect": _expected_review(step, ctx, name), "accept": accept}
+    return fill(f"review-{source}", review=name, **extra, **_fields(step, ctx))
 
 
 def triage(step: engine.Step, ctx: StepContext) -> str:
-    text = fill("triage", sources=", ".join(step.reviews) or "none", **_fields(step, ctx))
+    text = fill("triage", kickoff=_kickoff(step, ctx, "triage"), **_fields(step, ctx))
     return _with_loop_end(text, step, ctx, "If you add `--clean`")
 
 
 def repair(step: engine.Step, ctx: StepContext) -> str:
     fields = _fields(step, ctx)
     rest = _REST[step.arg["else"]].format(session=ctx.session)
-    text = fill("repair", auto=step.arg["auto"], other=step.arg["else"], fixes=_FIXES[step.arg["auto"]], rest=rest, **fields)
-    for name in _sources(step, ctx, "github"):
-        text += "\n\n" + fill("repair-github", review=name, **fields)
+    text = fill(
+        "repair",
+        auto=step.arg["auto"],
+        other=step.arg["else"],
+        fixes=_FIXES[step.arg["auto"]],
+        rest=rest,
+        kickoff=_kickoff(step, ctx, "repair"),
+        **fields,
+    )
+    if github := _sources(step, ctx, "github"):
+        request = "Do not run `fovea request-review`."
+        if any(_requests(ctx, name) for name in github):
+            request = "If you pushed and another round remains, run `fovea request-review`."
+        names = ", ".join(f"`{name}`" for name in github)
+        text += "\n\n" + fill("repair-github", names=names, request=request, **fields)
     if step.round and step.round == step.max_rounds:
         return _with_loop_end(text, step, ctx, "This is the last round, so the loop ends here")
     return _with_loop_end(text, step, ctx, "If you add `--clean`")
@@ -96,6 +146,10 @@ def _with_loop_end(text: str, step: engine.Step, ctx: StepContext, when: str) ->
 
 def clean_hint(step: engine.Step, ctx: StepContext) -> str:
     if step.kind == "repair":
+        github = _sources(step, ctx, "github")
+        unseen = github and not any(_comes_after_a_push(ctx, name) for name in github)
+        if unseen and not _sources(step, ctx, "local"):
+            return "Add `--clean` if this round changed no code, or if no new GitHub review will come."
         return "Add `--clean` only if this round changed no code."
     if _sources(step, ctx, "github"):
         return "Add `--clean` if no actionable findings remain and no replies are waiting to be posted."

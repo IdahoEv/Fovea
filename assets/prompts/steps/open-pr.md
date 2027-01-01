@@ -1,1 +1,1 @@
-If a local review ran, first have a fresh subagent write `pr-draft.json` at HEAD, as described under "Review and triage" in `${CLAUDE_PLUGIN_ROOT}/assets/skills/local-review-cycle-procedure/SKILL.md`. Then push and run `/open-pr` yourself, without pausing.
+If a local review ran, first have a fresh subagent write `pr-draft.json` at HEAD and wait for it, as described under "Review and triage" in `${CLAUDE_PLUGIN_ROOT}/assets/skills/local-review-cycle-procedure/SKILL.md`. Then push and run `/open-pr` yourself, without pausing.

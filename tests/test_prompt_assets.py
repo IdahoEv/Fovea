@@ -829,7 +829,7 @@ def test_github_review_step_handles_every_poll_exit() -> None:
     assert "${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.sh" in text
     exits = {line.strip().split("**")[1]: line for line in text.splitlines() if line.strip().startswith("- **")}
     assert "review activity" in exits["0"]
-    assert "sign-off" in exits["3"] and "--review G ok" in exits["3"]
+    assert "sign-off" in exits["3"] and "--review G next" in exits["3"]
     assert "--attn" in exits["any other exit"] and "ask" in exits["any other exit"]
     assert "Then print" not in text and "Do not merge" not in text
     assert "github-review-repair-agent" not in text

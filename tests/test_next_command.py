@@ -373,4 +373,3 @@ def test_the_github_review_step_polls_and_handles_sign_off(next_: Next, config: 
     assert "CLAUDE_PLUGIN_ROOT" not in out
     [script] = re.findall(r"`(/[^`]+github-review-poll\.sh)`", out)
     assert Path(script).is_file()
-    assert "fovea phase --review G ok --session claude-n1" in out

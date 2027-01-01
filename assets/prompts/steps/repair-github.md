@@ -1,8 +1,6 @@
-Then answer the `$review` review:
+Then answer the $names review:
 
-1. Push. Post nothing if the push fails.
+1. Push. If the push fails, post nothing, run `fovea phase --attn --cause question --request "Push failed: <error>" --session $session`, and stop without `--done`.
 2. Post the agent's planned GitHub actions in order, bodies exactly as planned, using the snippets under "Handle Each Option" in `${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/SKILL.md` and each provider module's resolution workaround. Confirm each resolution and report every failure.
-3. Record the round: `fovea phase --review-summary G --fixed <n> --dismissed <n> --deferred <n> --session $session`.
-4. If you pushed and another round remains, run `fovea request-review`, unless `reviews.$review.request` is false or `reviews.$review.trigger` is `push` or `open`.
-
-No new review comes if you pushed nothing, the trigger is `open`, or `request` is false with the `request` trigger: then add `--clean`.
+3. Record the round, counting the ledger rows with a GitHub source: `fovea phase --review-summary G --fixed <n> --dismissed <n> --deferred <n> --session $session`.
+4. $request

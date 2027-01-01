@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import shutil
 from typing import Any
 
 from fovea.lifecycle import reviews
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.lifecycle.cycle import engine
+from fovea.record import paths
 from fovea.record import write as record_write
 from fovea.record.write import Record
 
@@ -40,11 +42,19 @@ def _sync_stage(worktree: str, record: Record, *, env: LifecycleEnv) -> Record:
     return reviews.set_stage(worktree, stage, env=env)
 
 
+def _drop_review_folders(worktree: str, env: LifecycleEnv) -> None:
+    """A new cycle reuses step ids, so an old ledger would suppress its findings."""
+    for folder in paths.worktree_state_dir(worktree, env.state_root).glob("review-*"):
+        if folder.is_dir():
+            shutil.rmtree(folder)
+
+
 def start(worktree: str, name: str, steps: list[Any], *, env: LifecycleEnv, reset: bool = False) -> Record:
     """Snapshot `steps` as the workstream's cycle; an existing snapshot is kept unless `reset`."""
 
     def mutate(rec: Record) -> Record:
         if reset or "cycle" not in rec:
+            _drop_review_folders(worktree, env)
             rec["cycle"] = {"name": name, "steps": steps, "done": [], "exited": [], "ask": [], "heads": {}}
         return rec
 

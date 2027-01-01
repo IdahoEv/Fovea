@@ -1,1 +1,1 @@
-- GitHub: on a clean exit, run `fovea phase --review G ok --session $session`. At the round cap, leave the round unaccepted.
+- GitHub: on a clean exit, run `fovea phase --review G ok --session $session`, unless you pushed code that no review will see. At the round cap, leave the round unaccepted.
