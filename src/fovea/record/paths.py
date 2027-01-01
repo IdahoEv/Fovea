@@ -101,6 +101,11 @@ def worktree_state_dir(worktree: str | Path, root: Path | None = None) -> Path:
     return (root or state_root()) / "worktrees" / worktree_digest(worktree)
 
 
+def review_dir_name(key: str) -> str:
+    """The folder in a worktree state dir holding one review loop's findings and ledger."""
+    return f"review-{key}"
+
+
 def clear_worktree_state(worktree: str | Path, root: Path | None = None) -> None:
     """Remove per-worktree scratch state when its worktree is removed or a path is reused."""
     target = worktree_state_dir(worktree, root)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fovea.commands.step_context import StepContext, fill
 from fovea.install import assets
 from fovea.lifecycle.cycle import engine
+from fovea.record import paths
 
 _FIXES = {
     "all": "`critical`, `major` and `minor`",
@@ -18,7 +19,10 @@ _REST = {
         '--request "Which findings should be fixed?" --session {session}`. Have the agent fix the chosen ones '
         "and record the others as dismissed or deferred"
     ),
-    "defer": "do not ask: record them as deferred, and file each under the project's bookkeeping rule",
+    "defer": (
+        "do not ask: record them as deferred (have the agent mark them `deferred` before it plans GitHub actions), "
+        "and file each under the project's bookkeeping rule"
+    ),
 }
 
 
@@ -40,7 +44,7 @@ def _fields(step: engine.Step, ctx: StepContext) -> dict[str, object]:
         "round": step.round or 1,
         "max_rounds": step.max_rounds or 1,
         # Steps outside a loop share one folder, so a later triage finds the review's findings.
-        "dir": f"$(fovea state-dir)/review-{step.loop or 'once'}",
+        "dir": f"$(fovea state-dir)/{paths.review_dir_name(step.loop or 'once')}",
         "CLAUDE_PLUGIN_ROOT": assets.clone_root(),
     }
 
@@ -95,7 +99,7 @@ def review(step: engine.Step, ctx: StepContext) -> str:
     name = str(step.arg)
     source = ctx.source_of(name)
     if source not in ("local", "github"):
-        return fill("review-human", review=name, session=ctx.session)
+        return fill("review-human", review=name, **_fields(step, ctx))
     extra: dict[str, object] = {"scope": _scope(step, ctx)}
     if source == "github":
         # A loop accepts the round when it ends; a lone step has nothing later to do it.
@@ -150,7 +154,7 @@ def clean_hint(step: engine.Step, ctx: StepContext) -> str:
         unseen = github and not any(_comes_after_a_push(ctx, name) for name in github)
         if unseen and not _sources(step, ctx, "local"):
             return "Add `--clean` if this round changed no code, or if no new GitHub review will come."
-        return "Add `--clean` only if this round changed no code."
+        return "Add `--clean` if this round changed no code, and not otherwise."
     if _sources(step, ctx, "github"):
         return "Add `--clean` if no actionable findings remain and no replies are waiting to be posted."
     return "Add `--clean` if no actionable findings remain."

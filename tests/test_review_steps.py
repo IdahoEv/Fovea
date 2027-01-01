@@ -30,7 +30,7 @@ def test_a_mixed_loop_keeps_reviewing_locally_when_no_github_review_will_come(ne
         next_("--done", step_id)
     repair = next_("--done", "1.r1.2")
 
-    assert "only if this round changed no code." in repair
+    assert "if this round changed no code, and not otherwise." in repair
     assert "no new GitHub review will come" not in repair
 
     later = next_("--done", "1.r1.3")
@@ -93,15 +93,16 @@ def test_repair_carries_the_whole_agent_kickoff(next_: Next) -> None:
 def test_reset_drops_the_previous_review_ledgers(next_: Next) -> None:
     next_()
     state = paths.worktree_state_dir(next_.worktree)
-    (state / "review-4").mkdir(parents=True)
-    (state / "review-4" / "ledger.md").write_text("old", encoding="utf-8")
+    folder = state / paths.review_dir_name("4")
+    folder.mkdir(parents=True)
+    (folder / "ledger.md").write_text("old", encoding="utf-8")
     (state / "review-report.json").write_text("{}", encoding="utf-8")
 
     next_()
-    assert (state / "review-4" / "ledger.md").exists()
+    assert (folder / "ledger.md").exists()
     next_("--reset")
 
-    assert not (state / "review-4").exists()
+    assert not folder.exists()
     assert (state / "review-report.json").exists()
 
 
@@ -109,3 +110,49 @@ def test_sign_off_outside_a_loop_is_accepted_at_once(next_: Next) -> None:
     user_config("cycles:\n  default:\n    - review: github\n")
 
     assert "fovea phase --review G ok --session claude-n1" in next_()
+
+
+LOCAL_LOOP = GITHUB_LOOP.replace("review: github", "review: local")
+
+
+def test_the_full_suite_passes_before_the_local_round_is_accepted(next_: Next) -> None:
+    user_config(LOCAL_LOOP)
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert repair.index("full test suite") < repair.index("--review L ok")
+    assert "Fix and commit any new failure" in repair
+
+
+def test_a_failed_reviewer_is_not_an_empty_result(next_: Next) -> None:
+    user_config(LOCAL_LOOP)
+
+    assert "failed or timed out" in next_()
+
+
+def test_an_unsound_design_is_not_skipped_for_want_of_findings(next_: Next) -> None:
+    user_config(LOCAL_LOOP)
+
+    assert "no findings file has a finding or `DESIGN: unsound`" in reach(next_, "1.r1.1")
+
+
+def test_deferred_findings_are_marked_before_actions_are_planned(next_: Next) -> None:
+    user_config(GITHUB_LOOP.replace("else: ask", "else: defer"))
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert "mark them `deferred` before it plans GitHub actions" in repair
+
+
+def test_the_github_summary_counts_this_round_only(next_: Next) -> None:
+    user_config(GITHUB_LOOP)
+
+    repair = reach(next_, "1.r1.1", "1.r1.2")
+
+    assert "/r1-*.md" in repair.split("--review-summary G")[0].split("3. Record")[1]
+
+
+def test_a_human_review_saves_its_findings_for_triage(next_: Next) -> None:
+    user_config("reviews:\n  owner:\n    source: human\n" + GITHUB_LOOP.replace("review: github", "review: owner"))
+
+    assert "/review-1/r1-owner.md" in next_()

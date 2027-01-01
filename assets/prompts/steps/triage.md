@@ -1,4 +1,4 @@
-Triage round $round of $max_rounds. If no findings file has a finding, skip the agent. Otherwise launch a fresh `fovea:review-triage-agent` with only these lines, adding no opinion about the diff:
+Triage round $round of $max_rounds. If no findings file has a finding or `DESIGN: unsound`, skip the agent. Otherwise launch a fresh `fovea:review-triage-agent` with only these lines, adding no opinion about the diff:
 
 $kickoff
 

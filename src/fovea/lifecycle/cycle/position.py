@@ -44,7 +44,7 @@ def _sync_stage(worktree: str, record: Record, *, env: LifecycleEnv) -> Record:
 
 def _drop_review_folders(worktree: str, env: LifecycleEnv) -> None:
     """A new cycle reuses step ids, so an old ledger would suppress its findings."""
-    for folder in paths.worktree_state_dir(worktree, env.state_root).glob("review-*"):
+    for folder in paths.worktree_state_dir(worktree, env.state_root).glob(paths.review_dir_name("*")):
         if folder.is_dir():
             shutil.rmtree(folder)
 
