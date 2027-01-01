@@ -4,7 +4,7 @@ A step id is its path: `3`, `4.r2.1` (loop round 2), `2.t1.1` (first ticket)."""
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -31,6 +31,27 @@ class _Progress:
     exited: Collection[str]
     ask: Collection[str]
     tickets: int
+    unattended: bool
+    round_offsets: Mapping[str, int]
+    round_limits: Mapping[str, int]
+
+
+def split_step(item: Any) -> tuple[str, Any]:
+    if isinstance(item, str):
+        return item, None
+    key, value = next(iter(item.items()))
+    return str(key), value
+
+
+def reviews_in(item: Any) -> list[str]:
+    key, value = split_step(item)
+    if key == "review":
+        return [str(value)]
+    if key in ("parallel", "per_ticket"):
+        return [name for member in value for name in reviews_in(member)]
+    if key == "loop":
+        return [name for member in value["steps"] for name in reviews_in(member)]
+    return []
 
 
 def pending(
@@ -40,17 +61,22 @@ def pending(
     exited: Collection[str] = (),
     ask: Collection[str] = (),
     tickets: int = 1,
+    unattended: bool = False,
+    round_offsets: Mapping[str, int] | None = None,
+    round_limits: Mapping[str, int] | None = None,
 ) -> list[Step]:
     """The steps to do now: one, or every unfinished member of a `parallel` block."""
-    found = _walk_list(steps, "", Step(id="", kind=""), _Progress(done, exited, ask, max(tickets, 1)))
+    progress = _Progress(
+        done=done,
+        exited=exited,
+        ask=ask,
+        tickets=max(tickets, 1),
+        unattended=unattended,
+        round_offsets=round_offsets or {},
+        round_limits=round_limits or {},
+    )
+    found = _walk_list(steps, "", Step(id="", kind=""), progress)
     return [replace(s, last=s.id == str(len(steps))) for s in found]
-
-
-def _split(item: Any) -> tuple[str, Any]:
-    if isinstance(item, str):
-        return item, None
-    key, value = next(iter(item.items()))
-    return str(key), value
 
 
 def _walk_list(items: list[Any], prefix: str, frame: Step, progress: _Progress) -> list[Step]:
@@ -59,12 +85,12 @@ def _walk_list(items: list[Any], prefix: str, frame: Step, progress: _Progress) 
         found = _walk(item, f"{prefix}{index}", replace(frame, after=after), progress)
         if found:
             return found
-        after = _split(item)[0]
+        after = split_step(item)[0]
     return []
 
 
 def _walk(item: Any, step_id: str, frame: Step, progress: _Progress) -> list[Step]:
-    key, value = _split(item)
+    key, value = split_step(item)
     if key == "parallel":
         return [
             s
@@ -79,15 +105,22 @@ def _walk(item: Any, step_id: str, frame: Step, progress: _Progress) -> list[Ste
         return []
     if key == "loop":
         return _walk_loop(value, step_id, frame, progress)
+    if key == "stop" and frame.loop and progress.unattended:
+        return []
     return [] if step_id in progress.done else [replace(frame, id=step_id, kind=key, arg=value)]
 
 
 def _walk_loop(value: dict[str, Any], step_id: str, frame: Step, progress: _Progress) -> list[Step]:
     if step_id not in progress.exited:
-        max_rounds = int(value["max_rounds"])
-        defers = any(k == "repair" and v["else"] == "defer" for k, v in map(_split, value["steps"]))
-        reviews = tuple(dict.fromkeys(_reviews_in({"loop": value})))
-        for number in range(1, max_rounds + 1):
+        offset = max(0, int(progress.round_offsets.get(step_id, 0)))
+        declared_max = int(value["max_rounds"])
+        override_max = progress.round_limits.get(step_id)
+        max_rounds = int(override_max) if override_max is not None else declared_max
+        defers = progress.unattended or any(
+            k == "repair" and v["else"] == "defer" for k, v in map(split_step, value["steps"])
+        )
+        reviews = tuple(dict.fromkeys(reviews_in({"loop": value})))
+        for number in range(offset + 1, max_rounds + 1):
             inner = replace(
                 frame, loop=step_id, round=number, max_rounds=max_rounds, defers=defers, reviews=reviews
             )
@@ -99,22 +132,11 @@ def _walk_loop(value: dict[str, Any], step_id: str, frame: Step, progress: _Prog
     return []
 
 
-def _reviews_in(item: Any) -> list[str]:
-    key, value = _split(item)
-    if key == "review":
-        return [str(value)]
-    if key in ("parallel", "per_ticket"):
-        return [name for member in value for name in _reviews_in(member)]
-    if key == "loop":
-        return [name for member in value["steps"] for name in _reviews_in(member)]
-    return []
-
-
 def prune(steps: list[Any], disabled: Collection[str]) -> list[Any]:
     """Remove disabled reviews, and the loops and blocks that leaves with nothing to do."""
     kept: list[Any] = []
     for item in steps:
-        key, value = _split(item)
+        key, value = split_step(item)
         if key == "review" and str(value) in disabled:
             continue
         if key in ("parallel", "per_ticket"):
@@ -125,8 +147,8 @@ def prune(steps: list[Any], disabled: Collection[str]) -> list[Any]:
         elif key == "loop":
             inner = prune(value["steps"], disabled)
             item = {key: {**value, "steps": inner}}
-            lost_every_review = _reviews_in({key: value}) and not _reviews_in(item)
-            if lost_every_review and all(_split(s)[0] in ("triage", "repair") for s in inner):
+            lost_every_review = reviews_in({key: value}) and not reviews_in(item)
+            if lost_every_review and all(split_step(s)[0] in ("triage", "repair") for s in inner):
                 continue
         kept.append(item)
     return kept
@@ -136,8 +158,27 @@ def drop_ticket_reviews(steps: list[Any]) -> list[Any]:
     """For a single ticket, whose own review would only repeat the whole-branch one."""
     kept: list[Any] = []
     for item in steps:
-        key, value = _split(item)
+        key, value = split_step(item)
         if key == "per_ticket":
-            item = {key: [s for s in value if not _reviews_in(s)]}
+            item = {key: [s for s in value if not reviews_in(s)]}
         kept.append(item)
     return kept
+
+
+def snapshot_steps(values: Mapping[str, Any], *, ticket_count: int) -> tuple[str, list[Any]]:
+    """Select and prune the active cycle from resolved settings."""
+    if values.get("workflow.unattended") is True:
+        name = "unattended"
+    elif ticket_count > 1:
+        name = "chain"
+    else:
+        name = "default"
+    steps = values.get(f"cycles.{name}") or values.get("cycles.default")
+    if not steps:
+        raise ValueError(f"no cycles.{name} or cycles.default is configured")
+    review_names = {r for item in steps for r in reviews_in(item)}
+    disabled = {n for n in review_names if values.get(f"reviews.{n}.enabled") is False}
+    pruned = prune(list(steps), disabled)
+    if name == "unattended" and ticket_count < 2:
+        pruned = drop_ticket_reviews(pruned)
+    return name, pruned

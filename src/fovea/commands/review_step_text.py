@@ -28,6 +28,8 @@ _REST = {
 
 def _base(step: engine.Step, ctx: StepContext) -> str:
     """The branch point, or for a chain ticket the commit the previous ticket ended on."""
+    if ctx.run_base:
+        return ctx.run_base
     if not step.ticket:
         return "origin/<default branch>"
     current = f".t{step.ticket}."
@@ -54,13 +56,14 @@ def _sources(step: engine.Step, ctx: StepContext, source: str) -> list[str]:
 
 
 def _scope(step: engine.Step, ctx: StepContext, *, narrow: bool = False) -> str:
+    use_narrow = narrow or ctx.run_narrow
     if step.ticket:
         scope = "Scope: this ticket's changes only."
-        if narrow or step.max_rounds == 1:
+        if use_narrow or step.max_rounds == 1:
             scope += " With one round, cover design/architecture and obvious correctness bugs only."
         return scope
     target = "the whole chain" if len(ctx.ticket_ids) > 1 else "the whole branch"
-    if narrow:
+    if use_narrow:
         return f"Scope: {target}. Cover design/architecture and obvious correctness bugs only."
     return f"Scope: {target} (full review)."
 
@@ -75,17 +78,19 @@ def _comes_after_a_push(ctx: StepContext, name: str) -> bool:
 
 
 def _expected_review(step: engine.Step, ctx: StepContext, name: str) -> str:
-    if (step.round or 1) > 1:
-        if _comes_after_a_push(ctx, name):
-            return "The last push brings the next review."
-        return "No new GitHub review will come: write that to the findings file below, and skip steps 2 and 3."
+    # Request-triggered providers always check `--if-idle` so round 2+ after a single-round command still requests.
     if _requests(ctx, name):
         return (
             "Run `fovea request-review --if-idle` to request a review if none is waiting. If it fails, run "
             f'`fovea phase --attn --cause question --request "Review request failed" --session {ctx.session}`, '
             "ask, and do not run `--done`."
         )
-    if ctx.values.get(f"reviews.{name}.trigger") in ("open", "push"):
+    trigger = ctx.values.get(f"reviews.{name}.trigger", "request")
+    if (step.round or 1) > 1:
+        if trigger == "push":
+            return "The last push brings the next review."
+        return "No new GitHub review will come: write that to the findings file below, and skip steps 2 and 3."
+    if trigger in ("open", "push"):
         return "The PR open or push triggers the review automatically; do not run `fovea request-review`."
     return (
         f"No review is coming (`reviews.{name}.request` is false). Run "
@@ -138,22 +143,25 @@ def repair(
     step: engine.Step,
     ctx: StepContext,
     *,
-    mode: str = "default",
+    mode: str = "",
     allow_request: bool = True,
     base_override: str = "",
     standalone: bool = False,
 ) -> str:
     fields = _fields(step, ctx, base_override=base_override)
-    if mode == "quick":
+    active_mode = mode or ctx.run_mode
+    can_request = allow_request and ctx.run_allow_request
+    if active_mode == "quick":
         text = fill("repair-quick", **fields)
-    elif mode == "slow":
+    elif active_mode == "slow":
         text = fill("repair-slow", **fields)
     else:
-        rest = _REST[step.arg["else"]].format(session=ctx.session)
+        else_action = "defer" if ctx.run_unattended else step.arg["else"]
+        rest = _REST[else_action].format(session=ctx.session)
         text = fill(
             "repair",
             auto=step.arg["auto"],
-            other=step.arg["else"],
+            other=else_action,
             fixes=_FIXES[step.arg["auto"]],
             rest=rest,
             kickoff=_kickoff(step, ctx, "repair", base_override=base_override),
@@ -161,7 +169,7 @@ def repair(
         )
     if github := _sources(step, ctx, "github"):
         request = "Do not run `fovea request-review`."
-        if allow_request and step.loop and any(_requests(ctx, name) for name in github):
+        if can_request and step.loop and any(_requests(ctx, name) for name in github):
             request = (
                 "If you pushed and another round remains, run `fovea request-review`. If `fovea request-review` fails, "
                 f'run `fovea phase --attn --cause question --request "Review request failed" --session {ctx.session}`, '
@@ -211,8 +219,12 @@ def cap_hint(step: engine.Step) -> str:
     )
 
 
-def together(steps: list[engine.Step], ctx: StepContext) -> str:
-    text = f"Run these {len(steps)} steps together, and complete each with its own `--done`."
+def together(steps: list[engine.Step], ctx: StepContext, *, standalone: bool = False) -> str:
+    text = (
+        f"Run these {len(steps)} steps together."
+        if standalone
+        else f"Run these {len(steps)} steps together, and complete each with its own `--done`."
+    )
     if any(s.kind == "review" and ctx.source_of(str(s.arg)) == "github" for s in steps):
         text += " Push and start the GitHub poll first."
     return text

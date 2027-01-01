@@ -6,16 +6,14 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from fovea.adapters.tracker import TrackerError, for_provider
 from fovea.adapters.worktree import git
 from fovea.commands import runtime, step_text
+from fovea.commands.step_context import StepContext, describe_ref
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.cycle import engine, position
 from fovea.record import query
 from fovea.record.schema import RecordError
-from fovea.settings.cycles import extract_review_names
-from fovea.settings.layers import SettingsContext
-from fovea.settings.resolve import resolve, resolve_all
+from fovea.settings.resolve import resolve_all
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -28,52 +26,44 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     runtime.add_session_args(p)
 
 
-def _cycle_name(ctx: SettingsContext, record: dict[str, Any]) -> str:
-    if resolve("workflow.unattended", ctx) is True:
-        return "unattended"
-    return "chain" if len(record.get("tickets", [])) > 1 else "default"
+def make_step_context(
+    record: dict[str, Any] | None,
+    values: dict[str, Any],
+    session_id: str,
+    *,
+    cycle_name: str = "",
+) -> StepContext:
+    cycle = (record or {}).get("cycle", {})
+    return StepContext(
+        session=session_id,
+        ref=describe_ref(record),
+        ticket_ids=tuple(str(t["id"]) for t in (record or {}).get("tickets", [])),
+        values=values,
+        cycle=cycle_name or str(cycle.get("name", "default")),
+        done=tuple(cycle.get("done", ())),
+        heads=dict(cycle.get("heads", {})),
+        run=position.active_run(record) or {} if record else {},
+    )
 
 
-def _snapshot(
-    record: dict[str, Any], values: dict[str, Any], ctx: SettingsContext
-) -> tuple[str, list[Any]]:
-    name = _cycle_name(ctx, record)
-    steps = values.get(f"cycles.{name}") or values.get("cycles.default")
-    if not steps:
-        raise ValueError(f"no cycles.{name} or cycles.default is configured")
-    disabled = {n for n in extract_review_names(steps) if values.get(f"reviews.{n}.enabled") is False}
-    steps = engine.prune(steps, disabled)
-    if name == "unattended" and len(record.get("tickets", [])) < 2:
-        steps = engine.drop_ticket_reviews(steps)
-    return name, steps
-
-
-def _ref(record: dict[str, Any]) -> str:
-    tickets = record.get("tickets", [])
-    if not tickets:
-        return "this workstream's task"
-    try:
-        return str(for_provider(str(tickets[0]["provider"])).describe_refs([str(t["id"]) for t in tickets]))
-    except TrackerError:
-        return ", ".join(str(t["id"]) for t in tickets)
-
-
-def _print_steps(record: dict[str, Any], values: dict[str, Any], session_id: str) -> None:
+def _print_steps(
+    record: dict[str, Any],
+    values: dict[str, Any],
+    session_id: str,
+    *,
+    manual_run_ended: bool = False,
+) -> None:
     cycle = record["cycle"]
     print(f"cycle: {cycle['name']}")
     steps = position.pending(record)
+    if manual_run_ended:
+        nxt = ", ".join(f"{s.id}: {s.kind}" for s in steps) or "cycle complete"
+        print(f"review run complete — stop here (next cycle step: {nxt})")
+        return
     if not steps:
         print("cycle complete")
         return
-    ctx = step_text.StepContext(
-        session=session_id,
-        ref=_ref(record),
-        ticket_ids=tuple(str(t["id"]) for t in record.get("tickets", [])),
-        values=values,
-        cycle=cycle["name"],
-        done=tuple(cycle["done"]),
-        heads=cycle["heads"],
-    )
+    ctx = make_step_context(record, values, session_id)
     if len(steps) > 1:
         print()
         print(step_text.together(steps, ctx))
@@ -101,21 +91,28 @@ def handle(args: argparse.Namespace) -> int:
         record = read.record
         ctx = runtime.settings_for(worktree)
         values = resolve_all(ctx)
+        source_of = lambda name: str(values.get(f"reviews.{name}.source", name))  # noqa: E731
+        manual_run_ended = False
         if args.done:
             if "cycle" not in record:
                 return runtime.fail("no cycle in progress; run `fovea next` first")
-            record = position.advance(
+            record, manual_run_ended = position.advance(
                 str(worktree),
                 args.done,
                 env=env,
                 head=git.head_sha(worktree),
                 clean=args.clean,
                 significant=args.significant,
+                source_of=source_of,
             )
         elif args.reset or "cycle" not in record:
-            name, steps = _snapshot(record, values, ctx)
-            record = position.start(str(worktree), name, steps, env=env, reset=args.reset)
-        _print_steps(record, values, session_id)
+            name, steps = engine.snapshot_steps(values, ticket_count=len(record.get("tickets", [])))
+            record = position.start(
+                str(worktree), name, steps, env=env, reset=args.reset, source_of=source_of
+            )
+        else:
+            record = position.sync_offsets(str(worktree), env=env, source_of=source_of)
+        _print_steps(record, values, session_id, manual_run_ended=manual_run_ended)
     except (session_lc.CallingSessionError, query.UnreadableRecord, RecordError, ValueError) as exc:
         return runtime.fail(str(exc))
     return 0

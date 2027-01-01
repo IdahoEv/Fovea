@@ -285,6 +285,15 @@ def _cycle_errors(cycle: Any) -> list[str]:
             errors.append(f"cycle: {key!r} must be a list of strings")
     if not isinstance(cycle.get("heads"), dict):
         errors.append("cycle: 'heads' must be an object")
+    if "offsets" in cycle:
+        offsets = cycle["offsets"]
+        if not isinstance(offsets, dict) or not all(
+            isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
+            for k, v in offsets.items()
+        ):
+            errors.append("cycle: 'offsets' must map step ids to non-negative integers")
+    if "run" in cycle and not isinstance(cycle["run"], dict):
+        errors.append("cycle: 'run' must be an object")
     return errors
 
 

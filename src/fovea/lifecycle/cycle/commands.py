@@ -35,6 +35,7 @@ _REVIEW_KINDS = frozenset({"review", "triage", "repair"})
 
 @dataclass(frozen=True)
 class ReviewLoop:
+    loop_id: str
     reviews: tuple[str, ...]
     max_rounds: int
     repair: dict[str, str]
@@ -43,6 +44,7 @@ class ReviewLoop:
 
 @dataclass(frozen=True)
 class PlanSegment:
+    loop_id: str
     reviews: tuple[str, ...]
     start_round: int
     run_rounds: int
@@ -62,27 +64,9 @@ class CommandPlan:
     narrow: bool
 
 
-def _split(item: Any) -> tuple[str, Any]:
-    if isinstance(item, str):
-        return item, None
-    key, value = next(iter(item.items()))
-    return str(key), value
-
-
-def _reviews_in(item: Any) -> list[str]:
-    key, value = _split(item)
-    if key == "review":
-        return [str(value)]
-    if key in ("parallel", "per_ticket"):
-        return [name for member in value for name in _reviews_in(member)]
-    if key == "loop":
-        return [name for member in value["steps"] for name in _reviews_in(member)]
-    return []
-
-
 def _loop_repair(steps: list[Any]) -> dict[str, str]:
     for item in steps:
-        key, value = _split(item)
+        key, value = engine.split_step(item)
         if key == "repair" and isinstance(value, dict):
             return {"auto": str(value["auto"]), "else": str(value["else"])}
     return dict(DEFAULT_REPAIR)
@@ -90,7 +74,7 @@ def _loop_repair(steps: list[Any]) -> dict[str, str]:
 
 def _loop_has_stop(steps: list[Any]) -> bool:
     for item in steps:
-        key, value = _split(item)
+        key, value = engine.split_step(item)
         if key == "stop":
             return True
         if key in ("parallel", "per_ticket") and _loop_has_stop(value):
@@ -100,17 +84,35 @@ def _loop_has_stop(steps: list[Any]) -> bool:
     return False
 
 
-def _collect_loops(steps: list[Any], *, include_per_ticket: bool) -> list[ReviewLoop]:
+def _collect_loops(steps: list[Any], *, include_per_ticket: bool, prefix: str = "") -> list[ReviewLoop]:
     loops: list[ReviewLoop] = []
     bare_reviews: list[str] = []
-    for item in steps:
-        key, value = _split(item)
-        if key == "loop":
+    bare_id = ""
+
+    def flush_bare(repair: dict[str, str] | None = None) -> None:
+        nonlocal bare_id
+        if bare_reviews:
+            loops.append(
+                ReviewLoop(
+                    loop_id=bare_id or "once",
+                    reviews=tuple(dict.fromkeys(bare_reviews)),
+                    max_rounds=1,
+                    repair=dict(repair) if repair else dict(DEFAULT_REPAIR),
+                )
+            )
             bare_reviews.clear()
-            found = tuple(dict.fromkeys(_reviews_in(item)))
+            bare_id = ""
+
+    for index, item in enumerate(steps, start=1):
+        step_id = f"{prefix}{index}"
+        key, value = engine.split_step(item)
+        if key == "loop":
+            flush_bare()
+            found = tuple(dict.fromkeys(engine.reviews_in(item)))
             if found:
                 loops.append(
                     ReviewLoop(
+                        loop_id=step_id,
                         reviews=found,
                         max_rounds=int(value["max_rounds"]),
                         repair=_loop_repair(value["steps"]),
@@ -118,39 +120,38 @@ def _collect_loops(steps: list[Any], *, include_per_ticket: bool) -> list[Review
                     )
                 )
         elif key == "per_ticket":
-            bare_reviews.clear()
+            flush_bare()
             if include_per_ticket:
-                loops.extend(_collect_loops(value, include_per_ticket=True))
+                loops.extend(_collect_loops(value, include_per_ticket=True, prefix=f"{step_id}.t1."))
         elif key in ("review", "parallel"):
-            bare_reviews.extend(_reviews_in(item))
+            found_reviews = engine.reviews_in(item)
+            if found_reviews:
+                if not bare_reviews:
+                    bare_id = step_id
+                bare_reviews.extend(found_reviews)
         elif key == "repair" and bare_reviews:
-            loops.append(
-                ReviewLoop(
-                    reviews=tuple(dict.fromkeys(bare_reviews)),
-                    max_rounds=1,
-                    repair={"auto": str(value["auto"]), "else": str(value["else"])},
-                )
-            )
-            bare_reviews.clear()
-        elif key not in ("triage",):
-            if bare_reviews:
-                loops.append(
-                    ReviewLoop(
-                        reviews=tuple(dict.fromkeys(bare_reviews)),
-                        max_rounds=1,
-                        repair=dict(DEFAULT_REPAIR),
-                    )
-                )
-                bare_reviews.clear()
-    if bare_reviews:
-        loops.append(
-            ReviewLoop(
-                reviews=tuple(dict.fromkeys(bare_reviews)),
-                max_rounds=1,
-                repair=dict(DEFAULT_REPAIR),
-            )
-        )
+            flush_bare({"auto": str(value["auto"]), "else": str(value["else"])})
+        elif key != "triage":
+            flush_bare()
+    flush_bare()
     return loops
+
+
+def _filter_loops(loops: list[ReviewLoop], source_of: Callable[[str], str], scope: str) -> list[ReviewLoop]:
+    filtered: list[ReviewLoop] = []
+    for loop in loops:
+        kept = loop.reviews if scope == "all" else tuple(n for n in loop.reviews if source_of(n) == scope)
+        if kept:
+            filtered.append(
+                ReviewLoop(
+                    loop_id=loop.loop_id,
+                    reviews=kept,
+                    max_rounds=loop.max_rounds,
+                    repair=dict(loop.repair),
+                    has_stop=loop.has_stop,
+                )
+            )
+    return filtered
 
 
 def extract_loops(
@@ -160,46 +161,41 @@ def extract_loops(
     *,
     fallback_reviews: tuple[str, ...] = (),
 ) -> list[ReviewLoop]:
-    """Return the declared review loops filtered to `scope`."""
-    raw = _collect_loops(cycle_steps, include_per_ticket=False)
-    if not raw:
-        raw = _collect_loops(cycle_steps, include_per_ticket=True)
+    """Return the declared review loops filtered to `scope`, anchored to their cycle loop ids."""
+    top = _collect_loops(cycle_steps, include_per_ticket=False)
+    with_pt = _collect_loops(cycle_steps, include_per_ticket=True)
 
     if scope == "comments":
-        gh_loops = [
-            loop
-            for loop in raw
-            if any(source_of(name) == "github" for name in loop.reviews)
-        ]
-        reviews = tuple(
-            dict.fromkeys(
-                name
-                for loop in gh_loops
-                for name in loop.reviews
-                if source_of(name) == "github"
-            )
-        ) or fallback_reviews
+        gh_loops = _filter_loops(top, source_of, "github") or _filter_loops(with_pt, source_of, "github")
+        reviews = tuple(dict.fromkeys(n for loop in gh_loops for n in loop.reviews)) or fallback_reviews
+        if not reviews:
+            return []
+        loop_id = gh_loops[0].loop_id if gh_loops else "manual-comments"
         repair = gh_loops[0].repair if gh_loops else dict(DEFAULT_REPAIR)
-        return [ReviewLoop(reviews=reviews, max_rounds=1, repair=repair)] if reviews else []
+        return [ReviewLoop(loop_id=loop_id, reviews=reviews, max_rounds=1, repair=repair)]
 
-    filtered: list[ReviewLoop] = []
-    for loop in raw:
-        if scope == "all":
-            kept = loop.reviews
-        else:
-            kept = tuple(name for name in loop.reviews if source_of(name) == scope)
-        if kept:
-            filtered.append(
-                ReviewLoop(
-                    reviews=kept,
-                    max_rounds=loop.max_rounds,
-                    repair=dict(loop.repair),
-                    has_stop=loop.has_stop,
-                )
-            )
+    filtered = _filter_loops(top, source_of, scope)
+    if scope == "all":
+        top_sources = {source_of(n) for loop in filtered for n in loop.reviews}
+        extra = [
+            loop
+            for loop in _filter_loops(with_pt, source_of, "all")
+            if loop.loop_id not in {existing.loop_id for existing in filtered}
+            and any(source_of(n) not in top_sources for n in loop.reviews)
+        ]
+        if extra:
+            filtered = [*extra, *filtered]
+    elif not filtered:
+        filtered = _filter_loops(with_pt, source_of, scope)
+
     if not filtered and fallback_reviews:
         filtered.append(
-            ReviewLoop(reviews=fallback_reviews, max_rounds=3, repair=dict(DEFAULT_REPAIR))
+            ReviewLoop(
+                loop_id=f"manual-{scope}",
+                reviews=fallback_reviews,
+                max_rounds=3,
+                repair=dict(DEFAULT_REPAIR),
+            )
         )
     return filtered
 
@@ -250,6 +246,32 @@ def recorded_rounds(record: Mapping[str, Any] | None, sources: Collection[str]) 
     )
 
 
+def build_run_override(
+    plan: CommandPlan,
+    *,
+    rounds_override: int | None,
+    base_override: str,
+) -> dict[str, Any]:
+    """Transient `cycle['run']` payload so `fovea next` honors the manual command's options."""
+    first = plan.pending_steps[0]
+    run: dict[str, Any] = {
+        "command": plan.spec.name,
+        "scope": plan.spec.scope,
+        "single_round": plan.spec.single_round,
+        "target_loop": first.loop,
+        "target_round": first.round or 1,
+        "mode": plan.mode,
+        "unattended": plan.unattended,
+        "narrow": plan.narrow,
+        "allow_request": not plan.spec.single_round and plan.spec.scope != "comments",
+    }
+    if base_override:
+        run["base"] = base_override
+    if first.loop and not plan.spec.single_round and rounds_override is not None:
+        run["max_round"] = (first.round or 1) + max(1, rounds_override) - 1
+    return run
+
+
 def plan_command(
     spec: CommandSpec,
     cycle_steps: list[Any],
@@ -284,6 +306,7 @@ def plan_command(
         )
         segments.append(
             PlanSegment(
+                loop_id=loop.loop_id,
                 reviews=loop.reviews,
                 start_round=prior + 1,
                 run_rounds=run_rounds,
