@@ -62,6 +62,13 @@ def test_an_unreadable_marker_triggers_again(resolver: SettingsResolver, spawned
     assert len(spawned) == 1
 
 
+def test_a_view_that_does_not_ask_for_the_sweep_never_triggers_it(
+    resolver: SettingsResolver, spawned: list[list[str]]
+) -> None:
+    listing = snapshot.build_listing(refresh=False)  # how remove and the header build their listing
+    assert listing.rows == [] and spawned == []
+
+
 def test_a_failed_spawn_does_not_break_the_view(
     resolver: SettingsResolver, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -69,7 +76,7 @@ def test_a_failed_spawn_does_not_break_the_view(
         raise OSError("no fovea on PATH")
 
     monkeypatch.setattr("fovea.commands.auto_sweep.Popen", broken)
-    listing = snapshot.build_listing(refresh=False)
+    listing = snapshot.build_listing(refresh=False, sweep=True)
     captured = capsys.readouterr()
     assert "session sweep not triggered" in captured.err
     assert listing.rows == []  # the sweep warning never reaches the rendered rows

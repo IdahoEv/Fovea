@@ -492,12 +492,13 @@ class Listing:
     hidden: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-def build_listing(*, refresh: bool) -> Listing:
+def build_listing(*, refresh: bool, sweep: bool = False) -> Listing:
     data = gather(listing=True)
-    try:
-        auto_sweep.maybe_trigger(data.resolver)
-    except Exception as exc:  # a failed trigger must never break the view
-        print(f"warning: session sweep not triggered: {exc}", file=sys.stderr)
+    if sweep:
+        try:
+            auto_sweep.maybe_trigger(data.resolver)
+        except Exception as exc:  # a failed trigger must never break the view
+            print(f"warning: session sweep not triggered: {exc}", file=sys.stderr)
     prs = pr_cache.targets(data.host)
     if refresh and pr_cache.refresh(prs, now=data.now).settled:
         data = gather(resolver=data.resolver, locks=data.locks, listing=True, check=data.check)
@@ -531,7 +532,7 @@ def build_listing(*, refresh: bool) -> Listing:
 
 
 def _list(args: argparse.Namespace) -> int:
-    listing = build_listing(refresh=not args.no_refresh)
+    listing = build_listing(refresh=not args.no_refresh, sweep=not args.no_refresh)
     data, host_id, default_settings = listing.data, listing.host_id, listing.default_settings
     rows = triage.filter_rows(
         ui_hidden.visible_rows(listing.rows, listing.hidden), project=args.project, host=args.host

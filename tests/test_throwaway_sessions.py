@@ -143,3 +143,91 @@ def test_an_existing_record_in_a_temp_folder_is_refreshed_not_dropped(capsys: py
     rc, _ = run_hook("SessionStart", claude_start("e1", str(tmpdir() / "scratch")), capsys)
     rec = query.read_session("claude-e1")
     assert rc == 0 and rec is not None and rec["cwd"] == str(tmpdir() / "scratch")
+
+
+def test_a_headless_fork_of_a_recorded_session_creates_no_record(
+    worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = LifecycleEnv()
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="orig", cwd=str(worktree)), env=env)
+
+    fork = {"session_id": "forked", "cwd": str(worktree), "source": "fork", "previous_session_id": "orig"}
+    rc, out = run_hook("SessionStart", fork, capsys, os_env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+    assert rc == 0 and "session_id: claude-forked" in out
+    assert query.read_session("claude-forked") is None
+    assert query.read_session("claude-orig") is not None  # the original keeps its record
+
+    rc, _ = run_hook("SessionStart", fork, capsys, os_env={"CLAUDE_CODE_ENTRYPOINT": "cli"})
+    assert rc == 0 and query.read_session("claude-forked") is not None  # an interactive fork records
+
+
+def test_a_headless_clear_ends_the_predecessor_but_creates_no_record(
+    worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = LifecycleEnv()
+    session_lc.start(AgentSessionFacts(tool="claude", native_id="before", cwd=str(worktree)), env=env)
+
+    cleared = {"session_id": "after", "cwd": str(worktree), "source": "clear", "previous_session_id": "before"}
+    rc, out = run_hook("SessionStart", cleared, capsys, os_env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+    assert rc == 0 and "session_id: claude-after" in out
+    assert query.read_session("claude-after") is None
+    # Unlinked and quiet, the predecessor is cleaned up as in an interactive `/clear`.
+    assert query.read_session("claude-before") is None
+
+
+def test_resuming_without_a_record_prints_context_instead_of_failing(
+    worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    headless = run_hook(
+        "SessionStart",
+        {"session_id": "r1", "cwd": str(worktree), "source": "resume", "previous_session_id": "gone"},
+        capsys, os_env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"},
+    )
+    scratch = run_hook(
+        "SessionStart", {"session_id": "r2", "cwd": str(tmpdir() / "run"), "source": "resume"}, capsys
+    )
+    for rc, out in (headless, scratch):
+        assert rc == 0 and "session_id: claude-r" in out and "no session record" not in out
+
+
+class CliProbe:
+    """The E1 cascade's view of a calling session: its id and whether the run is one-shot."""
+
+    def __init__(self, tool: str, *, headless: bool = False, env_id: str = "") -> None:
+        self.tool, self._headless, self._env_id = tool, headless, env_id
+
+    def env_native_id(self) -> str:
+        return self._env_id
+
+    def headless_run(self) -> bool:
+        return self._headless
+
+    def listed_native_ids(self, cwd: str) -> list[str] | None:
+        return None
+
+    def running_state(self, record: dict[str, Any], caller_native_id: str = "") -> str:
+        return "unknown"
+
+
+def test_the_cli_cascade_never_records_a_throwaway_caller(worktree: Path) -> None:
+    headless = CliProbe("claude", headless=True)
+    with pytest.raises(session_lc.CallingSessionError, match="throwaway"):
+        session_lc.resolve_calling(
+            cwd=str(worktree), probe=headless, env=LifecycleEnv(), explicit_id="claude-p9"
+        )
+    assert query.read_session("claude-p9") is None
+
+    scratch = CliProbe("opencode", env_id="ses_t1")
+    with pytest.raises(session_lc.CallingSessionError, match="throwaway"):
+        session_lc.resolve_calling(cwd=str(tmpdir() / "run"), probe=scratch, env=LifecycleEnv())
+    assert query.read_session("opencode-ses_t1") is None
+
+
+def test_a_declared_headless_caller_still_records(worktree: Path) -> None:
+    env = LifecycleEnv()
+    workstream_id = "ws-" + "ab12cd34ef56"
+    session_lc.prepare_launch(worktree, tool="claude", workstream_id=workstream_id, role="lead", env=env)
+    probe = CliProbe("claude", headless=True)
+    res = session_lc.resolve_calling(cwd=str(worktree), probe=probe, env=env, explicit_id="claude-l9")
+    assert res.record["workstream_id"] == workstream_id
+    assert query.read_session("claude-l9") is not None

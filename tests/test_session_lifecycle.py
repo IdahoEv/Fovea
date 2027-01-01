@@ -60,13 +60,17 @@ def ws(worktree: Path, env: LifecycleEnv) -> dict[str, Any]:
 
 
 class FakeProbe:
-    def __init__(self, tool: str, *, env_id: str = "", listed: list[str] | None = None) -> None:
+    def __init__(self, tool: str, *, env_id: str = "", listed: list[str] | None = None, headless: bool = False) -> None:
         self.tool = tool
         self._env_id = env_id
         self._listed = listed
+        self._headless = headless
 
     def env_native_id(self) -> str:
         return self._env_id
+
+    def headless_run(self) -> bool:
+        return self._headless
 
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return self._listed

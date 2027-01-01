@@ -106,6 +106,8 @@ def on_session_start(facts: AgentSessionFacts, env: LifecycleEnv) -> str:
         result = session_lc.start_fork(facts, env=env)
     elif entry == "resume":
         result = session_lc.start(facts, env=env)
+        if session_lc.is_unrecorded(result.record):
+            return _context_output("SessionStart", result.record, [])
         rec = session_lc.reconcile(result.record["id"], env=env, clear_attention=False, activity="idle")
         return _context_output("SessionStart", rec.record, rec.messages[1:])
     elif entry == "compact":

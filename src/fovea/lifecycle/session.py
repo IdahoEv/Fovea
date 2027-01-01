@@ -37,6 +37,10 @@ class AgentProbe(Protocol):
 
     def env_native_id(self) -> str: ...
 
+    def headless_run(self) -> bool:
+        """Whether this CLI call runs inside a one-shot agent run (`claude -p`); such a caller is throwaway."""
+        ...
+
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         """Native IDs the agent lists for `cwd`, newest first; None when the tool keeps no such list."""
         ...
@@ -348,6 +352,13 @@ def start_after_clear(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartRe
     old = _find_clear_predecessor(facts, env.state_root)
     if old is None:
         return start(facts, env=env)
+    if not throwaway.should_record(facts, None):
+        # The cleared record still ends; a throwaway successor just gets no record of its own.
+        end(old["id"], reason="clear", env=env, destroy_unlinked=False)
+        latest = query.read_session(old["id"], env.state_root)
+        if latest is not None and not attention.open_entries(latest):
+            destroy(old["id"], env=env)
+        return StartResult(_unrecorded_stub(facts), False, False, ())
 
     end(old["id"], reason="clear", env=env, destroy_unlinked=False)
     carried: dict[str, bool] = {"linked": False}
@@ -384,6 +395,8 @@ def start_fork(facts: AgentSessionFacts, *, env: LifecycleEnv) -> StartResult:
     )
     if original is None or query.read_session(new_id, env.state_root) is not None:
         return start(facts, env=env)
+    if not throwaway.should_record(facts, None):
+        return StartResult(_unrecorded_stub(facts), False, False, ())
     carried: dict[str, bool] = {"linked": False}
 
     def mutate(rec: Record | None) -> Record:
@@ -673,7 +686,16 @@ def resolve_calling(
     pid, started = process if process is not None else (None, "")
 
     def facts_for(native_id: str) -> AgentSessionFacts:
-        return AgentSessionFacts(tool=tool, native_id=native_id, cwd=cwd, pid=pid, process_started_at=started)
+        return AgentSessionFacts(
+            tool=tool, native_id=native_id, cwd=cwd, pid=pid, process_started_at=started,
+            headless=probe.headless_run(),
+        )
+
+    def throwaway_error(record: Record) -> CallingSessionError:
+        return CallingSessionError(
+            f"the calling {tool} session {record['id']} is a throwaway run (headless or a scratch folder); "
+            "it gets no record"
+        )
 
     def ensure(native_id: str, via: str) -> Resolution:
         existing = query.read_session(session_id_of(tool, native_id), env.state_root)
@@ -700,6 +722,8 @@ def resolve_calling(
                 result = start_from_pending(facts_for(native_id), env=env)
         else:
             result = start_from_pending(facts_for(native_id), env=env)
+        if is_unrecorded(result.record):
+            raise throwaway_error(result.record)
         return Resolution(result.record, result.created, via, result.messages)
 
     if explicit_id:
@@ -724,6 +748,8 @@ def resolve_calling(
             return ensure(unrecorded[0], "pending")
     if unrecorded:
         result = start(facts_for(unrecorded[0]), env=env)
+        if is_unrecorded(result.record):
+            raise throwaway_error(result.record)
         return Resolution(result.record, result.created, "agent-list", result.messages)
 
     candidates = _open_for(tool, cwd, env.state_root)
