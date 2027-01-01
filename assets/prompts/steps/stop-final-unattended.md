@@ -1,1 +1,1 @@
-Stop before merge. Run the `/github-review-comments` unattended stop procedure if it has not run, naming the stop reason; it owns the round reset, `--attn` request, final results table, and wait for the owner's approval.
+Stop before merge. Run `fovea phase --attn --cause question --request "Review and approve the PR" --session $session`. Report one table across every local and GitHub round (Cycle, Round, Reviewer, Findings, Fixed, Dismissed, Deferred), built from the review ledgers, and why each loop ended. Then wait for the owner's approval. Never merge.

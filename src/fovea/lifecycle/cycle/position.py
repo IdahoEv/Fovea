@@ -10,7 +10,7 @@ from fovea.lifecycle.cycle import engine
 from fovea.record import write as record_write
 from fovea.record.write import Record
 
-_REVIEW_KINDS = (engine.REVIEW_LOOP, "review", "triage", "repair")
+_REVIEW_KINDS = ("review", "triage", "repair")
 
 
 def pending(record: Record) -> list[engine.Step]:
@@ -78,16 +78,16 @@ def advance(
             raise ValueError(f"--clean needs a step inside a loop; {step_id!r} is not")
         if clean and step.kind == "review":
             raise ValueError(f"--clean is not for a review step; finish the round's reviews first ({step_id!r})")
-        own_loop = step.id if step.kind == engine.REVIEW_LOOP else ""
-        if significant and not (step.loop or own_loop):
+        if significant and not step.loop:
             raise ValueError(f"--significant needs a step inside a loop; {step_id!r} is not")
         cycle["done"].append(step_id)
         if head:
             cycle["heads"][step_id] = head
         if clean:
             cycle["exited"].append(step.loop)
-        if significant and not step.defers and (own_loop or step.round == step.max_rounds):
-            cycle["ask"].append(own_loop or step.loop)
+        ends_loop = clean or step.round == step.max_rounds
+        if significant and not step.defers and ends_loop and step.loop not in cycle["ask"]:
+            cycle["ask"].append(step.loop)
         return rec
 
     written = record_write.update_workstream(worktree, mutate, root=env.state_root, now=env.now())

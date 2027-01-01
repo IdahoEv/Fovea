@@ -121,7 +121,7 @@ def test_frontmatter_schema() -> None:
         assert meta.get("name") == name and meta.get("description"), name
         assert set(meta) <= {"name", "description", "user-invocable"}, f"{name}: unknown keys {set(meta)}"
     agent_names = {p.stem for p in AGENTS.glob("*.md")}
-    assert len(agent_names) == 14
+    assert len(agent_names) == 15
     for path in AGENTS.glob("*.md"):
         meta = frontmatter(path)
         assert meta.get("name") == path.stem, path
@@ -215,7 +215,7 @@ def test_every_command_a_kickoff_names_is_a_shipped_command() -> None:
         for path in PROMPTS.joinpath(folder).glob("*.md")
         for span in re.findall(r"`(/[^`\n]*)`", path.read_text(encoding="utf-8"))
     }
-    assert {"local-review-cycle", "open-pr", "github-review-comments", "land", "start"} <= named
+    assert {"open-pr", "land", "start"} <= named
     for name in sorted(named):
         assert name in REGISTRY, f"kickoff names /{name}, which is not a registered command"
         assert "opencode" in REGISTRY[name]["agents"], f"kickoff names /{name}, which OpenCode cannot run"
@@ -824,16 +824,19 @@ def test_script_audit_scans_every_shipped_asset_folder(tmp_path: Path) -> None:
     assert offenders == ["assets/data/commands.yaml:3: data-helper.sh"]
 
 
-def test_unattended_review_step_handles_first_review_poll_exits() -> None:
-    text = (PROMPTS / "steps" / "review-github-unattended.md").read_text(encoding="utf-8")
+def test_github_review_step_handles_every_poll_exit() -> None:
+    text = (PROMPTS / "steps" / "review-github.md").read_text(encoding="utf-8")
     assert "${CLAUDE_PLUGIN_ROOT}/assets/skills/github-review-procedure/github-review-poll.sh" in text
-    assert "unattended stop procedure" in text
     exits = {line.strip().split("**")[1]: line for line in text.splitlines() if line.strip().startswith("- **")}
-    assert "run `/github-review-comments automatically`" in exits["0"]
-    assert "`fovea phase --review G" not in text
-    assert "stop" in exits["3"].lower()
-    assert '"reviewer sign-off"' in exits["3"]
-    assert "unattended stop procedure records the round accepted" in exits["3"]
-    assert "stop and report" in exits["any other exit"].lower()
+    assert "review activity" in exits["0"]
+    assert "sign-off" in exits["3"] and "--review G ok" in exits["3"]
+    assert "--attn" in exits["any other exit"] and "ask" in exits["any other exit"]
     assert "Then print" not in text and "Do not merge" not in text
     assert "github-review-repair-agent" not in text
+
+
+def test_triage_agent_never_writes_outside_the_worktree() -> None:
+    text = (ROOT / "agents" / "review-triage-agent.md").read_text(encoding="utf-8")
+    assert "Never commit, push" in text and "write to GitHub" in text
+    for severity in ("critical", "major", "minor"):
+        assert f"`{severity}`" in text
