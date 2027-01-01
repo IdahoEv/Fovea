@@ -154,6 +154,11 @@ def find_worktree_root(start: str | Path) -> Path | None:
     return None
 
 
+def in_worktree(cwd: str | Path, worktree: Path) -> bool:
+    """Whether `worktree` is the innermost one holding `cwd`, so a nested worktree's sessions stay its own."""
+    return find_worktree_root(cwd) == worktree.resolve()
+
+
 def git_dir(worktree: str | Path) -> Path | None:
     """Resolve `<worktree>/.git` (a directory, or a `gitdir:` file for linked worktrees)."""
     dot_git = Path(worktree) / ".git"
