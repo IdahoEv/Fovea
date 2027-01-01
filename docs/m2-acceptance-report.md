@@ -97,4 +97,5 @@ The live rows above supersede the two-host, cutover and Codex/agy session gaps r
 | Fovea-launched Codex and agy on tower | Fails (see defects) |
 | Same-directory concurrency, live | Only Codex and agy in one checkout (see defects) |
 | Disconnect/recovery, live on both hosts | Not exercised |
+| Safe local actions, live on both hosts | Not checked in #241 beyond `jump` |
 | Unattended OpenCode review, `/land` cleanup, clean first-review (#133 AC3) | Not checked in #241 |
