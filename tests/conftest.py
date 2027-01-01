@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import atexit
 import functools
+import io
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from fovea import cli
 
 AGENT_ENV_VARS = (
     "HC_TERMINAL_ID",
@@ -63,6 +67,24 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
 def git(cwd: Path, *args: str) -> str:
     res = subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
     return res.stdout.strip()
+
+
+def run_cli(argv: list[str], cwd: Path, env: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
+    """The CLI run in this process: one interpreter spawn per call was the suite's dominant cost,
+    so tests that only read exit codes and output call this instead of `python -m fovea.cli`."""
+    out, err = io.StringIO(), io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        for var, value in env.items():
+            patch.setenv(var, value)
+        patch.chdir(cwd)
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(argv)
+        except SystemExit as exc:  # argparse usage errors exit before main can return
+            code = exc.code
+    return subprocess.CompletedProcess(
+        argv, code if isinstance(code, int) else 0, stdout=out.getvalue(), stderr=err.getvalue()
+    )
 
 
 @pytest.fixture(autouse=True)
