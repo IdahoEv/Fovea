@@ -15,6 +15,8 @@ unchanged and hit no `EPERM`/`EROFS` retry. Remaining #99-era gap: `fovea prompt
 codex` / `--tool agy` still refuses every M1b command as "not available on <tool> in this
 milestone (agents: claude, opencode)" (`prompt.py` checks `agents`, not `agents_m1b`;
 `features.yaml` also names only Claude/OpenCode), so wrappers install but command step 1 cannot run.
+This gap is closed: `prompt.py` has checked `agents_m1b` since 2026-12-18 (`c1bb0d8`). On 2027-01-01
+`fovea prompt kickoff` ran in live Codex and agy sessions on both hosts; no other command was run live.
 Also fixed a smoke isolation leak found on re-run: `scripts/smoke` did not set `HERDR_APP_HOME`, so
 `fovea install` wrote to the owner's real `~/.config/herdr-app` or clashed there.
 
@@ -70,7 +72,8 @@ Tower commands ran through `hc exec --on tower`.
 
 ## #133 acceptance criteria (evidence of 2026-12-16)
 
-The live rows above supersede the two-host, cutover and Codex/agy gaps recorded here.
+The live rows above supersede the two-host, cutover and Codex/agy session gaps recorded here. The
+`fovea prompt` refusal was fixed separately (see the #99 note).
 
 | AC | Verdict | Evidence |
 |---|---|---|
