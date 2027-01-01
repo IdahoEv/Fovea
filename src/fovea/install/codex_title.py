@@ -6,6 +6,7 @@ import copy
 import json
 import re
 from collections.abc import Sequence
+from typing import Any
 
 from fovea.install import codex_toml
 from fovea.install.codex_toml import Edit
@@ -34,6 +35,13 @@ def _rewrite(text: str, items: list[str]) -> str:
 
 def add(text: str, owned: Sequence[str] = ()) -> Edit:
     data = codex_toml.load(text)
+    try:
+        return _extended(text, data)
+    except UnusableAllowlistFile as exc:
+        raise UnusableAllowlistFile(f'{exc}; add "{ITEM}" to {KEY} by hand') from exc
+
+
+def _extended(text: str, data: dict[str, Any]) -> Edit:
     items = data.get("tui", {}).get("terminal_title")
     expected = copy.deepcopy(data)
     if items is None:

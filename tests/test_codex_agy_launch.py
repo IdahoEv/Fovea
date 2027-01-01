@@ -210,7 +210,7 @@ def test_panel_local_target_reports_codex_shared_daemon(monkeypatch: pytest.Monk
 def test_start_from_a_codex_daemon_session_opens_a_herdr_tab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
     monkeypatch.setenv("CODEX_THREAD_ID", "daemon-thread")
-    monkeypatch.setattr(herdr, "local_core_id", lambda **_kw: "core")
+    monkeypatch.setattr(herdr, "require_core_id", lambda **_kw: "core")
     specs: list[LaunchSpec] = []
 
     def launched(spec: LaunchSpec, _open: object) -> LaunchResult:
@@ -227,6 +227,26 @@ def test_start_from_a_codex_daemon_session_opens_a_herdr_tab(tmp_path: Path, mon
     )
 
     assert [s.display for s in specs] == [DISPLAY_HERDR]
+
+
+def test_a_codex_daemon_launch_reports_why_hc_could_not_be_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+    monkeypatch.delenv("TERM_PROGRAM", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "daemon-thread")
+    blocked = '{"error": {"message": "cannot open core lock: Read-only file system (os error 30)"}}'
+    monkeypatch.setattr(herdr, "_run", lambda *_a, **_kw: ex.CommandResult(returncode=5, stdout="", stderr=blocked))
+    kickoff = tmp_path / "kickoff.md"
+    kickoff.write_text("go", encoding="utf-8")
+
+    outcome = launch.launch_session(
+        launcher="codex", worktree=tmp_path, kickoff_path=kickoff, label="x", workstream_id="ws-1",
+        env=LifecycleEnv(state_root=tmp_path / "state"),
+    )
+
+    assert outcome.result.launched is False
+    assert "`hc server status` failed: cannot open core lock: Read-only file system" in outcome.result.message
 
 
 def test_shell_cd_command_quotes_spaces_and_metacharacters() -> None:

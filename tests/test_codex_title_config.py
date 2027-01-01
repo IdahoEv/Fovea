@@ -47,7 +47,9 @@ def test_items_added_after_install_survive_uninstall() -> None:
     "[tui]\nterminal_title = []\n",
     '[tui]\nterminal_title = "x"\n',
     '[tui]\nterminal_title = [\n  "git-branch",\n]\n',
+    'tui.terminal_title = ["git-branch"]\n',
+    'tui.animations = false\n',
 ])
 def test_a_title_that_cannot_be_extended_safely_is_refused(original: str) -> None:
-    with pytest.raises(UnusableAllowlistFile):
+    with pytest.raises(UnusableAllowlistFile, match='add "thread-id" to tui.terminal_title by hand'):
         config.add(original)
