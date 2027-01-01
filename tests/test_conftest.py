@@ -69,6 +69,19 @@ def test_run_cli_timeout_leaves_later_streams_alone(monkeypatch: pytest.MonkeyPa
     assert sys.stdout is later
 
 
+def test_run_cli_surfaces_a_base_exception(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A BaseException the CLI raises reaches the test, not a KeyError from the result box."""
+    class Interrupt(BaseException):
+        pass
+
+    def interrupted_main(argv: list[str]) -> int:
+        raise Interrupt
+
+    monkeypatch.setattr(conftest.cli, "main", interrupted_main)
+    with pytest.raises(Interrupt):
+        conftest.run_cli(["sync"], cwd=tmp_path, env={})
+
+
 def test_real_git_dir_is_remembered_once_path_is_edited(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fakes the macOS shim, so the behavior is also checked on Linux."""
     monkeypatch.setenv("FOVEA_TEST_GIT_DIR", "")

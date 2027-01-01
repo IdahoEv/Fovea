@@ -137,18 +137,6 @@ def merge_world(
     )
 
 
-def env_for(world: SimpleNamespace) -> dict[str, str]:
-    return {
-        **os.environ,
-        "PATH": os.pathsep.join([str(world.bin), SYSTEM_PATH]),
-        "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", ""),
-        "GH_LOG": str(world.gh_log),
-        "GH_PR_DIR": str(world.pr_dir),
-        "FOVEA_MERGE_RETRY_DELAY": "0",
-        "SYNC_GATE_RETRY_DELAY": "0",
-    }
-
-
 def env_overrides(world: SimpleNamespace) -> dict[str, str]:
     return {
         "PATH": os.pathsep.join([str(world.bin), SYSTEM_PATH]),
@@ -156,6 +144,14 @@ def env_overrides(world: SimpleNamespace) -> dict[str, str]:
         "GH_PR_DIR": str(world.pr_dir),
         "FOVEA_MERGE_RETRY_DELAY": "0",
         "SYNC_GATE_RETRY_DELAY": "0",
+    }
+
+
+def env_for(world: SimpleNamespace) -> dict[str, str]:
+    return {
+        **os.environ,
+        **env_overrides(world),  # the spawned child must run under the same env as the in-process call
+        "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", ""),
     }
 
 

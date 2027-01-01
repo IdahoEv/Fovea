@@ -87,7 +87,7 @@ def run_cli(
                 code: object = cli.main(argv)
             except SystemExit as exc:  # argparse usage errors exit before main can return
                 code = exc.code
-            except Exception as exc:  # re-raised below, so a failing call keeps its traceback
+            except BaseException as exc:  # re-raised below, so a failing call keeps its traceback
                 done["exc"] = exc
                 return
         finally:
