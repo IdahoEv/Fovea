@@ -18,9 +18,10 @@ _NAMING = "pass --session <tool>-<native_id> naming the calling (new) session, n
 
 class WorktreeProbe(Protocol):
     tool: str
+    unknown_may_be_live: bool
 
     def worktree_native_ids(self, worktree: Path) -> list[str]:
-        """Native IDs the agent itself lists for the worktree."""
+        """Native IDs the agent itself lists for the worktree, newest first where it knows."""
         ...
 
     def hidden_native_ids(self) -> set[str]:
@@ -32,13 +33,13 @@ class WorktreeProbe(Protocol):
 
 def _in_worktree(record: Record, worktree: Path) -> bool:
     cwd = record.get("cwd")
-    root = paths.find_worktree_root(cwd) if isinstance(cwd, str) and cwd else None
-    return root is not None and root.resolve() == worktree
+    return isinstance(cwd, str) and bool(cwd) and paths.in_worktree(cwd, worktree)
 
 
-def _candidates(worktree: Path, probe: WorktreeProbe, env: LifecycleEnv) -> tuple[list[Record], list[Record]]:
+def _candidates(
+    worktree: Path, probe: WorktreeProbe, listed: list[str], env: LifecycleEnv,
+) -> tuple[list[Record], list[Record]]:
     """Recorded sessions, and listed ones that have no record yet."""
-    listed = probe.worktree_native_ids(worktree)
     hidden = probe.hidden_native_ids()
     of_tool = [r for r in query.list_sessions(env.state_root) if r.get("tool") == probe.tool]
     recorded = [
@@ -57,17 +58,25 @@ def _candidates(worktree: Path, probe: WorktreeProbe, env: LifecycleEnv) -> tupl
     return recorded, unrecorded
 
 
+def _uncheckable(
+    recorded: list[Record], unrecorded: list[Record], states: dict[str, str], listed: list[str],
+) -> list[Record]:
+    """A record outranks unrecorded history only when it is also the newest session listed."""
+    opened = [r for r in recorded if r.get("state") == "open" and states[r["id"]] == session_lc.UNKNOWN]
+    if len(opened) == 1 and listed[:1] == [opened[0].get("native_id")]:
+        return opened
+    return [*opened, *(r for r in unrecorded if states[r["id"]] == session_lc.UNKNOWN)]
+
+
 def find_caller(worktree: Path, probe: WorktreeProbe, env: LifecycleEnv) -> str:
     """The native ID of the one live session of this tool in the worktree. Writes nothing."""
     worktree = worktree.resolve()
-    recorded, unrecorded = _candidates(worktree, probe, env)
+    listed = probe.worktree_native_ids(worktree)
+    recorded, unrecorded = _candidates(worktree, probe, listed, env)
     states = {r["id"]: probe.running_state(r) for r in [*recorded, *unrecorded]}
-    tiers = (
-        [r for r in [*recorded, *unrecorded] if states[r["id"]] == session_lc.RUNNING],
-        [r for r in recorded if r.get("state") == "open" and states[r["id"]] == session_lc.UNKNOWN],
-        [r for r in unrecorded if states[r["id"]] == session_lc.UNKNOWN],
-    )
-    found = next((tier for tier in tiers if tier), [])
+    found = [r for r in [*recorded, *unrecorded] if states[r["id"]] == session_lc.RUNNING]
+    if not found and probe.unknown_may_be_live:
+        found = _uncheckable(recorded, unrecorded, states, listed)
     if len(found) == 1:
         return str(found[0]["native_id"])
     if not found:

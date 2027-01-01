@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 from collections.abc import Iterable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -72,6 +73,7 @@ def settings_for(
 
 class ClaudeProbe:
     tool = "claude"
+    unknown_may_be_live = True
     can_schedule_shutdown = True
 
     def __init__(self) -> None:
@@ -92,7 +94,7 @@ class ClaudeProbe:
         return None
 
     def worktree_native_ids(self, worktree: Path) -> list[str]:
-        return claude.worktree_native_ids(worktree)
+        return claude.worktree_native_ids(partial(paths.in_worktree, worktree=worktree))
 
     def hidden_native_ids(self) -> set[str]:
         return claude.spare_native_ids(claude.process_files())
@@ -128,6 +130,7 @@ class ClaudeProbe:
 
 class OpenCodeProbe:
     tool = "opencode"
+    unknown_may_be_live = True
     can_schedule_shutdown = False
 
     def __init__(self, expected: Iterable[Record] = ()) -> None:
@@ -164,7 +167,7 @@ class OpenCodeProbe:
         return opencode.listed_native_ids(cwd)
 
     def worktree_native_ids(self, worktree: Path) -> list[str]:
-        return opencode.listed_native_ids(str(worktree)) or []
+        return opencode.worktree_native_ids(worktree, partial(paths.in_worktree, worktree=worktree))
 
     def hidden_native_ids(self) -> set[str]:
         return set()
@@ -189,6 +192,8 @@ class OpenCodeProbe:
 
 class CodexProbe:
     tool = "codex"
+    # A live thread holds its writer lock, so one with no lock file is a past thread.
+    unknown_may_be_live = False
     can_schedule_shutdown = False
 
     def __init__(self, locks: AgentLocks | None = None) -> None:
@@ -202,7 +207,7 @@ class CodexProbe:
         return None
 
     def worktree_native_ids(self, worktree: Path) -> list[str]:
-        return codex.worktree_native_ids(worktree, codex.config_dir())
+        return codex.worktree_native_ids(partial(paths.in_worktree, worktree=worktree), codex.config_dir())
 
     def hidden_native_ids(self) -> set[str]:
         return set()
@@ -224,6 +229,7 @@ class CodexProbe:
 
 class AgyProbe:
     tool = "agy"
+    unknown_may_be_live = True
     can_schedule_shutdown = False
 
     def __init__(self) -> None:
@@ -244,7 +250,7 @@ class AgyProbe:
         return agy.listed_native_ids(cwd)
 
     def worktree_native_ids(self, worktree: Path) -> list[str]:
-        return agy.listed_native_ids(str(worktree)) or []
+        return agy.worktree_native_ids(partial(paths.in_worktree, worktree=worktree))
 
     def hidden_native_ids(self) -> set[str]:
         return set()

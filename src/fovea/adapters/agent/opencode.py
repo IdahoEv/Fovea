@@ -86,6 +86,15 @@ def listed_native_ids(
     return None if items is None else [str(item["id"]) for item in items]
 
 
+def worktree_native_ids(
+    worktree: Path, in_worktree: Callable[[str], bool], run: Runner = ex.run, *, timeout: float = 30.0
+) -> list[str]:
+    """Sessions OpenCode lists for any directory of the worktree, newest first."""
+    found = _project_sessions(str(worktree), run, timeout) or []
+    mine = [i for i in found if not i.get("directory") or in_worktree(str(i["directory"]))]
+    return [str(i["id"]) for i in sorted(mine, key=_time_of, reverse=True)]
+
+
 def _session_get(native_id: str, run: Runner, timeout: float) -> ex.CommandResult:
     argv = ["opencode", "api", "session.get", "--param", f"sessionID={native_id}"]
     return run(argv, cwd=str(Path.home()), timeout=timeout)

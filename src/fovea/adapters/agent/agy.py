@@ -11,7 +11,7 @@ import fcntl
 import json
 import os
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -241,19 +241,28 @@ def discover(root: Path | None = None) -> list[AgentSessionFacts]:
     return found
 
 
-def listed_native_ids(cwd: str, root: Path | None = None) -> list[str] | None:
-    """Top-level, not-killed conversations whose workspace is `cwd`, newest first; None if unreadable."""
+def _top_level_ids(in_scope: Callable[[str], bool], root: Path | None) -> list[str] | None:
+    """Top-level, not-killed conversations with a workspace in scope, newest first; None if unreadable."""
     rows = read_summaries(root)
     if rows is None:
         return None
-    target = str(Path(cwd).resolve())
     mine = [
-        r
-        for r in rows.values()
-        if not r.is_subagent and not r.killed and any(str(Path(w).resolve()) == target for w in r.workspaces)
+        r for r in rows.values()
+        if not r.is_subagent and not r.killed and any(in_scope(w) for w in r.workspaces)
     ]
     mine.sort(key=lambda r: r.last_modified, reverse=True)
     return [r.id for r in mine]
+
+
+def listed_native_ids(cwd: str, root: Path | None = None) -> list[str] | None:
+    """Conversations whose workspace is `cwd` itself."""
+    target = str(Path(cwd).resolve())
+    return _top_level_ids(lambda w: str(Path(w).resolve()) == target, root)
+
+
+def worktree_native_ids(in_worktree: Callable[[str], bool], root: Path | None = None) -> list[str]:
+    """Conversations whose workspace is any directory of the worktree."""
+    return _top_level_ids(in_worktree, root) or []
 
 
 def stop_session(native_id: str) -> StopResult:

@@ -106,6 +106,8 @@ def _take_over_here(
 ) -> int:
     tool = runtime.calling_tool(args)
     try:
+        if args.session:
+            session_lc.split_session_id(args.session)
         native = runtime.calling_native_id(args)
         found = not native
         if found:
@@ -114,15 +116,15 @@ def _take_over_here(
         if _is_lead(caller, workstream_id, env):
             print(f"already lead of workstream {workstream_id}; nothing to take over")
             return _print_role(caller, workstream_id, worktree, args, env)
+        if refusal := _running_lead(caller, workstream_id, args, env):
+            return refusal
         if found:
             _record_found(tool, native, worktree, env)
         else:
             caller = runtime.resolve_session(args, env).record["id"]
-    except session_lc.CallingSessionError as exc:
+    except (session_lc.CallingSessionError, ValueError) as exc:
         return runtime.fail(str(exc))
 
-    if refusal := _running_lead(caller, workstream_id, args, env):
-        return refusal
     _retire_leads(caller, workstream_id, env, keep=caller)
     lead.assign_role(caller, workstream_id, env=env, reason="takeover")
     record = query.read_session(caller, env.state_root)

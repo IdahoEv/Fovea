@@ -43,6 +43,7 @@ def opencode_sessions(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The IDs OpenCode lists for any directory."""
     ids: list[str] = []
     monkeypatch.setattr(opencode, "listed_native_ids", lambda cwd, *_, **__: list(ids))
+    monkeypatch.setattr(opencode, "worktree_native_ids", lambda worktree, *_, **__: list(ids))
     monkeypatch.setattr(opencode, "project_native_ids", lambda cwd, *_, **__: frozenset(ids))
     return ids
 
@@ -231,3 +232,112 @@ def test_list_shows_one_workstream_row_for_the_new_lead(
     [row] = entries
     assert (row["glyph"], row["agent"], row["workstream_id"]) == ("≋", "codex", ws["id"])
     assert all(any(tag in shown for shown in row["tags"]) for tag in tags), row["tags"]
+
+
+def test_opencode_older_open_record_does_not_beat_a_newer_listed_session(
+    ws: dict[str, Any], worktree: Path, opencode_sessions: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    record("opencode", "ses_old", worktree, ws["id"])
+    opencode_sessions.extend(["ses_new", "ses_old"])
+    before = snapshot_records()
+    assert takeover(worktree, "--tool", "opencode") == 1
+    err = capsys.readouterr().err
+    assert "opencode-ses_new" in err and "opencode-ses_old" in err
+    assert snapshot_records() == before
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_codex_thread_without_a_lock_is_not_a_candidate(
+    recorded: bool, ws: dict[str, Any], worktree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record("claude", "old", worktree, ws["id"])
+    home = make_home(tmp_path, [("t-past", str(worktree), 10, 0)])
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    if recorded:
+        record("codex", "t-past", worktree)
+    before = snapshot_records()
+    assert takeover(worktree, "--tool", "codex") == 1
+    assert snapshot_records() == before
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_session_started_in_a_subdirectory_is_found(
+    tool: str, ws: dict[str, Any], worktree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = record("claude", "old", worktree, ws["id"])
+    sub = worktree / "src"
+    sub.mkdir()
+    home = make_home(tmp_path, [("t-new", str(sub), 20, 0)])
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    if tool == "claude":
+        claude_process("t-new", sub)
+    with writer(home, "t-new"):
+        assert takeover(worktree, "--tool", tool) == 0
+    assert_replaced(old, f"{tool}-t-new", ws["id"])
+
+
+def test_claude_process_in_a_nested_worktree_is_not_a_candidate(ws: dict[str, Any], worktree: Path) -> None:
+    record("claude", "old", worktree, ws["id"])
+    nested = worktree / ".claude" / "worktrees" / "other"
+    nested.mkdir(parents=True)
+    (nested / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    claude_process("elsewhere", nested)
+    before = snapshot_records()
+    assert takeover(worktree, "--tool", "claude") == 1
+    assert snapshot_records() == before
+
+
+def test_refused_takeover_records_nothing(ws: dict[str, Any], worktree: Path) -> None:
+    record("claude", "old", worktree, ws["id"])
+    claude_process("old", worktree)
+    claude_process("new", worktree)
+    before = snapshot_records()
+    argv = ["takeover", "--here", "--dir", str(worktree), "--tool", "opencode"]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(opencode, "worktree_native_ids", lambda *_, **__: ["ses_new"])
+        assert cli.main(argv) == 3
+    assert snapshot_records() == before
+
+
+@pytest.mark.parametrize("session", ["claude", "claude-"])
+def test_session_without_a_native_id_is_refused(
+    session: str, ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record("claude", "old", worktree, ws["id"])
+    claude_process("new", worktree)
+    before = snapshot_records()
+    assert takeover(worktree, "--session", session) == 1
+    assert "<tool>-<native_id>" in capsys.readouterr().err
+    assert snapshot_records() == before
+
+
+def test_opencode_current_lead_is_told_it_is_already_lead(
+    ws: dict[str, Any], worktree: Path, opencode_sessions: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    record("opencode", "ses_me", worktree, ws["id"])
+    opencode_sessions.append("ses_me")
+    before = snapshot_records()
+    assert takeover(worktree, "--tool", "opencode") == 0
+    assert "already lead" in capsys.readouterr().out
+    assert snapshot_records() == before
+
+
+@pytest.mark.parametrize("tool", ["claude", "opencode"])
+def test_list_shows_the_new_claude_or_opencode_lead_on_the_workstream_row(
+    tool: str, ws: dict[str, Any], worktree: Path, opencode_sessions: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    record("claude", "old", worktree, ws["id"])
+    _reviewed(worktree)
+    if tool == "claude":
+        claude_process("new", worktree)
+    else:
+        opencode_sessions.append("new")
+    assert takeover(worktree, "--tool", tool) == 0
+    capsys.readouterr()
+    assert cli.main(["list", "--json"]) == 0
+    [row] = json.loads(capsys.readouterr().out)["entries"]
+    shown_as = f"{tool}?" if tool == "opencode" else tool
+    assert (row["glyph"], row["agent"], row["workstream_id"]) == ("≋", shown_as, ws["id"])
+    assert all(any(tag in shown for shown in row["tags"]) for tag in ("L1", "PR")), row["tags"]
