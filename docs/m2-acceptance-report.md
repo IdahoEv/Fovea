@@ -1,12 +1,10 @@
 # M2 acceptance report — four agents, two hosts
 
-- **Date:** 2026-12-16 · **Branch:** `Is133-agent-two-host-acceptance-cutover` · **Issue:** [#133](https://github.com/IdahoEv/Fovea/issues/133)
+- **Date:** 2026-12-16; live cutover 2027-01-01 · **Issues:** [#133](https://github.com/IdahoEv/Fovea/issues/133), [#241](https://github.com/IdahoEv/Fovea/issues/241)
 
-Code-side acceptance passes. Live two-host collection and real-config cutover do not: tower has no
-installed `fovea` (its clone is two stale commits), no `hosts.tower` config exists on either host,
-and dotfiles wrappers/helpers are still the live copies on both machines. One defect found and
-fixed: the smoke isolation probe attached to the shared OpenCode server and inherited a stale
-`PWD`, so its clean/leak verdicts were wrong. Cutover needs the owner approvals listed below.
+Both hosts are cut over and `fovea list` collects them live. One live check fails: **Fovea cannot
+launch Codex or agy on tower**, which has no herdr-app window. Tower's session records and `jump`
+were verified on sessions started by hand with `hc run --on tower`.
 
 **#99 landed (2026-12-17):** branch merged `origin/main` including
 [#99](https://github.com/IdahoEv/Fovea/issues/99) (sandbox allowlisting and state-root relocation).
@@ -20,22 +18,47 @@ milestone (agents: claude, opencode)" (`prompt.py` checks `agents`, not `agents_
 Also fixed a smoke isolation leak found on re-run: `scripts/smoke` did not set `HERDR_APP_HOME`, so
 `fovea install` wrote to the owner's real `~/.config/herdr-app` or clashed there.
 
+## Live cutover (2027-01-01)
+
+| #241 check | Primary (Mac) | Tower |
+|---|---|---|
+| Clone, `uv tool install -e`, `hosts.tower` | Pass: `hosts.tower` added, `fovea refresh` reports `tower: read`, tower sessions listed | Pass: clone and install at `ff72eeb` |
+| Old mods and wrappers gone, `fovea install` clean | Pass: wrappers already removed while dogfooding; a second install left the manifest unchanged | Pass: old files moved to `~/fovea-cutover-backup/`; second install left the manifest unchanged |
+| 19 ADR-0011 helpers absent; `config validate`, `snapshot`, `list` work without `~/.local/bin` | Pass | Pass |
+| Fovea-launched Codex session: record and `jump` | Pass: `fovea discuss --launcher codex-herdr`, panel click attached | **Fail**: `no Herdr window at ~/.config/herdr-app/herdr-app.sock` |
+| Fovea-launched agy session: record and `jump` | Pass | **Fail**, same cause |
+| Hand-started Codex and agy: record and `jump` from the Mac | — | Pass: `hc attach tower/t16` and `tower/t17`, panel click showed each |
+
+- `fovea install` has no per-agent option; one run covers all four agents.
+- Without `--yes`, install left agy's command grants and the Codex statusline provider unapplied.
+- Tower's chezmoi source is now on `Is310-trim-dotfiles-fovea-overlap` and applied, as on the Mac.
+- Tower needed Codex's Fovea hooks approved with `/hooks`, and a folder-trust prompt per agent.
+- The Mac's `fovea-header` mod was moved to `~/.config/herdr-app/fovea-header.bak` and reinstalled.
+
+## Defects found in the live cutover (not fixed)
+
+| Defect | Effect |
+|---|---|
+| One pending-launch file per checkout | Codex and agy launched seconds apart from one checkout: the Codex record got no purpose or launch ID. Launched alone, it got both |
+| Codex and agy launch only into a local herdr-app window (or macOS Terminal) | A headless host cannot launch them |
+| Panel rows are named for the folder (`main`, `talk main`), not the discussion topic | The owner could not recognize the new sessions in the Fovea panel |
+| `fovea jump <id>` needs `--host <ID prefix>` for another host's session | Without it: `no session <id>`; the ID is listed on both |
+
 ## Tool versions
 
-| Tool | Mac (`Mac.localdomain`, Darwin arm64) | Tower (`MSI-Tower-01`, Linux WSL2 x86_64) |
+| Tool | Mac (Darwin arm64) | Tower (Linux WSL2 x86_64) |
 |---|---|---|
-| Claude Code | 2.1.349 | 2.1.348 |
-| OpenCode | v2.3.2 (`/opt/homebrew/bin`) | v2.4.2 (`~/.opencode/bin`) |
-| Codex | 0.177.4 | 0.172.0 |
-| agy | 1.5.29 | 1.5.32 |
-| hc (herdr core) | 0.1.22 | 0.1.22 |
+| Claude Code | 2.1.358 | 2.1.348 |
+| OpenCode | v2.3.2 | v2.4.2 |
+| Codex | 0.180.0 | 0.172.0 |
+| agy | 1.6.7 | 1.5.32 |
+| hc (herdr core) | 0.1.23 | 0.1.22 |
 | uv | 0.13.6 | 0.13.1 |
-| fovea | 0.1.0 installed (`uv tool`) | **not installed** |
+| fovea | 0.1.0, editable, `ff72eeb` | 0.1.0, editable, `ff72eeb` |
 
-Tower `ssh` is blocked by a Tailscale check; all tower evidence below came through `hc exec --on tower`
-(machine state `connected`).
+Tower commands ran through `hc exec --on tower`.
 
-## Baseline checks (this checkout)
+## Baseline checks (2026-12-16 checkout)
 
 | Check | Result |
 |---|---|
@@ -45,7 +68,9 @@ Tower `ssh` is blocked by a Tailscale check; all tower evidence below came throu
 | `uv run pytest` | 1684 passed, 2 skipped |
 | `uv run pytest -m live` | 9 passed |
 
-## Acceptance criteria
+## #133 acceptance criteria (evidence of 2026-12-16)
+
+The live rows above supersede the two-host, cutover and Codex/agy gaps recorded here.
 
 | AC | Verdict | Evidence |
 |---|---|---|
@@ -62,16 +87,11 @@ Tower `ssh` is blocked by a Tailscale check; all tower evidence below came throu
 | Probe subprocess env carried the caller's `PWD` (the Fovea checkout) while cwd was the scratch repo | OpenCode discovers project skills under `$PWD`: verdict `LOADS ~/.agents/skills/review-lens-contract` | Probe env sets `PWD` to the scratch workdir; asserted in the same test |
 | Smoke env did not set `HERDR_APP_HOME` | `fovea install` in `scripts/smoke reset` read the owner's `~/.config/herdr-app` and failed on non-Fovea mods (or wrote there when absent) | Isolated `HERDR_APP_HOME` under the smoke root; env and reset docs updated; test assertion added |
 
-## Exceptions and dependencies — owner approval needed before cutover
+## Open items
 
-| # | Action | Why |
-|---|---|---|
-| 1 | Update tower's Fovea clone (currently 2 commits at `~/Documents/Development/Fovea/main`), `uv tool install` current code, add `hosts.tower` config (path) on Mac | Tower collection cannot run or be collected until then; AC1/AC4 live rows stay partial |
-| 2 | On Mac, remove or adopt the 4 herdr mod files above, then delete dotfiles wrappers per agent (Mac: `~/.claude/commands` 21, `~/.config/opencode/commands` 12, `~/.codex/skills` 12, `~/.gemini/config/skills` 11; tower: 20/12/12/11) and run `fovea install` per agent | Real-config install refuses clashes by design (E4); each agent's cutover is a separate approval |
-| 3 | Remove the 19 ADR-0011 helpers from `~/.local/bin` on both hosts (all 19 still present on both) | Code no longer calls them (off-PATH proof above); removal is the final cutover step, not yet done |
-| 4 | Launch one Fovea-launched Codex and one agy session per host | Only way to prove live Codex/agy records and verified jump; existing terminals predate labeling |
-| 5 | Run this PR's unattended OpenCode review and `/land` cleanup, and confirm clean first-review, before closing AC3 | These are PR-workflow steps after this report's commit; the `-m live` suite covers none of them |
-| 6 | Decide whether M1b enables Codex/agy `fovea prompt` gating and feature map now or records wrappers-install-only as accepted scope | Wrappers are installed but `fovea prompt` rejects every Codex/agy command; #99 allowlist/state proof passes on both hosts |
-
-No real config on either host was modified during this acceptance run; all installs used isolated
-directories (smoke root, temp dirs, a deletable temp clone on tower).
+| Item | State |
+|---|---|
+| Fovea-launched Codex and agy on tower | Fails (see defects) |
+| Same-directory concurrency, live | Only Codex and agy in one checkout (see defects) |
+| Disconnect/recovery, live on both hosts | Not exercised |
+| Unattended OpenCode review, `/land` cleanup, clean first-review (#133 AC3) | Not checked in #241 |
