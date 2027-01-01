@@ -90,6 +90,9 @@ class ClaudeProbe:
     def env_native_id(self) -> str:
         return claude.env_native_id()
 
+    def headless_run(self) -> bool:
+        return claude.headless_run()
+
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return None
 
@@ -161,6 +164,10 @@ class OpenCodeProbe:
     def env_native_id(self) -> str:
         return opencode.env_native_id()
 
+    # `opencode run` reports no env marker, so a headless caller cannot be told apart here.
+    def headless_run(self) -> bool:
+        return False
+
     def parent_native_id(self, native_id: str) -> str | None:
         return opencode.parent_native_id(native_id)
 
@@ -202,6 +209,10 @@ class CodexProbe:
 
     def env_native_id(self) -> str:
         return codex.env_native_id()
+
+    # `codex exec` reports the same env as an interactive start (verified on codex-cli 0.172.0).
+    def headless_run(self) -> bool:
+        return False
 
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         # Codex keeps every past thread; guessing the caller from a directory's history would mislink.
@@ -246,6 +257,10 @@ class AgyProbe:
 
     def env_native_id(self) -> str:
         return agy.env_native_id()
+
+    # agy's print mode shows in the payload, not the environment; a CLI caller here is interactive.
+    def headless_run(self) -> bool:
+        return False
 
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return agy.listed_native_ids(cwd)

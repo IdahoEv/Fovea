@@ -43,7 +43,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def _panel(args: argparse.Namespace) -> int:
-    listing = snapshot.build_listing(refresh=not args.no_refresh)
+    listing = snapshot.build_listing(refresh=not args.no_refresh, sweep=not args.no_refresh)
     found = panel.model(
         listing.rows, listing.data.now, group_by=args.group_by, project=args.project, host=args.host,
         names=snapshot.panel_names(listing), details=snapshot.panel_details(listing),
