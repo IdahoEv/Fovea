@@ -20,12 +20,12 @@ class WorktreeProbe(Protocol):
     tool: str
     unknown_may_be_live: bool
 
-    def worktree_native_ids(self, worktree: Path) -> list[str]:
-        """Native IDs the agent itself lists for the worktree, newest first where it knows."""
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
+        """Native IDs the agent itself lists for the worktree, newest first where it knows; None if unreadable."""
         ...
 
     def hidden_native_ids(self) -> set[str]:
-        """Processes the agent runs that no one is using."""
+        """Sessions with a process that no one is using."""
         ...
 
     def running_state(self, record: Record, caller_native_id: str = "") -> str: ...
@@ -45,7 +45,8 @@ def _candidates(
     recorded = [
         r for r in of_tool
         if not r.get("parent_id") and r.get("native_id") not in hidden
-        and (r.get("native_id") in listed or _in_worktree(r, worktree))
+        # An ended record can share its successor's process, so only the tool's listing vouches for it.
+        and (r.get("native_id") in listed or (r.get("state") != "ended" and _in_worktree(r, worktree)))
     ]
     known = {r.get("native_id") for r in of_tool} | hidden
     unrecorded = [
@@ -72,11 +73,13 @@ def find_caller(worktree: Path, probe: WorktreeProbe, env: LifecycleEnv) -> str:
     """The native ID of the one live session of this tool in the worktree. Writes nothing."""
     worktree = worktree.resolve()
     listed = probe.worktree_native_ids(worktree)
-    recorded, unrecorded = _candidates(worktree, probe, listed, env)
+    recorded, unrecorded = _candidates(worktree, probe, listed or [], env)
     states = {r["id"]: probe.running_state(r) for r in [*recorded, *unrecorded]}
     found = [r for r in [*recorded, *unrecorded] if states[r["id"]] == session_lc.RUNNING]
+    if not found and listed is None:
+        raise session_lc.CallingSessionError(f"could not list {probe.tool} sessions in {worktree}; {_NAMING}")
     if not found and probe.unknown_may_be_live:
-        found = _uncheckable(recorded, unrecorded, states, listed)
+        found = _uncheckable(recorded, unrecorded, states, listed or [])
     if len(found) == 1:
         return str(found[0]["native_id"])
     if not found:

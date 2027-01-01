@@ -197,13 +197,12 @@ def threads(config: Path) -> list[Thread] | None:
     return [Thread(str(r[0]), str(r[1] or ""), str(r[2] or ""), int(r[3] or 0), str(r[4] or "")) for r in rows]
 
 
-def worktree_native_ids(in_worktree: Callable[[str], bool], config: Path) -> list[str]:
-    """Threads the user started in the worktree."""
-    return [
-        t.id
-        for t in threads(config) or []
-        if t.cwd and in_worktree(t.cwd) and not rollout_parent(t.transcript_path)
-    ]
+def worktree_native_ids(in_worktree: Callable[[str], bool], config: Path) -> list[str] | None:
+    """Threads the user started in the worktree; None if unreadable."""
+    listed = threads(config)
+    if listed is None:
+        return None
+    return [t.id for t in listed if t.cwd and in_worktree(t.cwd) and not rollout_parent(t.transcript_path)]
 
 
 def _lock_states(config: Path, prober: Prober) -> dict[str, str | None]:

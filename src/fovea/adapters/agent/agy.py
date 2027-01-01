@@ -260,9 +260,9 @@ def listed_native_ids(cwd: str, root: Path | None = None) -> list[str] | None:
     return _top_level_ids(lambda w: str(Path(w).resolve()) == target, root)
 
 
-def worktree_native_ids(in_worktree: Callable[[str], bool], root: Path | None = None) -> list[str]:
-    """Conversations whose workspace is any directory of the worktree."""
-    return _top_level_ids(in_worktree, root) or []
+def worktree_native_ids(in_worktree: Callable[[str], bool], root: Path | None = None) -> list[str] | None:
+    """Conversations whose workspace is any directory of the worktree; None if unreadable."""
+    return _top_level_ids(in_worktree, root)
 
 
 def stop_session(native_id: str) -> StopResult:

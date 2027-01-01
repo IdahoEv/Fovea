@@ -88,9 +88,11 @@ def listed_native_ids(
 
 def worktree_native_ids(
     worktree: Path, in_worktree: Callable[[str], bool], run: Runner = ex.run, *, timeout: float = 30.0
-) -> list[str]:
-    """Sessions OpenCode lists for any directory of the worktree, newest first."""
-    found = _project_sessions(str(worktree), run, timeout) or []
+) -> list[str] | None:
+    """Sessions OpenCode lists for any directory of the worktree, newest first; None if unreadable."""
+    found = _project_sessions(str(worktree), run, timeout)
+    if found is None:
+        return None
     mine = [i for i in found if not i.get("directory") or in_worktree(str(i["directory"]))]
     return [str(i["id"]) for i in sorted(mine, key=_time_of, reverse=True)]
 

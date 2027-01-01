@@ -93,11 +93,12 @@ class ClaudeProbe:
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return None
 
-    def worktree_native_ids(self, worktree: Path) -> list[str]:
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
         return claude.worktree_native_ids(partial(paths.in_worktree, worktree=worktree))
 
     def hidden_native_ids(self) -> set[str]:
-        return claude.spare_native_ids(claude.process_files())
+        files = claude.process_files()
+        return claude.spare_native_ids(files) | set(claude.parked_sessions(files))
 
     def running_state(self, record: Record, caller_native_id: str = "") -> str:
         if caller_native_id and record.get("native_id") == caller_native_id:
@@ -166,7 +167,7 @@ class OpenCodeProbe:
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return opencode.listed_native_ids(cwd)
 
-    def worktree_native_ids(self, worktree: Path) -> list[str]:
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
         return opencode.worktree_native_ids(worktree, partial(paths.in_worktree, worktree=worktree))
 
     def hidden_native_ids(self) -> set[str]:
@@ -206,7 +207,7 @@ class CodexProbe:
         # Codex keeps every past thread; guessing the caller from a directory's history would mislink.
         return None
 
-    def worktree_native_ids(self, worktree: Path) -> list[str]:
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
         return codex.worktree_native_ids(partial(paths.in_worktree, worktree=worktree), codex.config_dir())
 
     def hidden_native_ids(self) -> set[str]:
@@ -249,7 +250,7 @@ class AgyProbe:
     def listed_native_ids(self, cwd: str) -> list[str] | None:
         return agy.listed_native_ids(cwd)
 
-    def worktree_native_ids(self, worktree: Path) -> list[str]:
+    def worktree_native_ids(self, worktree: Path) -> list[str] | None:
         return agy.worktree_native_ids(partial(paths.in_worktree, worktree=worktree))
 
     def hidden_native_ids(self) -> set[str]:
