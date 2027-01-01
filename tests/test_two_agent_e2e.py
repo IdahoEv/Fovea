@@ -148,7 +148,7 @@ def test_start_and_open_pr_from_claude_and_opencode(world: dict[str, Path]) -> N
     commit_change(wt_o, "eight")
     rc, out = fovea("open-pr", "--session", claude_session["id"], cwd=wt_c)
     assert rc == 0, out
-    assert kv(out)["action"] == "created" and kv(out)["review_requested"] == "copilot"
+    assert kv(out)["action"] == "created" and "review_requested" not in kv(out)
     rc, out = fovea("open-pr", "--session", oc_session["id"], cwd=wt_o)
     assert rc == 0, out
 

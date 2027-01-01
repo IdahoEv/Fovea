@@ -144,12 +144,19 @@ def test_no_bot_name_or_login_is_hardcoded_outside_providers() -> None:
     files = [
         ROOT / "assets" / "skills" / "github-review-procedure" / "github-review-poll.sh",
         ROOT / "assets" / "skills" / "github-review-procedure" / "SKILL.md",
+        ROOT / "skills" / "review-cycle" / "SKILL.md",
+        ROOT / "skills" / "review-round" / "SKILL.md",
+        ROOT / "skills" / "local-review-cycle" / "SKILL.md",
+        ROOT / "skills" / "local-review-round" / "SKILL.md",
+        ROOT / "skills" / "github-review-cycle" / "SKILL.md",
+        ROOT / "skills" / "github-review-round" / "SKILL.md",
         ROOT / "skills" / "github-review-comments" / "SKILL.md",
         ROOT / "skills" / "open-pr" / "SKILL.md",
         ROOT / "src" / "fovea" / "adapters" / "forge" / "github.py",
         ROOT / "src" / "fovea" / "commands" / "open_pr.py",
         ROOT / "src" / "fovea" / "commands" / "prompt.py",
         ROOT / "src" / "fovea" / "commands" / "request_review.py",
+        ROOT / "src" / "fovea" / "commands" / "review_plan.py",
         ROOT / "src" / "fovea" / "commands" / "review_state.py",
         ROOT / "src" / "fovea" / "ui" / "review_rounds.py",
         ROOT / "src" / "fovea" / "adapters" / "forge" / "github_pr.py",
@@ -244,7 +251,7 @@ def test_request_review_uses_each_enabled_review_entry(
 def test_prompt_prints_settings_for_custom_github_review_entries(
     worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    user_config(tmp_path, "reviews:\n  rabbit:\n    source: github\n    reviewer: coderabbit\n    trigger: push\n    confirm_commits: false\n")
+    user_config(tmp_path, "reviews:\n  rabbit:\n    source: github\n    reviewer: coderabbit\n    trigger: push\n")
     ws = workstream_lc.create(
         worktree, slug="add widget", tickets=[{"provider": "github", "id": "7"}],
         branch="Is7-add-widget", origin="ticket", env=ENV,
@@ -262,22 +269,8 @@ def test_prompt_prints_settings_for_custom_github_review_entries(
     assert code == 0, err
     assert "- `reviews.rabbit.reviewer`: coderabbit" in out
     assert "- `reviews.rabbit.trigger`: push" in out
-    assert "- `reviews.rabbit.confirm_commits`: false" in out
-    assert "- `reviews.local.max_rounds`" not in out
+    assert "- `reviews.local.split`" not in out
     assert "# Review bot: CodeRabbit" in out and "# Review bot: GitHub Copilot" in out
-
-
-def test_open_pr_rejects_an_unconfigured_provider(
-    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    user_config(tmp_path, "reviews:\n  github:\n    reviewer: coderabbit\n")
-    gh.write_text(json.dumps({"prs": [], "comments": [], "reviewers": {}}), encoding="utf-8")
-    trigger_world(worktree)
-
-    code, out, err = run(capsys, "open-pr", "--no-push", "--review", "copilot", "--dir", str(worktree))
-
-    assert code == 1 and "not enabled in reviews settings" in err
-    assert json.loads(gh.read_text())["prs"] == []
 
 
 def test_review_bots_command_lists_enabled_providers(
@@ -364,13 +357,6 @@ def test_request_review_and_open_pr_block_a_provider_with_no_request_action(
     assert code == 1 and "no enabled review provider has a request action" in err
     assert json.loads(gh.read_text())["reviewers"] == {}
 
-    trigger_world(worktree)
-    gh.write_text(json.dumps({"prs": [], "comments": [], "reviewers": {}}), encoding="utf-8")
-    code, out, err = run(capsys, "open-pr", "--no-push", "--review", "gemini", "--dir", str(worktree))
-
-    assert code == 1 and "has no request action" in err
-    assert json.loads(gh.read_text())["prs"] == []
-
     user_config(tmp_path, "reviews:\n  audit:\n    source: github\n    reviewer: copilot\n    request: false\n"
                          "  github:\n    reviewer: gemini\n    trigger: open\n")
     code, out, err = run(capsys, "request-review", "--dir", str(worktree))
@@ -422,7 +408,7 @@ def test_third_bot_needs_only_a_provider_module_and_config(
             declaration={"workstream_id": ws["id"], "role": "lead", "purpose_source": "launcher"},
         ).record["id"]
     )
-    code, out, err = run(capsys, "prompt", "open-pr", "--session", sid, "--dir", str(worktree))
+    code, out, err = run(capsys, "prompt", "github-review-cycle", "--session", sid, "--dir", str(worktree))
     assert code == 0, err
     assert "# Review bot: Gemini Code Assist" in out
     assert "# Review bot: GitHub Copilot" not in out and "# Review bot: CodeRabbit" not in out
@@ -468,45 +454,27 @@ def trigger_world(worktree: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("config", "extra", "expect_request"),
+    "config",
     [
-        ("", [], True),
-        ("reviews:\n  github:\n    trigger: push\n", [], False),
-        ("reviews:\n  github:\n    trigger: open\n", [], False),
-        ("", ["--review", "none"], False),
-        ("reviews:\n  github:\n    trigger: push\n", ["--review", "copilot"], True),
+        "",
+        "reviews:\n  github:\n    trigger: push\n",
+        "reviews:\n  github:\n    trigger: open\n",
     ],
 )
-def test_open_pr_reads_the_trigger_setting_for_the_first_request(
-    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
-    config: str, extra: list[str], expect_request: bool,
+def test_open_pr_requests_no_review(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], config: str
 ) -> None:
     if config:
         user_config(tmp_path, config)
     gh.write_text(json.dumps({"prs": [], "comments": [], "reviewers": {}}), encoding="utf-8")
     trigger_world(worktree)
 
-    code, out, err = run(capsys, "open-pr", "--no-push", "--dir", str(worktree), *extra)
+    code, out, err = run(capsys, "open-pr", "--no-push", "--dir", str(worktree))
 
     assert code == 0, err
     state = json.loads(gh.read_text())
-    if expect_request:
-        assert "review_requested=copilot" in out
-        assert state["reviewers"] == {"1": ["@copilot"]}
-    else:
-        assert "review_requested" not in out
-        assert state["reviewers"] == {}
-
-
-def test_open_pr_rejects_an_unknown_provider(
-    gh: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    trigger_world(worktree)
-
-    code, out, err = run(capsys, "open-pr", "--no-push", "--review", "bogus", "--dir", str(worktree))
-
-    assert code == 1 and "unknown review-bot provider 'bogus'" in err
-    assert json.loads(gh.read_text())["prs"] == [PR]
+    assert "review_requested" not in out
+    assert state["reviewers"] == {}
 
 
 def test_trigger_setting_defaults_and_validation(tmp_path: Path) -> None:

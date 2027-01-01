@@ -8,14 +8,14 @@ from typing import Any
 
 from fovea.adapters.tracker import TrackerError, for_provider
 from fovea.adapters.worktree import git
-from fovea.commands import review_unattended, runtime, step_text
+from fovea.commands import runtime, step_text
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.cycle import engine, position
 from fovea.record import query
 from fovea.record.schema import RecordError
 from fovea.settings.cycles import extract_review_names
 from fovea.settings.layers import SettingsContext
-from fovea.settings.resolve import resolve_all
+from fovea.settings.resolve import resolve, resolve_all
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -29,7 +29,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def _cycle_name(ctx: SettingsContext, record: dict[str, Any]) -> str:
-    if review_unattended.is_active(ctx):
+    if resolve("workflow.unattended", ctx) is True:
         return "unattended"
     return "chain" if len(record.get("tickets", [])) > 1 else "default"
 

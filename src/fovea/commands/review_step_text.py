@@ -36,11 +36,11 @@ def _base(step: engine.Step, ctx: StepContext) -> str:
     return ctx.heads[finished[-1]] if step.ticket > 1 and finished else "origin/<default branch>"
 
 
-def _fields(step: engine.Step, ctx: StepContext) -> dict[str, object]:
+def _fields(step: engine.Step, ctx: StepContext, *, base_override: str = "") -> dict[str, object]:
     return {
         "session": ctx.session,
         "ref": ctx.ref,
-        "base": _base(step, ctx),
+        "base": base_override or _base(step, ctx),
         "round": step.round or 1,
         "max_rounds": step.max_rounds or 1,
         # Steps outside a loop share one folder, so a later triage finds the review's findings.
@@ -53,13 +53,16 @@ def _sources(step: engine.Step, ctx: StepContext, source: str) -> list[str]:
     return [name for name in step.reviews if ctx.source_of(name) == source]
 
 
-def _scope(step: engine.Step, ctx: StepContext) -> str:
+def _scope(step: engine.Step, ctx: StepContext, *, narrow: bool = False) -> str:
     if step.ticket:
         scope = "Scope: this ticket's changes only."
-        if step.max_rounds == 1:
+        if narrow or step.max_rounds == 1:
             scope += " With one round, cover design/architecture and obvious correctness bugs only."
         return scope
-    return "Scope: the whole chain." if len(ctx.ticket_ids) > 1 else "Scope: the whole branch."
+    target = "the whole chain" if len(ctx.ticket_ids) > 1 else "the whole branch"
+    if narrow:
+        return f"Scope: {target}. Cover design/architecture and obvious correctness bugs only."
+    return f"Scope: {target} (full review)."
 
 
 def _requests(ctx: StepContext, name: str) -> bool:
@@ -76,58 +79,89 @@ def _expected_review(step: engine.Step, ctx: StepContext, name: str) -> str:
         if _comes_after_a_push(ctx, name):
             return "The last push brings the next review."
         return "No new GitHub review will come: write that to the findings file below, and skip steps 2 and 3."
+    if _requests(ctx, name):
+        return (
+            "Run `fovea request-review --if-idle` to request a review if none is waiting. If it fails, run "
+            f'`fovea phase --attn --cause question --request "Review request failed" --session {ctx.session}`, '
+            "ask, and do not run `--done`."
+        )
+    if ctx.values.get(f"reviews.{name}.trigger") in ("open", "push"):
+        return "The PR open or push triggers the review automatically; do not run `fovea request-review`."
     return (
-        f"A first review is coming if `/open-pr` requested it (`reviews.{name}.request` is not false and "
-        f"`reviews.{name}.trigger` is `request`) or the trigger is `push` or `open`. If none is coming, run "
+        f"No review is coming (`reviews.{name}.request` is false). Run "
         f'`fovea phase --attn --cause question --request "No review is coming" --session {ctx.session}`, '
         "then pause and say so."
     )
 
 
-def _kickoff(step: engine.Step, ctx: StepContext, mode: str) -> str:
+def _kickoff(step: engine.Step, ctx: StepContext, mode: str, *, base_override: str = "") -> str:
     bots = [str(ctx.values.get(f"reviews.{n}.reviewer") or "") for n in _sources(step, ctx, "github")]
     return fill(
         "review-kickoff",
         mode=mode,
         sources=", ".join(step.reviews) or "none",
         bots=", ".join(dict.fromkeys(b for b in bots if b)) or "none",
-        **_fields(step, ctx),
+        **_fields(step, ctx, base_override=base_override),
     )
 
 
-def review(step: engine.Step, ctx: StepContext) -> str:
+def review(
+    step: engine.Step, ctx: StepContext, *, narrow: bool = False, base_override: str = ""
+) -> str:
     name = str(step.arg)
     source = ctx.source_of(name)
+    fields = _fields(step, ctx, base_override=base_override)
     if source not in ("local", "github"):
-        return fill("review-human", review=name, **_fields(step, ctx))
-    extra: dict[str, object] = {"scope": _scope(step, ctx)}
+        return fill("review-human", review=name, **fields)
+    extra: dict[str, object] = {"scope": _scope(step, ctx, narrow=narrow)}
     if source == "github":
         # A loop accepts the round when it ends; a lone step has nothing later to do it.
         accept = "" if step.loop else f", then `fovea phase --review G ok --session {ctx.session}`"
         extra = {"expect": _expected_review(step, ctx, name), "accept": accept}
-    return fill(f"review-{source}", review=name, **extra, **_fields(step, ctx))
+    return fill(f"review-{source}", review=name, **extra, **fields)
 
 
-def triage(step: engine.Step, ctx: StepContext) -> str:
-    text = fill("triage", kickoff=_kickoff(step, ctx, "triage"), **_fields(step, ctx))
-    return _with_loop_end(text, step, ctx, "If you add `--clean`")
+def comments(step: engine.Step, ctx: StepContext, *, base_override: str = "") -> str:
+    return fill("review-comments", **_fields(step, ctx, base_override=base_override))
 
 
-def repair(step: engine.Step, ctx: StepContext) -> str:
-    fields = _fields(step, ctx)
-    rest = _REST[step.arg["else"]].format(session=ctx.session)
-    text = fill(
-        "repair",
-        auto=step.arg["auto"],
-        other=step.arg["else"],
-        fixes=_FIXES[step.arg["auto"]],
-        rest=rest,
-        kickoff=_kickoff(step, ctx, "repair"),
-        **fields,
-    )
+def triage(
+    step: engine.Step, ctx: StepContext, *, base_override: str = "", standalone: bool = False
+) -> str:
+    fields = _fields(step, ctx, base_override=base_override)
+    text = fill("triage", kickoff=_kickoff(step, ctx, "triage", base_override=base_override), **fields)
+    when = "If no actionable findings remain (loop ends cleanly)" if standalone else "If you add `--clean`"
+    return _with_loop_end(text, step, ctx, when, base_override=base_override)
+
+
+def repair(
+    step: engine.Step,
+    ctx: StepContext,
+    *,
+    mode: str = "default",
+    allow_request: bool = True,
+    base_override: str = "",
+    standalone: bool = False,
+) -> str:
+    fields = _fields(step, ctx, base_override=base_override)
+    if mode == "quick":
+        text = fill("repair-quick", **fields)
+    elif mode == "slow":
+        text = fill("repair-slow", **fields)
+    else:
+        rest = _REST[step.arg["else"]].format(session=ctx.session)
+        text = fill(
+            "repair",
+            auto=step.arg["auto"],
+            other=step.arg["else"],
+            fixes=_FIXES[step.arg["auto"]],
+            rest=rest,
+            kickoff=_kickoff(step, ctx, "repair", base_override=base_override),
+            **fields,
+        )
     if github := _sources(step, ctx, "github"):
         request = "Do not run `fovea request-review`."
-        if any(_requests(ctx, name) for name in github):
+        if allow_request and step.loop and any(_requests(ctx, name) for name in github):
             request = (
                 "If you pushed and another round remains, run `fovea request-review`. If `fovea request-review` fails, "
                 f'run `fovea phase --attn --cause question --request "Review request failed" --session {ctx.session}`, '
@@ -136,14 +170,18 @@ def repair(step: engine.Step, ctx: StepContext) -> str:
         names = ", ".join(f"`{name}`" for name in github)
         text += "\n\n" + fill("repair-github", names=names, request=request, **fields)
     if step.round and step.round == step.max_rounds:
-        return _with_loop_end(text, step, ctx, "This is the last round, so the loop ends here")
-    return _with_loop_end(text, step, ctx, "If you add `--clean`")
+        when = "When this round finishes" if standalone else "This is the last round, so the loop ends here"
+        return _with_loop_end(text, step, ctx, when, base_override=base_override)
+    when = "If this round changed no code (loop ends cleanly)" if standalone else "If you add `--clean`"
+    return _with_loop_end(text, step, ctx, when, base_override=base_override)
 
 
-def _with_loop_end(text: str, step: engine.Step, ctx: StepContext, when: str) -> str:
+def _with_loop_end(
+    text: str, step: engine.Step, ctx: StepContext, when: str, *, base_override: str = ""
+) -> str:
     if not step.loop:
         return text
-    fields = _fields(step, ctx)
+    fields = _fields(step, ctx, base_override=base_override)
     ends = []
     if _sources(step, ctx, "local"):
         ends.append(fill("loop-end-local", **fields))

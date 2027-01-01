@@ -23,9 +23,10 @@ REGISTRY: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" /
 FEATURES: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" / "features.yaml").read_text())
 
 M1A_BASIC = {
-    "governor", "pick", "groom", "start", "implement", "discuss", "talk", "local-review-cycle", "open-pr",
-    "github-review-comments", "sync", "merge", "finalize", "land", "remind",
-    "walkthrough", "handoff",
+    "governor", "pick", "groom", "start", "implement", "discuss", "talk",
+    "review-cycle", "review-round", "local-review-cycle", "local-review-round",
+    "github-review-cycle", "github-review-round", "open-pr", "github-review-comments",
+    "sync", "merge", "finalize", "land", "remind", "walkthrough", "handoff",
 }
 CLAUDE_ONLY = {"project-review", "project-review-apply", "prompt-audit"}
 PROCEDURE = {
@@ -121,7 +122,7 @@ def test_frontmatter_schema() -> None:
         assert meta.get("name") == name and meta.get("description"), name
         assert set(meta) <= {"name", "description", "user-invocable"}, f"{name}: unknown keys {set(meta)}"
     agent_names = {p.stem for p in AGENTS.glob("*.md")}
-    assert len(agent_names) == 15
+    assert len(agent_names) == 13
     for path in AGENTS.glob("*.md"):
         meta = frontmatter(path)
         assert meta.get("name") == path.stem, path
@@ -178,26 +179,18 @@ def test_start_never_creates_a_missing_in_progress_label() -> None:
                 assert "never" in line.lower(), f"{path.relative_to(ROOT)}: tells the agent to create a label"
 
 
-def test_unattended_stop_accepts_only_sign_off_and_no_valid_fixes() -> None:
-    text = (SKILLS / "github-review-comments" / "SKILL.md").read_text(encoding="utf-8")
-    stop = next(line for line in text.splitlines() if line.startswith("**Stop procedure"))
-    accept_clause = stop.split("Only acceptance stops")[1].split("Any other stop")[0]
-    assert "`fovea phase --review G ok --session <id>`" in accept_clause
-    assert "`fovea phase --review G next --session <id>`" in accept_clause
-    assert '"reviewer sign-off"' in accept_clause and '"no valid fixes"' in accept_clause
-    assert "if a GitHub round is running" in accept_clause and "if none is running" in accept_clause
-    assert "unless" not in accept_clause and "already accepted" not in accept_clause
-    reject_clause = stop.split("Any other stop")[1].split("Then run")[0]
-    for reason in ("round cap", "failed commit or push", "no PR", "poll timeout", "reviewer unavailable"):
-        assert reason in reject_clause, reason
-    assert "never run `--review G ok`" in reject_clause
-    exits = [line for line in text.splitlines() if "stop procedure" in line and "no valid fixes" in line]
-    assert len(exits) == 2, exits
-    for line in exits:
-        assert "records the round accepted" in line
-        assert "instead" in line
-    round_cap = next(line for line in text.splitlines() if "last=1" in line and "once the actions are posted" in line)
-    assert "files were pushed" in round_cap, round_cap
+def test_review_commands_delegate_to_review_plan_and_never_request_in_comments_or_open_pr() -> None:
+    for name in (
+        "review-cycle", "review-round", "local-review-cycle", "local-review-round",
+        "github-review-cycle", "github-review-round", "github-review-comments",
+    ):
+        text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+        assert f"fovea review-plan {name}" in text, name
+    comments_text = (SKILLS / "github-review-comments" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Never run `fovea request-review`" in comments_text
+    open_pr_text = (SKILLS / "open-pr" / "SKILL.md").read_text(encoding="utf-8")
+    assert "requests no review" in open_pr_text.lower()
+    assert "--review" not in open_pr_text
 
 
 def test_opencode_adapter_resolves_slash_commands_to_skill_files() -> None:
@@ -628,30 +621,29 @@ def test_review_poll_does_not_treat_ordinary_paused_prose_as_unavailable(tmp_pat
 
 
 def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> None:
-    procedure = (PROC_SKILLS / "local-review-cycle-procedure" / "SKILL.md").read_text(encoding="utf-8")
-    calls = re.findall(r"`(fovea phase [^`]*)`", procedure)
-    for stamp in ("--plan-reviews", "--review L 1", "--review L <k>", "--review L ok"):
+    review_local = (PROMPTS / "steps" / "review-local.md").read_text(encoding="utf-8")
+    loop_end = (PROMPTS / "steps" / "loop-end-local.md").read_text(encoding="utf-8")
+    calls = re.findall(r"`(fovea phase [^`]*)`", review_local + "\n" + loop_end)
+    for stamp in ("--plan-reviews", "--review local $round", "--review L ok"):
         assert any(stamp in call for call in calls), stamp
-    assert all("--session <id>" in call for call in calls), calls
-    assert "when available" not in procedure
-    assert "No lens matched" in procedure
-
-    launcher = (SKILLS / "local-review-cycle" / "SKILL.md").read_text(encoding="utf-8")
-    assert "\nSession: <session_id" in launcher
+    assert all("--session $session" in call for call in calls), calls
+    assert "no lens matched" in review_local.lower()
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        SKILLS / "github-review-comments" / "SKILL.md",
-        PROC_SKILLS / "github-review-procedure" / "SKILL.md",
+        PROMPTS / "steps" / "review-github.md",
+        PROMPTS / "steps" / "review-comments.md",
     ],
 )
 def test_github_rounds_start_with_next_before_any_accept(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    start = text.find("`fovea phase --review G next --session <id>`")
+    start = text.find("`fovea phase --review G next --session $session`")
+    assert start != -1
     accept = text.find("`fovea phase --review G ok")
-    assert start != -1 and accept != -1 and start < accept
+    if accept != -1:
+        assert start < accept
     assert not re.search(r"--review G <n>", text)
 
 
@@ -685,10 +677,10 @@ def test_every_attn_call_names_its_cause_and_request() -> None:
     assert bare == []
 
 
-def test_github_procedure_closes_the_round_when_no_comments_remain() -> None:
-    text = (PROC_SKILLS / "github-review-procedure" / "SKILL.md").read_text(encoding="utf-8")
-    exit_line = next(line for line in text.splitlines() if line.startswith("- **No unresolved comments**"))
-    assert "`fovea phase --review G ok --session <id>`" in exit_line
+def test_github_comments_step_closes_the_round_when_no_comments_remain() -> None:
+    text = (PROMPTS / "steps" / "review-comments.md").read_text(encoding="utf-8")
+    assert "`fovea phase --review G ok --session $session`" in text
+    assert "do not request a review" in text.lower()
 
 
 def _shipped_scripts(root: Path) -> tuple[set[str], set[str]]:

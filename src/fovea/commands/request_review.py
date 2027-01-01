@@ -6,10 +6,12 @@ import argparse
 from pathlib import Path
 
 from fovea.adapters.forge import github as forge
+from fovea.adapters.forge import github_pr
 from fovea.adapters.worktree import git
 from fovea.commands import review_bots, runtime
 from fovea.record import paths
 from fovea.settings.resolve import resolve_all
+from fovea.ui import review_rounds
 
 LEVELS = ("bots", "bots+claude")
 
@@ -19,6 +21,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     p.add_argument("--pr", type=int, default=None, help="PR number (default: the current branch's PR)")
     p.add_argument("--level", choices=LEVELS, default="bots", help="bots+claude also dispatches --workflow")
     p.add_argument("--workflow", default="claude.yml", help="Review workflow for --level bots+claude")
+    p.add_argument("--if-idle", action="store_true", help="Skip providers that already have a review waiting")
     p.add_argument("--dir", default=".", help="Working directory (default: current)")
 
 
@@ -69,6 +72,7 @@ def handle(args: argparse.Namespace) -> int:
         return runtime.fail("blocked: " + "; ".join(reasons))
     repo = git.repo_slug(worktree)
     requested: list[str] = []
+    waiting: list[str] = []
     try:
         number = args.pr
         if number is None:
@@ -80,8 +84,19 @@ def handle(args: argparse.Namespace) -> int:
             if found is None or found.state != "open":
                 return runtime.fail(f"no open PR for branch {branch}; pass --pr")
             number = found.number
+        reviews_list: list[dict[str, object]] = []
+        timeline: list[dict[str, object]] = []
+        head_at = ""
+        if args.if_idle:
+            owner, name = repo.split("/", 1)
+            reviews_list = github_pr.reviews(owner, name, str(number), cwd=str(worktree))
+            timeline = github_pr.review_request_events(owner, name, str(number), cwd=str(worktree))
+            head_at = github_pr.head_committed_at(str(number), cwd=str(worktree))
         for config in requestable:
             assert config.provider is not None
+            if args.if_idle and review_rounds.is_in_flight(config.provider, reviews_list, timeline, head_at):
+                waiting.append(config.provider.name)
+                continue
             if review_bots.request_provider(repo, number, config.provider, cwd=str(worktree)):
                 requested.append(config.provider.name)
         if args.level == "bots+claude":
@@ -91,5 +106,8 @@ def handle(args: argparse.Namespace) -> int:
             print(f"review_requested={','.join(requested)}")
         return runtime.fail(f"blocked: {exc}")
     print(f"pr_number={number}")
-    print(f"review_requested={','.join(requested)}")
+    if waiting:
+        print(f"review_waiting={','.join(waiting)}")
+    if requested or not args.if_idle:
+        print(f"review_requested={','.join(requested)}")
     return 0
