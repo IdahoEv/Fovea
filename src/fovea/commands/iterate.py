@@ -26,6 +26,7 @@ from fovea.ui.names import surface_name
 
 DEFAULT_REVIEW_CYCLE: list[dict[str, str]] = [{"review": "local"}]
 DEFAULT_QUEUE_LIMIT = 100
+MAX_QUEUE_LIMIT = 4000
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -89,14 +90,21 @@ def auto_review_config(ctx: SettingsContext) -> dict[str, Any]:
     }
 
 
-def fetch_labeled_issues(
+def fetch_labeled_issues_page(
     main: Path, labels: Sequence[str], ctx: SettingsContext, *, limit: int = DEFAULT_QUEUE_LIMIT
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
     provider = str(resolve("tracker.provider", ctx) or "github")
-    page = for_provider(provider).list_issues("open", limit, cwd=str(main))
+    tracker = for_provider(provider)
+    current_limit = max(1, limit)
+    while True:
+        page = tracker.list_issues("open", current_limit, cwd=str(main))
+        truncated = bool(page.get("truncated"))
+        if not truncated or current_limit >= MAX_QUEUE_LIMIT:
+            break
+        current_limit = min(current_limit * 2, MAX_QUEUE_LIMIT)
     issues = page.get("issues", [])
     if not labels:
-        return [item for item in issues if isinstance(item, dict)]
+        return [item for item in issues if isinstance(item, dict)], truncated
     wanted = {label.lower() for label in labels}
     matched: list[dict[str, Any]] = []
     for item in issues:
@@ -109,6 +117,13 @@ def fetch_labeled_issues(
         }
         if names & wanted:
             matched.append(item)
+    return matched, truncated
+
+
+def fetch_labeled_issues(
+    main: Path, labels: Sequence[str], ctx: SettingsContext, *, limit: int = DEFAULT_QUEUE_LIMIT
+) -> list[dict[str, Any]]:
+    matched, _ = fetch_labeled_issues_page(main, labels, ctx, limit=limit)
     return matched
 
 
@@ -151,10 +166,10 @@ def handle(args: argparse.Namespace) -> int:
     labels = _configured_labels(args, ctx)
     if args.list_queue:
         try:
-            issues = fetch_labeled_issues(main, labels, ctx)
+            issues, truncated = fetch_labeled_issues_page(main, labels, ctx)
         except (Unsupported, TrackerError) as exc:
             return runtime.fail(str(exc), code=2 if isinstance(exc, Unsupported) else 1)
-        print(json.dumps({"labels": labels, "issues": issues}, ensure_ascii=False))
+        print(json.dumps({"labels": labels, "issues": issues, "truncated": truncated}, ensure_ascii=False))
         return 0
 
     if not str(args.description).strip() and not str(args.slug).strip():
@@ -220,8 +235,10 @@ def handle(args: argparse.Namespace) -> int:
 
     if labels:
         try:
-            queue = fetch_labeled_issues(main, labels, ctx)
+            queue, truncated = fetch_labeled_issues_page(main, labels, ctx)
             print(f"queue_count={len(queue)}")
+            if truncated:
+                print(f"warning: iterate queue truncated at {MAX_QUEUE_LIMIT} open issues")
             if queue:
                 head = queue[0]
                 print(f"queue_next={head.get('number', head.get('id', ''))}")

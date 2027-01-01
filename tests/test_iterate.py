@@ -227,6 +227,30 @@ class TestIterateCommand:
         assert rc == 0
         payload = json.loads(capsys.readouterr().out)
         assert [i["id"] for i in payload["issues"]] == [10]
+        assert payload["truncated"] is False
+
+    def test_list_queue_retries_when_truncated(
+        self, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        limits: list[int] = []
+
+        class FakeTracker:
+            def list_issues(self, state: str, limit: int, *, cwd: str | None = None) -> dict[str, Any]:
+                limits.append(limit)
+                if limit == 100:
+                    return {"truncated": True, "issues": []}
+                return {
+                    "truncated": False,
+                    "issues": [{"id": 105, "title": "Later item", "labels": ["polish"]}],
+                }
+
+        monkeypatch.setattr(iterate, "for_provider", lambda provider: FakeTracker())
+        rc = cli.main(["iterate", "--list-queue", "--label", "polish", "--dir", str(repo)])
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert limits == [100, 200]
+        assert [i["id"] for i in payload["issues"]] == [105]
+        assert payload["truncated"] is False
 
     def test_discuss_ambiguous_asks(
         self, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
