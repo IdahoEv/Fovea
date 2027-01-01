@@ -8,6 +8,7 @@ from typing import Any
 
 from fovea.lifecycle import reviews
 from fovea.lifecycle.context import LifecycleEnv
+from fovea.lifecycle.cycle import commands as cycle_cmds
 from fovea.lifecycle.cycle import engine
 from fovea.record import paths
 from fovea.record import write as record_write
@@ -22,24 +23,32 @@ def _run_params(cycle: Mapping[str, Any]) -> tuple[bool, dict[str, int]]:
         return False, {}
     unattended = bool(run.get("unattended", False))
     limits: dict[str, int] = {}
-    target_loop = str(run.get("target_loop") or "")
-    max_round = run.get("max_round")
-    if target_loop and isinstance(max_round, int) and not isinstance(max_round, bool) and max_round >= 1:
-        limits[target_loop] = max_round
+    raw_limits = run.get("limits")
+    if isinstance(raw_limits, Mapping):
+        for loop_id, cap in raw_limits.items():
+            if isinstance(loop_id, str) and isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1:
+                limits[loop_id] = cap
     return unattended, limits
 
 
-def active_run(record: Mapping[str, Any]) -> dict[str, Any] | None:
+def active_run(record: Mapping[str, Any], *, session_id: str = "") -> dict[str, Any] | None:
     cycle = record.get("cycle")
     if not isinstance(cycle, Mapping):
         return None
     run = cycle.get("run")
-    return dict(run) if isinstance(run, Mapping) else None
+    if not isinstance(run, Mapping):
+        return None
+    owner = str(run.get("session") or "")
+    if session_id and owner and owner != session_id:
+        return None
+    return dict(run)
 
 
-def pending(record: Record) -> list[engine.Step]:
+def pending(record: Record, *, session_id: str = "") -> list[engine.Step]:
     cycle = record["cycle"]
-    unattended, limits = _run_params(cycle)
+    run = active_run(record, session_id=session_id)
+    effective_cycle = cycle if run is not None else {k: v for k, v in cycle.items() if k != "run"}
+    unattended, limits = _run_params(effective_cycle)
     offsets = cycle.get("offsets") if isinstance(cycle.get("offsets"), Mapping) else {}
     return engine.pending(
         cycle["steps"],
@@ -76,25 +85,35 @@ def _drop_review_folders(worktree: str, env: LifecycleEnv) -> None:
             shutil.rmtree(folder)
 
 
-def _recorded_for_sources(record: Mapping[str, Any], sources: set[str]) -> int:
-    if not sources:
-        return 0
+def _recorded_for_source(record: Mapping[str, Any], source: str) -> int:
     return max(
         (
             int(entry.get("round", 0))
             for entry in record.get("reviews", [])
-            if isinstance(entry, Mapping) and str(entry.get("source", "")) in sources
+            if isinstance(entry, Mapping) and str(entry.get("source", "")) == source
         ),
         default=0,
     )
 
 
+def _update_baseline(rec: Record, step: engine.Step, source_of: Callable[[str], str] | None) -> None:
+    """Record rounds consumed by an in-cycle review loop/group so later loops don't deduct them."""
+    if source_of is None or not step.reviews:
+        return
+    baseline = rec["cycle"].setdefault("baseline", {})
+    for src in {source_of(name) for name in step.reviews}:
+        recorded = _recorded_for_source(rec, src)
+        baseline[src] = max(int(baseline.get(src, 0)), recorded)
+
+
 def _freeze_entered_loop_offsets(rec: Record, source_of: Callable[[str], str] | None) -> bool:
-    """Record prior manual rounds into `cycle['offsets']` once when entering an unstarted review loop."""
+    """Freeze unconsumed prior manual rounds into `cycle['offsets']` once when entering an unstarted loop."""
     if source_of is None or "cycle" not in rec:
         return False
     cycle = rec["cycle"]
     offsets = cycle.setdefault("offsets", {})
+    baseline = cycle.setdefault("baseline", {})
+    run = cycle.get("run") if isinstance(cycle.get("run"), Mapping) else None
     changed = False
     while True:
         steps = pending(rec)
@@ -108,11 +127,41 @@ def _freeze_entered_loop_offsets(rec: Record, source_of: Callable[[str], str] | 
             offsets[step.loop] = 0
             changed = True
             break
-        prior = _recorded_for_sources(rec, {source_of(name) for name in step.reviews})
-        if prior <= 0:
-            break
-        offsets[step.loop] = prior
+        sources = {source_of(name) for name in step.reviews}
+        unconsumed = max(
+            (max(0, _recorded_for_source(rec, src) - int(baseline.get(src, 0))) for src in sources),
+            default=0,
+        )
+        offsets[step.loop] = unconsumed
         changed = True
+        # Under an active `/review-cycle`, never let prior manual rounds skip an entered loop completely.
+        if (
+            run is not None
+            and run.get("scope") == "all"
+            and not run.get("single_round")
+        ):
+            rounds = run.get("rounds")
+            limits = dict(run.get("limits", {})) if isinstance(run.get("limits"), Mapping) else {}
+            if isinstance(rounds, int) and not isinstance(rounds, bool) and rounds >= 1:
+                limits[step.loop] = unconsumed + rounds
+                updated = dict(run)
+                updated["target_loop"] = step.loop
+                updated["target_group"] = step.group_id
+                updated["target_round"] = unconsumed + 1
+                updated["limits"] = limits
+                cycle["run"] = updated
+                run = updated
+            elif unconsumed >= step.declared_max_rounds:
+                limits[step.loop] = unconsumed + 1
+                updated = dict(run)
+                updated["target_loop"] = step.loop
+                updated["target_group"] = step.group_id
+                updated["target_round"] = unconsumed + 1
+                updated["limits"] = limits
+                cycle["run"] = updated
+                run = updated
+        if unconsumed < step.declared_max_rounds:
+            break
     return changed
 
 
@@ -121,12 +170,22 @@ def sync_offsets(
     *,
     env: LifecycleEnv,
     source_of: Callable[[str], str],
+    session_id: str = "",
 ) -> Record:
-    """Freeze prior manual rounds when entering an unstarted review loop."""
+    """Freeze prior manual rounds when entering an unstarted loop, and clear foreign abandoned runs."""
     unchanged: list[Record] = []
 
     def mutate(rec: Record) -> Record | None:
-        if not _freeze_entered_loop_offsets(rec, source_of):
+        mutated = False
+        run = rec.get("cycle", {}).get("run")
+        if session_id and isinstance(run, Mapping):
+            owner = str(run.get("session") or "")
+            if owner and owner != session_id:
+                del rec["cycle"]["run"]
+                mutated = True
+        if _freeze_entered_loop_offsets(rec, source_of):
+            mutated = True
+        if not mutated:
             unchanged.append(rec)
             return None
         return rec
@@ -159,6 +218,7 @@ def start(
                 "ask": [],
                 "heads": {},
                 "offsets": {},
+                "baseline": {},
             }
         _freeze_entered_loop_offsets(rec, source_of)
         return rec
@@ -195,29 +255,6 @@ def clear_run(worktree: str, *, env: LifecycleEnv) -> Record:
     return unchanged[0] if written is None else written
 
 
-def _run_finished(run: Mapping[str, Any], next_steps: list[engine.Step], *, completed: engine.Step) -> bool:
-    """True when the active manual-command override has reached its boundary and should clear."""
-    if not next_steps:
-        return True
-    target_loop = str(run.get("target_loop") or "")
-    target_group = str(run.get("target_group") or target_loop)
-    single_round = bool(run.get("single_round", False))
-    scope = str(run.get("scope") or "")
-    nxt = next_steps[0]
-    if single_round:
-        if not target_loop:
-            return completed.kind == "repair" or nxt.group_id != target_group
-        target_round = int(run.get("target_round") or completed.round or 0)
-        return nxt.loop != target_loop or nxt.round != target_round
-    if scope == "all":
-        return nxt.kind not in (*_REVIEW_KINDS, "open-pr") and not (nxt.kind == "stop" and nxt.arg == "findings")
-    if target_loop:
-        return nxt.loop != target_loop and not (nxt.kind == "stop" and nxt.id == f"{target_loop}.ask")
-    if target_group:
-        return nxt.group_id != target_group
-    return nxt.kind not in _REVIEW_KINDS
-
-
 def advance(
     worktree: str,
     step_id: str,
@@ -227,6 +264,7 @@ def advance(
     clean: bool = False,
     significant: bool = False,
     source_of: Callable[[str], str] | None = None,
+    session_id: str = "",
 ) -> tuple[Record, bool]:
     """Complete a pending step. Returns (record, manual_run_ended)."""
     repeated: list[Record] = []
@@ -237,7 +275,13 @@ def advance(
         if step_id in cycle["done"]:
             repeated.append(rec)
             return None
-        found = {s.id: s for s in pending(rec)}
+        # Clear any abandoned run override owned by a different session before evaluating pending.
+        existing_run = cycle.get("run")
+        if session_id and isinstance(existing_run, Mapping):
+            owner = str(existing_run.get("session") or "")
+            if owner and owner != session_id:
+                del cycle["run"]
+        found = {s.id: s for s in pending(rec, session_id=session_id)}
         step = found.get(step_id)
         if step is None:
             raise ValueError(f"step {step_id!r} is not pending; pending: {', '.join(found) or 'none'}")
@@ -252,22 +296,26 @@ def advance(
             cycle["heads"][step_id] = head
         if clean:
             cycle["exited"].append(step.loop)
-        ends_loop = clean or step.round == step.max_rounds
+        declared_cap = step.declared_max_rounds or step.max_rounds
+        ends_loop = clean or (bool(declared_cap) and step.round >= declared_cap)
         if significant and not step.defers and ends_loop and step.loop not in cycle["ask"]:
             cycle["ask"].append(step.loop)
+
+        # Update cumulative in-cycle round baseline whenever a loop or non-loop review group finishes.
+        after_step = pending(rec, session_id=session_id)
+        left_group = bool(step.group_id) and (not after_step or after_step[0].group_id != step.group_id)
+        if left_group:
+            _update_baseline(rec, step, source_of)
+
         _freeze_entered_loop_offsets(rec, source_of)
         run = cycle.get("run")
         if isinstance(run, Mapping):
-            nxt = pending(rec)
-            if _run_finished(run, nxt, completed=step):
+            nxt = pending(rec, session_id=session_id)
+            if cycle_cmds.run_finished(run, nxt, completed=step, cycle_steps=cycle["steps"]):
                 del cycle["run"]
                 ended[0] = True
-            elif run.get("scope") == "all" and nxt and nxt[0].loop and nxt[0].loop != run.get("target_loop"):
-                # Moving from one review loop to the next in `/review-cycle`: update target_loop.
-                updated = dict(run)
-                updated["target_loop"] = nxt[0].loop
-                updated.pop("max_round", None)
-                cycle["run"] = updated
+            elif run.get("scope") == "all" and nxt and nxt[0].group_id and nxt[0].group_id != run.get("target_group"):
+                cycle["run"] = cycle_cmds.transition_run(run, nxt[0])
         return rec
 
     written = record_write.update_workstream(worktree, mutate, root=env.state_root, now=env.now())

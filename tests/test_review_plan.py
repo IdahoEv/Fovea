@@ -73,6 +73,8 @@ def test_command_moves_position_only_when_it_matches_current_step(env: tuple[Nex
     comments_at_triage = plan("github-review-comments")
     assert "position: matches step 6.r1.2" in comments_at_triage
     assert "Fetch unresolved PR review comments" in comments_at_triage
+    assert "Do not run `fovea phase --review G next` again" in comments_at_triage
+    assert "`fovea next --done 6.r1.2 --clean --session claude-n1`" in comments_at_triage
     repair_after_triage = next_("--done", "6.r1.2")
     assert "Do not run `fovea request-review`." in repair_after_triage
 
@@ -80,6 +82,8 @@ def test_command_moves_position_only_when_it_matches_current_step(env: tuple[Nex
     assert "position: matches step 6.r1.3" in comments_at_repair
     assert "Fetch unresolved PR review comments" in comments_at_repair
     assert "Triage collected comments before repairing" in comments_at_repair
+    assert "Do not run `fovea phase --review G next` again" in comments_at_repair
+    assert "`fovea next --done 6.r1.3 --clean --session claude-n1`" in comments_at_repair
     assert "Do not run `fovea request-review`." in comments_at_repair
 
 
@@ -225,7 +229,7 @@ def test_matching_rounds_override_exceeding_declared_max_runs_extra_rounds(env: 
 
     out = plan("local-review-cycle", "--rounds", "5")
     assert "round 1 of 5" in out
-    assert next_.record()["cycle"]["run"]["max_round"] == 5
+    assert next_.record()["cycle"]["run"]["limits"] == {"4": 5}
 
 
 def test_github_commands_request_if_idle_even_on_round_two_and_comments_never_requests(
@@ -391,3 +395,138 @@ def test_non_loop_groups_do_not_duplicate_in_review_round_and_stop_local_cycle_a
     done_local = next_("--done", "3")
     assert "review run complete — stop here (next cycle step: 4: review)" in done_local
     assert "run" not in next_.record()["cycle"]
+
+
+def test_in_cycle_rounds_do_not_skip_later_loops_and_mid_round_sync_stays_on_round_one(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_ws(worktree, tickets=2)
+    next_ = Next(worktree, capsys)
+    reach(next_, "1", "2", "3.t1.1")
+
+    # Entering 3.t1.2 with 0 prior manual rounds freezes offsets['3.t1.2']=0 so mid-round review recording doesn't skip r1.1.
+    assert next_.record()["cycle"]["offsets"]["3.t1.2"] == 0
+    reviews_lc.transition(worktree, "local", "start", round_number=1, env=ENV)
+    assert "## step 3.t1.2.r1.1: review" in next_()
+
+    # Completing ticket 1's loop and ticket 2's build enters ticket 2's loop at round 1 (not skipped!).
+    reach(next_, "3.t1.2.r1.1", "3.t1.2.r1.2", "3.t1.2.r1.3")
+    t2_review = next_("--done", "3.t2.1")
+    assert "## step 3.t2.2.r1.1: review" in t2_review and "round 1 of 1" in t2_review
+
+    # Completing ticket 2's loop enters whole-branch loop 4 at round 1 of 3.
+    reviews_lc.transition(worktree, "local", "start", round_number=2, env=ENV)
+    whole = reach(next_, "3.t2.2.r1.1", "3.t2.2.r1.2", "3.t2.2.r1.3")
+    assert "## step 4.r1.1: review" in whole and "round 1 of 3" in whole
+
+
+def test_review_cycle_boundaries_across_disabled_github_in_loop_stop_and_multi_loop_rounds(
+    env: tuple[Next, Plan]
+) -> None:
+    next_, plan = env
+    # (1) When GitHub review is disabled, /review-cycle stops after local loop instead of entering open-pr.
+    user_config("reviews:\n  github:\n    enabled: false\n")
+    reach(next_, "1", "2", "3")
+    plan("review-cycle")
+    next_("--done", "4.r1.1")
+    ended = next_("--done", "4.r1.2", "--clean")
+    assert "review run complete — stop here (next cycle step: 5: open-pr)" in ended
+
+    # (2) In-loop stop without --unattended keeps cycle['run'] active across stop into round 2.
+    user_config(
+        "cycles:\n  default:\n    - loop:\n        max_rounds: 2\n        steps:\n"
+        "          - review: local\n          - triage\n          - repair: {auto: all, else: ask}\n"
+        "          - stop\n"
+    )
+    next_("--reset")
+    plan("review-cycle", "--mode", "quick")
+    next_("--done", "1.r1.1")
+    assert "Repair (**Quick mode**)" in next_("--done", "1.r1.2")
+    stop_step = next_("--done", "1.r1.3")
+    assert "## step 1.r1.4: stop" in stop_step
+    assert "run" in next_.record()["cycle"]
+    r2_review = next_("--done", "1.r1.4")
+    assert "## step 1.r2.1: review" in r2_review
+    next_("--done", "1.r2.1")
+    assert "Repair (**Quick mode**)" in next_("--done", "1.r2.2")
+
+
+def test_review_cycle_rounds_override_and_over_cap_apply_to_second_loop(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    reach(next_, "1", "2", "3")
+    # Pre-record 3 manual GitHub rounds (at loop 6's declared max_rounds=3) before running /review-cycle --rounds 1.
+    reviews_lc.transition(next_.worktree, "github", "start", round_number=3, env=ENV)
+
+    assert "round 1 of 1" in plan("review-cycle", "--rounds", "1")
+    next_("--done", "4.r1.1")
+    next_("--done", "4.r1.2")
+    assert "## step 5: open-pr" in next_("--done", "4.r1.3")
+    gh_step = next_("--done", "5")
+    assert "## step 6.r4.1: review" in gh_step and "round 4 of 4" in gh_step
+    next_("--done", "6.r4.1")
+    next_("--done", "6.r4.2")
+    assert "review run complete" in next_("--done", "6.r4.3")
+
+
+def test_early_rounds_override_with_significant_does_not_disable_final_loop_ask(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    reach(next_, "1", "2", "3")
+
+    plan("local-review-cycle", "--rounds", "1")
+    next_("--done", "4.r1.1")
+    next_("--done", "4.r1.2")
+    # Round 1 of 3 ended with --significant under --rounds 1; loop itself isn't at declared cap yet.
+    assert "review run complete" in next_("--done", "4.r1.3", "--significant")
+    assert "4" not in next_.record()["cycle"]["ask"]
+
+    # Completing rounds 2 and 3 with --significant still triggers step 4.ask!
+    for step_id in ("4.r2.1", "4.r2.2", "4.r2.3", "4.r3.1", "4.r3.2"):
+        next_("--done", step_id)
+    assert "## step 4.ask: stop" in next_("--done", "4.r3.3", "--significant")
+
+
+def test_abandoned_run_override_is_cleared_for_another_session(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    reach(next_, "1", "2", "3")
+    plan("local-review-cycle", "--mode", "slow", "--unattended")
+    assert next_.record()["cycle"]["run"]["session"] == "claude-n1"
+
+    next_.session = "claude-n2"
+    next_("--done", "4.r1.1")
+    next_("--done", "4.r1.2")
+    repair = next_()
+    assert "Repair (**Slow mode**)" not in repair
+    assert "run" not in next_.record()["cycle"]
+
+
+def test_standalone_preserves_in_loop_stop_custom_steps_and_sequential_reviews(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    user_config(
+        "cycles:\n  default:\n    - build\n    - loop:\n        max_rounds: 2\n        steps:\n"
+        "          - review: local\n          - review: github\n"
+        "          - prompt: Check release notes.\n"
+        "          - stop\n"
+    )
+    next_()
+
+    out = plan("review-cycle")
+    assert "Run these 2 steps together" not in out
+    assert "Check release notes." in out
+    assert "### 4. Stop" in out
+    assert "### 2. Triage" not in out
+
+    unattended = plan("review-cycle", "--unattended")
+    assert "### 4. Stop" not in unattended
+    assert "Check release notes." in unattended
+
+
+def test_quick_and_slow_github_repair_defer_posts_until_after_push(env: tuple[Next, Plan]) -> None:
+    _, plan = env
+    quick = plan("github-review-comments", "--mode", "quick")
+    assert "fovea phase --attn --cause question" in quick
+    assert "record each planned GitHub action" in quick
+    assert "without posting anything until after commit and push" in quick
+
+    slow = plan("github-review-comments", "--mode", "slow")
+    assert "record each chosen GitHub write as a planned action" in slow
+    assert "post nothing until after commit and push" in slow

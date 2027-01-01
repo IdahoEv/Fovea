@@ -183,3 +183,11 @@ def test_prune_drops_orphaned_bare_triage_and_repair_when_preceding_reviews_disa
     assert engine.prune(steps, {"github"}) == ["build", "open-pr", {"review": "local"}, "triage", REPAIR]
     # Bare triage/repair with no preceding review is preserved.
     assert engine.prune(["triage", REPAIR], {"github"}) == ["triage", REPAIR]
+
+
+def test_non_loop_stop_between_triage_and_repair_preserves_sources_and_prunes_cleanly() -> None:
+    steps = ["build", {"review": "github"}, "triage", "stop", REPAIR]
+
+    rep = engine.pending(steps, ["1", "2", "3", "4"])[0]
+    assert (rep.kind, rep.reviews, rep.review_group) == ("repair", ("github",), "2")
+    assert engine.prune(steps, {"github"}) == ["build"]

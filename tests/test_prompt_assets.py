@@ -634,7 +634,6 @@ def test_local_review_phase_stamps_are_unconditional_and_carry_the_session() -> 
     "path",
     [
         PROMPTS / "steps" / "review-github.md",
-        PROMPTS / "steps" / "review-comments.md",
     ],
 )
 def test_github_rounds_start_with_next_before_any_accept(path: Path) -> None:
@@ -678,9 +677,23 @@ def test_every_attn_call_names_its_cause_and_request() -> None:
 
 
 def test_github_comments_step_closes_the_round_when_no_comments_remain() -> None:
-    text = (PROMPTS / "steps" / "review-comments.md").read_text(encoding="utf-8")
-    assert "`fovea phase --review G ok --session $session`" in text
-    assert "do not request a review" in text.lower()
+    from fovea.commands import review_step_text
+    from fovea.commands.step_context import StepContext
+    from fovea.lifecycle.cycle import engine
+
+    step = engine.Step(id="1", kind="review", loop="6", round=1, max_rounds=1, reviews=("github",))
+    ctx = StepContext(
+        session="claude-1", ref="#7", ticket_ids=("7",), values={}, cycle="default", done=(), heads={}
+    )
+    standalone = review_step_text.comments(step, ctx)
+    assert standalone.index("`fovea phase --review G next --session claude-1`") < standalone.index(
+        "`fovea phase --review G ok --session claude-1`"
+    )
+    assert "do not request a review" in standalone.lower()
+
+    matching = review_step_text.comments(step, ctx, matching_step_id="6.r1.2")
+    assert "Do not run `fovea phase --review G next` again" in matching
+    assert "`fovea next --done 6.r1.2 --clean --session claude-1`" in matching
 
 
 def _shipped_scripts(root: Path) -> tuple[set[str], set[str]]:

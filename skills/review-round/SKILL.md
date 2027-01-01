@@ -26,6 +26,6 @@ fovea review-plan review-round --session <id> [--base <ref>] [--mode quick|slow]
 Map `quickly`/`--quick` to `--mode quick`, `slowly`/`--slow` to `--mode slow`, and a positional ref to `--base <ref>`.
 
 **Step 3 — follow the plan.** Execute the printed steps for this single round:
-- If `position:` matches the current step, advance this round's steps with `fovea next --done` and stop before starting another round.
+- If `position:` matches the current step, advance the matching round's steps with `fovea next --done` until `fovea next` reports `review run complete`, then run any remaining printed non-matching loop(s) once without calling `fovea next --done`.
 - If `position:` is unchanged, run the printed steps without calling `fovea next --done`.
 - Print triage and final reports unaltered at top level (session rules: tables). Never merge.

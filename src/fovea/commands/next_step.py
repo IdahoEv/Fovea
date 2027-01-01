@@ -42,7 +42,7 @@ def make_step_context(
         cycle=cycle_name or str(cycle.get("name", "default")),
         done=tuple(cycle.get("done", ())),
         heads=dict(cycle.get("heads", {})),
-        run=position.active_run(record) or {} if record else {},
+        run=position.active_run(record, session_id=session_id) or {} if record else {},
     )
 
 
@@ -55,7 +55,7 @@ def _print_steps(
 ) -> None:
     cycle = record["cycle"]
     print(f"cycle: {cycle['name']}")
-    steps = position.pending(record)
+    steps = position.pending(record, session_id=session_id)
     if manual_run_ended:
         nxt = ", ".join(f"{s.id}: {s.kind}" for s in steps) or "cycle complete"
         print(f"review run complete — stop here (next cycle step: {nxt})")
@@ -104,6 +104,7 @@ def handle(args: argparse.Namespace) -> int:
                 clean=args.clean,
                 significant=args.significant,
                 source_of=source_of,
+                session_id=session_id,
             )
         elif args.reset or "cycle" not in record:
             name, steps = engine.snapshot_steps(values, ticket_count=len(record.get("tickets", [])))
@@ -111,7 +112,9 @@ def handle(args: argparse.Namespace) -> int:
                 str(worktree), name, steps, env=env, reset=args.reset, source_of=source_of
             )
         else:
-            record = position.sync_offsets(str(worktree), env=env, source_of=source_of)
+            record = position.sync_offsets(
+                str(worktree), env=env, source_of=source_of, session_id=session_id
+            )
         _print_steps(record, values, session_id, manual_run_ended=manual_run_ended)
     except (session_lc.CallingSessionError, query.UnreadableRecord, RecordError, ValueError) as exc:
         return runtime.fail(str(exc))

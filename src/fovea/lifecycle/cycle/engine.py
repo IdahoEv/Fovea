@@ -19,6 +19,7 @@ class Step:
     loop: str = ""
     round: int = 0
     max_rounds: int = 0
+    declared_max_rounds: int = 0
     ticket: int = 0
     ticket_prefix: str = ""
     defers: bool = False
@@ -57,6 +58,15 @@ def reviews_in(item: Any) -> list[str]:
     if key == "loop":
         return [name for member in value["steps"] for name in reviews_in(member)]
     return []
+
+
+def has_review_after(steps: list[Any], step_id: str) -> bool:
+    """True when any sibling step after top-level or nested `step_id` contains a review."""
+    parts = step_id.split(".")
+    if not parts or not parts[0].isdigit():
+        return False
+    top_idx = int(parts[0])
+    return any(reviews_in(item) for item in steps[top_idx:])
 
 
 def pending(
@@ -111,7 +121,7 @@ def _walk_list(items: list[Any], prefix: str, frame: Step, progress: _Progress) 
                         reviews=tuple(dict.fromkeys(preceding)),
                         review_group=group_id,
                     )
-            else:
+            elif key != "stop":
                 preceding.clear()
                 group_id = ""
         found = _walk(item, step_id, item_frame, progress)
@@ -157,7 +167,13 @@ def _walk_loop(value: dict[str, Any], step_id: str, frame: Step, progress: _Prog
         reviews = tuple(dict.fromkeys(reviews_in({"loop": value})))
         for number in range(offset + 1, max_rounds + 1):
             inner = replace(
-                frame, loop=step_id, round=number, max_rounds=max_rounds, defers=defers, reviews=reviews
+                frame,
+                loop=step_id,
+                round=number,
+                max_rounds=max_rounds,
+                declared_max_rounds=declared_max,
+                defers=defers,
+                reviews=reviews,
             )
             if found := _walk_list(value["steps"], f"{step_id}.r{number}.", inner, progress):
                 return found
@@ -202,6 +218,11 @@ def prune(steps: list[Any], disabled: Collection[str]) -> list[Any]:
             if key == "repair":
                 had_reviews = False
                 kept_reviews = False
+            continue
+        if key == "stop" and had_reviews:
+            # Keep non-loop stop between review/triage and repair; drop it only if the whole review group vanished.
+            if kept_reviews:
+                kept.append(item)
             continue
         had_reviews = False
         kept_reviews = False

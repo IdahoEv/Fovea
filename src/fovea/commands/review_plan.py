@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fovea.commands import next_step, review_step_text, runtime, step_text
-from fovea.commands.step_context import StepContext
+from fovea.commands.step_context import StepContext, fill
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.cycle import commands as cycle_cmds
 from fovea.lifecycle.cycle import engine, position
@@ -49,6 +49,122 @@ def _enabled_for_scope(values: dict[str, Any], scope: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _render_standalone_item(
+    item: Any,
+    index: int,
+    seg: cycle_cmds.PlanSegment,
+    spec: cycle_cmds.CommandSpec,
+    ctx: StepContext,
+    *,
+    mode: str,
+    narrow: bool,
+    unattended: bool,
+    base_override: str,
+) -> list[str]:
+    end_round = seg.start_round + seg.run_rounds - 1
+    loop_id = seg.loop_id
+    defers = unattended or seg.repair["else"] == "defer"
+    key, value = engine.split_step(item)
+    if key == "stop":
+        if unattended:
+            return []
+        return ["", f"### {index}. Stop", "", fill("stop", session=ctx.session)]
+    if key == "parallel":
+        members = [
+            engine.Step(
+                id=f"{loop_id}.r{seg.start_round}.{index}.{i}",
+                kind=engine.split_step(member)[0],
+                arg=engine.split_step(member)[1],
+                loop=loop_id,
+                round=seg.start_round,
+                max_rounds=end_round,
+                defers=defers,
+                reviews=seg.reviews,
+            )
+            for i, member in enumerate(value, start=1)
+        ]
+        lines = ["", review_step_text.together(members, ctx, standalone=True)]
+        for i, step in enumerate(members, start=1):
+            lines.extend(
+                _render_standalone_leaf(
+                    step, f"{index}.{i}", spec, ctx, mode=mode, narrow=narrow, unattended=unattended, base_override=base_override
+                )
+            )
+        return lines
+    step = engine.Step(
+        id=f"{loop_id}.r{seg.start_round}.{index}",
+        kind=key,
+        arg=value,
+        loop=loop_id,
+        round=seg.start_round,
+        max_rounds=end_round,
+        defers=defers,
+        reviews=seg.reviews,
+    )
+    return _render_standalone_leaf(
+        step, str(index), spec, ctx, mode=mode, narrow=narrow, unattended=unattended, base_override=base_override
+    )
+
+
+def _render_standalone_leaf(
+    step: engine.Step,
+    label: str,
+    spec: cycle_cmds.CommandSpec,
+    ctx: StepContext,
+    *,
+    mode: str,
+    narrow: bool,
+    unattended: bool,
+    base_override: str,
+) -> list[str]:
+    if step.kind == "review":
+        return [
+            "",
+            f"### {label}. Review `{step.arg}`",
+            "",
+            review_step_text.review(step, ctx, narrow=narrow, base_override=base_override),
+        ]
+    if step.kind == "triage":
+        return [
+            "",
+            f"### {label}. Triage",
+            "",
+            review_step_text.triage(step, ctx, base_override=base_override, standalone=True),
+        ]
+    if step.kind == "repair":
+        effective_arg = (
+            {"auto": step.arg["auto"], "else": "defer"} if unattended else dict(step.arg)
+        )
+        rep_step = engine.Step(
+            id=step.id,
+            kind="repair",
+            arg=effective_arg,
+            loop=step.loop,
+            round=step.round,
+            max_rounds=step.max_rounds,
+            defers=step.defers,
+            reviews=step.reviews,
+        )
+        return [
+            "",
+            f"### {label}. Repair",
+            "",
+            review_step_text.repair(
+                rep_step,
+                ctx,
+                mode=mode,
+                allow_request=not spec.single_round and spec.scope != "comments",
+                base_override=base_override,
+                standalone=True,
+            ),
+        ]
+    if step.kind == "run":
+        return ["", f"### {label}. Run", "", fill("run", command=step.arg)]
+    if step.kind == "prompt":
+        return ["", f"### {label}. Prompt", "", fill("prompt", prompt=step.arg)]
+    return []
+
+
 def _render_segment(
     seg: cycle_cmds.PlanSegment,
     spec: cycle_cmds.CommandSpec,
@@ -56,6 +172,7 @@ def _render_segment(
     *,
     mode: str,
     narrow: bool,
+    unattended: bool,
     base_override: str,
 ) -> list[str]:
     end_round = seg.start_round + seg.run_rounds - 1
@@ -69,97 +186,71 @@ def _render_segment(
         "",
         f"## {spec.name}: {', '.join(seg.reviews)} ({limit_note})",
     ]
-    step_base = engine.Step(
-        id=loop_id,
-        kind="review",
-        loop=loop_id,
-        round=seg.start_round,
-        max_rounds=end_round,
-        defers=seg.repair["else"] == "defer",
-        reviews=seg.reviews,
-    )
     if spec.scope == "comments":
+        base_step = engine.Step(
+            id=loop_id,
+            kind="review",
+            loop=loop_id,
+            round=seg.start_round,
+            max_rounds=end_round,
+            defers=seg.repair["else"] == "defer",
+            reviews=seg.reviews,
+        )
         lines += [
             "",
             "### 1. Collect comments",
             "",
-            review_step_text.comments(step_base, ctx, base_override=base_override),
-        ]
-    else:
-        if len(seg.reviews) > 1:
-            review_steps = [
+            review_step_text.comments(base_step, ctx, base_override=base_override),
+            "",
+            "### 2. Triage",
+            "",
+            review_step_text.triage(base_step, ctx, base_override=base_override, standalone=True),
+            "",
+            "### 3. Repair",
+            "",
+            review_step_text.repair(
                 engine.Step(
-                    id=f"{loop_id}.r{seg.start_round}.{i}",
-                    kind="review",
-                    arg=name,
+                    id=f"{loop_id}.repair",
+                    kind="repair",
+                    arg=seg.repair,
                     loop=loop_id,
                     round=seg.start_round,
                     max_rounds=end_round,
+                    defers=seg.repair["else"] == "defer",
                     reviews=seg.reviews,
-                )
-                for i, name in enumerate(seg.reviews, start=1)
-            ]
-            lines += ["", review_step_text.together(review_steps, ctx, standalone=True)]
-        for i, name in enumerate(seg.reviews, start=1):
-            r_step = engine.Step(
-                id=f"{loop_id}.r{seg.start_round}.{i}",
-                kind="review",
-                arg=name,
-                loop=loop_id,
-                round=seg.start_round,
-                max_rounds=end_round,
-                reviews=seg.reviews,
+                ),
+                ctx,
+                mode=mode,
+                allow_request=False,
+                base_override=base_override,
+                standalone=True,
+            ),
+        ]
+        return lines
+
+    step_num = 0
+    for item in seg.steps:
+        key, _ = engine.split_step(item)
+        if key == "stop" and unattended:
+            continue
+        step_num += 1
+        lines.extend(
+            _render_standalone_item(
+                item,
+                step_num,
+                seg,
+                spec,
+                ctx,
+                mode=mode,
+                narrow=narrow,
+                unattended=unattended,
+                base_override=base_override,
             )
-            lines += [
-                "",
-                f"### 1.{i}. Review `{name}`",
-                "",
-                review_step_text.review(r_step, ctx, narrow=narrow, base_override=base_override),
-            ]
-
-    t_step = engine.Step(
-        id=f"{loop_id}.triage",
-        kind="triage",
-        loop=loop_id,
-        round=seg.start_round,
-        max_rounds=end_round,
-        defers=seg.repair["else"] == "defer",
-        reviews=seg.reviews,
-    )
-    lines += [
-        "",
-        "### 2. Triage",
-        "",
-        review_step_text.triage(t_step, ctx, base_override=base_override, standalone=True),
-    ]
-
-    rep_step = engine.Step(
-        id=f"{loop_id}.repair",
-        kind="repair",
-        arg=seg.repair,
-        loop=loop_id,
-        round=seg.start_round,
-        max_rounds=end_round,
-        defers=seg.repair["else"] == "defer",
-        reviews=seg.reviews,
-    )
-    lines += [
-        "",
-        "### 3. Repair",
-        "",
-        review_step_text.repair(
-            rep_step,
-            ctx,
-            mode=mode,
-            allow_request=not spec.single_round and spec.scope != "comments",
-            base_override=base_override,
-            standalone=True,
-        ),
-    ]
+        )
     if not spec.single_round and seg.run_rounds > 1:
         lines += [
             "",
-            f"Repeat steps 1–3 for rounds {seg.start_round + 1}–{end_round} until clean (no actionable findings or no code changed).",
+            f"Repeat steps 1–{step_num} for rounds {seg.start_round + 1}–{end_round} until clean (no actionable findings or no code changed).",
         ]
     return lines
 
@@ -203,7 +294,7 @@ def _render_matching(
             "",
             "### Collect fresh unresolved PR comments first",
             "",
-            review_step_text.comments(first, ctx, base_override=base_override),
+            review_step_text.comments(first, ctx, base_override=base_override, matching_step_id=first.id),
         ]
         if first.kind == "repair":
             lines += [
@@ -234,6 +325,7 @@ def _render_matching(
                         ctx,
                         mode=plan.mode,
                         narrow=plan.narrow,
+                        unattended=plan.unattended,
                         base_override=base_override,
                     )
                 )
@@ -265,6 +357,7 @@ def _render_standalone(
                 ctx,
                 mode=plan.mode,
                 narrow=plan.narrow,
+                unattended=plan.unattended,
                 base_override=base_override,
             )
         )
@@ -294,10 +387,12 @@ def handle(args: argparse.Namespace) -> int:
         values = resolve_all(ctx)
         source_of = lambda name: str(values.get(f"reviews.{name}.source", name))  # noqa: E731
         if record is not None and "cycle" in record:
-            record = position.sync_offsets(str(worktree), env=env, source_of=source_of)
+            record = position.sync_offsets(
+                str(worktree), env=env, source_of=source_of, session_id=session_id
+            )
             cycle_name = str(record["cycle"]["name"])
             steps = list(record["cycle"]["steps"])
-            pending_steps = position.pending(record)
+            pending_steps = position.pending(record, session_id=session_id)
         else:
             ticket_count = len(record.get("tickets", [])) if record is not None else 1
             cycle_name, steps = engine.snapshot_steps(values, ticket_count=ticket_count)
@@ -316,10 +411,15 @@ def handle(args: argparse.Namespace) -> int:
         )
         if plan.matches_position and record is not None:
             run_override = cycle_cmds.build_run_override(
-                plan, rounds_override=args.rounds, base_override=args.base
+                plan,
+                session_id=session_id,
+                rounds_override=args.rounds,
+                base_override=args.base,
             )
             record = position.set_run(str(worktree), run_override, env=env)
-            pending_steps = position.pending(record)
+            pending_steps = position.pending(record, session_id=session_id)
+        elif record is not None and position.active_run(record, session_id=session_id) is not None:
+            record = position.clear_run(str(worktree), env=env)
         step_ctx = next_step.make_step_context(record, values, session_id, cycle_name=cycle_name)
     except (session_lc.CallingSessionError, query.UnreadableRecord, RecordError, ValueError) as exc:
         return runtime.fail(str(exc))

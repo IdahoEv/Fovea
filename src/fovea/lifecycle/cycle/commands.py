@@ -1,4 +1,4 @@
-"""Pure planning for manual review commands on a declared ticket cycle (ADR-0017)."""
+"""Pure planning and run-lifecycle rules for manual review commands on a declared cycle (ADR-0017)."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class ReviewLoop:
     reviews: tuple[str, ...]
     max_rounds: int
     repair: dict[str, str]
-    has_stop: bool = False
+    steps: tuple[Any, ...]
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,7 @@ class PlanSegment:
     run_rounds: int
     declared_max_rounds: int
     repair: dict[str, str]
-    has_stop: bool
+    steps: tuple[Any, ...]
 
 
 @dataclass(frozen=True)
@@ -64,6 +64,15 @@ class CommandPlan:
     narrow: bool
 
 
+def _default_steps(reviews: tuple[str, ...], repair: dict[str, str]) -> tuple[Any, ...]:
+    review_step: Any = (
+        {"parallel": [{"review": name} for name in reviews]}
+        if len(reviews) > 1
+        else {"review": reviews[0]}
+    )
+    return (review_step, "triage", {"repair": dict(repair)})
+
+
 def _loop_repair(steps: list[Any]) -> dict[str, str]:
     for item in steps:
         key, value = engine.split_step(item)
@@ -72,24 +81,13 @@ def _loop_repair(steps: list[Any]) -> dict[str, str]:
     return dict(DEFAULT_REPAIR)
 
 
-def _loop_has_stop(steps: list[Any]) -> bool:
-    for item in steps:
-        key, value = engine.split_step(item)
-        if key == "stop":
-            return True
-        if key in ("parallel", "per_ticket") and _loop_has_stop(value):
-            return True
-        if key == "loop" and _loop_has_stop(value["steps"]):
-            return True
-    return False
-
-
 def _collect_loops(steps: list[Any], *, include_per_ticket: bool, prefix: str = "") -> list[ReviewLoop]:
     loops: list[ReviewLoop] = []
     bare_reviews: list[str] = []
+    bare_items: list[Any] = []
     bare_id = ""
 
-    def flush_bare(repair: dict[str, str] | None = None) -> None:
+    def flush_bare() -> None:
         nonlocal bare_id
         if bare_reviews:
             loops.append(
@@ -97,10 +95,12 @@ def _collect_loops(steps: list[Any], *, include_per_ticket: bool, prefix: str = 
                     loop_id=bare_id or "once",
                     reviews=tuple(dict.fromkeys(bare_reviews)),
                     max_rounds=1,
-                    repair=dict(repair) if repair else dict(DEFAULT_REPAIR),
+                    repair=_loop_repair(bare_items),
+                    steps=tuple(bare_items),
                 )
             )
             bare_reviews.clear()
+            bare_items.clear()
             bare_id = ""
 
     for index, item in enumerate(steps, start=1):
@@ -116,7 +116,7 @@ def _collect_loops(steps: list[Any], *, include_per_ticket: bool, prefix: str = 
                         reviews=found,
                         max_rounds=int(value["max_rounds"]),
                         repair=_loop_repair(value["steps"]),
-                        has_stop=_loop_has_stop(value["steps"]),
+                        steps=tuple(value["steps"]),
                     )
                 )
         elif key == "per_ticket":
@@ -129,9 +129,15 @@ def _collect_loops(steps: list[Any], *, include_per_ticket: bool, prefix: str = 
                 if not bare_reviews:
                     bare_id = step_id
                 bare_reviews.extend(found_reviews)
+                bare_items.append(item)
+            else:
+                flush_bare()
         elif key == "repair" and bare_reviews:
-            flush_bare({"auto": str(value["auto"]), "else": str(value["else"])})
-        elif key != "triage":
+            bare_items.append(item)
+            flush_bare()
+        elif key in ("triage", "stop") and bare_reviews:
+            bare_items.append(item)
+        else:
             flush_bare()
     flush_bare()
     return loops
@@ -140,15 +146,21 @@ def _collect_loops(steps: list[Any], *, include_per_ticket: bool, prefix: str = 
 def _filter_loops(loops: list[ReviewLoop], source_of: Callable[[str], str], scope: str) -> list[ReviewLoop]:
     filtered: list[ReviewLoop] = []
     for loop in loops:
-        kept = loop.reviews if scope == "all" else tuple(n for n in loop.reviews if source_of(n) == scope)
-        if kept:
+        if scope == "all":
+            kept = loop.reviews
+            scoped_steps = loop.steps
+        else:
+            kept = tuple(n for n in loop.reviews if source_of(n) == scope)
+            excluded = {n for n in loop.reviews if source_of(n) != scope}
+            scoped_steps = tuple(engine.prune(list(loop.steps), excluded)) if excluded else loop.steps
+        if kept and scoped_steps:
             filtered.append(
                 ReviewLoop(
                     loop_id=loop.loop_id,
                     reviews=kept,
                     max_rounds=loop.max_rounds,
-                    repair=dict(loop.repair),
-                    has_stop=loop.has_stop,
+                    repair=_loop_repair(list(scoped_steps)),
+                    steps=scoped_steps,
                 )
             )
     return filtered
@@ -172,7 +184,15 @@ def extract_loops(
             return []
         loop_id = gh_loops[0].loop_id if gh_loops else "manual-comments"
         repair = gh_loops[0].repair if gh_loops else dict(DEFAULT_REPAIR)
-        return [ReviewLoop(loop_id=loop_id, reviews=reviews, max_rounds=1, repair=repair)]
+        return [
+            ReviewLoop(
+                loop_id=loop_id,
+                reviews=reviews,
+                max_rounds=1,
+                repair=repair,
+                steps=_default_steps(reviews, repair),
+            )
+        ]
 
     filtered = _filter_loops(top, source_of, scope)
     if scope == "all":
@@ -189,12 +209,14 @@ def extract_loops(
         filtered = _filter_loops(with_pt, source_of, scope)
 
     if not filtered and fallback_reviews:
+        repair = dict(DEFAULT_REPAIR)
         filtered.append(
             ReviewLoop(
                 loop_id=f"manual-{scope}",
                 reviews=fallback_reviews,
                 max_rounds=3,
-                repair=dict(DEFAULT_REPAIR),
+                repair=repair,
+                steps=_default_steps(fallback_reviews, repair),
             )
         )
     return filtered
@@ -249,6 +271,7 @@ def recorded_rounds(record: Mapping[str, Any] | None, sources: Collection[str]) 
 def build_run_override(
     plan: CommandPlan,
     *,
+    session_id: str,
     rounds_override: int | None,
     base_override: str,
 ) -> dict[str, Any]:
@@ -257,6 +280,7 @@ def build_run_override(
     run: dict[str, Any] = {
         "command": plan.spec.name,
         "scope": plan.spec.scope,
+        "session": session_id,
         "single_round": plan.spec.single_round,
         "target_loop": first.loop,
         "target_group": first.group_id,
@@ -268,9 +292,64 @@ def build_run_override(
     }
     if base_override:
         run["base"] = base_override
-    if first.loop and not plan.spec.single_round and rounds_override is not None:
-        run["max_round"] = (first.round or 1) + max(1, rounds_override) - 1
+    if not plan.spec.single_round and rounds_override is not None:
+        rounds = max(1, rounds_override)
+        run["rounds"] = rounds
+        if first.loop:
+            run["limits"] = {first.loop: (first.round or 1) + rounds - 1}
     return run
+
+
+def run_finished(
+    run: Mapping[str, Any],
+    next_steps: list[engine.Step],
+    *,
+    completed: engine.Step,
+    cycle_steps: list[Any],
+) -> bool:
+    """True when the active manual-command override has reached its boundary and should clear."""
+    if not next_steps:
+        return True
+    target_loop = str(run.get("target_loop") or "")
+    target_group = str(run.get("target_group") or target_loop)
+    single_round = bool(run.get("single_round", False))
+    scope = str(run.get("scope") or "")
+    nxt = next_steps[0]
+    if single_round:
+        if not target_loop:
+            return completed.kind == "repair" or nxt.group_id != target_group
+        target_round = int(run.get("target_round") or completed.round or 0)
+        return nxt.loop != target_loop or nxt.round != target_round
+    if scope == "all":
+        if target_loop and (nxt.loop == target_loop or (nxt.kind == "stop" and nxt.id == f"{target_loop}.ask")):
+            return False
+        if nxt.kind in _REVIEW_KINDS:
+            return False
+        if nxt.kind == "open-pr":
+            return not engine.has_review_after(cycle_steps, nxt.id)
+        return not (nxt.kind == "stop" and nxt.arg == "findings")
+    if target_loop:
+        return nxt.loop != target_loop and not (nxt.kind == "stop" and nxt.id == f"{target_loop}.ask")
+    if target_group:
+        return nxt.group_id != target_group
+    return nxt.kind not in _REVIEW_KINDS
+
+
+def transition_run(
+    run: Mapping[str, Any],
+    nxt: engine.Step,
+) -> dict[str, Any]:
+    """Update `cycle['run']` when `/review-cycle` crosses from one review loop/group into the next."""
+    updated = dict(run)
+    updated["target_loop"] = nxt.loop
+    updated["target_group"] = nxt.group_id
+    updated["target_round"] = nxt.round or 1
+    rounds = run.get("rounds")
+    if nxt.loop and isinstance(rounds, int) and not isinstance(rounds, bool) and rounds >= 1:
+        limits = dict(run.get("limits", {})) if isinstance(run.get("limits"), Mapping) else {}
+        limits[nxt.loop] = (nxt.round or 1) + rounds - 1
+        updated["limits"] = limits
+    return updated
 
 
 def plan_command(
@@ -313,7 +392,7 @@ def plan_command(
                 run_rounds=run_rounds,
                 declared_max_rounds=loop.max_rounds,
                 repair=repair,
-                has_stop=False if effective_unattended else loop.has_stop,
+                steps=loop.steps,
             )
         )
     return CommandPlan(

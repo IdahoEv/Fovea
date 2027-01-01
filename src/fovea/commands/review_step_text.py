@@ -126,8 +126,31 @@ def review(
     return fill(f"review-{source}", review=name, **extra, **fields)
 
 
-def comments(step: engine.Step, ctx: StepContext, *, base_override: str = "") -> str:
-    return fill("review-comments", **_fields(step, ctx, base_override=base_override))
+def comments(
+    step: engine.Step, ctx: StepContext, *, base_override: str = "", matching_step_id: str = ""
+) -> str:
+    if matching_step_id:
+        start_step = "Do not run `fovea phase --review G next` again; the GitHub round is already running."
+        done_cmd = (
+            f"`fovea next --done {matching_step_id} --clean --session {ctx.session}`"
+            if step.loop
+            else f"`fovea next --done {matching_step_id} --session {ctx.session}`"
+        )
+        empty_action = (
+            f"run `fovea phase --review G ok --session {ctx.session}`, report no unresolved comments, "
+            f"and advance with {done_cmd}"
+        )
+    else:
+        start_step = f"Run `fovea phase --review G next --session {ctx.session}`."
+        empty_action = (
+            f"run `fovea phase --review G ok --session {ctx.session}`, report no unresolved comments, and stop"
+        )
+    return fill(
+        "review-comments",
+        start_step=start_step,
+        empty_action=empty_action,
+        **_fields(step, ctx, base_override=base_override),
+    )
 
 
 def triage(
@@ -198,8 +221,8 @@ def _with_review_end(
             ends.append(fill("loop-end-github", **fields))
         else:
             ends.append(
-                f"- GitHub: run `fovea phase --review G ok --session {ctx.session}`, "
-                "unless you pushed code that no review will see."
+                f"- GitHub: if the GitHub round is still running (not already accepted on sign-off), run "
+                f"`fovea phase --review G ok --session {ctx.session}`, unless you pushed code that no review will see."
             )
     return "\n\n".join([text, f"{when}:", "\n".join(ends)]) if ends else text
 
