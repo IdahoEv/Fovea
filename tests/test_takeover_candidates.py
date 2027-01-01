@@ -1,7 +1,7 @@
 """`fovea takeover --here`: sessions that must not, or may not safely, be picked from the worktree."""
 
 # Imported fixtures are redeclared as test parameters.
-# ruff: noqa: F811
+# ruff: noqa: F401, F811
 from __future__ import annotations
 
 import os
