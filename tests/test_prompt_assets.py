@@ -388,11 +388,11 @@ jq -r "$filter" "$STATE/$fixture"
 """
 
 
-def _pr(reviews: list[dict[str, Any]]) -> str:
+def _pr(reviews: list[dict[str, Any]], threads: list[dict[str, Any]] | None = None) -> str:
     import json
 
     pr = {"author": {"login": "me"}, "reviews": {"nodes": reviews}, "comments": {"nodes": []},
-          "reviewThreads": {"nodes": []}}
+          "reviewThreads": {"nodes": threads or []}}
     return json.dumps({"data": {"repository": {"pullRequest": pr}}})
 
 
@@ -418,6 +418,7 @@ def _fake_fovea(tmp_path: Path, providers: str, path: Path | None = None) -> Pat
 
 def _poll_with_review(
     tmp_path: Path, body: str, providers: str | None = None, author: str = "bot", gh_script: str = FAKE_GH,
+    threads: list[dict[str, Any]] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     gh = tmp_path / "gh"
     gh.write_text(gh_script, encoding="utf-8")
@@ -425,7 +426,7 @@ def _poll_with_review(
     _fake_fovea(tmp_path, providers if providers is not None else _providers_json("copilot", "coderabbit"))
     (tmp_path / "baseline.json").write_text(_pr([]), encoding="utf-8")
     review = {"author": {"login": author}, "submittedAt": "2026-01-01T00:00:00Z", "state": "COMMENTED", "body": body}
-    (tmp_path / "review.json").write_text(_pr([review]), encoding="utf-8")
+    (tmp_path / "review.json").write_text(_pr([review], threads), encoding="utf-8")
     script = PROC_SKILLS / "github-review-procedure" / "github-review-poll.sh"
     env = {"PATH": f"{tmp_path}:{Path(shutil.which('jq') or '').parent}:/usr/bin:/bin", "HOME": str(tmp_path),
            "STATE": str(tmp_path), "POLL_INTERVAL": "0", "POLL_TIMEOUT": "5"}
@@ -543,6 +544,26 @@ def test_review_poll_escapes_provider_patterns_before_inserting_them_in_jq(tmp_p
     unavailable = tmp_path / "unavailable"
     unavailable.mkdir()
     assert _poll_with_review(unavailable, 'quota "exceeded"', providers=custom).returncode == 4
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+@pytest.mark.parametrize(("last_comment", "exit_code"), [
+    ("Fixed.\n\n_🤖 Claude-generated comment_", 3),
+    ("Please rename this.", 0),
+    ("> _🤖 Claude-generated comment_\n\nStill broken.", 0),
+])
+def test_review_poll_ignores_a_thread_the_agent_has_answered(
+    tmp_path: Path, last_comment: str, exit_code: int
+) -> None:
+    thread = {
+        "isResolved": False,
+        "comments": {"nodes": [{"author": {"login": "me"}, "createdAt": "2025-12-31T00:00:00Z"}]},
+        "latest": {"nodes": [{"body": last_comment}]},
+    }
+
+    res = _poll_with_review(tmp_path, "LGTM", threads=[thread])
+
+    assert res.returncode == exit_code, res.stdout + res.stderr
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")

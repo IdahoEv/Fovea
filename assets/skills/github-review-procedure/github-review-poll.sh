@@ -11,6 +11,10 @@
 # It now snapshots the latest non-author activity timestamp at startup and fires
 # when anything newer appears (and still fires immediately on an unresolved thread).
 #
+# An unresolved thread whose last comment is the agent's own reply is waiting on
+# someone else: threads with people are never resolved for them, and counting one
+# would end every later wait before the new push is reviewed.
+#
 # It also detects AI-reviewer SIGN-OFF: the latest non-author activity is a review
 # whose body carries a generic all-clear marker or a matching provider's
 # `signoff_patterns` (`fovea review-bots`), or an APPROVED state from any
@@ -90,6 +94,7 @@ query($owner: String!, $repo: String!, $pr: Int!) {
         nodes {
           isResolved
           comments(first: 1) { nodes { author { login } createdAt } }
+          latest: comments(last: 1) { nodes { body } }
         }
       }
     }
@@ -140,7 +145,11 @@ snapshot() {
       ]
     | map(select(.ts != null))
     | (sort_by(.ts) | last // {ts: "", kind: "none", login: "", body: ""}) as $latest
-    | ([$pr.reviewThreads.nodes[] | select(.isResolved == false)] | length) as $unresolved
+    | ([$pr.reviewThreads.nodes[]
+        | select(.isResolved == false
+            and ((.latest.nodes[0].body // "")
+                 | test("(\\A|\\n)_🤖 Claude-generated comment_\\s*\\z") | not))]
+       | length) as $unresolved
     | (if $latest.kind == "review" and ($latest.state == "APPROVED") then 1
        elif $latest.kind == "review"
          and (($latest.body | test('"$SIGNOFF_RE_JSON"'; "i"))
