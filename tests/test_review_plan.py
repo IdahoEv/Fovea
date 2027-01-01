@@ -657,3 +657,52 @@ def test_standalone_plan_preserves_active_cycle_run_and_ticket_two_review_round_
     next_("--done", "2")
     next_("--done", "3.r1.1")
     assert "Repair (**Quick mode**)" in next_("--done", "3.r1.2")
+
+
+def test_review_round_on_shipped_chain_per_ticket_local_does_not_repeat_local(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_ws(worktree, tickets=2)
+    next_ = Next(worktree, capsys)
+    plan = Plan(worktree, capsys)
+    reach(next_, "1", "2", "3.t1.1")
+
+    rr = plan("review-round")
+    assert "position: matches step 3.t1.2.r1.1" in rr
+    assert "## review-round: local" not in rr
+    assert "## review-round: github (1 round)" in rr
+
+
+def test_review_cycle_capped_loop_exit_preserves_significant_ask(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    reach(next_, "1", "2", "3")
+    plan("review-cycle", "--rounds", "1")
+    next_("--done", "4.r1.1")
+    next_("--done", "4.r1.2")
+
+    ask = next_("--done", "4.r1.3", "--significant")
+    assert "## step 4.ask: stop" in ask
+    assert "4" in next_.record()["cycle"]["exited"]
+    assert "4" in next_.record()["cycle"]["ask"]
+
+
+def test_unattended_bypassed_stop_index_comparison_is_numeric_past_step_nine(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    user_config(
+        "cycles:\n  default:\n    - loop:\n        max_rounds: 2\n        steps:\n"
+        "          - review: local\n          - triage\n          - run: s3\n          - run: s4\n"
+        "          - run: s5\n          - run: s6\n          - run: s7\n          - run: s8\n"
+        "          - stop\n          - repair: {auto: all, else: ask}\n          - stop\n"
+    )
+    next_()
+    plan("local-review-cycle", "--unattended")
+
+    # Advancing from step 1 to step 2 must NOT mark step 11 (`1.r1.11` < `1.r1.2` lexicographically) as done.
+    next_("--done", "1.r1.1")
+    assert "1.r1.11" not in next_.record()["cycle"]["done"]
+
+    # Advancing from step 8 to step 10 MUST mark bypassed step 9 (`1.r1.9`) as done (not missed by `'1.r1.9' < '1.r1.10'`).
+    for idx in range(2, 9):
+        next_("--done", f"1.r1.{idx}")
+    assert "1.r1.9" in next_.record()["cycle"]["done"]
+    assert "1.r1.11" not in next_.record()["cycle"]["done"]

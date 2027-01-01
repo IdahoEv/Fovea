@@ -294,13 +294,20 @@ def advance(
             nxt_with_run = pending(rec, session_id=session_id)
             # Record any in-loop `stop` steps bypassed by `--unattended` so clearing `run` never resurrects them.
             if run.get("unattended") and step.loop:
+                prefix = f"{step.loop}.r{step.round}."
                 left_round = (
                     not nxt_with_run
                     or nxt_with_run[0].loop != step.loop
                     or nxt_with_run[0].round != step.round
                 )
+                nxt_idx = (
+                    0
+                    if left_round
+                    else int(nxt_with_run[0].id.removeprefix(prefix).split(".", 1)[0])
+                )
                 for stop_id in engine.loop_stops(cycle["steps"], step.loop, step.round):
-                    if stop_id not in cycle["done"] and (left_round or stop_id < nxt_with_run[0].id):
+                    stop_idx = int(stop_id.removeprefix(prefix).split(".", 1)[0])
+                    if stop_id not in cycle["done"] and (left_round or stop_idx < nxt_idx):
                         cycle["done"].append(stop_id)
             if cycle_cmds.run_finished(run, nxt_with_run, completed=step, cycle_steps=cycle["steps"]):
                 del cycle["run"]
@@ -314,6 +321,8 @@ def advance(
                     and step.loop not in cycle["exited"]
                 ):
                     cycle["exited"].append(step.loop)
+                    if significant and not step.defers and step.loop not in cycle["ask"]:
+                        cycle["ask"].append(step.loop)
 
         after_step = pending(rec, session_id=session_id)
         left_group = bool(step.group_id) and (not after_step or after_step[0].group_id != step.group_id)

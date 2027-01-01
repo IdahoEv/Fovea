@@ -313,7 +313,12 @@ def _render_matching(
     # For `/review-round` on a multi-loop cycle, any remaining non-matching loops still run once without moving position.
     if plan.spec.scope == "all" and plan.spec.single_round:
         matched_group = re.sub(r"\.t\d+\.", ".t1.", pending_steps[0].group_id)
-        extra = [seg for seg in plan.segments if seg.loop_id != matched_group]
+        matched_reviews = {r for s in pending_steps for r in s.reviews}
+        extra = [
+            seg
+            for seg in plan.segments
+            if seg.loop_id != matched_group and not set(seg.reviews).issubset(matched_reviews)
+        ]
         if extra:
             lines += [
                 "",
