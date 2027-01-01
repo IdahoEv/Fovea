@@ -12,9 +12,10 @@ import pytest
 from fovea import cli
 from fovea.commands import iterate, runtime, start
 from fovea.commands.session_placement import decide_session_placement
-from fovea.contracts import LaunchResult
+from fovea.contracts import AgentSessionFacts, LaunchResult
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
+from fovea.record import query
 from fovea.settings.layers import LayerData, SettingsContext
 from fovea.settings.resolve import validate_context
 from fovea.settings.schema import is_deferred_key, match_key_spec, validate_value_type
@@ -123,25 +124,78 @@ class TestIterateCommand:
     def test_in_place_links_unroled_session(
         self, repo: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        linked: list[tuple[str, str, str]] = []
+        env = LifecycleEnv()
+        session_lc.start(AgentSessionFacts(tool="agy", native_id="unroled", cwd=str(repo)), env=env)
 
-        def fake_resolve(args: Any, env: Any) -> Any:
-            return type("Res", (), {"record": {"id": "agy-unroled"}})()
-
-        def fake_link(sid: str, ws_id: str, role: str, *, reason: str, env: Any) -> dict[str, Any]:
-            linked.append((sid, ws_id, role))
-            return {"id": sid, "workstream_id": ws_id, "role": role}
+        def fake_resolve(args: Any, _env: Any) -> Any:
+            rec = query.read_session("agy-unroled", state_root)
+            assert rec is not None
+            return type("Res", (), {"record": rec})()
 
         monkeypatch.setattr(runtime, "resolve_session", fake_resolve)
-        monkeypatch.setattr(session_lc, "link", fake_link)
         rc = cli.main(["iterate", "cleanup docs", "--session", "agy-unroled", "--dir", str(repo)])
         assert rc == 0
         out = capsys.readouterr().out
         assert "placement=in_place" in out
         assert "launched=in_place" in out
-        assert len(linked) == 1
-        assert linked[0][0] == "agy-unroled"
-        assert linked[0][2] == "lead"
+        rec = query.read_session("agy-unroled", state_root)
+        assert rec is not None
+        assert rec["role"] == "lead"
+        assert rec["purpose"] == "iterate"
+        assert session_tags(rec) == ["ITERATE"]
+
+    def test_discuss_in_place_sets_talk_purpose(
+        self, repo: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        env = LifecycleEnv()
+        session_lc.start(AgentSessionFacts(tool="agy", native_id="talker", cwd=str(repo)), env=env)
+
+        def fake_resolve(args: Any, _env: Any) -> Any:
+            rec = query.read_session("agy-talker", state_root)
+            assert rec is not None
+            return type("Res", (), {"record": rec})()
+
+        monkeypatch.setattr(runtime, "resolve_session", fake_resolve)
+        rc = cli.main(["discuss", "design", "--session", "agy-talker", "--dir", str(repo)])
+        assert rc == 0
+        assert "launched=in_place" in capsys.readouterr().out
+        rec = query.read_session("agy-talker", state_root)
+        assert rec is not None
+        assert rec["purpose"] == "talk"
+        assert session_tags(rec) == ["TALK"]
+
+    def test_force_launch_preserves_session_id(self) -> None:
+        decision = decide_session_placement(_args(session="claude-gov"), LifecycleEnv(), force_launch=True)
+        assert decision.action == "launch"
+        assert decision.session_id == "claude-gov"
+
+    def test_iterate_verify_printed_and_rendered(
+        self, repo: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        env = LifecycleEnv()
+        session_lc.start(AgentSessionFacts(tool="agy", native_id="verifier", cwd=str(repo)), env=env)
+
+        def fake_resolve(args: Any, _env: Any) -> Any:
+            rec = query.read_session("agy-verifier", state_root)
+            assert rec is not None
+            return type("Res", (), {"record": rec})()
+
+        orig_settings_for = runtime.settings_for
+
+        def fake_settings_for(main: Path, worktree: Path | None = None) -> SettingsContext:
+            base = orig_settings_for(main, worktree=worktree)
+            layer = LayerData(code="W", file="wt.yaml", values={"iterate.verify": "pytest -q"})
+            return SettingsContext(layers=(*base.layers, layer))
+
+        monkeypatch.setattr(runtime, "resolve_session", fake_resolve)
+        monkeypatch.setattr(runtime, "settings_for", fake_settings_for)
+        rc = cli.main(["iterate", "tighten spacing", "--session", "agy-verifier", "--dir", str(repo)])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "verify=pytest -q" in out
+        fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        kickoff = Path(fields["kickoff"]).read_text(encoding="utf-8")
+        assert "Verify: pytest -q" in kickoff
 
     def test_ambiguous_placement_exits_two_and_asks(
         self, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -163,8 +217,8 @@ class TestIterateCommand:
                 return {
                     "truncated": False,
                     "issues": [
-                        {"number": 10, "title": "Polish button", "labels": [{"name": "polish"}]},
-                        {"number": 11, "title": "Unrelated bug", "labels": [{"name": "bug"}]},
+                        {"id": 10, "title": "Polish button", "labels": ["polish"]},
+                        {"id": 11, "title": "Unrelated bug", "labels": ["bug"]},
                     ],
                 }
 
@@ -172,7 +226,7 @@ class TestIterateCommand:
         rc = cli.main(["iterate", "--list-queue", "--label", "polish", "--dir", str(repo)])
         assert rc == 0
         payload = json.loads(capsys.readouterr().out)
-        assert [i["number"] for i in payload["issues"]] == [10]
+        assert [i["id"] for i in payload["issues"]] == [10]
 
     def test_discuss_ambiguous_asks(
         self, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

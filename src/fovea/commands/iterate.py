@@ -112,14 +112,23 @@ def fetch_labeled_issues(
     return matched
 
 
-def _render_kickoff(slug: str, description: str, branch: str, log_path: Path, review_cfg: dict[str, Any], labels: list[str]) -> str:
+def _render_kickoff(
+    slug: str,
+    description: str,
+    branch: str,
+    log_path: Path,
+    review_cfg: dict[str, Any],
+    labels: list[str],
+    verify_cmd: str,
+) -> str:
     template = assets.read_prompt("kickoff", "iterate.md")
     review_line = (
-        f"enabled (`iterate.review_cycle`: {json.dumps(review_cfg['review_cycle'])})"
+        f"enabled (`iterate.review_cycle`: {json.dumps(review_cfg['review_cycle'])}; invoke `/local-review-cycle`)"
         if review_cfg["enabled"]
         else "off (no commits during a pass)"
     )
     labels_line = ", ".join(labels) if labels else "none (freeform mode)"
+    verify_line = verify_cmd or "none configured"
     return template.format(
         slug=slug,
         description=description.strip() or slug,
@@ -127,6 +136,7 @@ def _render_kickoff(slug: str, description: str, branch: str, log_path: Path, re
         log_path=log_path,
         auto_review=review_line,
         labels=labels_line,
+        verify=verify_line,
     )
 
 
@@ -134,7 +144,7 @@ def handle(args: argparse.Namespace) -> int:
     directory = Path(args.dir).resolve()
     try:
         main = Path(git.main_worktree(directory))
-        ctx = runtime.settings_for(main)
+        ctx = runtime.settings_for(main, worktree=directory if directory != main else None)
     except git.GitError as exc:
         return runtime.fail(str(exc))
 
@@ -177,6 +187,9 @@ def handle(args: argparse.Namespace) -> int:
         print(line)
 
     env = runtime.lifecycle_env(worktree)
+    ctx = runtime.settings_for(main, worktree=worktree)
+    labels = _configured_labels(args, ctx)
+    verify_cmd = str(resolve("iterate.verify", ctx) or "").strip()
     record = start.ensure_workstream(
         worktree, branch, slug, [], env, origin="iterate", from_session_id=placement.session_id
     )
@@ -190,7 +203,7 @@ def handle(args: argparse.Namespace) -> int:
     kickoff = paths.worktree_state_dir(worktree, env.state_root) / "fovea-kickoff-iterate.md"
     atomic_write_text(
         kickoff,
-        _render_kickoff(slug, str(args.description), branch, log_path, review_cfg, labels),
+        _render_kickoff(slug, str(args.description), branch, log_path, review_cfg, labels, verify_cmd),
         root=env.state_root,
     )
 
@@ -201,6 +214,8 @@ def handle(args: argparse.Namespace) -> int:
     print(f"log={log_path}")
     print(f"kickoff={kickoff}")
     print(f"auto_review={'on' if review_cfg['enabled'] else 'off'}")
+    if verify_cmd:
+        print(f"verify={verify_cmd}")
     print(f"placement={placement.action}")
 
     if labels:
@@ -215,6 +230,7 @@ def handle(args: argparse.Namespace) -> int:
 
     if placement.action == "in_place":
         session_lc.link(placement.session_id, record["id"], "lead", reason="iterate", env=env)
+        session_lc.set_purpose(placement.session_id, "iterate", source="user", env=env)
         print(f"session={placement.session_id}")
         print("launched=in_place")
         return 0

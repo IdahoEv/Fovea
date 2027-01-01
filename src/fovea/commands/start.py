@@ -287,6 +287,7 @@ def handle_discuss(args: argparse.Namespace) -> int:
         root=env.state_root,
     )
     if placement.action == "in_place":
+        session_lc.set_purpose(placement.session_id, "talk", source="user", env=env)
         print(f"dir={main}")
         print(f"kickoff={kickoff}")
         print(f"placement={placement.action}")

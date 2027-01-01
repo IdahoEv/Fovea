@@ -13,12 +13,15 @@ Creates a worktree, branch, and workstream immediately (`origin: "iterate"`, `pu
 ## Steps
 
 1. Take the goal description from `$ARGUMENTS`. If missing, ask for one.
-2. Run `fovea iterate "<description>" --session <id>`. It checks caller role placement:
+2. Run `fovea iterate "<description>"` (add `--session <id>` when known). Handle the result:
    - Calling session already has a Fovea role -> launches a new session.
-   - Calling session has no role yet -> links and uses the current session in place.
+   - Calling session has no role yet (`launched=in_place`) -> links the current session in place; work in the printed `worktree=` path.
    - Ambiguous (`placement=ask`, exit 2) -> ask the user before proceeding.
-3. Work one verified change per round trip, appending notes to the printed `log=` path.
-   - Leave changes uncommitted during a pass when `iterate.auto_review` is `false` (default).
-   - When `iterate.auto_review` is `true`, commit each accepted change and run `iterate.review_cycle` (default: 1 round, 1 runner) without blocking the next change.
-4. When queue labels are set (`iterate.labels` or `--label`), fetch open labeled issues one at a time with `fovea iterate --list-queue`.
-5. Only when the owner asks to ship, run `/open-pr` with a summary of the running log and `Closes #<n>` for completed queued issues.
+   - Memory guard blocked (exit 3) -> report the printed message and stop unless the user asks to rerun with `--force`.
+   - Launch failed (`launched=no`) -> report the printed `worktree=`, `kickoff=`, and `manual=` command.
+3. Work one verified change per round trip, appending notes to the printed `log=` path:
+   - Run the printed `verify=` command (`iterate.verify`) when set.
+   - Do not commit during a pass when `iterate.auto_review` is `false` (default).
+   - When `iterate.auto_review` is `true`, commit each accepted change and run `/local-review-cycle` using `iterate.review_cycle` (default `[{"review": "local"}]`, which delegates rounds/runners to `reviews.local`) without blocking the next change.
+4. When queue labels are configured (`iterate.labels` or `--label`), fetch the matching open issues JSON with `fovea iterate --list-queue` (pass the same `--label` flags when not set in `iterate.labels`) and work through them one at a time.
+5. Only on explicit request, ship a single PR via `/open-pr` summarizing the running log and listing `Closes #<n>` for any completed queued issues.

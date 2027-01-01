@@ -27,7 +27,8 @@ def decide_session_placement(
 ) -> PlacementDecision:
     """Return ``launch`` for roled callers, ``in_place`` for unroled callers, or ``ask`` when ambiguous."""
     if force_launch:
-        return PlacementDecision(action="launch", reason="explicit launch requested")
+        explicit = str(getattr(args, "session", "") or "")
+        return PlacementDecision(action="launch", session_id=explicit, reason="explicit launch requested")
     try:
         resolution = runtime.resolve_session(args, env)
     except session_lc.CallingSessionError as exc:
