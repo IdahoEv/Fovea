@@ -19,7 +19,7 @@ The brief changed, but the replay did not show the change works: the third accep
 
 ## Replay of a stricter brief
 
-The first revision told the lens to drop a finding in any of five cases. Twelve PRs had a saved first-round report to serve as the old arm; a Sonnet triager judged both arms blind.
+The first revision told the lens to drop a finding in any of five cases. Twelve PRs had a saved first-round report to serve as the old arm; a Sonnet triager judged both arms without being told which was which.
 
 | Brief | Raised | Dismissed | Share | Fixed findings found |
 |---|---|---|---|---|
@@ -42,6 +42,9 @@ The committed brief is softer than the replayed one: only "deliberate or out of 
 - The saved reports came from other models and setups, so the first table mixes the brief's effect with the model's.
 - The control found none of the saved fixed findings either, so one run per side cannot separate a lost finding from sampling noise.
 - The Sonnet triager dismissed none of the control's findings, so it may be unable to show a falling dismissed share.
+- The judges were not blind: saved lines used `Critical|High|Medium|Low` severities and new ones `critical|major|minor`, which shows the arm.
+- The fixed findings were logged from the same first-round reviews as the saved reports, so the saved arm's count is not a measure of recall.
+- The fixed findings can include round 1 of a later review cycle on the same branch, whose code the replayed commit may not hold.
 - "Fixed" means the reviewing session changed code, not that the finding was right.
 - Only 12 of 54 replayable PRs had a first-round report.
 
