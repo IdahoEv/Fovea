@@ -150,7 +150,7 @@ def test_matching_run_persists_mode_base_narrow_rounds_and_unattended_across_nex
     )
     next_()
 
-    # Matching local-review-cycle with --mode quick --base origin/release --narrow --rounds 2 --unattended.
+    # Matching local-review-cycle with --base origin/release --narrow --rounds 2 --unattended.
     first = plan(
         "local-review-cycle",
         "--mode",
@@ -166,14 +166,16 @@ def test_matching_run_persists_mode_base_narrow_rounds_and_unattended_across_nex
     assert "round 1 of 2" in first
     assert "BASE `origin/release`" in first
     assert "obvious correctness bugs only" in first
+    assert next_.record()["cycle"]["run"]["mode"] == "quick"
 
-    # `fovea next --done` preserves base and unattended on triage, and Quick mode on repair.
+    # `fovea next --done` preserves base and unattended on triage, and unattended overrides Quick mode on repair.
     triage = next_("--done", "1.r1.1")
     assert "BASE: origin/release" in triage
     assert "defer any significant findings" in triage
 
     repair = next_("--done", "1.r1.2")
-    assert "Repair (**Quick mode**)" in repair
+    assert "Repair (**Quick mode**)" not in repair
+    assert "record them as deferred" in repair
 
     # Completing repair skips the in-loop `stop` step (because --unattended) and starts round 2 of 2!
     r2 = next_("--done", "1.r1.3")
@@ -706,3 +708,64 @@ def test_unattended_bypassed_stop_index_comparison_is_numeric_past_step_nine(env
         next_("--done", f"1.r1.{idx}")
     assert "1.r1.9" in next_.record()["cycle"]["done"]
     assert "1.r1.11" not in next_.record()["cycle"]["done"]
+
+
+def test_single_round_on_chain_per_ticket_local_is_full_review_unless_narrow(
+    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_ws(worktree, tickets=2)
+    next_ = Next(worktree, capsys)
+    plan = Plan(worktree, capsys)
+    reach(next_, "1", "2", "3.t1.1")
+
+    full = plan("local-review-round")
+    assert "obvious correctness bugs only" not in full
+
+    narrow = plan("local-review-round", "--narrow")
+    assert "obvious correctness bugs only" in narrow
+
+
+def test_unattended_overrides_quick_and_slow_modes(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    reach(next_, "1", "2", "3")
+
+    for mode in ("quick", "slow"):
+        out = plan("local-review-cycle", "--mode", mode, "--unattended")
+        assert "Unattended override active" in out
+
+    # Standalone rendering also defers instead of pausing for user input.
+    next_("--reset")
+    standalone_quick = plan("local-review-cycle", "--mode", "quick", "--unattended")
+    assert "Repair (**Quick mode**)" not in standalone_quick
+    assert "record them as deferred" in standalone_quick
+
+    standalone_slow = plan("local-review-cycle", "--mode", "slow", "--unattended")
+    assert "Repair (**Slow mode**)" not in standalone_slow
+    assert "record them as deferred" in standalone_slow
+
+    # Matching run respects unattended precedence on repair too.
+    reach(next_, "1", "2", "3")
+    plan("local-review-cycle", "--mode", "quick", "--unattended")
+    next_("--done", "4.r1.1")
+    repair = next_("--done", "4.r1.2")
+    assert "Repair (**Quick mode**)" not in repair
+    assert "record them as deferred" in repair
+
+
+def test_single_round_at_cap_with_significant_keeps_run_active_for_ask(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    user_config(
+        "cycles:\n  default:\n    - loop:\n        max_rounds: 1\n        steps:\n"
+        "          - review: local\n          - triage\n          - repair: {auto: all, else: ask}\n"
+        "    - open-pr\n"
+    )
+    next_()
+
+    plan("local-review-round")
+    next_("--done", "1.r1.1")
+    next_("--done", "1.r1.2")
+    ask = next_("--done", "1.r1.3", "--significant")
+    assert "## step 1.ask: stop" in ask
+    assert "review run complete" not in ask
+    assert "run" in next_.record()["cycle"]
+

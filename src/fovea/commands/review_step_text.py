@@ -59,7 +59,9 @@ def _scope(step: engine.Step, ctx: StepContext, *, narrow: bool = False) -> str:
     use_narrow = narrow or ctx.run_narrow
     if step.ticket:
         scope = "Scope: this ticket's changes only."
-        if use_narrow or step.max_rounds == 1:
+        if use_narrow:
+            scope += " Cover design/architecture and obvious correctness bugs only."
+        elif step.max_rounds == 1 and not ctx.run:
             scope += " With one round, cover design/architecture and obvious correctness bugs only."
         return scope
     target = "the whole chain" if len(ctx.ticket_ids) > 1 else "the whole branch"
@@ -90,8 +92,14 @@ def _expected_review(step: engine.Step, ctx: StepContext, name: str) -> str:
         if trigger == "push":
             return "The last push brings the next review."
         return "No new GitHub review will come: write that to the findings file below, and skip steps 2 and 3."
-    if trigger in ("open", "push"):
-        return "The PR open or push triggers the review automatically; do not run `fovea request-review`."
+    if trigger == "open":
+        return (
+            "The PR open triggers the review automatically; do not run `fovea request-review`. "
+            "If the PR already existed before this step, check whether a review is actually pending; "
+            "if none is coming, write that to the findings file below and skip steps 2 and 3."
+        )
+    if trigger == "push":
+        return "The PR push triggers the review automatically; do not run `fovea request-review`."
     return (
         f"No review is coming (`reviews.{name}.request` is false). Run "
         f'`fovea phase --attn --cause question --request "No review is coming" --session {ctx.session}`, '
@@ -170,16 +178,18 @@ def repair(
     allow_request: bool = True,
     base_override: str = "",
     standalone: bool = False,
+    unattended: bool = False,
 ) -> str:
     fields = _fields(step, ctx, base_override=base_override)
     active_mode = mode or ctx.run_mode
+    is_unattended = unattended or ctx.run_unattended
     can_request = allow_request and ctx.run_allow_request
-    if active_mode == "quick":
+    if not is_unattended and active_mode == "quick":
         text = fill("repair-quick", **fields)
-    elif active_mode == "slow":
+    elif not is_unattended and active_mode == "slow":
         text = fill("repair-slow", **fields)
     else:
-        else_action = "defer" if ctx.run_unattended else step.arg["else"]
+        else_action = "defer" if is_unattended else step.arg["else"]
         rest = _REST[else_action].format(session=ctx.session)
         text = fill(
             "repair",

@@ -318,6 +318,8 @@ def run_finished(
     if single_round:
         if not target_loop:
             return completed.kind == "repair" or nxt.group_id != target_group
+        if nxt.kind == "stop" and nxt.id == f"{target_loop}.ask":
+            return False
         target_round = int(run.get("target_round") or completed.round or 0)
         return nxt.loop != target_loop or nxt.round != target_round
     if scope == "all":

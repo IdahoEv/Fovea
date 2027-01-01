@@ -158,6 +158,7 @@ def _render_standalone_leaf(
                 allow_request=not spec.single_round and spec.scope != "comments",
                 base_override=base_override,
                 standalone=True,
+                unattended=unattended,
             ),
         ]
     if step.kind == "run":
@@ -226,6 +227,7 @@ def _render_segment(
                 allow_request=False,
                 base_override=base_override,
                 standalone=True,
+                unattended=unattended,
             ),
         ]
         return lines

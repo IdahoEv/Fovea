@@ -259,3 +259,19 @@ def test_parallel_reviews_outside_a_loop_feed_shared_triage_and_repair(next_: Ne
     assert "Sources: local, github" in repair
     assert "1. Push." in repair and "full test suite" in repair
     assert "Do not run `fovea request-review`." in repair
+
+
+def test_open_trigger_round_one_checks_whether_review_is_pending(next_: Next) -> None:
+    user_config(GITHUB_OPEN + GITHUB_LOOP)
+
+    review = next_()
+    assert "already existed" in review
+    assert "skip steps 2 and 3" in review
+
+
+def test_quick_mode_skips_question_when_no_open_findings() -> None:
+    from fovea.install import assets
+
+    text = assets.read_prompt("steps", "repair-quick.md")
+    assert "no open findings" in text.lower()
+
