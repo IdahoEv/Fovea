@@ -470,3 +470,12 @@ def test_clear_alert_on_a_lead_closes_the_subagent_alert_its_row_shows(
 
     record = json.loads((state_root / "sessions" / f"{sub}.json").read_text(encoding="utf-8"))
     assert not tags.open_attention(record)
+
+
+def test_jump_on_an_untrusted_remote_workstream_offers_no_takeover(monkeypatch: pytest.MonkeyPatch) -> None:
+    report = {"machine": "tower", "workstreams": [{"id": "ws-1", "path": "/w", "status": "ok", "record": {}}]}
+    monkeypatch.setattr(panel, "_recollect", lambda cached: (report, "tower is unreachable"))
+
+    found = panel._remote_target("ws-1", {})
+
+    assert found is not None and (found.reason, found.command) == ("tower is unreachable", "")

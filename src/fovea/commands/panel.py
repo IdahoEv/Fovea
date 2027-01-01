@@ -89,9 +89,9 @@ def _local_target(ident: str) -> jump.Target | None:
     )
 
 
-def _unstaffed(host: HostState, ident: str, *, machine: str = "") -> jump.Target | None:
+def _unstaffed(host: HostState, ident: str, *, machine: str = "", stale: str = "") -> jump.Target | None:
     entry = next((w for w in host.workstreams if w.id == ident), None)
-    return jump.unstaffed(ident, entry.path, machine=machine) if entry else None
+    return jump.unstaffed(entry, machine=machine, stale=stale) if entry else None
 
 
 def _state_check(locks: AgentLocks) -> Callable[[Mapping[str, Any]], str]:
@@ -126,7 +126,7 @@ def _remote_target(ident: str, cached: dict[str, Any]) -> jump.Target | None:
     host, running = triage.host_state(found)
     session = _session_of(host, ident)
     if session is None:
-        return _unstaffed(host, ident, machine=str(found.get("machine", "")))
+        return _unstaffed(host, ident, machine=str(found.get("machine", "")), stale=stale)
     sid = str(session["id"])
     joins = {str(j.get("session_id", "")): j for j in found.get("joins", [])}
     return jump.resolve(

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from fovea.record.query import WorkstreamEntry
 from fovea.ui import jump, panel, triage
 from fovea.ui.view import Row
 
@@ -306,13 +308,39 @@ def test_a_session_with_a_herdr_terminal_that_did_not_join_is_only_unverified() 
     assert resolve(None).reason == "no verified herdr terminal"
 
 
+def entry_of(status: str = "ok", **changes: Any) -> WorkstreamEntry:
+    return replace(WorkstreamEntry("ws-1", "/w/my repo", status, {"id": "ws-1"}), **changes)
+
+
 @pytest.mark.parametrize(("machine", "command"), [
     ("", "fovea takeover --dir '/w/my repo'"), ("tower", "on tower: fovea takeover --dir '/w/my repo'"),
 ])
 def test_a_workstream_without_a_session_says_how_to_give_it_one(machine: str, command: str) -> None:
-    found = jump.unstaffed("ws-1", "/w/my repo", machine=machine)
+    found = jump.unstaffed(entry_of(), machine=machine)
 
     assert (found.reason, found.command, found.argv) == ("this workstream has no agent", command, ())
+
+
+@pytest.mark.parametrize(("entry", "reason", "command"), [
+    (entry_of("gone"), "this workstream's worktree is missing", "fovea drop ws-1"),
+    (entry_of("unreadable", reason="bad JSON"), "this workstream's record is unreadable: bad JSON", ""),
+    (entry_of(cleanup={"base_worktree": "/w/base", "branch": "b"}),
+     "this workstream is finished and waiting for cleanup", "fovea finish --dir '/w/my repo'"),
+    (entry_of("gone", path="/w/repo.replaced-ws-1", cleanup={"base_worktree": "/w/base", "branch": "b"}),
+     "this workstream is finished and waiting for cleanup", "fovea finish --dir /w/base --branch b"),
+])
+def test_a_workstream_that_cannot_be_taken_over_says_why(
+    entry: WorkstreamEntry, reason: str, command: str
+) -> None:
+    found = jump.unstaffed(entry)
+
+    assert (found.reason, found.command) == (reason, command)
+
+
+def test_a_stale_report_says_nothing_about_a_workstreams_agent() -> None:
+    found = jump.unstaffed(entry_of(), machine="tower", stale="tower is unreachable")
+
+    assert (found.reason, found.command) == ("tower is unreachable", "")
 
 
 def test_a_stopped_session_is_not_listed_as_working_in_a_worktree() -> None:

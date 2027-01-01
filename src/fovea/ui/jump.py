@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from fovea.record.query import WorkstreamEntry
 from fovea.ui.view import STOPPED, ResumeCommand
 
 SECOND_COPY = "it is running or can't be checked, so resuming may open a second copy"
@@ -52,10 +53,28 @@ def _no_terminal_reason(
     return "no verified herdr terminal"
 
 
-def unstaffed(ident: str, path: str, *, machine: str = "") -> Target:
+def unstaffed(entry: WorkstreamEntry, *, machine: str = "", stale: str = "") -> Target:
     """A workstream with no session to jump to."""
-    command = f"fovea takeover --dir {shlex.quote(path)}" if path else ""
-    return Target(ident, reason="this workstream has no agent", command=_on(machine, command))
+    if stale:
+        return Target(entry.id, reason=stale)
+    reason, command = _unstaffed_state(entry)
+    return Target(entry.id, reason=reason, command=_on(machine, command))
+
+
+def _unstaffed_state(entry: WorkstreamEntry) -> tuple[str, str]:
+    """Why nothing is working there, and the command that fits the workstream's state."""
+    folder = shlex.quote(entry.path)
+    if entry.cleanup:
+        # A checkout another workstream took over is reachable only through its base.
+        if entry.path.endswith(f".replaced-{entry.id}"):
+            base, branch = (shlex.quote(str(entry.cleanup.get(k, ""))) for k in ("base_worktree", "branch"))
+            folder = f"{base} --branch {branch}"
+        return "this workstream is finished and waiting for cleanup", f"fovea finish --dir {folder}"
+    if entry.status == "gone":
+        return "this workstream's worktree is missing", f"fovea drop {shlex.quote(entry.id)}"
+    if entry.status == "unreadable":
+        return f"this workstream's record is unreadable: {entry.reason}", ""
+    return "this workstream has no agent", f"fovea takeover --dir {folder}" if entry.path else ""
 
 
 def _on(machine: str, command: str) -> str:

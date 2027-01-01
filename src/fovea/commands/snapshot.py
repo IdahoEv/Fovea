@@ -568,7 +568,10 @@ def _snapshot(args: argparse.Namespace) -> int:
         running=data.running,
         readings={
             **query.list_readings(),
-            **usage_readings.pulled_for(data.host.sessions, {j["session_id"] for j in local.to_dicts()}),
+            **usage_readings.pulled_for(
+                # A lost terminal is no sign of use, so it earns none of the shared time budget.
+                data.host.sessions, {j["session_id"] for j in local.to_dicts() if j.keys() - {"session_id", "gone"}},
+            ),
         },
         unlinked_worktrees=discovery.unlinked_worktrees(data.host, default_branch=data.resolver.default_branch),
         projects=_projects(data.host),
