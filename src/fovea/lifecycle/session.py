@@ -160,6 +160,9 @@ def _apply_declaration(rec: Record, declaration: Record) -> bool:
     if declaration.get("purpose"):
         rec["purpose"] = declaration["purpose"]
         rec["purpose_source"] = declaration.get("purpose_source") or "launcher"
+    if declaration.get("goal"):
+        rec["goal"] = declaration["goal"]
+        rec["goal_source"] = declaration.get("goal_source") or "launcher"
     if declaration.get("herdr"):
         rec["herdr"] = declaration["herdr"]
     if declaration.get("launch_id"):
@@ -208,6 +211,7 @@ def prepare_launch(
     workstream_id: str = "",
     role: str = "",
     purpose: str = "",
+    goal: str = "",
     launch_id: str = "",
     handoff_from: str = "",
     herdr: dict[str, Any] | None = None,
@@ -219,6 +223,9 @@ def prepare_launch(
         declaration["role"] = role or "helper"
     if purpose:
         declaration["purpose"] = purpose
+    if goal:
+        declaration["goal"] = goal
+        declaration["goal_source"] = "launcher"
     if launch_id:
         declaration["launch_id"] = launch_id
     if handoff_from:
@@ -291,6 +298,9 @@ def _preserving_existing_link(declaration: Record, existing: Record) -> Record:
     if existing.get("purpose"):
         preserved.pop("purpose", None)
         preserved.pop("purpose_source", None)
+    if existing.get("goal"):
+        preserved.pop("goal", None)
+        preserved.pop("goal_source", None)
     return preserved
 
 
@@ -317,7 +327,10 @@ def start_from_pending(facts: AgentSessionFacts, *, env: LifecycleEnv, create: b
 
 
 def _carry_over(old: Record, new: Record, *, linked_reason: str) -> bool:
-    """Copy link, role and purpose from a predecessor (`/clear`) or original (fork) record."""
+    """Copy link, role, purpose and goal from a predecessor (`/clear`) or original (fork) record."""
+    if old.get("goal"):
+        new["goal"] = old["goal"]
+        new["goal_source"] = old.get("goal_source", "launcher")
     if old.get("workstream_id"):
         new["workstream_id"] = old["workstream_id"]
         new["role"] = "lead" if linked_reason == "clear" and old.get("role") == "lead" else "helper"
@@ -607,6 +620,9 @@ def set_purpose(session_id: str, purpose: str, *, source: str, env: LifecycleEnv
             return None
         rec["purpose"] = purpose
         rec["purpose_source"] = source
+        if purpose == "governor":
+            rec.pop("goal", None)
+            rec.pop("goal_source", None)
         return rec
 
     written = record_write.update_session(session_id, mutate, root=env.state_root, now=now)
@@ -615,6 +631,22 @@ def set_purpose(session_id: str, purpose: str, *, source: str, env: LifecycleEnv
     if written is not None and purpose in UNLINKING_PURPOSES:
         return unlink(session_id, reason="purpose", env=env) or current
     return current
+
+
+def set_goal(session_id: str, goal: str, *, source: str, env: LifecycleEnv) -> None:
+    """Record what an existing session is about; an empty goal changes nothing."""
+    text = " ".join(goal.split())
+    if not text:
+        return
+
+    def mutate(rec: Record | None) -> Record:
+        if rec is None:
+            raise RecordError(f"no session record {session_id}")
+        rec["goal"] = text
+        rec["goal_source"] = source
+        return rec
+
+    record_write.update_session(session_id, mutate, root=env.state_root, now=env.now())
 
 
 def set_summary(session_id: str, text: str, *, source: str, env: LifecycleEnv) -> Record | None:

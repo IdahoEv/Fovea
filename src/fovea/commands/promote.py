@@ -14,6 +14,7 @@ from fovea.contracts import NamingContext, TicketFact
 from fovea.lifecycle import session as session_lc
 from fovea.record import query
 from fovea.record.schema import RecordError
+from fovea.ui import documents
 from fovea.ui.names import surface_name
 
 
@@ -30,7 +31,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     p.add_argument(
         "--slug",
         default="",
-        help="Workstream slug (required when no ticket is given; otherwise overrides the ticket slug)",
+        help="Workstream slug (default: the session's topic, else the ticket's; required when neither exists)",
     )
     runtime.add_session_args(p)
 
@@ -56,6 +57,8 @@ def handle(args: argparse.Namespace) -> int:
     except git.GitError as exc:
         return runtime.fail(str(exc))
 
+    explicit = " ".join(str(args.slug or "").split())
+    chosen = explicit or documents.slug_from_title(str(caller.get("goal", "")))
     raw_tickets = str(args.tickets or "").strip()
     tickets: list[TicketFact] = []
     provider = ""
@@ -66,13 +69,13 @@ def handle(args: argparse.Namespace) -> int:
             provider, repo, tickets = start_cmd.fetch_tickets(main, raw_tickets, ctx)
         except (ValueError, TrackerError) as exc:
             return runtime.fail(str(exc))
-        slug = start_cmd.ticket_slug(tickets, args.slug)
+        slug = start_cmd.ticket_slug(tickets, chosen)
         naming = NamingContext(tickets=tuple(tickets), slug=slug, provider=provider, tags="[PLAN]")
     else:
         origin = "talk"
-        slug = " ".join(str(args.slug or "").split())
+        slug = chosen
         if not slug:
-            return runtime.fail("give --slug <topic> when promoting without a ticket")
+            return runtime.fail("this session has no topic; give --slug <name> when promoting without a ticket")
         naming = NamingContext(slug=slug, tags="[PLAN]")
 
     branch = surface_name("branch", naming, ctx)

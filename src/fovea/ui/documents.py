@@ -22,7 +22,7 @@ _FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 def slug_from_title(title: str) -> str:
     """2–5 lowercase words distilled from a ticket title (ticket prefixes like `F3:` dropped)."""
-    text = re.sub(r"^[A-Za-z]{0,4}\d+[:.)\]-]\s*", "", title.strip())
+    text = re.sub(r"^[A-Za-z]{0,4}\d+[:.)\]-]\s+", "", title.strip())
     words = [w[:30] for w in re.split(r"[^a-z0-9]+", text.lower()) if w and w not in STOPWORDS]
     return " ".join(words[:MAX_SLUG_WORDS])
 

@@ -163,9 +163,9 @@ def opencode_db(tmp_path: Path, provider: str = "opencode-go", cost: float = 0.0
     model = {"id": "m1", "providerID": provider, "variant": "high"}
     path = tmp_path / "opencode.db"
     conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE session_v2 (id TEXT, model TEXT, cost REAL)")
+    conn.execute("CREATE TABLE session_v2 (id TEXT, model TEXT, cost REAL, title TEXT)")
     conn.execute("CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, data TEXT)")
-    conn.execute("INSERT INTO session_v2 VALUES ('s1', ?, ?)", (json.dumps(model), cost))
+    conn.execute("INSERT INTO session_v2 VALUES ('s1', ?, ?, 'pane rows')", (json.dumps(model), cost))
     messages = [
         ("user", {"time": {"created": 1000000}}),
         ("assistant", {"time": {"created": 1001000, "completed": 1002000}, "finish": "tool-calls"}),
@@ -191,7 +191,7 @@ def test_opencode_values(tmp_path: Path) -> None:
     assert opencode_usage.status_input("s1", server, opencode_db(tmp_path)) == StatusInput(
         tool="opencode", native_id="s1", model_id="m1", model="Model One", effort="high",
         context_percent=10.0, context_tokens=10000, quota_5h=QuotaWindow(2, 5000), quota_7d=QuotaWindow(3, None),
-        last_output_at=1065.0, turn_seconds=65.0,
+        last_output_at=1065.0, turn_seconds=65.0, session_name="pane rows",
     )
 
 

@@ -178,6 +178,8 @@ def test_bare_layout_keeps_worktrees_inside_the_project(
     [
         ("F3: Implement session launch linking, calling-session resolution", "implement session launch linking calling"),
         ("Add the retry guard to the uploader", "add retry guard uploader"),
+        ("3-way merge conflicts", "3 way merge conflicts"),
+        ("utf8-safe row truncation", "utf8 safe row truncation"),
         ("Fix superconductingmagnetometerconfiguration widget", "fix superconductingmagnetometercon widget"),
         ("", ""),
     ],

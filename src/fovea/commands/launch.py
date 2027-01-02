@@ -118,6 +118,7 @@ def launch_session(
     workstream_id: str = "",
     role: str = "",
     purpose: str = "",
+    goal: str = "",
     permission_mode: str = "plan",
     launch_id: str = "",
     handoff_from: str = "",
@@ -144,7 +145,7 @@ def launch_session(
         return LaunchOutcome(none)
     launch_id = launch_id or secrets.token_hex(6)
     session_lc.prepare_launch(
-        worktree, tool=tool, env=env, workstream_id=workstream_id, role=role, purpose=purpose, launch_id=launch_id,
+        worktree, tool=tool, env=env, workstream_id=workstream_id, role=role, purpose=purpose, goal=goal, launch_id=launch_id,
         handoff_from=handoff_from,
     )
     log_dir = paths.worktree_state_dir(worktree, env.state_root)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -16,11 +16,11 @@ from fovea.contracts import QuotaWindow, StatusInput
 WINDOW_MINUTES = {"quota_5h": 300, "quota_7d": 10080}
 
 
-def _thread(native_id: str, config: Path) -> tuple[str, str, str]:
-    """(rollout path, model, effort); empty when unreadable."""
+def _thread(native_id: str, config: Path) -> tuple[str, str, str, str]:
+    """(rollout path, model, effort, name); empty when unreadable."""
     db = codex.state_db(config)
     if db is None:
-        return "", "", ""
+        return "", "", "", ""
     try:
         conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=0.5)
         conn.row_factory = sqlite3.Row
@@ -29,10 +29,27 @@ def _thread(native_id: str, config: Path) -> tuple[str, str, str]:
         finally:
             conn.close()
     except sqlite3.Error:
-        return "", "", ""
+        return "", "", "", ""
     found = dict(row) if row else {}
     rollout, model, effort = (str(found.get(key) or "") for key in ("rollout_path", "model", "reasoning_effort"))
-    return rollout, model, effort
+    return rollout, model, effort, values.text(found.get("name"))
+
+
+def thread_names(native_ids: Collection[str], config: Path | None = None) -> dict[str, str]:
+    """The names of those threads that have one; empty when unreadable."""
+    db = codex.state_db(config or codex.config_dir())
+    if db is None:
+        return {}
+    marks = ",".join("?" * len(native_ids))
+    try:
+        conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=0.5)
+        try:
+            rows = conn.execute(f"SELECT id, name FROM threads WHERE id IN ({marks})", tuple(native_ids)).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {str(native_id): name for native_id, raw in rows if (name := values.text(raw))}
 
 
 def _display_name(model_id: str, config: Path) -> str:
@@ -79,8 +96,10 @@ def _from_tokens(status: StatusInput, payload: Mapping[str, Any], now: float) ->
 def status_input(native_id: str, config: Path | None = None, *, now: float | None = None) -> StatusInput:
     """Codex reports no cost."""
     config = config or codex.config_dir()
-    rollout, model, effort = _thread(native_id, config)
-    status = StatusInput(tool=codex.TOOL, native_id=native_id, model_id=model, effort=effort)
+    rollout, model, effort, name = _thread(native_id, config)
+    status = StatusInput(
+        tool=codex.TOOL, native_id=native_id, session_name=name, model_id=model, effort=effort
+    )
     seen_tokens = seen_turn = seen_context = False
     for entry in tail.newest_first(rollout):
         payload = values.obj(entry.get("payload"))
