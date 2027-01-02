@@ -18,7 +18,16 @@ from fovea.adapters.agent import agy, claude, codex, opencode
 from fovea.adapters.host import memory as host_memory
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
-from fovea.commands import collect, discovery, pr_cache, runtime, shadows, show_scope, targets
+from fovea.commands import (
+    auto_sweep,
+    collect,
+    discovery,
+    pr_cache,
+    runtime,
+    shadows,
+    show_scope,
+    targets,
+)
 from fovea.commands import readings as usage_readings
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
@@ -171,6 +180,7 @@ def gather(
     check = check or runtime.running_check(caller_session_id, locks, live)
     running = {str(s.get("id")): session_state(check, s) for s in checked}
     settings = targets.settings_by_workstream(host, resolver)
+    host = replace(host, readings=usage_readings.with_names(checked, host.readings))
     return Gathered(host, running, settings, utc_now(), resolver, locks, check)
 
 
@@ -483,8 +493,13 @@ class Listing:
     hidden: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-def build_listing(*, refresh: bool) -> Listing:
+def build_listing(*, refresh: bool, sweep: bool = False) -> Listing:
     data = gather(listing=True)
+    if sweep:
+        try:
+            auto_sweep.maybe_trigger(data.resolver)
+        except Exception as exc:  # a failed trigger must never break the view
+            print(f"warning: session sweep not triggered: {exc}", file=sys.stderr)
     prs = pr_cache.targets(data.host)
     if refresh and pr_cache.refresh(prs, now=data.now).settled:
         data = gather(resolver=data.resolver, locks=data.locks, listing=True, check=data.check)
@@ -518,7 +533,7 @@ def build_listing(*, refresh: bool) -> Listing:
 
 
 def _list(args: argparse.Namespace) -> int:
-    listing = build_listing(refresh=not args.no_refresh)
+    listing = build_listing(refresh=not args.no_refresh, sweep=not args.no_refresh)
     data, host_id, default_settings = listing.data, listing.host_id, listing.default_settings
     rows = triage.filter_rows(
         ui_hidden.visible_rows(listing.rows, listing.hidden), project=args.project, host=args.host
@@ -566,10 +581,10 @@ def _snapshot(args: argparse.Namespace) -> int:
         host_id=host_id,
         read_at=data.now,
         running=data.running,
-        readings={
-            **query.list_readings(),
+        readings=usage_readings.with_names(data.host.sessions, {
+            **data.host.readings,
             **usage_readings.pulled_for(data.host.sessions, {j["session_id"] for j in local.to_dicts()}),
-        },
+        }),
         unlinked_worktrees=discovery.unlinked_worktrees(data.host, default_branch=data.resolver.default_branch),
         projects=_projects(data.host),
         herdr_core_id=local.core_id or terminal_join.core_id(),

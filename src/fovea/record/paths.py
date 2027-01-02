@@ -151,6 +151,10 @@ def cache_pr_path(owner: str, repo: str, number: int, root: Path | None = None) 
     return (root or state_root()) / "cache" / "prs" / name
 
 
+def sweep_marker_path(root: Path | None = None) -> Path:
+    return (root or state_root()) / "cache" / "sweep.json"
+
+
 def find_worktree_root(start: str | Path) -> Path | None:
     current = Path(start).resolve()
     for candidate in (current, *current.parents):

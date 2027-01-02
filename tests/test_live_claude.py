@@ -109,3 +109,40 @@ def test_session_start_payload_carries_the_fields_fovea_reads(bg: BgLaunch) -> N
     assert Path(facts.cwd).resolve() == bg.worktree
     assert facts.entry == "startup" == payload["source"]
     assert facts.transcript_path.endswith(f"{sid}.jsonl")
+    # The background job is not print mode: it keeps the `cli` entrypoint and is recorded.
+    assert facts.headless is False
+
+
+@pytest.fixture(scope="module")
+def print_mode(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
+    require_binary("claude")
+    root = tmp_path_factory.mktemp("live-claude-p")
+    worktree = make_repo(root / "wt").resolve()
+    env = claude_env(root / "config", [worktree])
+    require_claude_auth(env)
+    run = runner(env)
+    hook_log = root / "session-start.jsonl"
+    env_log = root / "hook-env.txt"
+    hook = {"type": "command", "command": f"cat >> '{hook_log}'; echo >> '{hook_log}'; env > '{env_log}'"}
+    settings = {"hooks": {"SessionStart": [{"hooks": [hook]}]}}
+    res = run(
+        ["claude", "-p", "--model", MODEL, "--settings", json.dumps(settings), "Reply with the single word OK."],
+        cwd=str(worktree), timeout=120,
+    )
+    assert res.returncode == 0, res.stderr
+    payloads = _wait_for(lambda: _payloads(hook_log))
+    env_text = env_log.read_text(encoding="utf-8") if env_log.exists() else ""
+    yield {"payloads": payloads, "env": env_text}
+
+
+def test_print_mode_runs_headless_so_it_is_never_recorded(print_mode: dict[str, Any]) -> None:
+    [payload] = [p for p in print_mode["payloads"] if p.get("hook_event_name") == "SessionStart"]
+    hook_env = dict(
+        line.split("=", 1)
+        for line in print_mode["env"].splitlines()
+        if "=" in line and line.startswith("CLAUDE_CODE_")
+    )
+
+    assert hook_env.get("CLAUDE_CODE_ENTRYPOINT") == claude.HEADLESS_ENTRYPOINT
+    assert claude.headless_run(hook_env) is True
+    assert claude.facts_from_payload(payload, env=hook_env).headless is True

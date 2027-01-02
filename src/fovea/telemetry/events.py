@@ -129,6 +129,7 @@ CATALOG: dict[str, EventSpec] = {
                     "lead_replaced",
                     "clear_alert",
                     "destroyed",
+                    "sweep",
                 ),
             ),
             "resolution": FieldSpec(

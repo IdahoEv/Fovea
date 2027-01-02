@@ -27,7 +27,13 @@ Runner = Callable[..., ex.CommandResult]
 Spawner = Callable[..., Any]
 
 
-def target_for(launcher: str, *, env: Mapping[str, str] | None = None, platform: str = sys.platform) -> str:
+def target_for(
+    launcher: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    platform: str = sys.platform,
+    herdr_running: Callable[[], bool] = lambda: False,
+) -> str:
     """Explicit launcher suffixes win; auto prefers herdr, then a macOS GUI terminal."""
     if launcher == "opencode-headless":
         return DISPLAY_HEADLESS
@@ -38,6 +44,9 @@ def target_for(launcher: str, *, env: Mapping[str, str] | None = None, platform:
     source = os.environ if env is None else env
     if launcher in ("codex", "agy"):
         if source.get("HC_TERMINAL_ID", "").strip():
+            return DISPLAY_HERDR
+        # A shared daemon has no terminal ID to name, and its TERM_PROGRAM is whoever started it.
+        if source.get("CODEX_THREAD_ID", "").strip() and herdr_running():
             return DISPLAY_HERDR
         if platform == "darwin" and source.get("TERM_PROGRAM") in ("Apple_Terminal", "iTerm.app"):
             return DISPLAY_TERMINAL

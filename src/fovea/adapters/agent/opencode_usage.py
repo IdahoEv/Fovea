@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -37,12 +37,33 @@ def _json(raw: Any) -> Mapping[str, Any]:
 Messages = list[tuple[str, Mapping[str, Any]]]
 
 
-def _read(native_id: str, db: Path) -> tuple[Mapping[str, Any], float | None, Messages] | None:
-    """(session model, cost, newest messages first); None when unreadable or unknown."""
+def _title(raw: Any) -> str:
+    """OpenCode's placeholder title for an unnamed session is no name."""
+    title = values.text(raw)
+    return "" if title.startswith("New session - ") else title
+
+
+def titles(native_ids: Collection[str], db: Path | None = None) -> dict[str, str]:
+    """The titles of those sessions that have one; empty when unreadable."""
+    marks = ",".join("?" * len(native_ids))
+    try:
+        conn = sqlite3.connect(f"{(db or db_path()).as_uri()}?mode=ro", uri=True, timeout=0.5)
+        try:
+            query = f"SELECT id, title FROM session_v2 WHERE id IN ({marks})"
+            rows = conn.execute(query, tuple(native_ids)).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {str(native_id): title for native_id, raw in rows if (title := _title(raw))}
+
+
+def _read(native_id: str, db: Path) -> tuple[Mapping[str, Any], float | None, str, Messages] | None:
+    """(session model, cost, title, newest messages first); None when unreadable or unknown."""
     try:
         conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=0.5)
         try:
-            row = conn.execute("SELECT model, cost FROM session_v2 WHERE id = ?", (native_id,)).fetchone()
+            row = conn.execute("SELECT model, cost, title FROM session_v2 WHERE id = ?", (native_id,)).fetchone()
             rows = conn.execute(
                 "SELECT type, data FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') "
                 "ORDER BY seq DESC LIMIT ?",
@@ -55,7 +76,7 @@ def _read(native_id: str, db: Path) -> tuple[Mapping[str, Any], float | None, Me
     if row is None:
         return None
     messages = [(str(kind), _json(data)) for kind, data in rows]
-    return _json(row[0]) or _answering(messages), values.number(row[1]), messages
+    return _json(row[0]) or _answering(messages), values.number(row[1]), _title(row[2]), messages
 
 
 def _answering(messages: Messages) -> Mapping[str, Any]:
@@ -128,7 +149,7 @@ def status_input(native_id: str, run: opencode.Runner = ex.run, db: Path | None 
     found = _read(native_id, db or db_path())
     if found is None:
         return status
-    chosen, cost, messages = found
+    chosen, cost, title, messages = found
     models = _api("/api/model", run)
     provider, model_id = chosen.get("providerID"), values.text(chosen.get("id"))
     variant = values.text(chosen.get("variant"))
@@ -136,6 +157,7 @@ def status_input(native_id: str, run: opencode.Runner = ex.run, db: Path | None 
     last, turn = _times(messages)
     status = replace(
         status,
+        session_name=title,
         model_id=model_id,
         model=values.text(_model(models, provider, chosen.get("id")).get("name")) or model_id,
         effort="" if variant == "default" else variant,

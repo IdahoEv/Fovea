@@ -292,8 +292,8 @@ def handle_install(args: argparse.Namespace) -> int:
     config_changes = [f"{a.key} = {a.value!r}" for a in actions if a.kind == "config"]
     allowlist_actions = [a for a in actions if a.kind in ("toml-roots", "json-roots")]
     config_changes += install_plan.allowlist_pending(allowlist_actions, manifest)
-    config_changes += install_plan.statusline_pending(
-        [a for a in actions if a.kind == "toml-statusline"], manifest
+    config_changes += install_plan.toml_pending(
+        [a for a in actions if a.kind in install_plan.TOML_EDITS], manifest
     )
     approve = bool(args.yes) or (bool(config_changes) and _confirm(config_changes))
     outcome = install_plan.apply(actions, manifest_path(), approve_config=approve)
@@ -311,10 +311,10 @@ def handle_install(args: argparse.Namespace) -> int:
         print(f"not editable: {pending}")
     if approve and outcome.allowlist_unusable:
         print("Sandboxed Codex/agy runs stay blocked until those files are fixed by hand.")
-    for pending in outcome.statusline_pending:
+    for pending in outcome.toml_pending:
         print(f"not applied (needs approval): {pending}")
-    for pending in outcome.statusline_unusable:
-        print(f"Codex statusline not set: {pending}")
+    for pending in outcome.toml_unusable:
+        print(f"Codex setting not applied: {pending}")
     for pending in outcome.hooks_pending:
         print(f"not registered: {pending}")
     if outcome.hooks_changed:

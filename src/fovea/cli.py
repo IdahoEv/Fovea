@@ -38,6 +38,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "uninstall": ("install", "handle_uninstall"),
     "start": ("start", "handle_start"),
     "discuss": ("start", "handle_discuss"),
+    "iterate": ("iterate", "handle"),
     "promote": ("promote", "handle"),
     "state-dir": ("state_dir", "handle"),
     "open-pr": ("open_pr", "handle"),

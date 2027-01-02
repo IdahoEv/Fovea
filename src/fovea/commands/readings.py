@@ -133,3 +133,17 @@ def pulled_for(sessions: Iterable[Mapping[str, Any]], ids: Collection[str]) -> d
     run = _budgeted()
     found = {str(s.get("id")): pulled(s, run) for s in sessions if s.get("id") in ids}
     return {sid: reading for sid, reading in found.items() if reading is not None}
+
+
+def with_names(sessions: Iterable[Mapping[str, Any]], found: Mapping[str, Reading]) -> dict[str, Reading]:
+    """`found` plus the session names of Codex and OpenCode sessions that have no goal to be called by."""
+    named = dict(found)
+    unnamed = [s for s in sessions if not s.get("goal") and s.get("native_id")]
+    for tool, read in ((codex.TOOL, codex_usage.thread_names), (opencode.TOOL, opencode_usage.titles)):
+        ids = {str(s.get("native_id")): str(s.get("id")) for s in unnamed if s.get("tool") == tool}
+        if not ids:
+            continue
+        for native_id, name in read(ids).items():
+            sid = ids[native_id]
+            named[sid] = {**named.get(sid, {}), "session_name": name}
+    return named

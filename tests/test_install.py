@@ -23,13 +23,13 @@ from fovea.install import assets, shims
 ROOT = assets.clone_root()
 
 CODEX_COMMANDS = {
-    "governor", "pick", "groom", "remind", "walkthrough", "handoff", "start", "implement", "discuss", "talk",
+    "governor", "pick", "groom", "remind", "walkthrough", "handoff", "start", "implement", "discuss", "talk", "iterate",
     "review-cycle", "review-round", "local-review-cycle", "local-review-round",
     "github-review-cycle", "github-review-round", "open-pr", "github-review-comments",
     "merge", "sync", "finalize", "land",
 }
 AGY_COMMANDS = {
-    "governor", "pick", "groom", "remind", "walkthrough", "handoff", "start", "implement", "discuss", "talk",
+    "governor", "pick", "groom", "remind", "walkthrough", "handoff", "start", "implement", "discuss", "talk", "iterate",
     "review-cycle", "review-round", "local-review-cycle", "local-review-round",
     "github-review-cycle", "github-review-round", "open-pr", "github-review-comments",
     "merge", "sync", "finalize", "land",
@@ -96,7 +96,7 @@ def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], c
     assert rc == 0, out
     wrappers = sorted(p.stem for p in (dirs["oc"] / "commands").glob("*.md"))
     assert wrappers == sorted(assets.M1A_OPENCODE_COMMANDS)
-    assert len(wrappers) == 22
+    assert len(wrappers) == 23
     start = (dirs["oc"] / "commands" / "start.md").read_text(encoding="utf-8")
     assert f"{ROOT}/skills/start/SKILL.md" in start and f"{ROOT}/assets/prompts/backends/opencode.md" in start
     assert "Arguments: $ARGUMENTS" in start
@@ -1419,6 +1419,20 @@ def test_a_users_codex_statusline_is_reported_and_kept(
     original = '[tui]\nstatus_line_provider = "default"\n'
     config.write_text(original, encoding="utf-8")
     rc, out = install(capsys, dirs, "--yes")
-    assert rc == 0 and "Codex statusline not set" in out
+    assert rc == 0 and "Codex setting not applied" in out
     assert "ui.herdr.codex-statusline: both" in out
     assert "mcp_servers.fovea" not in config.read_text(encoding="utf-8")
+
+
+def test_install_adds_the_thread_id_to_the_codex_title_and_uninstall_restores_it(
+    dirs: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = dirs["codex"] / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    original = '[tui]\nstatus_line_provider = "default"\nterminal_title = ["git-branch"]\n'
+    config.write_text(original, encoding="utf-8")
+    rc, out = install(capsys, dirs, "--yes")
+    assert rc == 0, out
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["tui"]["terminal_title"] == ["git-branch", "thread-id"]
+    assert run(capsys, "uninstall")[0] == 0
+    assert config.read_text(encoding="utf-8") == original

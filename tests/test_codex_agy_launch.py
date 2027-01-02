@@ -12,6 +12,7 @@ from fovea.adapters import exec as ex
 from fovea.adapters.launcher import agy as agy_launcher
 from fovea.adapters.launcher import codex as codex_launcher
 from fovea.adapters.launcher import display as display_target
+from fovea.adapters.ui import herdr
 from fovea.commands import launch
 from fovea.contracts import (
     DISPLAY_HERDR,
@@ -19,6 +20,7 @@ from fovea.contracts import (
     DISPLAY_TERMINAL,
     AgentSessionFacts,
     DisplayResult,
+    LaunchResult,
     LaunchSpec,
     TerminalFacts,
 )
@@ -42,6 +44,22 @@ def test_target_for_codex_and_agy_prefers_herdr_then_terminal_then_none() -> Non
         assert display_target.target_for(tool, env={}, platform="linux") == DISPLAY_NONE
         assert display_target.target_for(f"{tool}-herdr", env={}, platform="linux") == DISPLAY_HERDR
         assert display_target.target_for(f"{tool}-terminal", env={}, platform="darwin") == DISPLAY_TERMINAL
+
+
+def test_a_codex_caller_without_a_terminal_id_uses_a_running_herdr() -> None:
+    daemon = {"CODEX_THREAD_ID": "abc"}
+    for tool in ("codex", "agy"):
+        assert display_target.target_for(tool, env=daemon, platform="linux", herdr_running=lambda: True) == DISPLAY_HERDR
+        assert display_target.target_for(tool, env=daemon, platform="linux", herdr_running=lambda: False) == DISPLAY_NONE
+        assert display_target.target_for(tool, env={}, platform="linux", herdr_running=lambda: True) == DISPLAY_NONE
+
+
+@pytest.mark.parametrize("term_program", ["Apple_Terminal", "iTerm.app"])
+def test_a_codex_caller_prefers_a_running_herdr_over_a_macos_terminal(term_program: str) -> None:
+    daemon = {"CODEX_THREAD_ID": "abc", "TERM_PROGRAM": term_program}
+    for tool in ("codex", "agy"):
+        assert display_target.target_for(tool, env=daemon, platform="darwin", herdr_running=lambda: True) == DISPLAY_HERDR
+        assert display_target.target_for(tool, env=daemon, platform="darwin", herdr_running=lambda: False) == DISPLAY_TERMINAL
 
 
 def test_codex_and_agy_argv_and_message(tmp_path: Path) -> None:
@@ -161,6 +179,7 @@ def test_jump_codex_reasons_and_resume_join() -> None:
 
     daemon = jump.resolve(session, None, resume=resume, running="running", shared=True)
     assert "shared daemon mode" in daemon.reason
+    assert "fovea install" in daemon.reason
 
     term = TerminalFacts(terminal="t7", tool="codex", pid=99, argv=("codex", "resume", "abc"))
     found = join.join([session], {"codex-abc": "running"}, [term], core_id="c1", evidence={})
@@ -194,6 +213,48 @@ def test_panel_local_target_reports_codex_shared_daemon(monkeypatch: pytest.Monk
     target = panel_cmd._local_target("codex-shared")
     assert target is not None
     assert "shared daemon mode" in target.reason
+
+
+def test_start_from_a_codex_daemon_session_opens_a_herdr_tab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "daemon-thread")
+    monkeypatch.setattr(herdr, "require_core_id", lambda **_kw: "core")
+    specs: list[LaunchSpec] = []
+
+    def launched(spec: LaunchSpec, _open: object) -> LaunchResult:
+        specs.append(spec)
+        return LaunchResult(tool="codex", launched=True, launcher_name="codex")
+
+    monkeypatch.setattr(launch.codex_launcher, "launch", launched)
+    kickoff = tmp_path / "kickoff.md"
+    kickoff.write_text("go", encoding="utf-8")
+
+    launch.launch_session(
+        launcher="codex", worktree=tmp_path, kickoff_path=kickoff, label="x", workstream_id="ws-1",
+        env=LifecycleEnv(state_root=tmp_path / "state"),
+    )
+
+    assert [s.display for s in specs] == [DISPLAY_HERDR]
+
+
+def test_a_codex_daemon_launch_reports_why_hc_could_not_be_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+    monkeypatch.delenv("TERM_PROGRAM", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "daemon-thread")
+    blocked = '{"error": {"message": "cannot open core lock: Read-only file system (os error 30)"}}'
+    monkeypatch.setattr(herdr, "_run", lambda *_a, **_kw: ex.CommandResult(returncode=5, stdout="", stderr=blocked))
+    kickoff = tmp_path / "kickoff.md"
+    kickoff.write_text("go", encoding="utf-8")
+
+    outcome = launch.launch_session(
+        launcher="codex", worktree=tmp_path, kickoff_path=kickoff, label="x", workstream_id="ws-1",
+        env=LifecycleEnv(state_root=tmp_path / "state"),
+    )
+
+    assert outcome.result.launched is False
+    assert "`hc server status` failed: cannot open core lock: Read-only file system" in outcome.result.message
 
 
 def test_shell_cd_command_quotes_spaces_and_metacharacters() -> None:

@@ -23,7 +23,7 @@ REGISTRY: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" /
 FEATURES: dict[str, dict[str, Any]] = yaml.safe_load((ROOT / "assets" / "data" / "features.yaml").read_text())
 
 M1A_BASIC = {
-    "governor", "pick", "groom", "start", "implement", "discuss", "talk",
+    "governor", "pick", "groom", "start", "implement", "discuss", "talk", "iterate",
     "review-cycle", "review-round", "local-review-cycle", "local-review-round",
     "github-review-cycle", "github-review-round", "open-pr", "github-review-comments",
     "sync", "merge", "finalize", "land", "remind", "walkthrough", "handoff",

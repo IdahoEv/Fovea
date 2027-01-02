@@ -106,6 +106,8 @@ def on_session_start(facts: AgentSessionFacts, env: LifecycleEnv) -> str:
         result = session_lc.start_fork(facts, env=env)
     elif entry == "resume":
         result = session_lc.start(facts, env=env)
+        if session_lc.is_unrecorded(result.record):
+            return _context_output("SessionStart", result.record, [])
         rec = session_lc.reconcile(result.record["id"], env=env, clear_attention=False, activity="idle")
         return _context_output("SessionStart", rec.record, rec.messages[1:])
     elif entry == "compact":
@@ -166,6 +168,8 @@ def dispatch(
         session_lc.end(sid, reason=claude.end_reason(facts.end_reason), env=env)
         return ""
     record = _ensure(facts, env)
+    if session_lc.is_unrecorded(record):
+        return _title_output(event, sid, tool, facts.cwd)
     if event == "permission-request":
         _permission(record, payload, env)
     elif event == "notification":
@@ -201,7 +205,11 @@ def dispatch_agy(event_name: str, payload: Mapping[str, Any], env: LifecycleEnv,
     if parent:
         _declare_subagent(facts, parent, env)
     if event:
-        session_lc.start_from_pending(facts, env=env)
+        # Only the start may found a record: agy's print-mode signal lives in the SessionStart
+        # payload alone, so a later event cannot tell a denied print run from an interactive one.
+        result = session_lc.start_from_pending(facts, env=env, create=event == "session-start")
+        if event != "session-start" and session_lc.is_unrecorded(result.record):
+            return "{}"
     if event == "user-prompt-submit":
         session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
         if not parent:
