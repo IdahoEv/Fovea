@@ -15,6 +15,7 @@ from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
 from fovea.contracts import AgentSessionFacts, PrFacts
 from fovea.lifecycle import attention
+from fovea.lifecycle import park as park_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -611,3 +612,13 @@ def test_a_failed_cleanup_of_the_saved_copy_does_not_undo_a_finished_drop(
         f"dropped: {ws['id']}" in captured.out and "could not remove the saved copy" in captured.err
     )
     assert query.read_index(ws["id"]) is None
+
+
+def test_a_parked_workstream_drops(
+    ws: dict[str, Any], world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wt = wt_of(ws)
+    park_lc.park(wt, env=ENV)
+    answer(monkeypatch, "y")
+    assert drop(ws) == 0, capsys.readouterr().out
+    assert not wt.exists()

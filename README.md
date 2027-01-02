@@ -165,6 +165,15 @@ A value an agent does not expose shows as `NA` or is left out. The footer also s
 | Antigravity | Nothing without the setting above. No effort when neither the payload nor the model name gives one. |
 | Claude Code | `last` and `turn` are left out until the transcript records them. |
 
+### Parking a workstream
+
+`fovea park <id> [--reason <text>] [--until '#N']` sets a workstream aside; `fovea unpark <id>` brings it back. In the panel, press `p` in list mode or use the row's button.
+
+- Parked workstreams sit in a `Parked (N)` group at the bottom; `fovea list --parked` expands it.
+- Sessions keep running, and their alerts and ready-to-merge are muted.
+- Your prompt in a linked session unparks it. Agent activity doesn't. OpenCode has no prompt hook, so a prompt there leaves it parked.
+- `--until` takes a GitHub issue in the same repository. When it closes, the next refresh unparks the workstream and raises `blocker-closed`.
+
 ### Reading `fovea list`
 
 Each row is a workstream (`≋`), a standalone session with no workstream (`◇`), a helper session under its workstream (`↳`), an unrecorded worktree (`○`), or an unreachable host (`?`). The default `list_row` columns are `id`, `ticket`, `tags`, `status`, `memory`, `goal`, and last output; customize them with `ui.templates.list_row` in your config. `fovea list --header` prints a column header row aligned with the rows; the header's kind-glyph column is blank.

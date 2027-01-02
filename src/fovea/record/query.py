@@ -270,6 +270,10 @@ def read_cache_pr(owner: str, repo: str, number: int, root: Path | None = None) 
     return _read_optional(paths.cache_pr_path(owner, repo, number, root))
 
 
+def read_cache_issue(owner: str, repo: str, number: int, root: Path | None = None) -> dict[str, Any] | None:
+    return _read_optional(paths.cache_issue_path(owner, repo, number, root))
+
+
 @dataclass(frozen=True)
 class WorkstreamEntry:
     id: str

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,12 +14,14 @@ from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve, resolve_all
 from fovea.ui import tags as tag_rules
 from fovea.ui.names import format_text
+from fovea.ui.parked import Park, park_of
 from fovea.ui.row_names import session_name, workstream_key, workstream_label, workstream_name
 
 GLYPHS = {"workstream": "≋", "standalone": "◇", "helper": "↳", "worktree": "○", "host": "?"}
 URGENT_CAUSES = ("permission", "question")
 STATUS_GROUPS = {"waiting": 5, "working": 6, "idle": 7}
 LATE_GROUP = 8
+PARKED_GROUP = LATE_GROUP + 1
 
 RUNNING = "running"
 UNKNOWN = "unknown"
@@ -112,6 +114,9 @@ class Row:
     revision: str = ""
     main_checkout: bool = False
     shortcut_tickets: bool = False
+    parked: bool = False
+    park_reason: str = ""
+    park_until: str = ""
 
     @property
     def host_display(self) -> str:
@@ -578,11 +583,16 @@ def workstream_row(
     usage = usage_fields(lead_reading, now)
     values = resolve_all(ctx) if ctx is not None and entry.status == "ok" else {}
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
+    park = park_of(record) if entry.status == "ok" else Park()
+    if park.parked:
+        alerts, readiness = [], Readiness(False)
     ready = readiness.ready
     done = bool(entry.cleanup) or (entry.status == "ok" and tag_rules.is_done(record))
     group, since = urgency_group(alerts, ready, status)
     if entry.status != "ok" or done:
         group = LATE_GROUP if not alerts else group
+    if park.parked:
+        group, since = PARKED_GROUP, ""
     if entry.cleanup:
         row_tags = (["!"] if alerts else []) + ["CLEANUP"]
     elif record:
@@ -605,6 +615,8 @@ def workstream_row(
         )
         for h in sorted(helpers, key=lambda s: str(s.get("id", "")))
     )
+    if park.parked:
+        helper_rows = tuple(_muted(h) for h in helper_rows)
     return Row(
         kind="workstream",
         glyph=GLYPHS["workstream"],
@@ -637,8 +649,15 @@ def workstream_row(
         revision=record_revision(record) if record else "",
         main_checkout=_main_checkout(entry.path, entry.common_dir),
         shortcut_tickets=shortcut_tickets,
+        parked=park.parked,
+        park_reason=park.reason,
+        park_until=park.until,
         **usage,
     )
+
+
+def _muted(row: Row) -> Row:
+    return replace(row, alerts=(), tags=tuple(t for t in row.tags if t != "!"), parked=True)
 
 
 def _goal(record: Mapping[str, Any]) -> str:

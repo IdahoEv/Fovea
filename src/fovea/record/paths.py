@@ -155,6 +155,11 @@ def cache_pr_path(owner: str, repo: str, number: int, root: Path | None = None) 
     return (root or state_root()) / "cache" / "prs" / name
 
 
+def cache_issue_path(owner: str, repo: str, number: int, root: Path | None = None) -> Path:
+    name = f"{_component(owner, 'owner')}__{_component(repo, 'repo')}__{number}.json"
+    return (root or state_root()) / "cache" / "issues" / name
+
+
 def sweep_marker_path(root: Path | None = None) -> Path:
     return (root or state_root()) / "cache" / "sweep.json"
 

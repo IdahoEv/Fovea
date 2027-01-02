@@ -117,7 +117,8 @@ export function entryRows(view, t, entry, depth, path) {
         ? [button(t, `un-${id}`, "unhide", (cx) => view.unhide(entry, cx))]
         : [],
     )
-    // The sidebar has no room for these; list mode's `i` and `x` do the same.
+    // The sidebar has no room for these; list mode's `p`, `i` and `x` do the same.
+    .children(!view.bare && entry.park_id ? [button(t, `p-${id}`, entry.parked ? "unpark" : "park", (cx) => view.park(entry, cx))] : [])
     .children(!view.bare && entry.detail_id ? [button(t, `d-${id}`, "ⓘ", (cx) => view.show(entry, cx))] : [])
     .children(!view.bare && entry.remove_id ? [removeButton(t, `rm-${id}`, (cx) => view.openRemove(entry, cx))] : []);
   const detail = entry.detail ?? "";

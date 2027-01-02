@@ -13,7 +13,7 @@ from typing import Any, TextIO
 from fovea.adapters.agent import agy, claude, codex, detect
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.contracts import AgentSessionFacts
-from fovea.lifecycle import attention, projects, review_runners, subagent
+from fovea.lifecycle import attention, park, projects, review_runners, subagent
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv, build_env
 from fovea.lifecycle.session_title import current_title
@@ -184,8 +184,9 @@ def dispatch(
     elif event == "user-prompt-submit":
         if tool == claude.TOOL:
             _adopt_parked(facts, env, os_env)
-        session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
+        result = session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
         if not parent:
+            park.user_prompted(result.record, str(payload.get("prompt") or ""), env=env)
             _capture(facts, env, os_env)
     elif event == "post-tool-use":
         if payload.get("tool_name") in ("AskUserQuestion", "ExitPlanMode"):
@@ -211,8 +212,9 @@ def dispatch_agy(event_name: str, payload: Mapping[str, Any], env: LifecycleEnv,
         if event != "session-start" and session_lc.is_unrecorded(result.record):
             return "{}"
     if event == "user-prompt-submit":
-        session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
+        prompted = session_lc.reconcile(sid, env=env, clear_attention=True, activity="working")
         if not parent:
+            park.user_prompted(prompted.record, "", env=env)
             _capture(facts, env, os_env)
     elif event == "stop":
         session_lc.set_activity(sid, "idle", env=env)

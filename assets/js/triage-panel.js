@@ -18,12 +18,19 @@ function groupTitle(entry, group) {
   return value || `(no ${group})`;
 }
 
+export const PARKED_KEY = "section:parked";
+
 // Mirrors `fovea panel --group-by --project --host`, so a click needs no new read.
 export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
   const matches = (entry) => (!project || entry.project === project) && (!host || entry.host === host);
   const groups = new Map();
   const stale = [];
+  const parked = [];
   for (const entry of data.sections.flatMap((section) => section.entries).filter(matches)) {
+    if (entry.parked && !entry.stale) {
+      parked.push(entry);
+      continue;
+    }
     if (entry.stale) {
       stale.push(entry);
       continue;
@@ -33,7 +40,9 @@ export function sectionsOf(data, { group = "", project = "", host = "" } = {}) {
     groups.get(title).push(entry);
   }
   const sections = [...groups].map(([title, entries]) => ({ title, stale: false, entries }));
-  return stale.length ? [...sections, { title: "Stale", stale: true, entries: stale }] : sections;
+  if (stale.length) sections.push({ title: "Stale", stale: true, entries: stale });
+  if (parked.length) sections.push({ title: "Parked", stale: false, parked: true, entries: parked });
+  return sections;
 }
 
 export const shownHelpers = (entry, expanded) =>
@@ -47,7 +56,13 @@ export function visibleRows(sections, expanded) {
     rows.push({ entry, child: child++ });
     shownHelpers(entry, expanded).forEach(add);
   };
-  for (const { title, entries } of sections) {
+  for (const { title, entries, parked } of sections) {
+    if (parked) {
+      // The closed section's title is itself a row, so the keyboard can reach and open it.
+      rows.push({ entry: { key: PARKED_KEY, section: true }, child: child++ });
+      if (expanded.has(PARKED_KEY)) entries.forEach(add);
+      continue;
+    }
     if (title) child++;
     entries.forEach(add);
   }
@@ -342,6 +357,23 @@ export class TriagePanel {
       output: split(String(result.stdout ?? "")),
       lines: lines.length ? lines : [`fovea remove failed (${result.code})`],
     };
+  }
+
+  async togglePark(entry) {
+    const action = entry.parked ? "unpark" : "park";
+    let result;
+    try {
+      result = await this.run([action, entry.park_id, "--host", entry.host]);
+    } catch (e) {
+      result = { code: 1, stdout: "", stderr: String(e.message ?? e) };
+    }
+    if (result.code !== 0) {
+      const lines = String(result.stderr || result.stdout || `fovea ${action} failed`).trim().split("\n");
+      this.notice = { title: entry.name, lines };
+      return false;
+    }
+    await this.reload();
+    return true;
   }
 
   async unhide(entry) {
