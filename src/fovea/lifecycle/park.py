@@ -31,6 +31,16 @@ def park(
         return rec
 
     record_write.update_workstream(worktree, mutate, root=env.state_root, now=now)
+    # Parking again answers the alert; left open, it would return on unpark.
+    _clear_blocker_alert(worktree, env=env, cleared_by="command", resolution="unknown")
+
+
+def _clear_blocker_alert(worktree: str | Path, *, env: LifecycleEnv, cleared_by: str, resolution: str) -> None:
+    others = (c for c in attention.WORKSTREAM_CAUSES if c != BLOCKER_CAUSE)
+    attention.clear_workstream(
+        worktree, cleared_by=cleared_by, resolution=resolution, env=env,
+        keep=(*attention.DERIVED_CAUSES, *others),
+    )
 
 
 def unpark(worktree: str | Path, *, env: LifecycleEnv) -> bool:
@@ -58,8 +68,4 @@ def user_prompted(session: Record, prompt: str, *, env: LifecycleEnv) -> None:
     if read is None or read.record.get("id") != ws_id:
         return
     unpark(index["path"], env=env)
-    if any(e.get("cause") == BLOCKER_CAUSE for e in attention.open_entries(read.record)):
-        attention.clear_workstream(
-            index["path"], cleared_by="reply", resolution="answered", env=env,
-            keep=(*attention.DERIVED_CAUSES, *(c for c in attention.WORKSTREAM_CAUSES if c != BLOCKER_CAUSE)),
-        )
+    _clear_blocker_alert(index["path"], env=env, cleared_by="reply", resolution="answered")

@@ -197,6 +197,19 @@ def test_a_closed_blocker_unparks_and_needs_you(
     assert alert["cause"] == "blocker-closed" and "#240" in alert["request"]
 
 
+def test_parking_again_answers_a_closed_blockers_alert(
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    park_lc.park(worktree, until=until("240"), env=ENV)
+    monkeypatch.setattr("fovea.adapters.tracker.github.fetch", issue("closed"))
+    blockers.check(query.load_host(), now=NOW)
+
+    park_lc.park(worktree, env=ENV)
+    park_lc.unpark(worktree, env=ENV)
+
+    assert attention.open_entries(record_of(worktree)) == []
+
+
 def test_a_blocker_is_read_at_most_once_a_minute(
     ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
