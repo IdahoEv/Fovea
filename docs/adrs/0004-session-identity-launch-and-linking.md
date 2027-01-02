@@ -26,11 +26,19 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 
 | `launch.launcher` / `--launcher` | Display target |
 |---|---|
-| `codex`, `agy` | Auto: `herdr` tab (`herdr-app do tab.new`) when `HC_TERMINAL_ID` is set, else a `herdr` tab when the caller is Codex (`CODEX_THREAD_ID`, as in shared daemon mode) and `hc server status` answers, else a Terminal.app tab on macOS `Apple_Terminal` / `iTerm.app`, else `DISPLAY_NONE` (`launched=no` with manual instructions). |
-| `codex-herdr`, `agy-herdr` | Explicit `herdr-app do tab.new` tab. |
+| `codex`, `agy` | Auto: with no herdr app window and `hc server status` answering, a [core terminal](#herdr-core-terminals), whether or not the caller is in herdr. Otherwise a Terminal.app tab on macOS `Apple_Terminal` / `iTerm.app` for a caller outside herdr, a `herdr` tab (`herdr-app do tab.new`) when the window is open or `HC_TERMINAL_ID` is set, else `DISPLAY_NONE` (`launched=no` with manual instructions). |
+| `codex-herdr`, `agy-herdr` | `herdr-app do tab.new` tab; a core terminal when there is no window and `hc` answers. |
 | `codex-terminal`, `agy-terminal` | Explicit Terminal.app tab. |
 
 Both herdr and Terminal.app targets run a self-deleting `/bin/sh` script that unsets `CALLER_VARS`, exports `TAB_ENV_KEYS` (including `CODEX_HOME`), changes into the worktree, and `exec`s the agent. Outside herdr, nothing requires `hc` or `herdr-app`. On a failed launch, the script is deleted and `discard_pending_launch` cleans up `fovea-pending-launch.json`. Codex launches with `--no-daemon` so hooks and tools stay inside the spawned terminal with a per-thread PID.
+
+### herdr-core terminals
+
+A "window" is a local app that answers `herdr-app ls`. Without one, `adapters/launcher/herdr_core.py` runs the same launch script with `hc run --bg --no-parent --no-notify`, so the session outlives the launcher, and prints `hc attach <address>`. The name is the session label in `hc`'s alphabet plus part of the launch ID; `fovea.workstream` labels the workstream.
+
+Phone apps show only what is in the core's shared `herdr-app` document; a `herdr.space` label alone is not enough. `herdr_layout.py` therefore writes the tab itself over `hc connect` (`doc.get` / `doc.set`, retried on a version conflict), in the space named `Fovea <project>`, else the space on the checkout or bare-layout project folder, else a new `Fovea <project>` space. A failed write leaves the session running and says it is not shown. The document's shape is herdr's and undocumented.
+
+A failed launch kills and removes the terminal, drops its tab and discards the pending launch.
 
 ### OpenCode display targets
 
@@ -38,7 +46,7 @@ The agent adapter builds the launch command; a display target runs it. `adapters
 
 | `launch.launcher` / `--launcher` | Display target |
 |---|---|
-| `opencode` | Auto: a Terminal.app tab when `TERM_PROGRAM` is `Apple_Terminal` or `iTerm.app`, otherwise headless. Once herdr and tmux targets exist, detection of `HC_TERMINAL_ID` and `TMUX` precedes this plain-terminal fallback. |
+| `opencode` | Auto: a herdr tab when the app window is open; else a core terminal when `hc` answers; else a Terminal.app tab when `TERM_PROGRAM` is `Apple_Terminal` or `iTerm.app`, otherwise headless. Herdr targets run the TUI and, like Terminal.app, wait for the session to appear. |
 | `opencode-terminal` | Explicit tab in Terminal.app, the one macOS terminal with a stable AppleScript tab API; the tab always opens there whatever terminal called Fovea. Failure to open the tab, or a tab whose session never appears, is a failed launch. |
 | `opencode-headless` | Explicit detached `opencode run`, with the launch log; this remains the CI and e2e target. |
 

@@ -168,5 +168,7 @@ def handle(args: argparse.Namespace) -> int:
             return runtime.fail(f"{why}\nThis session is no longer lead; {_USE_TAKEOVER}")
         return runtime.fail(f"{why}\nYou are still lead. Retry: fovea handoff {args.agent} ...")
     print(f"handed off to {new_lead}; {caller_id} is ended (replaced)")
+    if outcome.result.terminal:
+        print(outcome.result.message)
     print("Stop working in this session. If resumed, it is a helper.")
     return 0

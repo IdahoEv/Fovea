@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import secrets
 import shlex
 import time
@@ -13,9 +14,17 @@ from fovea.adapters.launcher import agy as agy_launcher
 from fovea.adapters.launcher import claude as claude_launcher
 from fovea.adapters.launcher import codex as codex_launcher
 from fovea.adapters.launcher import display as display_target
+from fovea.adapters.launcher import herdr_core
 from fovea.adapters.launcher import opencode as opencode_launcher
 from fovea.adapters.ui import herdr
-from fovea.contracts import DISPLAY_TERMINAL, AgentSessionFacts, LaunchResult, LaunchSpec
+from fovea.adapters.worktree import git
+from fovea.contracts import (
+    DISPLAY_CORE,
+    INTERACTIVE_DISPLAYS,
+    AgentSessionFacts,
+    LaunchResult,
+    LaunchSpec,
+)
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
@@ -86,16 +95,17 @@ def _drop_artifacts(result: LaunchResult) -> None:
 
 
 def _confirmed(spec: LaunchSpec, result: LaunchResult) -> LaunchResult:
-    if spec.display != DISPLAY_TERMINAL or not result.launched or not result.native_id:
+    if spec.display not in INTERACTIVE_DISPLAYS or not result.launched or not result.native_id:
         _drop_artifacts(result)
         return result
     if _session_visible(Path(spec.worktree), result.native_id):
         return result
     _drop_artifacts(result)
+    where = "herdr terminal started" if result.terminal else "terminal tab opened"
     return replace(
         result,
         launched=False,
-        message="the terminal tab opened but the session did not start; rerun the open= command",
+        message=f"the {where} but the session did not start; rerun the open= command",
     )
 
 
@@ -106,6 +116,20 @@ def _herdr_answers(errors: list[str]) -> bool:
         errors.append(str(exc))
         return False
     return True
+
+
+def _with_space(spec: LaunchSpec) -> LaunchSpec:
+    """The herdr space a core terminal belongs in: the project's own, or its main checkout's."""
+    try:
+        main = git.main_worktree(spec.worktree)
+        project = git.repo_slug(main).rsplit("/", 1)[-1]
+    except git.GitError:
+        main, project = spec.worktree, ""
+    # In a bare-repository layout, apps open the project folder that holds the checkouts.
+    parent = Path(main).parent
+    bare = [str(parent)] if (parent / ".git").is_dir() or (parent / ".bare").is_dir() else []
+    folders = tuple(dict.fromkeys((main, *bare, spec.worktree)))
+    return replace(spec, space_name=f"Fovea {project or Path(main).name}", space_folders=folders)
 
 
 def launch_session(
@@ -165,9 +189,13 @@ def launch_session(
         launch_id=launch_id,
         native_id=native_id,
         log_path=log_path,
-        display=display_target.target_for(launcher, herdr_running=lambda: _herdr_answers(hc_errors)),
+        display=display_target.target_for(
+            launcher, herdr_running=lambda: _herdr_answers(hc_errors), window_open=herdr_core.window_open
+        ),
         fovea_command=fovea_command,
     )
+    if spec.display == DISPLAY_CORE:
+        spec = _with_space(spec)
     if tool == "claude":
         result = claude_launcher.launch(spec)
     elif tool == codex_launcher.TOOL:
@@ -188,8 +216,10 @@ def launch_session(
             confirmed = replace(result, launched=True, message="session linked itself before confirmation timed out")
             return LaunchOutcome(confirmed, linked_rec["id"], True)
     if not result.launched:
+        if result.terminal:
+            herdr_core.close(result.terminal)
         # The text of the failure is what tells a sandboxed caller to rerun outside its sandbox.
-        if hc_errors:
+        if hc_errors and os.environ.get("CODEX_THREAD_ID", "").strip():
             result = replace(result, message=f"{result.message}\n`hc server status` failed: {hc_errors[0]}")
         session_lc.discard_pending_launch(worktree, tool=tool, env=env)
         return LaunchOutcome(result)

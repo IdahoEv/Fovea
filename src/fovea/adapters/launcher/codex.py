@@ -41,4 +41,5 @@ def launch(spec: LaunchSpec, open_display: DisplayOpener) -> LaunchResult:
         pid=shown.pid,
         message=shown.message,
         artifacts=shown.artifacts,
+        terminal=shown.terminal,
     )
