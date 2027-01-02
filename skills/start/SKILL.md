@@ -34,7 +34,7 @@ Read each ticket back (tracker module: "Fetch a ticket"). If it is not in progre
 
 ### 4. Report
 
-One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). When `launcher=none`, give the single `manual=` line (`fovea takeover --here --kickoff`) so the hand-started session links as lead and loads the kickoff in one step. When `fovea start` printed `open=`, give that command: it is how the owner reaches a session that has no terminal. Do not move into the new worktree yourself; the launched session does the work.
+One line per group: ticket(s), worktree, branch, workstream ID, session ID or how to start it (`launched=no`: give the worktree and kickoff paths and say which agent to start there). When `launcher=none`, give the single `manual=` line (`fovea takeover --here --kickoff`) so the hand-started session links as lead and loads the kickoff in one step. When `fovea start` printed an `hc attach` command, give it, with any `not shown in the herdr app:` line, and leave out `open=`. Otherwise, when it printed `open=`, give that command: it is how the owner reaches a session that has no terminal. Do not move into the new worktree yourself; the launched session does the work.
 
 ## Failures
 

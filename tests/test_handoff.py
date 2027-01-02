@@ -279,6 +279,22 @@ def test_a_handoff_whose_waiter_died_cannot_be_claimed(
     assert (session(lead)["state"], session(lead)["role"]) == ("open", "lead")
 
 
+def test_handoff_to_a_herdr_terminal_prints_how_to_attach(
+    lead: str, worktree: Path, summary: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def launch(spec: object) -> LaunchResult:
+        handoff_lc.accept(start_launched(worktree), env=LifecycleEnv())
+        return LaunchResult(
+            tool="claude", launched=True, launcher_name="bg", message="attach with: hc attach t5", terminal="t5"
+        )
+
+    monkeypatch.setattr("fovea.adapters.launcher.claude.launch", launch)
+    assert run(worktree, summary) == 0
+    out = capsys.readouterr().out
+    assert out.index("handed off to claude-new") < out.index("hc attach t5")
+
+
 @pytest.mark.parametrize("agent", ["codex", "opencode"])
 def test_a_launched_session_accepts_from_its_kickoff(
     lead: str, worktree: Path, summary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

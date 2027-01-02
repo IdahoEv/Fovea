@@ -37,6 +37,6 @@ fovea handoff <agent> --summary-file <file> --session <id>
 It waits up to 3 minutes for the new session, so allow at least 4 minutes before the
 command is cut off.
 
-- **0** — the new session is lead. Relay the printed line and do no more work here.
+- **0** — the new session is lead. Relay what it printed, including any `hc attach` command, and do no more work here.
 - **1** — relay the error. This session keeps the lead unless the error says it is not the
   lead. Do not retry or run `fovea takeover` without asking.

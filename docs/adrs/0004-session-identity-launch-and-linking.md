@@ -26,7 +26,7 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 
 | `launch.launcher` / `--launcher` | Display target |
 |---|---|
-| `codex`, `agy` | Auto: with no herdr app window and `hc server status` answering, a [core terminal](#herdr-core-terminals), whether or not the caller is in herdr. Otherwise a Terminal.app tab on macOS `Apple_Terminal` / `iTerm.app` for a caller outside herdr, a `herdr` tab (`herdr-app do tab.new`) when the window is open or `HC_TERMINAL_ID` is set, else `DISPLAY_NONE` (`launched=no` with manual instructions). |
+| `codex`, `agy` | Auto: with no herdr app window and `hc server status` answering, a [core terminal](#herdr-core-terminals), whether or not the caller is in herdr. Otherwise a `herdr` tab (`herdr-app do tab.new`) when `HC_TERMINAL_ID` is set or the caller is Codex (`CODEX_THREAD_ID`, as in shared daemon mode) and `hc server status` answers, else a Terminal.app tab on macOS `Apple_Terminal` / `iTerm.app`, else a `herdr` tab when the window is open, else `DISPLAY_NONE` (`launched=no` with manual instructions). |
 | `codex-herdr`, `agy-herdr` | `herdr-app do tab.new` tab; a core terminal when there is no window and `hc` answers. |
 | `codex-terminal`, `agy-terminal` | Explicit Terminal.app tab. |
 
