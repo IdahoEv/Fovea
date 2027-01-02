@@ -68,8 +68,12 @@ def _jump(args: argparse.Namespace) -> int:
     if isinstance(found, str):
         return runtime.fail(found)
     target = found.target
-    if resume_command.plan_of(found).kind in (resume.RUN, resume.CONFIRM, resume.REMOTE):
+    plan = resume_command.plan_of(found)
+    if plan.kind in (resume.RUN, resume.CONFIRM, resume.REMOTE):
         target = replace(target, resumable="yes")
+    elif plan.kind == resume.REFUSE:
+        # The panel opens any `argv` it is given, so a refused target carries none.
+        target = replace(target, reason=plan.reason, argv=(), folder="")
     if args.json:
         print(json.dumps(target.to_dict()))
     elif target.terminal:

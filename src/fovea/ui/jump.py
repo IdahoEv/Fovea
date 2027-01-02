@@ -108,7 +108,8 @@ def resolve(
     if job:
         command, warning = f"claude attach {shlex.quote(job)}", ""
     else:
-        command = resume(str(session.get("tool", "")), str(session.get("native_id", "")))
+        # Resuming a removed ID would create the session again.
+        command = "" if running == "removed" else resume(str(session.get("tool", "")), str(session.get("native_id", "")))
         warning = SECOND_COPY if command and (stale or not _ended(session, running)) else ""
         # Agents find a session to resume from the folder it ran in.
         if command and cwd:

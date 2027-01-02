@@ -95,7 +95,9 @@ def _on_host(plan: resume.Plan, found: jump_targets.Found) -> int:
     try:
         address = herdr.run_on(found.machine, argv)
     except herdr.HerdrError as exc:
-        _say(f"resume failed: {exc}", _by_hand(plan))
+        # `hc run` can time out or answer unreadably after the terminal there has started.
+        maybe = f"it may have started on {found.machine}; check there first, or you may open a second copy"
+        _say(f"resume failed: {exc}", maybe, _by_hand(plan))
         return 1
     attach = ("hc", "attach", address)
     # The resume has started there, so running the resume command now could open a second copy.

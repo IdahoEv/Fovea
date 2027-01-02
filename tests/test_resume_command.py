@@ -221,6 +221,21 @@ def test_jump_says_whether_the_row_can_be_resumed(
     assert json.loads(capsys.readouterr().out)["resumable"] == resumable
 
 
+@pytest.mark.parametrize("tool", ["claude", "opencode"])
+def test_jump_says_why_a_row_cannot_be_resumed(
+    record: None, state_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], tool: str,
+) -> None:
+    gone = str(tmp_path / "gone")
+    edit(state_root, state="ended", tool=tool, cwd=gone)
+    monkeypatch.setattr("fovea.commands.runtime.OpenCodeProbe.running_state", lambda *a, **k: "unknown")
+
+    assert cli.main(["jump", SID, "--json"]) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert found["reason"] == f"its folder {gone} is gone"
+    assert (found["argv"], found["resumable"]) == ([], "")
+
+
 def resume_r2() -> int:
     """After a listing, which is what collects the other host's report."""
     assert cli.main(["panel"]) == 0
@@ -295,3 +310,4 @@ def test_a_host_that_cannot_open_a_terminal_says_why(
     assert resume_r2() == 1
     err = capsys.readouterr().err
     assert "spawn_failed" in err and "agy --conversation r2" in err
+    assert "may have started on tower" in err and "second copy" in err

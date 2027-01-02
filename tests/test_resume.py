@@ -59,8 +59,11 @@ def test_an_unknown_state_needs_confirmation() -> None:
     assert (found.kind, found.argv) == (resume.CONFIRM, ("claude", "--resume", "n1"))
 
 
-def test_a_removed_session_is_refused() -> None:
-    assert decide(tool="opencode", running="removed").kind == resume.REFUSE
+@pytest.mark.parametrize("machine", ["", "tower"])
+def test_a_removed_session_is_refused_with_no_command_that_would_recreate_it(machine: str) -> None:
+    found = decide(tool="opencode", running="removed", machine=machine)
+
+    assert (found.kind, found.command, found.warning) == (resume.REFUSE, "", "")
 
 
 def test_another_hosts_session_is_resumed_there() -> None:
