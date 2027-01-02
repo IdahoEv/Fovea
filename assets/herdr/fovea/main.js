@@ -31,6 +31,7 @@ export default class Triage extends View {
       focusPane: (pane) => run("pane.focus", { pane }),
       reveal: (child) => this.scroll.scroll_to_item(child),
       jump: (entry, cx) => this.jump(entry, cx),
+      resume: (entry, cx) => this.resume(entry, cx),
       show: (entry, cx) => this.show(entry, cx),
       openRemove: (entry, cx) => this.openRemove(entry, cx),
       park: (entry, cx) => this.park(entry, cx),
@@ -70,8 +71,16 @@ export default class Triage extends View {
   }
 
   jump(entry, cx) {
+    this.go(() => this.panel.jump(entry), cx);
+  }
+
+  resume(entry, cx) {
+    this.go(() => this.panel.resume(entry), cx);
+  }
+
+  go(find, cx) {
     cx.spawn(async (cx) => {
-      const target = await this.panel.jump(entry);
+      const target = await find();
       if (target === null) return;
       if (target.terminal || target.argv) {
         this.list.end();
@@ -254,13 +263,14 @@ export default class Triage extends View {
                       }),
                     ),
                 )
-                .child(TextView.html("notice-text", detailHtml(notice.lines.map((text) => ({ text })))).selectable(true)),
+                .child(TextView.html("notice-text", detailHtml(notice.lines.map((text) => ({ text })))).selectable(true))
+                .children(notice.resume ? [button(t, "resume", "resume", (cx) => this.resume(notice.resume, cx))] : []),
             ]
           : [],
       )
       .children(
         this.listing
-          ? [div().px(8).py(3).border_t_1().border_color(t.border).truncate().text_size(11).text_color(t.muted).child("X: close  I: show info  P: park")]
+          ? [div().px(8).py(3).border_t_1().border_color(t.border).truncate().text_size(11).text_color(t.muted).child("R: resume  X: close  I: show info  P: park")]
           : [],
       );
   }

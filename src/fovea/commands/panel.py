@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
-from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.ui import herdr
 from fovea.adapters.worktree import git
-from fovea.commands import collect, placement, readings, runtime, shadows, snapshot
+from fovea.commands import jump_targets, placement, readings, runtime, shadows, snapshot
+from fovea.commands import resume as resume_command
 from fovea.commands import terminals as terminal_join
 from fovea.commands.agent_locks import AgentLocks
 from fovea.commands.settings_resolver import SettingsResolver
@@ -18,9 +19,8 @@ from fovea.contracts import TerminalFacts
 from fovea.record import paths, query
 from fovea.record.query import HostState
 from fovea.record.schema import utc_now
-from fovea.settings.layers import load_context
 from fovea.settings.resolve import resolve_all
-from fovea.ui import footer, header, jump, panel, statusline, triage, view
+from fovea.ui import footer, header, panel, resume, statusline, triage, view
 
 
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -63,88 +63,13 @@ def _header() -> int:
     return 0
 
 
-def _session_of(host: HostState, ident: str) -> dict[str, Any] | None:
-    linked = [s for s in host.sessions if s.get("workstream_id") == ident]
-    return view.lead_of(linked) or next((dict(s) for s in host.sessions if s.get("id") == ident), None)
-
-
-def _local_target(ident: str) -> jump.Target | None:
-    recorded = query.load_host()
-    named = _session_of(recorded, ident)
-    if named is None:
-        return _unstaffed(recorded, ident)
-    listed = shadows.resolve(recorded, tools=(str(named.get("tool", "")),))
-    host = listed.host
-    session = _session_of(host, listed.row_of(ident)) or named
-    locks = AgentLocks(host.sessions)
-    check = _state_check(locks)
-    found = terminal_join.local_join(host.sessions, {}, check, tools=(str(session.get("tool", "")),), locks=locks)
-    joins = {j["session_id"]: j for j in found.to_dicts()}
-    shared = False
-    if session.get("tool") == "codex":
-        live = locks.codex().get(str(session.get("native_id", "")))
-        shared = bool(live and live.shared)
-    return jump.resolve(
-        session, joins.get(str(session["id"])), resume=snapshot.resume_command, running=check(session), shared=shared
-    )
-
-
-def _unstaffed(host: HostState, ident: str, *, machine: str = "", stale: str = "") -> jump.Target | None:
-    entry = next((w for w in host.workstreams if w.id == ident), None)
-    return jump.unstaffed(entry, machine=machine, stale=stale) if entry else None
-
-
-def _state_check(locks: AgentLocks) -> Callable[[Mapping[str, Any]], str]:
-    """Checking every session takes too long for one click or a footer refresh."""
-    check = runtime.running_check("", locks)
-    return lambda session: snapshot.session_state(check, dict(session))
-
-
-def _collect(machine: str, *, force: bool) -> collect.Report | None:
-    """None when no such host is configured."""
-    hosts = [h for h in collect.configured_hosts(load_context()) if h.machine == machine]
-    if not hosts:
-        return None
-    local_id = JsonlSink(paths.telemetry_dir()).host_id()
-    return collect.collect(hosts, now=utc_now(), local_host_id=local_id, force=force)
-
-
-def _recollect(cached: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """A fresh read of the owning host, or why what is cached can't be acted on."""
-    machine = str(cached.get("machine", ""))
-    report = _collect(machine, force=True)
-    if report is None:
-        return cached, f"{machine or 'that host'} is not configured"
-    if report.failed:
-        return cached, f"{machine}: {report.failed[0][1]}"
-    fresh = snapshot.cached_host(str(cached.get("host_id", ""))) or cached
-    return fresh, f"{machine}'s report is stale" if triage.is_stale(fresh, utc_now()) else ""
-
-
-def _remote_target(ident: str, cached: dict[str, Any]) -> jump.Target | None:
-    found, stale = _recollect(cached)
-    host, running = triage.host_state(found)
-    session = _session_of(host, ident)
-    if session is None:
-        return _unstaffed(host, ident, machine=str(found.get("machine", "")), stale=stale)
-    sid = str(session["id"])
-    joins = {str(j.get("session_id", "")): j for j in found.get("joins", [])}
-    return jump.resolve(
-        session, joins.get(sid), resume=snapshot.resume_command, running=running.get(sid, "unknown"),
-        machine=str(found.get("machine", "")), stale=stale,
-    )
-
-
 def _jump(args: argparse.Namespace) -> int:
-    if args.host and not snapshot.is_local_host(args.host):
-        cached = snapshot.cached_host(args.host)
-        if cached is None:
-            return runtime.fail(f"no host {args.host} has reported")
-        target = _remote_target(args.id, cached)
-    else:
-        target = _local_target(args.id)
-    if target is None:
-        return runtime.fail(f"no session {args.id}")
+    found = jump_targets.find(args.id, args.host)
+    if isinstance(found, str):
+        return runtime.fail(found)
+    target = found.target
+    if resume_command.plan_of(found).kind in (resume.RUN, resume.CONFIRM, resume.REMOTE):
+        target = replace(target, resumable="yes")
     if args.json:
         print(json.dumps(target.to_dict()))
     elif target.terminal:
@@ -222,7 +147,7 @@ def _local_joins(host: HostState, facts: TerminalFacts | None) -> list[dict[str,
     host = shadows.current(host, tools=(facts.tool,))
     locks = AgentLocks(host.sessions)
     return terminal_join.local_join(
-        host.sessions, {}, _state_check(locks), tools=(facts.tool,), locks=locks
+        host.sessions, {}, jump_targets.state_check(locks), tools=(facts.tool,), locks=locks
     ).to_dicts()
 
 
@@ -231,7 +156,7 @@ def _footer(args: argparse.Namespace) -> int:
     facts = None
     if machine:
         # No other view may be open to keep this host's report current.
-        _collect(machine, force=False)
+        jump_targets.collect_machine(machine, force=False)
         cached = max(
             (s for s in query.list_cache_hosts() if s.get("machine") == machine),
             key=lambda s: str(s.get("read_at", "")), default=None,

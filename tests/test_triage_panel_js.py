@@ -37,7 +37,7 @@ def row(session: str, *, kind: str = "standalone", agent: str = "claude", **extr
 
 
 def test_the_module_behaves() -> None:
-    node("--test", *(str(ROOT / "tests" / "js" / name) for name in ("triage-panel.test.js", "list-mode.test.js", "park.test.js")))
+    node("--test", *(str(ROOT / "tests" / "js" / name) for name in ("triage-panel.test.js", "list-mode.test.js", "park.test.js", "resume.test.js")))
 
 
 def test_it_groups_and_filters_exactly_as_the_command_does() -> None:

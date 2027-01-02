@@ -65,6 +65,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "header": ("panel", "handle"),
     "jump": ("panel", "handle"),
     "footer": ("panel", "handle"),
+    "resume": ("resume", "handle"),
 }
 
 

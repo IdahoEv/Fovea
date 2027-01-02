@@ -306,5 +306,9 @@ def stop_session(native_id: str) -> StopResult:
     return StopResult(stopped=False, detail="unsupported")
 
 
+def resume_argv(native_id: str) -> tuple[str, ...]:
+    return ("codex", "resume", native_id)
+
+
 def resume_command(native_id: str) -> str:
-    return f"codex resume {native_id}"
+    return " ".join(resume_argv(native_id))

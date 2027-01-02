@@ -139,18 +139,22 @@ def _attach_list_memory(rows: list[view.Row], memory: Mapping[str, str], local_l
     return out
 
 
+_AGENTS = {"claude": claude, "opencode": opencode, "agy": agy, "codex": codex}
+
+
+def resume_argv(tool: str, native_id: str) -> tuple[str, ...]:
+    """Empty when there is nothing to resume. An ID that reads as an option is not one."""
+    agent = _AGENTS.get(tool)
+    if agent is None or not native_id or native_id.startswith("-"):
+        return ()
+    argv: tuple[str, ...] = agent.resume_argv(native_id)
+    return argv
+
+
 def resume_command(tool: str, native_id: str) -> str:
     # Another host's records reach this, and the result is pasted into a shell.
-    native_id = shlex.quote(native_id)
-    if tool == "claude":
-        return claude.resume_command(native_id)
-    if tool == "opencode":
-        return opencode.resume_command(native_id)
-    if tool == "agy":
-        return agy.resume_command(native_id)
-    if tool == "codex":
-        return codex.resume_command(native_id)
-    return ""
+    agent = _AGENTS.get(tool)
+    return agent.resume_command(shlex.quote(native_id)) if agent else ""
 
 
 def session_state(check: session_lc.RunningCheck, session: dict[str, Any]) -> str:

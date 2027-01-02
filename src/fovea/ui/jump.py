@@ -26,6 +26,8 @@ class Target:
     folder: str = ""
     # Where `argv` runs when that is another host.
     machine: str = ""
+    # Non-empty when nothing shows the session but `fovea resume` can start it.
+    resumable: str = ""
 
     def to_dict(self) -> dict[str, str]:
         return asdict(self)

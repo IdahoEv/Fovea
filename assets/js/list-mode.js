@@ -1,8 +1,9 @@
 // Keyboard control of a Triage List, for any UI: the cursor, what each key does, and when the list
 // holds the keyboard. The UI supplies `host` with rows(), focused(), takeKeyboard(), focusPane(pane),
-// reveal(child), jump(entry, context), show(entry, context), openRemove(entry, context) and park(entry, context).
+// reveal(child), jump(entry, context), show(entry, context), openRemove(entry, context), park(entry, context) and
+// resume(entry, context).
 
-const LIST_KEYS = { up: "up", k: "up", down: "down", j: "down", enter: "open", right: "more", left: "less", escape: "leave", x: "remove", i: "detail", p: "park" };
+const LIST_KEYS = { up: "up", k: "up", down: "down", j: "down", enter: "open", right: "more", left: "less", escape: "leave", x: "remove", i: "detail", p: "park", r: "resume" };
 
 export const listAction = (keystroke) => LIST_KEYS[keystroke] ?? null;
 
@@ -95,6 +96,7 @@ export class ListMode {
     if (action === "park") {
       if (entry.park_id) this.host.park(entry, context);
     } else if (action === "open") this.host.jump(entry, context);
+    else if (action === "resume") this.host.resume(entry, context);
     else if (action === "remove") {
       if (entry.remove_id) this.host.openRemove(entry, context);
     } else if (action === "detail") {

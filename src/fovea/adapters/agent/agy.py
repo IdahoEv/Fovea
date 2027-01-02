@@ -275,5 +275,9 @@ def stop_session(native_id: str) -> StopResult:
     return StopResult(stopped=False, detail="no_stop_primitive")
 
 
+def resume_argv(native_id: str) -> tuple[str, ...]:
+    return ("agy", "--conversation", native_id)
+
+
 def resume_command(native_id: str) -> str:
-    return f"agy --conversation {native_id}"
+    return " ".join(resume_argv(native_id))

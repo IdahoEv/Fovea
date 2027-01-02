@@ -212,11 +212,20 @@ export class TriagePanel {
 
   // `{terminal}` to focus, `{argv, folder, machine?, name, space}` to open, `{}` with a notice to read, or null when a later
   // click took over.
-  async jump(entry) {
+  jump(entry) {
+    return this.reach(entry, false);
+  }
+
+  // As `jump`, but a stopped session is resumed in a new tab.
+  resume(entry) {
+    return this.reach(entry, true);
+  }
+
+  async reach(entry, resume) {
     // A remote check is slow; an earlier click must not take focus from a later one.
     const asked = ++this.jumps;
-    const note = (lines) => {
-      this.notice = { title: entry.name, lines };
+    const note = (lines, extra = {}) => {
+      this.notice = { title: entry.name, lines, ...extra };
       return {};
     };
     const id = entry.session_id || (entry.detail_id?.startsWith("ws-") ? entry.detail_id : "");
@@ -224,12 +233,18 @@ export class TriagePanel {
     try {
       const target = JSON.parse(await this.fovea(["jump", id, "--host", entry.host, "--json"]));
       if (asked !== this.jumps) return null;
-      const { terminal, argv, folder, machine } = target;
-      if (!terminal && !argv?.length) return note([target.reason, target.warning, target.command].filter(Boolean));
-      this.notice = null;
-      if (terminal) return { terminal };
+      const { terminal, argv, folder, machine, resumable } = target;
       const space = ["Fovea", entry.project?.split("/").pop()].filter(Boolean).join(" ");
-      return { argv, folder, ...(machine ? { machine } : {}), name: entry.name, space };
+      if (terminal || argv?.length) {
+        this.notice = null;
+        if (terminal) return { terminal };
+        return { argv, folder, ...(machine ? { machine } : {}), name: entry.name, space };
+      }
+      if (resume && resumable) {
+        this.notice = null;
+        return { argv: ["fovea", "resume", id, "--host", entry.host, "--hold"], name: entry.name, space };
+      }
+      return note([target.reason, target.warning, target.command].filter(Boolean), resumable ? { resume: entry } : {});
     } catch (e) {
       return asked === this.jumps ? note([String(e.message ?? e)]) : null;
     }

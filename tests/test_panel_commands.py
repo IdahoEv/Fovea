@@ -15,7 +15,7 @@ from fovea import cli
 from fovea.adapters.agent import agy, claude, codex_usage
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
-from fovea.commands import panel, readings, snapshot
+from fovea.commands import jump_targets, panel, readings, snapshot
 from fovea.commands import terminals as terminal_join
 from fovea.contracts import StatusInput
 from fovea.record import query
@@ -42,11 +42,15 @@ class Tower:
 
     def __init__(self, local: FakeHc) -> None:
         self.local, self.up = local, True
+        self.state, self.runs = "running", []
         self.joins = [{"session_id": "agy-r1", "terminal": "t3"}]
 
     def __call__(self, argv: list[str], **kwargs: Any) -> CommandResult:
         if argv[1] == "machine":
             return CommandResult(0, json.dumps({"machines": [{"name": "tower", "id": REMOTE_CORE}]}), "")
+        if argv[1] == "run":
+            self.runs.append(argv[2:])
+            return CommandResult(0, json.dumps({"address": "t7"}), "")
         if argv[1] != "exec":
             return self.local(argv, **kwargs)
         if not self.up:
@@ -54,7 +58,7 @@ class Tower:
         sessions = [remote_session("r1"), remote_session("r2")]
         return CommandResult(0, json.dumps({
             "schema_version": 0, "host_id": REMOTE, "herdr_core_id": REMOTE_CORE, "sessions": sessions,
-            "running_checks": [{"session_id": s["id"], "state": "running"} for s in sessions],
+            "running_checks": [{"session_id": s["id"], "state": self.state} for s in sessions],
             "workstreams": [], "joins": self.joins,
             "readings": {"agy-r1": {"tool": "agy", "model": {"name": "Gemini"}}},
         }), "")
@@ -503,8 +507,8 @@ def test_clear_alert_on_a_lead_closes_the_subagent_alert_its_row_shows(
 
 def test_jump_on_an_untrusted_remote_workstream_offers_no_takeover(monkeypatch: pytest.MonkeyPatch) -> None:
     report = {"machine": "tower", "workstreams": [{"id": "ws-1", "path": "/w", "status": "ok", "record": {}}]}
-    monkeypatch.setattr(panel, "_recollect", lambda cached: (report, "tower is unreachable"))
+    monkeypatch.setattr(jump_targets, "_recollect", lambda cached: (report, "tower is unreachable"))
 
-    found = panel._remote_target("ws-1", {})
+    found = jump_targets.remote("ws-1", {})
 
-    assert found is not None and (found.reason, found.command) == ("tower is unreachable", "")
+    assert found is not None and (found.target.reason, found.target.command) == ("tower is unreachable", "")
