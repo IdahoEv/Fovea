@@ -122,14 +122,17 @@ def _with_space(spec: LaunchSpec) -> LaunchSpec:
     """The herdr space a core terminal belongs in: the project's own, or its main checkout's."""
     try:
         main = git.main_worktree(spec.worktree)
-        project = git.repo_slug(main).rsplit("/", 1)[-1]
+        # A bare layout's main checkout is named for its branch, which every project shares.
+        project = git.repo_slug(main).rsplit("/", 1)[-1] or (
+            Path(main).parent if git.is_bare_layout(main) else Path(main)
+        ).name
     except git.GitError:
-        main, project = spec.worktree, ""
+        main, project = spec.worktree, Path(spec.worktree).name
     # In a bare-repository layout, apps open the project folder that holds the checkouts.
     parent = Path(main).parent
     bare = [str(parent)] if (parent / ".git").is_dir() or (parent / ".bare").is_dir() else []
     folders = tuple(dict.fromkeys((main, *bare, spec.worktree)))
-    return replace(spec, space_name=f"Fovea {project or Path(main).name}", space_folders=folders)
+    return replace(spec, space_name=f"Fovea {project}", space_folders=folders)
 
 
 def launch_session(
@@ -196,6 +199,7 @@ def launch_session(
     )
     if spec.display == DISPLAY_CORE:
         spec = _with_space(spec)
+    attach_note = ""
     if tool == "claude":
         result = claude_launcher.launch(spec)
     elif tool == codex_launcher.TOOL:
@@ -203,7 +207,9 @@ def launch_session(
     elif tool == agy_launcher.TOOL:
         result = agy_launcher.launch(spec, display_target.open)
     else:
-        result = _confirmed(spec, opencode_launcher.launch(spec, display_target.open))
+        shown = opencode_launcher.launch(spec, display_target.open)
+        attach_note = shown.message if shown.terminal else ""
+        result = _confirmed(spec, shown)
     if not result.launched and result.native_id:
         # The session may have linked itself via the pending launch while confirmation was
         # waiting on a session list that stayed unreadable; that is a launched session.
@@ -213,11 +219,12 @@ def launch_session(
             or (not workstream_id and bool(purpose) and linked_rec.get("purpose") == purpose)
         )
         if linked_rec is not None and matches:
-            confirmed = replace(result, launched=True, message="session linked itself before confirmation timed out")
+            note = "session linked itself before confirmation timed out"
+            confirmed = replace(result, launched=True, message="\n".join(filter(None, (attach_note, note))))
             return LaunchOutcome(confirmed, linked_rec["id"], True)
     if not result.launched:
         if result.terminal:
-            herdr_core.close(result.terminal)
+            herdr_core.close(result.terminal, created_space=result.created_space)
         # The text of the failure is what tells a sandboxed caller to rerun outside its sandbox.
         if hc_errors and os.environ.get("CODEX_THREAD_ID", "").strip():
             result = replace(result, message=f"{result.message}\n`hc server status` failed: {hc_errors[0]}")

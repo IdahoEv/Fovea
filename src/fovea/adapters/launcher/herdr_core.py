@@ -49,10 +49,12 @@ def open_terminal(
     if script is None:
         return DisplayResult(launched=False, message="could not start a herdr terminal: could not write the launch script")
     folder = spec.space_folders[0] if spec.space_folders else spec.worktree
-    tab_id, hidden = layout.new_id("tb"), ""
+    tab_id, hidden, created = layout.new_id("tb"), "", ""
     try:
         doc, _ = layout.read(run)
-        space_id = layout.find_space(doc, spec.space_name, spec.space_folders) or layout.new_id("sp")
+        space_id = layout.find_space(doc, spec.space_name, spec.space_folders)
+        if not space_id:
+            space_id = created = layout.new_id("sp")
     except layout.LayoutError as exc:
         space_id, hidden = "", str(exc)
     name = terminal_name(spec)
@@ -75,11 +77,11 @@ def open_terminal(
                 name=spec.label or name, terminal=address,
             ))
         except layout.LayoutError as exc:
-            hidden = str(exc)
+            hidden, created = str(exc), ""
     message = f"started herdr terminal {address}; attach with: hc attach {address}"
     if hidden:
         message += f"\nnot shown in the herdr app: {hidden}"
-    return DisplayResult(launched=True, message=message, terminal=address)
+    return DisplayResult(launched=True, message=message, terminal=address, created_space=created)
 
 
 def _start(run: layout.Runner, command: list[str], spec: LaunchSpec, env: dict[str, str]) -> tuple[str, str]:
@@ -93,7 +95,7 @@ def _start(run: layout.Runner, command: list[str], spec: LaunchSpec, env: dict[s
         return "", str(exc)
 
 
-def close(terminal: str, *, run: layout.Runner | None = None) -> None:
+def close(terminal: str, *, created_space: str = "", run: layout.Runner | None = None) -> None:
     """End and forget a terminal whose launch failed, with the tab that showed it."""
     run = run or _run
     for verb in ("kill", "rm"):
@@ -104,8 +106,8 @@ def close(terminal: str, *, run: layout.Runner | None = None) -> None:
     try:
         doc, _ = layout.read(run)
         before = json.dumps(doc, sort_keys=True)
-        layout.remove_tab(doc, terminal)
+        layout.remove_tab(doc, terminal, created_space=created_space)
         if json.dumps(doc, sort_keys=True) != before:
-            layout.update(run, lambda d: layout.remove_tab(d, terminal))
+            layout.update(run, lambda d: layout.remove_tab(d, terminal, created_space=created_space))
     except layout.LayoutError:
         return

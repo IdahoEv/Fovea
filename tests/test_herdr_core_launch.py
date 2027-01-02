@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,15 @@ from fake_herdr import FakeHerdr
 from fovea.adapters.launcher import display as display_target
 from fovea.adapters.launcher import herdr_core, herdr_layout
 from fovea.commands import launch
-from fovea.contracts import DISPLAY_CORE, DISPLAY_HERDR, DISPLAY_NONE, DISPLAY_TERMINAL, LaunchSpec
+from fovea.contracts import (
+    DISPLAY_CORE,
+    DISPLAY_HERDR,
+    DISPLAY_NONE,
+    DISPLAY_TERMINAL,
+    AgentSessionFacts,
+    LaunchSpec,
+)
+from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths
 
@@ -234,3 +243,55 @@ def test_a_bare_layouts_project_folder_counts_as_the_checkout(
 
     assert spec.space_folders == (str(main), str(tmp_path), str(worktree))
     assert spec.space_name == "Fovea repo"
+
+
+def test_a_session_that_linked_itself_late_still_gets_the_attach_command(
+    tmp_path: Path, herdr_fake: FakeHerdr, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    herdr_fake.doc_error = "needs_update"
+
+    def link_then_time_out(worktree: Path, native_id: str) -> bool:
+        facts = AgentSessionFacts(tool="opencode", native_id=native_id, cwd=str(worktree))
+        session_lc.start_from_pending(facts, env=env)
+        return False
+
+    monkeypatch.setattr(launch, "_session_visible", link_then_time_out)
+    worktree = conftest.make_repo(tmp_path / "repo")
+
+    # `_launch` keeps its state beside the worktree it is given.
+    env = LifecycleEnv(state_root=worktree / "state")
+    outcome = _launch(worktree, "opencode")
+
+    assert outcome.linked is True
+    assert "hc attach t5" in outcome.result.message
+    assert "not shown in the herdr app" in outcome.result.message
+    assert "linked itself" in outcome.result.message
+    (command,) = herdr_fake.ran("hc", "run")
+    Path(command[command.index("--") + 1]).unlink()
+
+
+def test_failed_launch_cleanup_keeps_spaces_it_did_not_create(
+    tmp_path: Path, herdr_fake: FakeHerdr, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = {"id": "sp-repo", "name": "mine", "folder": str(tmp_path), "tabs": []}
+    remote_tab = {"id": "tb-r", "root": {"children": [{"content": {"terminal": "t5"}}]}}
+    remote = {"id": "sp-vps", "name": "far", "folder": "/far", "machine": "vps", "tabs": [remote_tab]}
+    herdr_fake.doc = {"spaces": [empty, remote]}
+    monkeypatch.setattr(launch, "_session_visible", lambda *_a: False)
+
+    _launch(tmp_path, "opencode")
+
+    assert herdr_fake.doc["spaces"] == [empty, remote]
+
+
+def test_a_bare_layout_without_a_remote_is_named_after_its_project_folder(tmp_path: Path) -> None:
+    seed = conftest.make_repo(tmp_path / "seed")
+    project = tmp_path / "proj"
+    bare, main = project / ".git", project / "main"
+    subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(bare)], check=True)
+    subprocess.run(["git", "-C", str(bare), "remote", "remove", "origin"], check=True)
+    subprocess.run(["git", "-C", str(bare), "worktree", "add", "-q", str(main), "main"], check=True)
+
+    spec = launch._with_space(LaunchSpec(tool="codex", worktree=str(main), kickoff_path="k"))
+
+    assert spec.space_name == "Fovea proj"

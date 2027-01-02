@@ -39,4 +39,4 @@ One line per group: ticket(s), worktree, branch, workstream ID, session ID or ho
 ## Failures
 
 - A failed fetch, worktree creation or launch stops that group; report it and continue with the next group only if the failure was specific to that ticket.
-- On OpenCode, `opencode` opens a TUI tab in Terminal.app when the caller runs in Apple_Terminal or iTerm.app on macOS, and runs headless elsewhere (including tmux and VS Code terminals). `opencode-terminal` forces a Terminal.app tab; `opencode-headless` forces detached `opencode run`. Fovea links its chosen session ID as soon as the target opens. Check with `fovea list`.
+- On OpenCode, `opencode` opens the TUI in the first that applies: a herdr tab when the herdr app window is open; a herdr terminal when `hc` answers (`fovea start` prints its `hc attach` command); a Terminal.app tab when the caller runs in Apple_Terminal or iTerm.app on macOS. Otherwise (including tmux and VS Code terminals) it runs headless. `opencode-terminal` forces a Terminal.app tab; `opencode-headless` forces detached `opencode run`. Fovea links its chosen session ID as soon as the target opens. Check with `fovea list`.

@@ -89,11 +89,15 @@ def _holds_only(tab: Any, terminal: str) -> bool:
     return len(children) == 1 and children[0].get("content", {}).get("terminal") == terminal
 
 
-def remove_tab(doc: Doc, terminal: str) -> None:
+def remove_tab(doc: Doc, terminal: str, *, created_space: str = "") -> None:
+    """Drop the terminal's own tab, and its space only when this launch made that space."""
     kept = []
     for space in doc["spaces"]:
         tabs = space.get("tabs") or []
-        left = [t for t in tabs if not _holds_only(t, terminal)]
-        if left or len(left) == len(tabs):
+        # Addresses are per core, so another machine's t5 is not this one.
+        left = tabs if space.get("machine") else [t for t in tabs if not _holds_only(t, terminal)]
+        if len(left) == len(tabs):
+            kept.append(space)
+        elif left or space.get("id") != created_space:
             kept.append({**space, "tabs": left})
     doc["spaces"] = kept

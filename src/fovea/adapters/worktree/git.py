@@ -70,8 +70,13 @@ def repo_slug(cwd: str | Path, remote: str = "origin") -> str:
     return ""
 
 
+def is_bare_layout(cwd: str | Path) -> bool:
+    """`core.bare`, which a linked checkout of a bare repository reports and `is_bare` does not."""
+    return _git_out(cwd, "config", "--type=bool", "--get", "core.bare") == "true"
+
+
 def _bare_default_branch(cwd: str | Path, remote: str = "origin") -> str:
-    if _git_out(cwd, "config", "--type=bool", "--get", "core.bare") != "true":
+    if not is_bare_layout(cwd):
         return ""
     common = _git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:

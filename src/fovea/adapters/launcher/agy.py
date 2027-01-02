@@ -41,4 +41,5 @@ def launch(spec: LaunchSpec, open_display: DisplayOpener) -> LaunchResult:
         message=shown.message,
         artifacts=shown.artifacts,
         terminal=shown.terminal,
+        created_space=shown.created_space,
     )

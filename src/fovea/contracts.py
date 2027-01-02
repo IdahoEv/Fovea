@@ -164,6 +164,7 @@ class DisplayResult:
     message: str = ""
     artifacts: tuple[str, ...] = ()
     terminal: str = ""
+    created_space: str = ""
 
 
 @dataclass(frozen=True)
@@ -177,6 +178,7 @@ class LaunchResult:
     message: str = ""
     artifacts: tuple[str, ...] = ()
     terminal: str = ""
+    created_space: str = ""
 
 
 @dataclass(frozen=True)
