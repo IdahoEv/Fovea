@@ -8,7 +8,6 @@ import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -86,8 +85,7 @@ def memory_guard(context: str, *, force: bool, launcher: str = "") -> str:
 
 
 def _launcher(args: argparse.Namespace, ctx: SettingsContext) -> str:
-    tool = runtime.calling_tool(args)
-    return str(args.launcher or resolve("launch.launcher", replace(ctx, calling_tool=tool)))
+    return str(args.launcher or launch.configured_launcher(ctx, runtime.calling_tool(args)))
 
 
 def _has_open_lead(workstream_id: str) -> str:

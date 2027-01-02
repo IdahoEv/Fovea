@@ -15,6 +15,7 @@ from fovea.adapters.launcher import display as display_target
 from fovea.adapters.ui import herdr
 from fovea.commands import launch
 from fovea.contracts import (
+    DISPLAY_CORE,
     DISPLAY_HERDR,
     DISPLAY_NONE,
     DISPLAY_TERMINAL,
@@ -49,16 +50,16 @@ def test_target_for_codex_and_agy_prefers_herdr_then_terminal_then_none() -> Non
 def test_a_codex_caller_without_a_terminal_id_uses_a_running_herdr() -> None:
     daemon = {"CODEX_THREAD_ID": "abc"}
     for tool in ("codex", "agy"):
-        assert display_target.target_for(tool, env=daemon, platform="linux", herdr_running=lambda: True) == DISPLAY_HERDR
+        assert display_target.target_for(tool, env=daemon, platform="linux", herdr_running=lambda: True, window_open=lambda: True) == DISPLAY_HERDR
         assert display_target.target_for(tool, env=daemon, platform="linux", herdr_running=lambda: False) == DISPLAY_NONE
-        assert display_target.target_for(tool, env={}, platform="linux", herdr_running=lambda: True) == DISPLAY_NONE
+        assert display_target.target_for(tool, env={}, platform="linux", herdr_running=lambda: True) == DISPLAY_CORE
 
 
 @pytest.mark.parametrize("term_program", ["Apple_Terminal", "iTerm.app"])
 def test_a_codex_caller_prefers_a_running_herdr_over_a_macos_terminal(term_program: str) -> None:
     daemon = {"CODEX_THREAD_ID": "abc", "TERM_PROGRAM": term_program}
     for tool in ("codex", "agy"):
-        assert display_target.target_for(tool, env=daemon, platform="darwin", herdr_running=lambda: True) == DISPLAY_HERDR
+        assert display_target.target_for(tool, env=daemon, platform="darwin", herdr_running=lambda: True, window_open=lambda: True) == DISPLAY_HERDR
         assert display_target.target_for(tool, env=daemon, platform="darwin", herdr_running=lambda: False) == DISPLAY_TERMINAL
 
 
@@ -219,6 +220,7 @@ def test_start_from_a_codex_daemon_session_opens_a_herdr_tab(tmp_path: Path, mon
     monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
     monkeypatch.setenv("CODEX_THREAD_ID", "daemon-thread")
     monkeypatch.setattr(herdr, "require_core_id", lambda **_kw: "core")
+    monkeypatch.setattr(launch.herdr_core, "window_open", lambda: True)
     specs: list[LaunchSpec] = []
 
     def launched(spec: LaunchSpec, _open: object) -> LaunchResult:

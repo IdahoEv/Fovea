@@ -132,6 +132,9 @@ DISPLAY_HEADLESS = "headless"
 DISPLAY_TERMINAL = "terminal"
 DISPLAY_HERDR = "herdr"
 DISPLAY_NONE = "none"
+DISPLAY_CORE = "herdr-core"
+# Targets a person can type into, so the agent runs its TUI there.
+INTERACTIVE_DISPLAYS = (DISPLAY_TERMINAL, DISPLAY_HERDR, DISPLAY_CORE)
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,8 @@ class LaunchSpec:
     log_path: str = ""
     display: str = DISPLAY_HEADLESS
     fovea_command: str = "fovea"
+    space_name: str = ""
+    space_folders: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -158,6 +163,8 @@ class DisplayResult:
     pid: int | None = None
     message: str = ""
     artifacts: tuple[str, ...] = ()
+    terminal: str = ""
+    created_space: str = ""
 
 
 @dataclass(frozen=True)
@@ -170,6 +177,8 @@ class LaunchResult:
     process_started_at: str = ""
     message: str = ""
     artifacts: tuple[str, ...] = ()
+    terminal: str = ""
+    created_space: str = ""
 
 
 @dataclass(frozen=True)

@@ -193,6 +193,7 @@ def herdr_absent(monkeypatch: pytest.MonkeyPatch) -> None:
         raise FileNotFoundError("hc")
 
     monkeypatch.setattr("fovea.adapters.ui.herdr._run", absent)
+    monkeypatch.setattr("fovea.adapters.launcher.herdr_core._run", absent)
 
 
 @pytest.fixture(autouse=True)

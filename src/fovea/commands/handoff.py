@@ -65,11 +65,11 @@ def _launcher(agent: str, explicit: str, cwd: str, calling_tool: str) -> str:
         return explicit
     ctx = runtime.settings_for(cwd, calling_tool=calling_tool)
     setting, _ = explain_key("launch.launcher", ctx)
-    if setting is not None:
+    if setting is not None and setting.layer != "D":
         launcher = str(setting.value)
-        if launch.tool_for_launcher(launcher) == agent or (launcher == "none" and setting.layer != "D"):
+        if launch.tool_for_launcher(launcher) == agent or launcher == "none":
             return launcher
-    return "bg" if agent == "claude" else agent
+    return launch.claude_default("bg") if agent == "claude" else agent
 
 
 def _write_kickoff(
@@ -168,5 +168,7 @@ def handle(args: argparse.Namespace) -> int:
             return runtime.fail(f"{why}\nThis session is no longer lead; {_USE_TAKEOVER}")
         return runtime.fail(f"{why}\nYou are still lead. Retry: fovea handoff {args.agent} ...")
     print(f"handed off to {new_lead}; {caller_id} is ended (replaced)")
+    if outcome.result.terminal:
+        print(outcome.result.message)
     print("Stop working in this session. If resumed, it is a helper.")
     return 0

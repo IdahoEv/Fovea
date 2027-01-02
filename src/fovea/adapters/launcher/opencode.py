@@ -6,7 +6,7 @@ import secrets
 from collections.abc import Callable
 from pathlib import Path
 
-from fovea.contracts import DISPLAY_TERMINAL, DisplayResult, LaunchResult, LaunchSpec
+from fovea.contracts import INTERACTIVE_DISPLAYS, DisplayResult, LaunchResult, LaunchSpec
 
 NAME = "opencode"
 TOOL = "opencode"
@@ -19,7 +19,7 @@ def assign_native_id() -> str:
 
 
 def argv(spec: LaunchSpec, kickoff: str) -> list[str]:
-    if spec.display == DISPLAY_TERMINAL:
+    if spec.display in INTERACTIVE_DISPLAYS:
         args = ["opencode"]
         if spec.native_id:
             args += ["--session", spec.native_id]
@@ -33,7 +33,7 @@ def argv(spec: LaunchSpec, kickoff: str) -> list[str]:
 
 
 def approval_rule(spec: LaunchSpec) -> str:
-    if spec.display == DISPLAY_TERMINAL:
+    if spec.display in INTERACTIVE_DISPLAYS:
         return (
             "Approval gates: this session is interactive. Use the `question` tool with the full proposal "
             "and wait for its answer; a cancelled question is never approval."
@@ -67,4 +67,6 @@ def launch(spec: LaunchSpec, open_display: DisplayOpener) -> LaunchResult:
         pid=shown.pid,
         message=shown.message,
         artifacts=shown.artifacts,
+        terminal=shown.terminal,
+        created_space=shown.created_space,
     )

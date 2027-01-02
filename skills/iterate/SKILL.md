@@ -14,7 +14,7 @@ Creates a worktree, branch, and workstream immediately (`origin: "iterate"`, `pu
 
 1. Take the goal description from `$ARGUMENTS`. If missing, ask for one.
 2. Run `fovea iterate "<description>"` (add `--session <id>` when known). Handle the result:
-   - Calling session already has a Fovea role -> launches a new session.
+   - Calling session already has a Fovea role -> launches a new session. Report the `session=` ID and any `hc attach` command with any `not shown in the herdr app:` line.
    - Calling session has no role yet (`launched=in_place`) -> links the current session in place; work in the printed `worktree=` path.
    - Ambiguous (`placement=ask`, exit 2) -> ask the user before proceeding.
    - Memory guard blocked (exit 3) -> report the printed message and stop unless the user asks to rerun with `--force`.
