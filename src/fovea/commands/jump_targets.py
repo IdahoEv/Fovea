@@ -43,8 +43,8 @@ def _running(session: dict[str, Any], locks: AgentLocks) -> str:
     """An ended record can be running again if it was resumed without Fovea's hooks."""
     if session.get("state") != "ended":
         return state_check(locks)(session)
-    live = runtime.running_check("", locks)(session) == session_lc.RUNNING
-    return session_lc.RUNNING if live else "unknown"
+    live = runtime.running_check("", locks)(session)
+    return live if live in (session_lc.RUNNING, session_lc.REMOVED) else "unknown"
 
 
 def _unstaffed(host: HostState, ident: str, *, machine: str = "", stale: str = "") -> Found | None:

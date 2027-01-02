@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 import sys
 from dataclasses import replace
 
 from fovea.adapters import exec as ex
+from fovea.adapters.agent import detect
 from fovea.adapters.ui import herdr
 from fovea.commands import jump_targets, runtime, snapshot
+from fovea.lifecycle.review_runners import RUNNER_ENV_MARKER
 from fovea.ui import resume
 
 
@@ -34,38 +37,52 @@ def _by_hand(plan: resume.Plan) -> str:
     return f"run it yourself: {plan.command}" if plan.command else ""
 
 
+def _unattended() -> bool:
+    """An agent's shell is unattended even when it has a terminal."""
+    return bool(detect.marked_tools(os.environ) or os.environ.get(RUNNER_ENV_MARKER))
+
+
+def _ask(prompt: str) -> str:
+    """Ctrl-C and Ctrl-D answer nothing."""
+    try:
+        return input(prompt)
+    except (EOFError, KeyboardInterrupt):
+        print(file=sys.stderr)
+        return ""
+
+
 def _agent_may_not_answer(plan: resume.Plan) -> None:
     _say(plan.reason, plan.warning, "a person has to confirm this", _by_hand(plan))
 
 
 def _confirmed(plan: resume.Plan) -> bool:
-    """An agent's shell is unattended even when it has a terminal."""
-    if runtime.env_caller_session_id():
+    if _unattended():
         _agent_may_not_answer(plan)
         return False
     _say(plan.reason, plan.warning)
-    if input("Resume anyway? [y/N] ").strip().lower() in ("y", "yes"):
+    if _ask("Resume anyway? [y/N] ").strip().lower() in ("y", "yes"):
         return True
     _say("not resumed", _by_hand(plan))
     return False
 
 
-def _take_over(plan: resume.Plan) -> int:
+def _take_over(plan: resume.Plan, recovery: str = "") -> int:
+    recovery = recovery or _by_hand(plan)
     try:
         code = ex.interactive(list(plan.argv), cwd=plan.folder or None)
     except OSError as exc:
-        _say(f"resume failed: {exc}", _by_hand(plan))
+        _say(f"resume failed: {exc}", recovery)
         return 1
     if code == 0:
         return 0
-    _say(f"resume failed: {shlex.join(plan.argv)} exited with status {code}", _by_hand(plan))
+    _say(f"resume failed: {shlex.join(plan.argv)} exited with status {code}", recovery)
     return 1
 
 
 def _on_host(plan: resume.Plan, found: jump_targets.Found) -> int:
     """That host runs its own `fovea resume` in a terminal there, which this one then shows."""
     # The host can't see that an agent is calling from here.
-    if found.running != "not_running" and runtime.env_caller_session_id():
+    if plan.confirm and _unattended():
         _agent_may_not_answer(plan)
         return 1
     hosts = jump_targets.configured_hosts(found.machine)
@@ -80,7 +97,10 @@ def _on_host(plan: resume.Plan, found: jump_targets.Found) -> int:
     except herdr.HerdrError as exc:
         _say(f"resume failed: {exc}", _by_hand(plan))
         return 1
-    return _take_over(replace(plan, argv=("hc", "attach", address), folder=""))
+    attach = ("hc", "attach", address)
+    # The resume has started there, so running the resume command now could open a second copy.
+    recovery = f"the session may still be running on {found.machine}; reattach: {shlex.join(attach)}"
+    return _take_over(replace(plan, argv=attach, folder=""), recovery)
 
 
 def _open(found: jump_targets.Found) -> int:
@@ -115,5 +135,5 @@ def handle(args: argparse.Namespace) -> int:
     found = jump_targets.find(args.id, args.host)
     code = runtime.fail(found) if isinstance(found, str) else _open(found)
     if code and args.hold and _at_terminal():
-        input("Press Enter to close ")
+        _ask("Press Enter to close ")
     return code

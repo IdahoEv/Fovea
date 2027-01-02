@@ -20,6 +20,8 @@ class Plan:
     reason: str = ""
     warning: str = ""
     command: str = ""
+    # Nothing shows the session is stopped, so a person has to agree to resume it.
+    confirm: bool = False
 
 
 def decide(
@@ -32,9 +34,11 @@ def decide(
     machine: str = "",
     stale: str = "",
 ) -> Plan:
-    def plan(kind: str, run: tuple[str, ...] = (), folder: str = "", reason: str = "") -> Plan:
+    def plan(
+        kind: str, run: tuple[str, ...] = (), folder: str = "", reason: str = "", confirm: bool = False
+    ) -> Plan:
         command = target.command or shlex.join(run)
-        return Plan(kind, run, folder, reason or target.reason, target.warning, command)
+        return Plan(kind, run, folder, reason or target.reason, target.warning, command, confirm)
 
     if stale:
         return plan(REFUSE)
@@ -54,8 +58,9 @@ def decide(
     if running == "running":
         return plan(REFUSE)
     # The owning host checks its own folder, and asks there about an unchecked state.
+    unchecked = not (ended or running == "not_running")
     if machine:
-        return plan(REMOTE)
+        return plan(REMOTE, confirm=unchecked)
     if not (cwd and Path(cwd).is_dir()):
         return plan(REFUSE, reason=f"its folder {cwd or '(not recorded)'} is gone")
-    return plan(RUN if ended or running == "not_running" else CONFIRM, argv, cwd)
+    return plan(CONFIRM if unchecked else RUN, argv, cwd, confirm=unchecked)

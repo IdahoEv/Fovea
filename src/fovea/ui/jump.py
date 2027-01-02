@@ -34,7 +34,8 @@ class Target:
 
 
 def _ended(session: Mapping[str, Any], running: str) -> bool:
-    return session.get("state") == "ended" or running in STOPPED
+    # A live check outranks the record: a session resumed without Fovea's hooks still reads as ended.
+    return running != "running" and (session.get("state") == "ended" or running in STOPPED)
 
 
 def _no_terminal_reason(

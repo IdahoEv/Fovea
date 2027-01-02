@@ -73,15 +73,34 @@ def test_a_running_session_is_not_resumed(
     assert "second copy" in err and f"claude --resume {NATIVE}" in err
 
 
-def test_an_ended_record_that_is_running_again_is_not_resumed(
-    record: None, agent: Agent, state_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def edit(state_root: Path, **changes: str) -> None:
     path = state_root / "sessions" / f"{SID}.json"
-    path.write_text(json.dumps({**json.loads(path.read_text()), "state": "ended"}), encoding="utf-8")
+    path.write_text(json.dumps({**json.loads(path.read_text()), **changes}), encoding="utf-8")
+
+
+def test_an_ended_record_that_is_running_again_is_not_resumed(
+    record: None, agent: Agent, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    edit(state_root, state="ended")
     state(monkeypatch, "running")
 
     assert cli.main(["resume", SID]) == 1
     assert not agent.calls
+    err = capsys.readouterr().err
+    assert "second copy" in err and "has ended" not in err
+
+
+def test_an_ended_record_the_agent_has_removed_is_not_resumed(
+    record: None, agent: Agent, state_root: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    edit(state_root, state="ended", tool="opencode")
+    monkeypatch.setattr("fovea.commands.runtime.OpenCodeProbe.running_state", lambda *a, **k: "removed")
+
+    assert cli.main(["resume", SID]) == 1
+    assert not agent.calls
+    assert "no longer has this session" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("answer", "runs"), [("y", 1), ("", 0), ("n", 0)])
@@ -111,6 +130,41 @@ def test_an_unattended_caller_is_not_asked(
 
     assert cli.main(["resume", SID]) == 1
     assert not agent.calls and f"claude --resume {NATIVE}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "marker", ["CLAUDECODE", "OPENCODE", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "FOVEA_REVIEW_RUNNER"]
+)
+def test_an_agent_without_a_session_id_is_not_asked(
+    record: None, agent: Agent, monkeypatch: pytest.MonkeyPatch, marker: str
+) -> None:
+    state(monkeypatch, "unknown")
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("asked"))
+    monkeypatch.setenv(marker, "1")
+
+    assert cli.main(["resume", SID]) == 1
+    assert not agent.calls
+
+
+def interrupting(error: type[BaseException]) -> Any:
+    def ask(*_: object) -> str:
+        raise error
+
+    return ask
+
+
+@pytest.mark.parametrize("error", [EOFError, KeyboardInterrupt])
+def test_leaving_the_prompt_declines(
+    record: None, agent: Agent, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    error: type[BaseException],
+) -> None:
+    state(monkeypatch, "unknown")
+    monkeypatch.setattr("builtins.input", interrupting(error))
+
+    assert cli.main(["resume", SID, "--hold"]) == 1
+    assert not agent.calls
+    err = capsys.readouterr().err
+    assert "not resumed" in err and f"claude --resume {NATIVE}" in err
 
 
 @pytest.mark.parametrize("failure", [2, FileNotFoundError("claude")])
@@ -214,6 +268,18 @@ def test_an_agent_cannot_resume_an_unchecked_session_on_another_host(
 
     assert resume_r2() == 1
     assert not tower.runs
+
+
+def test_a_failed_attach_points_back_to_the_terminal_on_that_host(
+    tower: Tower, agent: Agent, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tower.state = "not_running"
+    agent.code = 1
+
+    assert resume_r2() == 1
+    err = capsys.readouterr().err
+    assert "may still be running on tower" in err and "hc attach tower/t7" in err
+    assert "agy --conversation r2" not in err
 
 
 def test_a_host_that_cannot_open_a_terminal_says_why(

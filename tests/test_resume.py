@@ -71,8 +71,20 @@ def test_another_hosts_running_session_is_refused() -> None:
     assert decide(machine="tower", running="running").kind == resume.REFUSE
 
 
+@pytest.mark.parametrize(
+    ("running", "state", "confirm"),
+    [("unknown", "open", True), ("unknown", "ended", False), ("not_running", "open", False)],
+)
+def test_another_hosts_session_needs_confirmation_only_when_it_would_locally(
+    running: str, state: str, confirm: bool
+) -> None:
+    assert decide(machine="tower", running=running, state=state).confirm is confirm
+
+
 def test_another_hosts_viewable_session_is_opened_there() -> None:
-    assert decide(machine="tower", job="j1", running="running").kind == resume.REMOTE
+    found = decide(machine="tower", job="j1", running="running")
+
+    assert (found.kind, found.confirm) == (resume.REMOTE, False)
 
 
 def test_a_stale_report_runs_nothing() -> None:
