@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.tracker import TrackerError, github
 from fovea.commands import blockers, runtime, snapshot, targets
+from fovea.lifecycle import attention
 from fovea.lifecycle import park as park_lc
 from fovea.record import paths, query
 from fovea.record.query import WorkstreamEntry
 from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve
 from fovea.ui import triage
+from fovea.ui.parked import owes_cleanup
 
 REFUSED = 3
 _TICKET = re.compile(r"#?([0-9]+)")
@@ -84,6 +87,14 @@ def _blocker(entry: WorkstreamEntry, wanted: str) -> dict[str, str]:
     return {"provider": provider, "id": number, "repo": repo}
 
 
+def _command_line(args: argparse.Namespace) -> str:
+    words = ["fovea", args.command, args.id]
+    for flag in ("reason", "until"):
+        if value := " ".join(getattr(args, flag, "").split()):
+            words += [f"--{flag}", value]
+    return shlex.join(words)
+
+
 def _run(args: argparse.Namespace) -> int:
     entry = _local(args)
     if entry is None:
@@ -91,7 +102,7 @@ def _run(args: argparse.Namespace) -> int:
         if machine:
             return runtime.fail(
                 f"{args.id} belongs to host {machine}; nothing was changed here.\n"
-                f"Run it there: fovea {args.command} {args.id}",
+                f"Run it there: {_command_line(args)}",
                 REFUSED,
             )
         return runtime.fail(f"no workstream found for {args.id}")
@@ -100,6 +111,9 @@ def _run(args: argparse.Namespace) -> int:
         removed = park_lc.unpark(entry.path, env=env)
         print(f"unparked: {entry.id}" if removed else f"not parked: {entry.id}")
         return 0
+    causes = (e.get("cause") for e in attention.open_entries(entry.record or {}))
+    if owes_cleanup(entry.cleanup, causes):
+        raise ValueError(f"park refused: {entry.id} still owes a cleanup; run `fovea finish` first")
     until = _blocker(entry, args.until) if args.until else None
     park_lc.park(entry.path, reason=" ".join(args.reason.split()), until=until, env=env)
     print(f"parked: {entry.id}")

@@ -122,6 +122,8 @@ export function entryRows(view, t, entry, depth, path) {
     .children(!view.bare && entry.detail_id ? [button(t, `d-${id}`, "ⓘ", (cx) => view.show(entry, cx))] : [])
     .children(!view.bare && entry.remove_id ? [removeButton(t, `rm-${id}`, (cx) => view.openRemove(entry, cx))] : []);
   const detail = entry.detail ?? "";
+  // A parked row's reason and blocker show even with detail off.
+  const parkNoted = entry.parked && entry.kind !== "helper";
   const row = v_flex()
     .id(`e-${id}`)
     .pl(8 + depth * 16)
@@ -135,7 +137,7 @@ export function entryRows(view, t, entry, depth, path) {
     .when(Boolean(entry.terminal) && entry.terminal === view.current, (el) => el.bg(t.selected))
     .on_click((_e, cx) => view.jump(entry, cx))
     .child(head)
-    .when((view.showDetail || view.opened.peeked.has(entry.key)) && Boolean(detail), (el) =>
+    .when((parkNoted || view.showDetail || view.opened.peeked.has(entry.key)) && Boolean(detail), (el) =>
       el.child(div().pl(12 + 16 + 16 + view.tagsWidth + COLUMN_GAP * 4).truncate().text_size(11).text_color(entry.needs_you ? t.blocked : t.muted).child(detail)),
     );
   return [row, ...shown.flatMap((h) => entryRows(view, t, h, depth + 1, id))];

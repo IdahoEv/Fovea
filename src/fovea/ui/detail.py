@@ -11,6 +11,7 @@ from fovea.contracts import TreeState
 from fovea.record.query import WorkstreamEntry
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
+from fovea.ui.parked import park_note
 from fovea.ui.row_names import session_name
 from fovea.ui.view import (
     GLYPHS,
@@ -146,6 +147,7 @@ def workstream_detail(
         "stage": record.get("stage", ""),
         "stage_updated_at": record.get("stage_updated_at", ""),
         "tags": list(row.tags),
+        "park": park_note(row.park_reason, row.park_until) if row.parked else "",
         "ready_to_merge": row.ready_to_merge,
         "remaining": list(row.remaining),
         "waiting_on_teammate": row.waiting_on_teammate,
@@ -465,6 +467,8 @@ def render_workstream_detail(
         ],
         "  ",
     )
+    if detail.get("park"):
+        lines.append(f"  {detail['park']}")
     for pr in detail.get("prs", []):
         parts = (f"PR #{pr.get('number')}: {pr.get('state')}", pr.get("title"), pr.get("url"))
         lines.append("  " + " ".join(str(p) for p in parts if p))

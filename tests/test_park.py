@@ -283,6 +283,11 @@ def test_a_remote_workstream_is_left_to_its_own_host(
     assert rc == 3, out
     assert "Run it there: fovea unpark ws-000000000001" in out
 
+    rc, out = run(capsys, "park", "ws-000000000001", "--reason", "after the API", "--until", "#5")
+
+    assert rc == 3, out
+    assert "Run it there: fovea park ws-000000000001 --reason 'after the API' --until '#5'" in out
+
 
 def test_a_blocked_cleanup_is_not_hidden_by_parking(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
@@ -293,6 +298,41 @@ def test_a_blocked_cleanup_is_not_hidden_by_parking(
     rc, out = run(capsys, "list", "--no-refresh", "--width", "0")
 
     assert rc == 0 and "Parked" not in out and "uncommitted changes" in out
+
+
+def test_the_panel_draws_a_parked_rows_reason_and_blocker(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    park_lc.park(worktree, reason="after the API", until=until("240"), env=ENV)
+
+    assert cli.main(["panel", "--no-refresh"]) == 0
+
+    found = json.loads(capsys.readouterr().out)
+    [entry] = [e for section in found["sections"] for e in section["entries"] if e["parked"]]
+    assert "after the API" in entry["detail"] and "#240" in entry["detail"]
+
+
+def test_show_says_a_workstream_is_parked(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    park_lc.park(worktree, reason="after the API", until=until("240"), env=ENV)
+
+    rc, out = run(capsys, "show", ws["id"])
+
+    assert rc == 0 and "parked: after the API; until #240" in out
+
+
+def test_a_workstream_owing_cleanup_refuses_park_and_keeps_its_blocker(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    park_lc.park(worktree, reason="after the API", until=until("240"), env=ENV)
+    stored = record_of(worktree)["park"]
+    finish_lc.hold(worktree, "uncommitted changes", env=ENV)
+
+    rc, out = run(capsys, "park", ws["id"])
+
+    assert rc != 0 and "cleanup" in out and "parked:" not in out
+    assert record_of(worktree)["park"] == stored
 
 
 def parked_snapshot() -> dict[str, Any]:

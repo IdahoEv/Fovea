@@ -14,7 +14,7 @@ from fovea.settings.layers import SettingsContext
 from fovea.settings.resolve import resolve, resolve_all
 from fovea.ui import tags as tag_rules
 from fovea.ui.names import format_text
-from fovea.ui.parked import Park, park_of
+from fovea.ui.parked import Park, owes_cleanup, park_note, park_of
 from fovea.ui.row_names import session_name, workstream_key, workstream_label, workstream_name
 
 GLYPHS = {"workstream": "≋", "standalone": "◇", "helper": "↳", "worktree": "○", "host": "?"}
@@ -480,7 +480,9 @@ def disposition(row: Row, now: str) -> str:
 
 
 def outcome(row: Row) -> str:
-    """Readiness, remaining checks, teammate approval and notes; alerts have their own field."""
+    """Park, readiness, remaining checks, teammate approval and notes; alerts have their own field."""
+    if row.parked and row.kind != "helper":
+        return park_note(row.park_reason, row.park_until)
     if row.alerts:
         return ""
     if row.ready_to_merge:
@@ -583,9 +585,8 @@ def workstream_row(
     usage = usage_fields(lead_reading, now)
     values = resolve_all(ctx) if ctx is not None and entry.status == "ok" else {}
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
-    # A cleanup that is still owed must stay visible, however the workstream was set aside.
-    owes_cleanup = bool(entry.cleanup) or any(a.cause == "finish-failed" for a in alerts)
-    park = park_of(record) if entry.status == "ok" and not owes_cleanup else Park()
+    owed = owes_cleanup(entry.cleanup, (a.cause for a in alerts))
+    park = park_of(record) if entry.status == "ok" and not owed else Park()
     if park.parked:
         alerts, readiness = [], Readiness(False)
     ready = readiness.ready
