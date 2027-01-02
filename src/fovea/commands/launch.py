@@ -14,6 +14,7 @@ from fovea.adapters.launcher import claude as claude_launcher
 from fovea.adapters.launcher import codex as codex_launcher
 from fovea.adapters.launcher import display as display_target
 from fovea.adapters.launcher import opencode as opencode_launcher
+from fovea.adapters.ui import herdr
 from fovea.contracts import DISPLAY_TERMINAL, AgentSessionFacts, LaunchResult, LaunchSpec
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -98,6 +99,15 @@ def _confirmed(spec: LaunchSpec, result: LaunchResult) -> LaunchResult:
     )
 
 
+def _herdr_answers(errors: list[str]) -> bool:
+    try:
+        herdr.require_core_id()
+    except herdr.HerdrError as exc:
+        errors.append(str(exc))
+        return False
+    return True
+
+
 def launch_session(
     *,
     launcher: str,
@@ -141,6 +151,7 @@ def launch_session(
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = str(log_dir / f"fovea-launch-{launch_id}.log")
     native_id = opencode_launcher.assign_native_id() if tool == opencode_launcher.TOOL else ""
+    hc_errors: list[str] = []
     spec = LaunchSpec(
         tool=tool,
         worktree=str(worktree),
@@ -153,7 +164,7 @@ def launch_session(
         launch_id=launch_id,
         native_id=native_id,
         log_path=log_path,
-        display=display_target.target_for(launcher),
+        display=display_target.target_for(launcher, herdr_running=lambda: _herdr_answers(hc_errors)),
         fovea_command=fovea_command,
     )
     if tool == "claude":
@@ -176,6 +187,9 @@ def launch_session(
             confirmed = replace(result, launched=True, message="session linked itself before confirmation timed out")
             return LaunchOutcome(confirmed, linked_rec["id"], True)
     if not result.launched:
+        # The text of the failure is what tells a sandboxed caller to rerun outside its sandbox.
+        if hc_errors:
+            result = replace(result, message=f"{result.message}\n`hc server status` failed: {hc_errors[0]}")
         session_lc.discard_pending_launch(worktree, tool=tool, env=env)
         return LaunchOutcome(result)
     if not result.native_id:

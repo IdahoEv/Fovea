@@ -210,3 +210,42 @@ def test_an_attach_client_beside_a_separate_copy_of_the_conversation_stays_ambig
     found = run([session("a")], [copy, attach], evidence={"claude-a": join.Evidence(pids=frozenset({1}), job_id="j7")})
 
     assert found["claude-a"].terminal == "" and found["claude-a"].ambiguous
+
+
+THREAD, OTHER = "01a2d38e-d2cf-71c2-b564-e76a09b7629e", "01a2d398-a00b-7dc0-9bea-d61e93a1f643"
+
+
+def titled(address: str, thread: str, **extra: Any) -> TerminalFacts:
+    # Codex cuts a long title item to 29 characters and an ellipsis.
+    return term(address, "codex", title=f"{thread[:29]}... | repo", **extra)
+
+
+def test_a_shared_codex_session_joins_by_the_thread_id_in_its_title() -> None:
+    found = run([session(THREAD, "codex")], [titled("t1", THREAD), titled("t2", OTHER, pid=2)],
+                evidence={f"codex-{THREAD}": join.Evidence(shared=True)})
+
+    assert (found[f"codex-{THREAD}"].terminal, found[f"codex-{THREAD}"].via) == ("t1", "process")
+
+
+@pytest.mark.parametrize("title", [THREAD, f"⠋ repo | {THREAD}"])
+def test_a_whole_thread_id_anywhere_in_the_title_counts(title: str) -> None:
+    found = run([session(THREAD, "codex")], [term("t1", "codex", title=title)])
+
+    assert found[f"codex-{THREAD}"].terminal == "t1"
+
+
+@pytest.mark.parametrize("title", [THREAD[:29], f"{THREAD[:13]}... | repo", "repo"])
+def test_a_title_without_enough_of_a_thread_id_joins_nothing(title: str) -> None:
+    assert run([session(THREAD, "codex")], [term("t1", "codex", title=title)]) == {}
+
+
+def test_a_title_naming_another_thread_overrides_earlier_claims() -> None:
+    resumed = TerminalFacts(terminal="t1", tool="codex", pid=100, argv=("codex", "resume", THREAD),
+                            started_at=BEFORE, title=f"{OTHER[:29]}... | repo")
+
+    assert run([session(THREAD, "codex", **captured("t1"))], [resumed],
+               evidence={f"codex-{THREAD}": join.Evidence(pids=frozenset({100}))}) == {}
+
+
+def test_another_agents_title_is_not_read_as_a_thread_id() -> None:
+    assert run([session(THREAD, "claude")], [term("t1", title=THREAD)]) == {}
