@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from fovea.adapters.forge import github as forge
 from fovea.adapters.forge import github_pr
@@ -23,6 +26,29 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     p.add_argument("--workflow", default="claude.yml", help="Review workflow for --level bots+claude")
     p.add_argument("--if-idle", action="store_true", help="Skip providers that already have a review waiting")
     p.add_argument("--dir", default=".", help="Working directory (default: current)")
+
+
+def _has_pending_comment_request(
+    provider: review_bots.BotProvider,
+    reviews: Sequence[Mapping[str, Any]],
+    comments: Sequence[Mapping[str, Any]],
+) -> bool:
+    if provider.request_method != "pr_comment" or not provider.request_body:
+        return False
+    body = provider.request_body.strip()
+    requested = max(
+        (str(c.get("created_at") or "") for c in comments if str(c.get("body") or "").strip() == body),
+        default="",
+    )
+    if not requested:
+        return False
+    authored = [
+        r
+        for r in reviews
+        if re.search(provider.author_pattern, str((r.get("user") or {}).get("login") or ""), re.IGNORECASE)
+    ]
+    latest_review = max((str(r.get("submitted_at") or "") for r in authored), default="")
+    return requested > latest_review
 
 
 def handle(args: argparse.Namespace) -> int:
@@ -86,15 +112,24 @@ def handle(args: argparse.Namespace) -> int:
             number = found.number
         reviews_list: list[dict[str, object]] = []
         timeline: list[dict[str, object]] = []
+        comments: list[dict[str, Any]] = []
         head_at = ""
         if args.if_idle:
             owner, name = repo.split("/", 1)
             reviews_list = github_pr.reviews(owner, name, str(number), cwd=str(worktree))
             timeline = github_pr.review_request_events(owner, name, str(number), cwd=str(worktree))
             head_at = github_pr.head_committed_at(str(number), cwd=str(worktree))
+            if any(
+                c.provider is not None and c.provider.in_flight == "push" and c.provider.request_method == "pr_comment"
+                for c in requestable
+            ):
+                comments = github_pr.issue_comments(owner, name, str(number), cwd=str(worktree))
         for config in requestable:
             assert config.provider is not None
-            if args.if_idle and review_rounds.is_in_flight(config.provider, reviews_list, timeline, head_at):
+            if args.if_idle and (
+                review_rounds.is_in_flight(config.provider, reviews_list, timeline, head_at)
+                or _has_pending_comment_request(config.provider, reviews_list, comments)
+            ):
                 waiting.append(config.provider.name)
                 continue
             if review_bots.request_provider(repo, number, config.provider, cwd=str(worktree)):

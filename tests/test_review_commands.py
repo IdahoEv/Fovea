@@ -126,3 +126,92 @@ def test_if_idle_skips_when_a_review_is_already_waiting_and_requests_when_idle(
     assert "review_requested=copilot" in out
     assert "review_waiting=" not in out
     assert json.loads(gh.read_text())["reviewers"] == {"7": ["@copilot"]}
+
+
+def test_review_request_events_paginates_backwards(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from fovea.adapters.forge import github_pr
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], *, cwd: str | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if any(arg.startswith("before=") for arg in cmd):
+            payload = {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "timelineItems": {
+                                "pageInfo": {"hasPreviousPage": False, "startCursor": None},
+                                "nodes": [
+                                    {
+                                        "__typename": "ReviewRequestedEvent",
+                                        "createdAt": "2026-01-01T00:00:00Z",
+                                        "requestedReviewer": {"login": "Copilot"},
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                }
+            }
+        else:
+            payload = {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "timelineItems": {
+                                "pageInfo": {"hasPreviousPage": True, "startCursor": "CUR1"},
+                                "nodes": [
+                                    {
+                                        "__typename": "ReviewRequestedEvent",
+                                        "createdAt": "2026-01-02T00:00:00Z",
+                                        "requestedReviewer": {"login": "other-bot"},
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                }
+            }
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=json.dumps(payload), stderr="")
+
+    events = github_pr.review_request_events("acme", "widget", "7", run=fake_run)
+    assert len(calls) == 2
+    assert any("before=CUR1" in arg for arg in calls[1])
+    assert [e["createdAt"] for e in events] == ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"]
+
+
+def test_if_idle_skips_push_pr_comment_provider_with_unanswered_request_comment(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fovea.commands import request_review
+
+    user_config(tmp_path, "reviews:\n  github:\n    reviewer: coderabbit\n    trigger: request\n")
+    monkeypatch.setattr(request_review.github_pr, "reviews", lambda *a, **k: [])
+    monkeypatch.setattr(request_review.github_pr, "review_request_events", lambda *a, **k: [])
+    monkeypatch.setattr(request_review.github_pr, "head_committed_at", lambda *a, **k: "2026-01-01T00:00:00Z")
+    monkeypatch.setattr(
+        request_review.github_pr,
+        "issue_comments",
+        lambda *a, **k: [{"body": "@coderabbitai review", "created_at": "2026-01-01T01:00:00Z"}],
+        raising=False,
+    )
+
+    code, out, err = run(capsys, "request-review", "--if-idle", "--dir", str(worktree))
+    assert code == 0, err
+    assert "review_waiting=coderabbit" in out
+    assert "review_requested=" not in out
+    assert json.loads(gh.read_text()).get("pr_comments", []) == []
+
+    # Once a review arrives after the request comment, --if-idle may request again.
+    monkeypatch.setattr(
+        request_review.github_pr,
+        "reviews",
+        lambda *a, **k: [{"user": {"login": "coderabbitai[bot]"}, "submitted_at": "2026-01-01T02:00:00Z", "body": "ok"}],
+    )
+    code, out, err = run(capsys, "request-review", "--if-idle", "--dir", str(worktree))
+    assert code == 0, err
+    assert "review_requested=coderabbit" in out
+    assert json.loads(gh.read_text())["pr_comments"] == [{"pr": "7", "body": "@coderabbitai review"}]

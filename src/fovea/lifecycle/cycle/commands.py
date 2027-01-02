@@ -325,6 +325,8 @@ def run_finished(
     if scope == "all":
         if target_loop and (nxt.loop == target_loop or (nxt.kind == "stop" and nxt.id == f"{target_loop}.ask")):
             return False
+        if target_group and nxt.group_id == target_group:
+            return False
         if nxt.kind in _REVIEW_KINDS:
             return False
         if nxt.kind == "open-pr":
@@ -354,6 +356,29 @@ def transition_run(
     return updated
 
 
+def _prior_rounds(
+    record: Mapping[str, Any] | None,
+    loop_id: str,
+    sources: Collection[str],
+) -> int:
+    if not record or not sources:
+        return 0
+    cycle = record.get("cycle")
+    if not isinstance(cycle, Mapping):
+        return recorded_rounds(record, sources)
+    raw_baseline = cycle.get("baseline")
+    raw_offsets = cycle.get("offsets")
+    baseline: Mapping[str, Any] = raw_baseline if isinstance(raw_baseline, Mapping) else {}
+    offsets: Mapping[str, Any] = raw_offsets if isinstance(raw_offsets, Mapping) else {}
+    unconsumed = max(
+        (max(0, recorded_rounds(record, (src,)) - int(baseline.get(src, 0))) for src in sources),
+        default=0,
+    )
+    if loop_id in offsets:
+        return max(0, int(offsets[loop_id])) + unconsumed
+    return unconsumed
+
+
 def plan_command(
     spec: CommandSpec,
     cycle_steps: list[Any],
@@ -374,7 +399,7 @@ def plan_command(
     segments: list[PlanSegment] = []
     for loop in loops:
         loop_sources = {source_of(name) for name in loop.reviews}
-        prior = recorded_rounds(record, loop_sources)
+        prior = _prior_rounds(record, loop.loop_id, loop_sources)
         if spec.single_round:
             run_rounds = 1
         elif rounds_override is not None:

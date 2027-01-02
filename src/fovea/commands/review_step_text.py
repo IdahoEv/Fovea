@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fovea.commands import review_bots
 from fovea.commands.step_context import StepContext, fill
 from fovea.install import assets
 from fovea.lifecycle.cycle import engine
@@ -72,7 +73,17 @@ def _scope(step: engine.Step, ctx: StepContext, *, narrow: bool = False) -> str:
 
 def _requests(ctx: StepContext, name: str) -> bool:
     trigger = ctx.values.get(f"reviews.{name}.trigger", "request")
-    return trigger == "request" and ctx.values.get(f"reviews.{name}.request", True) is not False
+    if trigger != "request" or ctx.values.get(f"reviews.{name}.request", True) is False:
+        return False
+    reviewer = str(ctx.values.get(f"reviews.{name}.reviewer", "") or "")
+    if reviewer:
+        try:
+            provider = review_bots.load_provider(reviewer)
+        except review_bots.ProviderError:
+            return False
+        if provider is None or provider.request_method == "none":
+            return False
+    return True
 
 
 def _comes_after_a_push(ctx: StepContext, name: str) -> bool:
@@ -100,6 +111,12 @@ def _expected_review(step: engine.Step, ctx: StepContext, name: str) -> str:
         )
     if trigger == "push":
         return "The PR push triggers the review automatically; do not run `fovea request-review`."
+    if trigger == "request" and ctx.values.get(f"reviews.{name}.request", True) is not False:
+        return (
+            f"No review request action is available for `{name}`. Run "
+            f'`fovea phase --attn --cause question --request "No review is coming" --session {ctx.session}`, '
+            "then pause and say so."
+        )
     return (
         f"No review is coming (`reviews.{name}.request` is false). Run "
         f'`fovea phase --attn --cause question --request "No review is coming" --session {ctx.session}`, '

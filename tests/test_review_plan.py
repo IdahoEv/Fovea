@@ -769,3 +769,120 @@ def test_single_round_at_cap_with_significant_keeps_run_active_for_ask(env: tupl
     assert "review run complete" not in ask
     assert "run" in next_.record()["cycle"]
 
+
+def test_review_step_does_not_request_when_provider_has_no_request_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fovea.commands import review_bots, review_step_text
+    from fovea.commands.step_context import StepContext
+    from fovea.lifecycle.cycle import engine
+
+    no_req_provider = review_bots.BotProvider(
+        name="noreq",
+        label="NoReq",
+        authors=("noreq[bot]",),
+        author_pattern="^noreq",
+        signoff_patterns=(),
+        unavailable_patterns=(),
+        request_method="none",
+        request_handle="",
+        request_body="",
+        in_flight="none",
+        text="",
+    )
+    monkeypatch.setattr(review_bots, "load_provider", lambda name: no_req_provider if name == "noreq" else None)
+    ctx = StepContext(
+        session="s1",
+        ref="PR",
+        ticket_ids=("1",),
+        values={
+            "reviews.github.source": "github",
+            "reviews.github.reviewer": "noreq",
+            "reviews.github.trigger": "request",
+            "reviews.github.request": True,
+        },
+        cycle="default",
+        done=(),
+        heads={},
+    )
+    step = engine.Step(id="1.r1.1", kind="review", arg="github", loop="1", round=1, max_rounds=2, reviews=("github",))
+    text = review_step_text.review(step, ctx)
+    assert "fovea request-review" not in text
+    assert "No review request action is available" in text
+
+
+def test_review_cycle_preserves_run_across_stop_in_non_loop_review_group(env: tuple[Next, Plan]) -> None:
+    next_, plan = env
+    user_config(
+        "cycles:\n  default:\n"
+        "    - review: local\n"
+        "    - stop\n"
+        "    - repair: {auto: all, else: ask}\n"
+    )
+    next_()
+
+    plan("review-cycle", "--mode", "quick")
+    stop_out = next_("--done", "1")
+    assert "## step 2: stop" in stop_out
+    assert "review run complete" not in stop_out
+    assert next_.record()["cycle"]["run"]["mode"] == "quick"
+
+    repair_out = next_("--done", "2")
+    assert "Repair (**Quick mode**)" in repair_out
+
+
+def test_plan_command_uses_cycle_baseline_and_offsets_for_later_same_source_loop() -> None:
+    source_of = lambda name: name  # noqa: E731
+    cycle_steps = [
+        {
+            "loop": {
+                "max_rounds": 3,
+                "steps": [{"review": "local"}, "triage", {"repair": {"auto": "all", "else": "ask"}}],
+            }
+        },
+        {
+            "loop": {
+                "max_rounds": 3,
+                "steps": [{"review": "local"}, "triage", {"repair": {"auto": "all", "else": "ask"}}],
+            }
+        },
+    ]
+    record = {
+        "reviews": [{"source": "local", "round": 3}],
+        "cycle": {
+            "baseline": {"local": 3},
+            "offsets": {},
+        },
+    }
+    plan = cycle_cmds.plan_command(
+        cycle_cmds.REVIEW_COMMANDS["local-review-cycle"],
+        cycle_steps,
+        pending=[],
+        record=record,
+        source_of=source_of,
+    )
+    # Two declared local loops; baseline already consumed round 3, so both see 0 unconsumed prior rounds.
+    assert len(plan.segments) == 2
+    assert plan.segments[0].start_round == 1
+    assert plan.segments[0].run_rounds == 3
+    assert plan.segments[1].start_round == 1
+    assert plan.segments[1].run_rounds == 3
+
+    # With an explicit offset frozen on loop 2 and baseline updated, loop 2 starts at offset + 1.
+    record_with_offset = {
+        "reviews": [{"source": "local", "round": 4}],
+        "cycle": {
+            "baseline": {"local": 4},
+            "offsets": {"2": 1},
+        },
+    }
+    plan2 = cycle_cmds.plan_command(
+        cycle_cmds.REVIEW_COMMANDS["local-review-cycle"],
+        cycle_steps,
+        pending=[],
+        record=record_with_offset,
+        source_of=source_of,
+    )
+    assert plan2.segments[1].start_round == 2
+    assert plan2.segments[1].run_rounds == 2
+

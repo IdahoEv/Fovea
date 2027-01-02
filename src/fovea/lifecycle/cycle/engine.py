@@ -159,14 +159,14 @@ def _walk_list(items: list[Any], prefix: str, frame: Step, progress: _Progress) 
                         reviews=tuple(dict.fromkeys(preceding)),
                         review_group=group_id,
                     )
-            elif key in ("triage", "repair"):
+            elif key in ("triage", "repair", "stop"):
                 if preceding:
                     item_frame = replace(
                         item_frame,
                         reviews=tuple(dict.fromkeys(preceding)),
                         review_group=group_id,
                     )
-            elif key != "stop":
+            else:
                 preceding.clear()
                 group_id = ""
         found = _walk(item, step_id, item_frame, progress)

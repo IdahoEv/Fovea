@@ -18,7 +18,7 @@ Reference mechanics for GitHub review steps and commands (`review: github`, `/gi
 
 Identify `{owner}/{repo}` (`gh repo view --json owner,name`) and `{pr_number}` (`gh pr view --json number`).
 
-Fetch unresolved inline threads (paginate when `pageInfo.hasNextPage` is true):
+Fetch unresolved inline threads (paginate both `reviewThreads` and each thread's `comments` when `pageInfo.hasNextPage` is true):
 
 ```bash
 gh api graphql -f query='
@@ -31,6 +31,7 @@ gh api graphql -f query='
             id
             isResolved
             comments(first: 20) {
+              pageInfo { hasNextPage endCursor }
               nodes {
                 id
                 databaseId
@@ -47,6 +48,8 @@ gh api graphql -f query='
   }
 ' -f owner="{owner}" -f repo="{repo}" -F pr={pr_number}
 ```
+
+For any thread whose `comments.pageInfo.hasNextPage` is true, query `node(id: $threadId) { ... on PullRequestReviewThread { comments(first: 100, after: $commentAfter) { pageInfo { hasNextPage endCursor } nodes { id databaseId body path line author { login } } } } }` until `hasNextPage` is false.
 
 Fetch review-body findings (bots sometimes leave findings only in a review body with no inline thread):
 
