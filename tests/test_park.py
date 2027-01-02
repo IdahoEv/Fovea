@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from conftest import git
 from fovea import cli, hook
 from fovea.adapters.tracker import TrackerError
 from fovea.commands import blockers
 from fovea.contracts import AgentSessionFacts, TicketFact
 from fovea.lifecycle import attention
+from fovea.lifecycle import finish as finish_lc
 from fovea.lifecycle import park as park_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
-from fovea.record import query
+from fovea.record import query, store
 from fovea.ui import header, panel, triage
 
 ENV = LifecycleEnv()
@@ -31,6 +34,10 @@ def ws(state_root: Path, worktree: Path) -> dict[str, Any]:
         worktree, slug="add widget", tickets=[{"provider": "github", "id": "7"}], branch=worktree.name,
         origin="ticket", env=ENV,
     )
+
+
+def until(number: str) -> dict[str, str]:
+    return {"provider": "github", "id": number, "repo": "acme/widget"}
 
 
 def lead(worktree: Path, ws_id: str) -> str:
@@ -87,13 +94,41 @@ def test_the_reason_is_optional_and_only_workstreams_park(
     assert "reason" not in record_of(worktree)["park"]
 
 
-def test_until_records_an_open_github_issue(
-    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+def test_until_records_an_open_github_issue_of_the_origin_repository(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("fovea.adapters.tracker.github.fetch", issue("open"))
+    asked: list[str] = []
+
+    def fetch(repo: str, number: str, **_: object) -> TicketFact:
+        asked.append(repo)
+        return issue("open")(repo, number)
+
+    monkeypatch.setattr("fovea.adapters.tracker.github.fetch", fetch)
     rc, out = run(capsys, "park", ws["id"], "--until", "#240")
     assert rc == 0, out
-    assert record_of(worktree)["park"]["until"] == {"provider": "github", "id": "240"}
+    assert record_of(worktree)["park"]["until"] == until("240")
+    assert asked == ["acme/widget"]
+
+
+def test_until_refuses_a_checkout_with_no_origin_repository(
+    ws: dict[str, Any], worktree: Path, repo: Path, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    git(repo, "remote", "remove", "origin")
+    monkeypatch.setattr("fovea.adapters.tracker.github.fetch", issue("open"))
+    rc, out = run(capsys, "park", ws["id"], "--until", "#240")
+    assert rc != 0 and "origin" in out
+    assert "park" not in record_of(worktree)
+
+
+_real_run = subprocess.run
+
+
+def hung(argv: list[str], **kwargs: Any) -> Any:
+    """`gh` stalls; git still answers."""
+    if argv[0] == "gh":
+        raise subprocess.TimeoutExpired("gh", 60)
+    return _real_run(argv, **kwargs)
 
 
 @pytest.mark.parametrize(("state", "word"), [("closed", "closed"), (None, "cannot")])
@@ -144,16 +179,16 @@ def test_agent_activity_does_not_unpark(
     assert "park" in record_of(worktree)
 
 
+@pytest.mark.parametrize("done", ["closed", "merged"])
 def test_a_closed_blocker_unparks_and_needs_you(
-    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch
+    ws: dict[str, Any], worktree: Path, monkeypatch: pytest.MonkeyPatch, done: str
 ) -> None:
-    park_lc.park(worktree, until={"provider": "github", "id": "240"}, env=ENV)
-    monkeypatch.setattr("fovea.commands.blockers.repo_slug", lambda path: "acme/widget")
+    park_lc.park(worktree, until=until("240"), env=ENV)
     monkeypatch.setattr("fovea.adapters.tracker.github.fetch", issue("open"))
     blockers.check(query.load_host(), now=NOW)
     assert "park" in record_of(worktree)
 
-    monkeypatch.setattr("fovea.adapters.tracker.github.fetch", issue("closed"))
+    monkeypatch.setattr("fovea.adapters.tracker.github.fetch", issue(done))
     blockers.check(query.load_host(), now="2026-12-16T10:05:00Z")
 
     record = record_of(worktree)
@@ -171,12 +206,93 @@ def test_a_blocker_is_read_at_most_once_a_minute(
         calls.append(number)
         return issue("open")(repo, number)
 
-    monkeypatch.setattr("fovea.commands.blockers.repo_slug", lambda path: "acme/widget")
     monkeypatch.setattr("fovea.adapters.tracker.github.fetch", fetch)
-    park_lc.park(worktree, until={"provider": "github", "id": "240"}, env=ENV)
+    park_lc.park(worktree, until=until("240"), env=ENV)
     blockers.check(query.load_host(), now=NOW)
     blockers.check(query.load_host(), now="2026-12-16T10:00:30Z")
     assert calls == ["240"]
+
+
+def test_workstreams_sharing_a_blocker_unpark_together(
+    ws: dict[str, Any], worktree: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = tmp_path / "Is8-other"
+    git(repo, "worktree", "add", "-q", "-b", "Is8-other", str(other))
+    workstream_lc.create(
+        other, slug="other", tickets=[{"provider": "github", "id": "8"}], branch=other.name,
+        origin="ticket", env=ENV,
+    )
+    for path in (worktree, other):
+        park_lc.park(path, until=until("240"), env=ENV)
+    monkeypatch.setattr("fovea.adapters.tracker.github.fetch", issue("closed"))
+
+    blockers.check(query.load_host(), now=NOW)
+
+    assert "park" not in record_of(worktree) and "park" not in record_of(other)
+
+
+def test_a_hung_tracker_warns_and_leaves_the_park(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    park_lc.park(worktree, until=until("240"), env=ENV)
+    monkeypatch.setattr("subprocess.run", hung)
+
+    assert not blockers.check(query.load_host(), now=NOW)
+
+    assert "not read" in capsys.readouterr().err and "park" in record_of(worktree)
+
+
+def test_until_refuses_when_the_tracker_hangs(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("subprocess.run", hung)
+    rc, out = run(capsys, "park", ws["id"], "--until", "#240")
+    assert rc != 0 and "refused" in out
+
+
+def test_an_agy_users_prompt_unparks(ws: dict[str, Any], worktree: Path) -> None:
+    session_lc.prepare_launch(
+        worktree, tool="agy", workstream_id=ws["id"], role="lead", purpose="implement", env=ENV
+    )
+    payload = {"conversationId": "c1", "workspacePaths": [str(worktree)]}
+    hook.dispatch_agy("SessionStart", payload, ENV, {})
+    park_lc.park(worktree, env=ENV)
+
+    hook.dispatch_agy("PreInvocation", {**payload, "invocationNum": 0}, ENV, {})
+
+    assert "park" not in record_of(worktree)
+
+
+def test_this_machines_name_is_not_another_host(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("fovea.commands.host_name.local_name", lambda: "laptop")
+    rc, out = run(capsys, "park", ws["id"], "--host", "laptop")
+    assert rc == 0, out
+    assert "park" in record_of(worktree)
+
+
+def test_a_remote_workstream_is_left_to_its_own_host(
+    state_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    remote = "9b8a7c6d5e4f43210123456789abcdef"
+    store.write_cache_host(remote, {**parked_snapshot(), "host_id": remote})
+
+    rc, out = run(capsys, "unpark", "ws-000000000001")
+
+    assert rc == 3, out
+    assert "Run it there: fovea unpark ws-000000000001" in out
+
+
+def test_a_blocked_cleanup_is_not_hidden_by_parking(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    park_lc.park(worktree, env=ENV)
+    finish_lc.hold(worktree, "uncommitted changes", env=ENV)
+
+    rc, out = run(capsys, "list", "--no-refresh", "--width", "0")
+
+    assert rc == 0 and "Parked" not in out and "uncommitted changes" in out
 
 
 def parked_snapshot() -> dict[str, Any]:

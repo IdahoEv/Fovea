@@ -171,8 +171,9 @@ A value an agent does not expose shows as `NA` or is left out. The footer also s
 
 - Parked workstreams sit in a `Parked (N)` group at the bottom; `fovea list --parked` expands it.
 - Sessions keep running, and their alerts and ready-to-merge are muted.
+- A failed `finish` or a cleanup still owed shows the row as usual.
 - Your prompt in a linked session unparks it. Agent activity doesn't. OpenCode has no prompt hook, so a prompt there leaves it parked.
-- `--until` takes a GitHub issue in the same repository. When it closes, the next refresh unparks the workstream and raises `blocker-closed`.
+- `--until` takes a GitHub issue or pull request number in the `origin` repository. When it closes or merges, the next refresh unparks the workstream and raises `blocker-closed`.
 
 ### Reading `fovea list`
 

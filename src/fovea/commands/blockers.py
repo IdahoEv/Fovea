@@ -14,6 +14,8 @@ from fovea.record.query import HostState, WorkstreamEntry
 from fovea.record.schema import parse_time
 
 FRESH_FOR = 60
+# A pull request number works as a blocker too, and a landed one reports `merged`.
+DONE_STATES = ("closed", "merged")
 
 
 def repo_slug(worktree: str) -> str:
@@ -24,17 +26,23 @@ def repo_slug(worktree: str) -> str:
 def check(host: HostState, *, now: str, root: Path | None = None) -> bool:
     """True when a workstream was unparked, so the caller's host state is out of date."""
     released = False
+    # Workstreams waiting on one blocker share its read; the throttle alone would release only the first.
+    answers: dict[tuple[str, str], bool] = {}
     for entry in host.workstreams:
         if entry.status != "ok" or entry.record is None:
             continue
         until = (entry.record.get("park") or {}).get("until")
-        if until and _closed(entry, str(until.get("id", "")), now, root):
+        if not until:
+            continue
+        blocker = str(until.get("repo", "")), str(until.get("id", ""))
+        if blocker not in answers:
+            answers[blocker] = _closed(entry, *blocker, now, root)
+        if answers[blocker]:
             released = _release(entry, str(until["id"])) or released
     return released
 
 
-def _closed(entry: WorkstreamEntry, number: str, now: str, root: Path | None) -> bool:
-    slug = repo_slug(entry.path)
+def _closed(entry: WorkstreamEntry, slug: str, number: str, now: str, root: Path | None) -> bool:
     if slug.count("/") != 1 or not number.isdigit():
         return False
     owner, name = slug.split("/")
@@ -44,8 +52,8 @@ def _closed(entry: WorkstreamEntry, number: str, now: str, root: Path | None) ->
     # Stamped before the read, so a failing tracker is not asked again on every list.
     store.write_cache_issue(owner, name, int(number), {"schema_version": 0, "read_at": now}, root)
     try:
-        return github.fetch(slug, number, cwd=entry.path).state == "closed"
-    except (TrackerError, OSError, ValueError) as exc:
+        return github.fetch(slug, number, cwd=entry.path).state in DONE_STATES
+    except (TrackerError, ValueError) as exc:
         print(f"warning: blocker {slug}#{number} not read: {exc}", file=sys.stderr)
         return False
 

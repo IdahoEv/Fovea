@@ -7,7 +7,7 @@ import re
 
 from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.tracker import TrackerError, github
-from fovea.commands import runtime, targets
+from fovea.commands import blockers, runtime, snapshot, targets
 from fovea.lifecycle import park as park_lc
 from fovea.record import paths, query
 from fovea.record.query import WorkstreamEntry
@@ -22,7 +22,7 @@ _TICKET = re.compile(r"#?([0-9]+)")
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     park = subparsers.add_parser("park", help="Set a workstream aside: its alerts are muted until you return")
     park.add_argument("--reason", default="", help="Why it is parked")
-    park.add_argument("--until", default="", metavar="'#N'", help="Unpark when this GitHub issue closes")
+    park.add_argument("--until", default="", metavar="'#N'", help="Unpark when this GitHub issue or pull request closes")
     unpark = subparsers.add_parser("unpark", help="Return a parked workstream to the list")
     for cmd in (park, unpark):
         cmd.add_argument("id", help="ws-<id> or ticket ID/key")
@@ -33,18 +33,18 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 def _other_host(args: argparse.Namespace) -> str:
     """The name of the other host that holds `id`, or ""."""
     local = JsonlSink(paths.telemetry_dir()).host_id()
-    for snapshot in triage.latest_per_host(query.list_cache_hosts()):
-        host_id = str(snapshot.get("host_id", ""))
+    for cached in triage.latest_per_host(query.list_cache_hosts()):
+        host_id = str(cached.get("host_id", ""))
         if host_id in ("", local):
             continue
-        host, _ = triage.host_state(snapshot)
+        host, _ = triage.host_state(cached)
         if targets.resolve(args.id, host, {}, args) is not None:
-            return triage.remote_name(snapshot)
+            return triage.remote_name(cached)
     return ""
 
 
 def _is_remote(host: str) -> bool:
-    return bool(host) and not JsonlSink(paths.telemetry_dir()).host_id().startswith(host)
+    return bool(host) and not snapshot.is_local_host(host)
 
 
 def _local(args: argparse.Namespace) -> WorkstreamEntry | None:
@@ -54,7 +54,8 @@ def _local(args: argparse.Namespace) -> WorkstreamEntry | None:
     found = targets.resolve(args.id, host, targets.settings_by_workstream(host), args)
     if found is None:
         return None
-    kind, obj = found
+    kind = found[0]
+    obj: WorkstreamEntry = found[1]
     if kind != "workstream":
         raise ValueError(f"only a workstream can be parked; {args.id} is a {kind}")
     if obj.status != "ok":
@@ -70,13 +71,17 @@ def _blocker(entry: WorkstreamEntry, wanted: str) -> dict[str, str]:
     provider = str(resolve("tracker.provider", runtime.settings_for(entry.path)) or "github")
     if provider != "github":
         raise ValueError(f"--until refused: Fovea cannot tell when a {provider} ticket closes")
+    # Stored with the blocker, so the release check reads the repository validated here.
+    repo = blockers.repo_slug(entry.path)
+    if repo.count("/") != 1:
+        raise ValueError("--until refused: this checkout's `origin` remote names no owner/name repository")
     try:
-        state = github.fetch("", number, cwd=entry.path).state
-    except (TrackerError, OSError) as exc:
+        state = github.fetch(repo, number, cwd=entry.path).state
+    except (TrackerError, ValueError) as exc:
         raise ValueError(f"--until refused: cannot read #{number}: {exc}") from exc
     if state != "open":
         raise ValueError(f"--until refused: #{number} is already {state}")
-    return {"provider": provider, "id": number}
+    return {"provider": provider, "id": number, "repo": repo}
 
 
 def _run(args: argparse.Namespace) -> int:

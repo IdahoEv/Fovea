@@ -583,7 +583,9 @@ def workstream_row(
     usage = usage_fields(lead_reading, now)
     values = resolve_all(ctx) if ctx is not None and entry.status == "ok" else {}
     readiness = merge_readiness(record, values, pr_entry, now) if entry.status == "ok" else Readiness(False)
-    park = park_of(record) if entry.status == "ok" else Park()
+    # A cleanup that is still owed must stay visible, however the workstream was set aside.
+    owes_cleanup = bool(entry.cleanup) or any(a.cause == "finish-failed" for a in alerts)
+    park = park_of(record) if entry.status == "ok" and not owes_cleanup else Park()
     if park.parked:
         alerts, readiness = [], Readiness(False)
     ready = readiness.ready
