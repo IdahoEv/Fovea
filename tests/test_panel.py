@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from fovea.record.query import WorkstreamEntry
 from fovea.ui import jump, panel, triage
 from fovea.ui.view import Row
 
@@ -92,10 +95,13 @@ def test_workstream_and_helper_roles_come_from_their_sessions() -> None:
 
 
 def test_grouping_gives_one_titled_section_per_host() -> None:
-    found = model(snapshot(LOCAL, [session("a")]), snapshot(REMOTE, [session("b")]), group_by="host")
+    found = model(
+        snapshot(LOCAL, [session("a")], machine="laptop"), snapshot(REMOTE, [session("b")], machine="tower"),
+        group_by="host",
+    )
 
-    assert sorted(s["title"] for s in found["sections"]) == ["4f1c2a9e", "9b8a7c6d"]
-    assert found["hosts"] == ["4f1c2a9e", "9b8a7c6d"] and found["projects"] == ["acme/widget"]
+    assert sorted(s["title"] for s in found["sections"]) == ["laptop", "tower"]
+    assert [h["name"] for h in found["hosts"]] == ["laptop", "tower"] and found["projects"] == ["acme/widget"]
 
 
 def test_grouping_by_agent_names_missing_keeps_helpers_nested_and_stale_separate() -> None:
@@ -271,7 +277,7 @@ def test_a_remote_join_is_addressed_on_its_owning_machine() -> None:
 
 
 @pytest.mark.parametrize(("join", "reason"), [
-    (None, "no verified herdr terminal"),
+    (None, "it runs outside herdr"),
     ({"ambiguous": "several terminals match this session"}, "several terminals match this session"),
 ])
 def test_a_missing_or_ambiguous_join_offers_resume_with_a_warning(join: Any, reason: str) -> None:
@@ -285,6 +291,69 @@ def test_a_stopped_session_resumes_in_its_folder_without_a_warning() -> None:
     found = resolve(None, running="not_running")
 
     assert (found.command, found.warning) == ("cd /w/repo && claude --resume a", "")
+
+
+@pytest.mark.parametrize(("extra", "running"), [({"state": "ended"}, "unknown"), ({}, "not_running")])
+def test_an_ended_session_says_so_and_how_to_resume_it(extra: dict[str, str], running: str) -> None:
+    found = jump.resolve(session("a", **extra), None, resume=resume, running=running)
+
+    assert (found.reason, found.command) == ("this session has ended", "cd /w/repo && claude --resume a")
+
+
+@pytest.mark.parametrize("running", ["running", "unknown"])
+def test_a_finished_recorded_terminal_is_reported_gone(running: str) -> None:
+    assert resolve({"gone": "t3"}, running=running).reason == "its terminal is gone"
+
+
+def test_a_session_with_a_herdr_terminal_that_did_not_join_is_only_unverified() -> None:
+    recorded = session("a", herdr={"core_id": "c", "terminal": "t3"})
+
+    assert jump.resolve(recorded, None, resume=resume, running="running").reason == "no verified herdr terminal"
+    assert resolve(None).reason == "no verified herdr terminal"
+
+
+def entry_of(status: str = "ok", **changes: Any) -> WorkstreamEntry:
+    return replace(WorkstreamEntry("ws-1", "/w/my repo", status, {"id": "ws-1"}), **changes)
+
+
+@pytest.mark.parametrize(("machine", "command"), [
+    ("", "fovea takeover --dir '/w/my repo'"), ("tower", "on tower: fovea takeover --dir '/w/my repo'"),
+])
+def test_a_workstream_without_a_session_says_how_to_give_it_one(machine: str, command: str) -> None:
+    found = jump.unstaffed(entry_of(), machine=machine)
+
+    assert (found.reason, found.command, found.argv) == ("this workstream has no agent", command, ())
+
+
+@pytest.mark.parametrize(("entry", "reason", "command"), [
+    (entry_of("gone"), "this workstream's worktree is missing", "fovea drop ws-1"),
+    (entry_of("unreadable", reason="bad JSON"), "this workstream's record is unreadable: bad JSON", ""),
+    (entry_of(cleanup={"base_worktree": "/w/base", "branch": "b"}),
+     "this workstream is finished and waiting for cleanup", "fovea finish --dir '/w/my repo'"),
+    (entry_of("gone", path="/w/repo.replaced-ws-1", cleanup={"base_worktree": "/w/base", "branch": "b"}),
+     "this workstream is finished and waiting for cleanup", "fovea finish --dir /w/base --branch b"),
+])
+def test_a_workstream_that_cannot_be_taken_over_says_why(
+    entry: WorkstreamEntry, reason: str, command: str
+) -> None:
+    found = jump.unstaffed(entry)
+
+    assert (found.reason, found.command) == (reason, command)
+
+
+def test_a_stale_report_says_nothing_about_a_workstreams_agent() -> None:
+    found = jump.unstaffed(entry_of(), machine="tower", stale="tower is unreachable")
+
+    assert (found.reason, found.command) == ("tower is unreachable", "")
+
+
+def test_a_stopped_session_is_not_listed_as_working_in_a_worktree() -> None:
+    snap = snapshot(LOCAL, [session("a", cwd="/w/other")], unlinked_worktrees=[{"path": "/w/other", "branch": "b"}])
+    snap["running_checks"][0]["state"] = "not_running"
+
+    entries = model(snap)["sections"][0]["entries"]
+
+    assert [(e["kind"], e["outcome"]) for e in entries] == [("worktree", "")]
 
 
 def test_stale_data_never_jumps() -> None:
@@ -311,13 +380,40 @@ def test_an_opencode_session_without_a_pane_opens_on_the_shared_server(tmp_path:
 
 @pytest.mark.parametrize(("join", "options"), [
     ({"terminal": "t3"}, {}),
-    ({"job": "j7"}, {"machine": "tower"}),
+    ({"ambiguous": "several terminals match this session"}, {"machine": "tower"}),
+    ({"job": "j7"}, {"machine": "tower", "stale": "tower is unreachable"}),
     ({"ambiguous": "several terminals report this session"}, {}),
     (None, {"stale": "old report"}),
     (None, {"running": "removed"}),
 ])
 def test_nothing_is_opened_when_a_second_copy_or_wrong_host_could_result(join: Any, options: dict[str, Any]) -> None:
     assert jump.resolve({**session("a"), "tool": "opencode"}, join, resume=resume, **options).argv == ()
+
+
+@pytest.mark.parametrize(("tool", "join", "argv"), [
+    ("claude", {"job": "j7"}, ("claude", "attach", "j7")),
+    ("opencode", None, ("opencode", "--session", "a")),
+])
+def test_a_viewable_session_on_another_host_opens_there(tool: str, join: Any, argv: tuple[str, ...]) -> None:
+    found = jump.resolve({**session("a"), "tool": tool}, join, resume=resume, machine="tower")
+
+    assert (found.argv[-len(argv):], found.machine, found.folder) == (argv, "tower", "")
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_a_view_on_another_host_runs_in_the_session_folder_while_it_exists(tmp_path: Path, removed: bool) -> None:
+    folder, start, tools = tmp_path / "it's here", tmp_path / "start", tmp_path / "bin"
+    for made in (start, tools, *(() if removed else (folder,))):
+        made.mkdir()
+    (tools / "claude").write_text('#!/bin/sh\npwd\necho "$@"\n')
+    (tools / "claude").chmod(0o755)
+    found = jump.resolve({**session("a"), "cwd": str(folder)}, {"job": "j7"}, resume=resume, machine="tower")
+
+    ran = subprocess.run(
+        found.argv, cwd=start, env={"PATH": f"{tools}:/usr/bin:/bin"}, capture_output=True, text=True, check=True
+    )
+
+    assert ran.stdout.splitlines() == [str(start if removed else folder), "attach j7"]
 
 
 def test_an_agent_that_would_have_to_resume_is_not_opened() -> None:

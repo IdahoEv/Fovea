@@ -366,6 +366,16 @@ def test_another_hosts_row_offers_hide_and_the_command_only(
     assert query.read_session("agy-r1") is None
 
 
+def test_remove_takes_the_hosts_name_and_prints_no_id(
+    remote_cache: None, states: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert plan(capsys, "agy-r1", "--host", "Other computer")["local"] is False
+
+    rc, _, err = run_cli(capsys, "remove", "agy-r1", "--host", "Other computer", "--action", "dismiss")
+
+    assert rc == 3 and "belongs to host Other computer" in err and REMOTE[:8] not in err
+
+
 def test_remote_workstreams_and_worktrees_name_their_own_hosts_command(
     remote_cache: None, states: dict[str, str], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -422,6 +432,7 @@ def test_an_ambiguous_id_needs_the_host_flag(
 
     rc, _, err = run_cli(capsys, "remove", str(wt), "--plan")
     assert rc != 0 and "matches several rows" in err and "--host" in err
+    assert "Other computer" in err and REMOTE[:8] not in err
     for entry in entries:
         found = plan(capsys, str(wt), "--host", entry["host"])
         assert found["id"] == str(wt)

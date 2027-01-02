@@ -42,6 +42,7 @@ def session_detail(
     *,
     tree: TreeState | None = None,
     host: str = "",
+    host_name: str = "",
     reading: Mapping[str, Any] | None = None,
     ctx: SettingsContext | None = None,
 ) -> dict[str, Any]:
@@ -71,6 +72,7 @@ def session_detail(
         "cwd": session.get("cwd", ""),
         "repo": session.get("repo", ""),
         "host": host,
+        "host_name": host_name,
         "tree": asdict(tree) if tree else None,
         "started_at": session.get("started_at", ""),
         "updated_at": session.get("updated_at", ""),
@@ -109,6 +111,7 @@ def workstream_detail(
     tree: TreeState | None = None,
     project: str = "",
     host: str = "",
+    host_name: str = "",
     readings: Mapping[str, Any] | None = None,
     settings_fallback: SettingsContext | None = None,
 ) -> dict[str, Any]:
@@ -131,6 +134,7 @@ def workstream_detail(
         "name": row.name if readable else entry.id,
         "project": row.project,
         "host": host,
+        "host_name": host_name,
         "slug": record.get("slug", ""),
         "title": record.get("title", ""),
         "summary": record.get("summary", ""),
@@ -170,7 +174,7 @@ def workstream_detail(
         "read_at": now,
         "sessions": [
             session_detail(
-                s, running.get(str(s.get("id")), UNKNOWN), now, resume_command, host=host,
+                s, running.get(str(s.get("id")), UNKNOWN), now, resume_command, host=host, host_name=host_name,
                 reading=(readings or {}).get(str(s.get("id", ""))) if readings is not None else None,
                 ctx=settings_ctx or settings_fallback,
             )
@@ -188,6 +192,7 @@ def worktree_detail(
     *,
     tree: TreeState | None = None,
     host: str = "",
+    host_name: str = "",
     readings: Mapping[str, Any] | None = None,
     ctx: SettingsContext | None = None,
 ) -> dict[str, Any]:
@@ -198,6 +203,7 @@ def worktree_detail(
         "branch": worktree.get("branch", ""),
         "project": worktree.get("project", ""),
         "host": host,
+        "host_name": host_name,
         "goal": str(worktree.get("branch") or Path(worktree.get("path", "")).name),
         "ticket": "",
         "pr_number": 0,
@@ -206,7 +212,7 @@ def worktree_detail(
         "read_at": now,
         "sessions": [
             session_detail(
-                s, running.get(str(s.get("id")), UNKNOWN), now, resume_command, host=host,
+                s, running.get(str(s.get("id")), UNKNOWN), now, resume_command, host=host, host_name=host_name,
                 reading=(readings or {}).get(str(s.get("id", ""))) if readings is not None else None,
                 ctx=ctx,
             )
@@ -292,6 +298,7 @@ def header_row(detail: Mapping[str, Any]) -> Row:
         summary=str(detail.get("summary", "") or ""),
         project=str(detail.get("project") or detail.get("repo") or ""),
         host=str(detail.get("host", "") or ""),
+        host_name=str(detail.get("host_name", "") or ""),
         ticket=str(detail.get("ticket", "") or ""),
         goal=str(detail.get("goal", "") or ""),
         pr=int(detail.get("pr_number") or 0),
@@ -390,7 +397,7 @@ def render_session_detail(detail: Mapping[str, Any], *, header: str | None = Non
             ("role", detail.get("role")),
             ("state", detail.get("state")),
             ("project", detail.get("repo")),
-            ("host", detail.get("host")),
+            ("host", detail.get("host_name") or detail.get("host")),
         ],
         "  ",
     )
@@ -404,7 +411,7 @@ def render_worktree_detail(detail: Mapping[str, Any], *, header: str | None = No
             ("kind", "worktree"),
             ("status", "none (no workstream record)"),
             ("project", detail.get("project")),
-            ("host", detail.get("host")),
+            ("host", detail.get("host_name") or detail.get("host")),
             ("branch", detail.get("branch")),
             ("path", detail["path"]),
             ("tree", tree_summary(detail["tree"]) if detail.get("tree") else ""),
@@ -439,7 +446,7 @@ def render_workstream_detail(
             ("status", _workstream_status(detail)),
             ("agent", detail.get("agent")),
             ("project", detail.get("project")),
-            ("host", detail.get("host")),
+            ("host", detail.get("host_name") or detail.get("host")),
             ("slug", detail.get("slug")),
             ("title", detail.get("title")),
             ("summary", detail.get("summary")),

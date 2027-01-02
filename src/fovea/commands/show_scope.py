@@ -57,7 +57,7 @@ def _here(args: argparse.Namespace, host: HostState, resolver: SettingsResolver)
     worktree = None if args.session else unlinked_worktree(host, "", args.dir, resolver)
     if worktree is None:
         return Scope(host)
-    here = view.open_sessions_in(str(worktree["path"]), view.unlinked_sessions(host))
+    here = view.open_sessions_in(str(worktree["path"]), view.unlinked_sessions(host), {})
     return Scope(replace(host, sessions=tuple(dict(s) for s in here), workstreams=()), worktree)
 
 

@@ -33,9 +33,10 @@ def _entry(row: Row, now: str, names: Mapping[str, str], local_host: str) -> dic
     if row.stale:
         where = read_note(row, now)
     elif row.host != local_host:
-        where = row.host
+        where = row.host_display
     return {
         "session_id": alert.session_id or row.session_id,
+        "detail_id": row.workstream_id,
         "host": row.host,
         "project": row.project,
         "name": titled,

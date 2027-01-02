@@ -45,6 +45,8 @@ class Join:
     status_at: str = ""
     ambiguous: str = ""
     job: str = ""
+    # The recorded terminal, once it is no longer live.
+    gone: str = ""
 
     def to_dict(self) -> dict[str, str]:
         return {k: v for k, v in asdict(self).items() if v}

@@ -137,7 +137,7 @@ def _common_items(row: Row, now: str) -> Items:
         "status": _text(row.status, "no status"),
         "agent": _text(row.agent, "no agent running"),
         "project": _text(row.project, "no project recorded"),
-        "host": _text(row.host, "read from this host"),
+        "host": _text(row.host_display, "read from this host"),
         "path": _text(row.path, "no folder recorded"),
     }
 
@@ -192,7 +192,7 @@ SAMPLE_TEXT = {
     "status": "waiting",
     "agent": "claude",
     "project": "acme/widget",
-    "host": "4f1c2a9e",
+    "host": "laptop",
     "path": "/work/Is123-design-workflow-list",
     "ticket": "Is123",
     "goal": "design the workflow list",

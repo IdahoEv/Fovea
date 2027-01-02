@@ -10,8 +10,11 @@ import pytest
 
 from fovea import cli
 from fovea.adapters.agent import claude
+from fovea.adapters.agent.codex import Liveness
 from fovea.adapters.exec import CommandResult
 from fovea.adapters.ui import herdr
+from fovea.commands import readings as usage_readings
+from fovea.commands.agent_locks import AgentLocks
 from fovea.ui import triage
 
 CORE = "007cdf9dc2f91ae1ac551c34cf5d54d8"
@@ -127,6 +130,22 @@ def test_a_failed_hc_leaves_sessions_unjoined(
     assert output(capsys, "snapshot", "--host-json")["joins"] == []
 
 
+@pytest.mark.parametrize(("core", "address", "gone"), [
+    (CORE, "t7", "t7"), (CORE, "t1", None), ("another-core", "t7", None),
+])
+def test_a_recorded_terminal_of_this_core_that_is_no_longer_live_is_reported_gone(
+    hc: FakeHc, state_root: Path, capsys: pytest.CaptureFixture[str], core: str, address: str, gone: str | None
+) -> None:
+    hc.terminals["t1"] = terminal(foreground={"argv": ["/bin/zsh"], "pid": 1})
+    path = state_root / "sessions" / f"{SID}.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**record, "herdr": {"core_id": core, "terminal": address}}), encoding="utf-8")
+
+    joins = output(capsys, "snapshot", "--host-json")["joins"]
+
+    assert next((j.get("gone") for j in joins), None) == gone
+
+
 def claude_file(tmp_path: Path, pid: int) -> None:
     path = tmp_path / "claude-config" / "sessions" / f"{pid}.json"
     path.write_text(json.dumps({"pid": pid, "sessionId": NATIVE}), encoding="utf-8")
@@ -154,3 +173,63 @@ def test_one_session_live_in_two_terminals_is_ambiguous(
     [join] = output(capsys, "snapshot", "--host-json")["joins"]
 
     assert "terminal" not in join and join["ambiguous"]
+
+
+def record_terminal(state_root: Path, address: str, **changes: str) -> None:
+    path = state_root / "sessions" / f"{SID}.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    herdr_at = {"core_id": CORE, "terminal": address}
+    path.write_text(json.dumps({**record, **changes, "herdr": herdr_at}), encoding="utf-8")
+
+
+def gone_terminals(capsys: pytest.CaptureFixture[str]) -> list[str]:
+    return [j["gone"] for j in output(capsys, "snapshot", "--host-json")["joins"] if "gone" in j]
+
+
+def test_a_background_session_never_reports_its_recorded_terminal_gone(
+    hc: FakeHc, state_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "claude-config" / "sessions" / "4242.json").write_text(
+        json.dumps({"pid": 4242, "sessionId": NATIVE, "kind": "bg"}), encoding="utf-8"
+    )
+    hc.terminals.clear()
+    record_terminal(state_root, "t7")
+
+    assert gone_terminals(capsys) == []
+
+
+@pytest.mark.parametrize(("shared", "gone"), [(True, []), (False, ["t7"])])
+def test_a_shared_daemon_session_never_reports_its_recorded_terminal_gone(
+    hc: FakeHc, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    shared: bool, gone: list[str],
+) -> None:
+    monkeypatch.setattr(AgentLocks, "codex", lambda self: {NATIVE: Liveness("running", 4242, shared)})
+    hc.terminals.clear()
+    record_terminal(state_root, "t7", tool="codex")
+
+    assert gone_terminals(capsys) == gone
+
+
+def test_a_terminal_whose_details_cannot_be_read_is_not_reported_gone(
+    hc: FakeHc, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def unreadable(argv: list[str], **_: Any) -> CommandResult:
+        return CommandResult(1, "", "boom") if argv[1] == "get" else hc(argv)
+
+    monkeypatch.setattr(herdr, "_run", unreadable)
+    record_terminal(state_root, "t1")
+
+    assert gone_terminals(capsys) == []
+
+
+def test_a_gone_terminal_alone_does_not_pull_usage(
+    hc: FakeHc, state_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pulled: list[set[str]] = []
+    monkeypatch.setattr(usage_readings, "pulled_for", lambda sessions, ids: pulled.append(set(ids)) or {})
+    monkeypatch.setattr(claude, "process_files", lambda *a, **k: [])
+    hc.terminals.clear()
+    record_terminal(state_root, "t7")
+
+    assert gone_terminals(capsys) == ["t7"]
+    assert pulled == [set()]

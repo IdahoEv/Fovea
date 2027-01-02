@@ -142,8 +142,8 @@ def terminal(address: str, *, timeout: float = LOCAL_TIMEOUT) -> TerminalFacts |
     return _terminal(_call_json(["get", address], timeout=timeout))
 
 
-def terminals(*, timeout: float = LOCAL_TIMEOUT) -> list[TerminalFacts]:
-    """This core's own live terminals. One that ends while being read is left out."""
+def terminals(*, timeout: float = LOCAL_TIMEOUT, unread: set[str] | None = None) -> list[TerminalFacts]:
+    """This core's own live terminals. One whose details can't be read is left out and added to `unread`."""
     data = _call_json(["ls"], timeout=timeout)
     rows = data.get("terminals") if isinstance(data, dict) else None
     if not isinstance(rows, list):
@@ -156,6 +156,8 @@ def terminals(*, timeout: float = LOCAL_TIMEOUT) -> list[TerminalFacts]:
         try:
             facts = terminal(address, timeout=timeout)
         except HerdrError:
+            if unread is not None:
+                unread.add(address)
             continue
         if facts is not None:
             found.append(facts)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,8 @@ from fovea.adapters.ui import herdr
 from fovea.commands import panel, readings, snapshot
 from fovea.commands import terminals as terminal_join
 from fovea.contracts import StatusInput
+from fovea.record import query
+from fovea.record.query import WorkstreamEntry
 from fovea.record.schema import utc_now
 from fovea.ui import footer, tags
 from fovea.ui.join import Join
@@ -98,6 +102,34 @@ def test_jump_goes_to_the_terminal_on_the_owning_machine(tower: Tower, capsys: p
 
     assert output(capsys, "jump", "agy-r1", "--host", REMOTE[:8], "--json")["terminal"] == "tower/t3"
     assert output(capsys, "jump", SID, "--json")["terminal"] == "t1"
+
+
+def test_jump_and_show_take_either_hosts_name(
+    tower: Tower, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(socket, "gethostname", lambda: "box.local")
+    output(capsys, "panel")
+
+    assert output(capsys, "jump", "agy-r1", "--host", "tower", "--json")["terminal"] == "tower/t3"
+    assert output(capsys, "jump", SID, "--host", "box", "--json")["terminal"] == "t1"
+    assert output(capsys, "show", "agy-r1", "--host", "tower", "--json")["id"] == "agy-r1"
+    assert output(capsys, "show", SID, "--host", "box", "--json")["id"] == SID
+
+
+def test_show_keeps_the_host_id_beside_the_name_it_prints(
+    tower: Tower, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(socket, "gethostname", lambda: "box.local")
+    output(capsys, "panel")
+
+    remote = output(capsys, "show", "agy-r1", "--host", "tower", "--json")
+    local = output(capsys, "show", SID, "--json")
+    assert (remote["host"], remote["host_name"]) == (REMOTE[:8], "tower")
+    assert local["host_name"] == "box" and local["host"] != "box" and len(local["host"]) == 8
+
+    assert cli.main(["show", "agy-r1", "--host", "tower"]) == 0
+    text = capsys.readouterr().out
+    assert "host: tower" in text and REMOTE[:8] not in text
 
 
 def test_a_second_session_in_the_same_folder_is_not_given_the_first_ones_terminal(
@@ -314,6 +346,18 @@ def test_jump_gives_no_terminal_to_a_session_that_is_not_running(
     assert output(capsys, "jump", SID, "--json")["terminal"] == ""
 
 
+def test_jump_on_a_workstream_without_a_session_gives_the_takeover_command(
+    tower: Tower, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = WorkstreamEntry("ws-0123456789ab", "/w/repo", "ok", "", {"id": "ws-0123456789ab"}, None, "", "")
+    recorded = query.load_host()
+    monkeypatch.setattr(query, "load_host", lambda *a, **k: replace(recorded, workstreams=(empty,)))
+
+    found = output(capsys, "jump", "ws-0123456789ab", "--json")
+
+    assert (found["reason"], found["command"]) == ("this workstream has no agent", "fovea takeover --dir /w/repo")
+
+
 def test_a_reported_native_id_cannot_extend_the_resume_command(
     tower: Tower, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -455,3 +499,12 @@ def test_clear_alert_on_a_lead_closes_the_subagent_alert_its_row_shows(
 
     record = json.loads((state_root / "sessions" / f"{sub}.json").read_text(encoding="utf-8"))
     assert not tags.open_attention(record)
+
+
+def test_jump_on_an_untrusted_remote_workstream_offers_no_takeover(monkeypatch: pytest.MonkeyPatch) -> None:
+    report = {"machine": "tower", "workstreams": [{"id": "ws-1", "path": "/w", "status": "ok", "record": {}}]}
+    monkeypatch.setattr(panel, "_recollect", lambda cached: (report, "tower is unreachable"))
+
+    found = panel._remote_target("ws-1", {})
+
+    assert found is not None and (found.reason, found.command) == ("tower is unreachable", "")

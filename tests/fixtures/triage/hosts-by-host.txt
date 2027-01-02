@@ -1,4 +1,4 @@
-4f1c2a9e (10)
+laptop (10)
   ≋  opencode   fix login redirect  [!][WIP]  working 3m  (+1 helper)  · question "Which redirect U…
     ↳  claude     research Is22-fix-login-redirect  [!]  waiting 10m  · question "Which redirect UR…
   ◇  claude     implement Is20-old-work  [!]  waiting 2m  · permission "Allow Bash(rm -rf build)?"…
@@ -11,5 +11,5 @@
   ◇  opencode?  talk docs  [TALK]  unknown (idle 20m ago)
   ≋             ws-aaaaaaaaaaa5  gone
 Stale (2)
-  ≋  claude?    docs pass  [PLAN]  unknown (last seen idle) [9b8a7c6d, read 15m ago]
-  ?             host 7e6d5c4b  unknown [7e6d5c4b, read 2m ago]
+  ≋  claude?    docs pass  [PLAN]  unknown (last seen idle) [tower, read 15m ago]
+  ?             host attic  unknown [attic, read 2m ago]

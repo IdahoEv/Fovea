@@ -83,7 +83,9 @@ class Row:
     summary: str = ""
     status_since: str = ""
     project: str = ""
+    # `host` is the ID rows are matched by; `host_name` is only for people.
     host: str = ""
+    host_name: str = ""
     workstream_id: str = ""
     session_id: str = ""
     path: str = ""
@@ -110,6 +112,16 @@ class Row:
     revision: str = ""
     main_checkout: bool = False
     shortcut_tickets: bool = False
+
+    @property
+    def host_display(self) -> str:
+        return self.host_name or self.host
+
+    def is_on(self, wanted: str) -> bool:
+        """Whether `wanted` is this row's host: its name, or how its ID starts."""
+        if wanted == self.host_name:
+            return True
+        return bool(self.host) and (wanted.startswith(self.host) or self.host.startswith(wanted))
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -456,7 +468,8 @@ def disposition(row: Row, now: str) -> str:
     if row.last_activity:
         text += f" ({row.last_activity})"
     if row.stale:
-        read = f"{row.host}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{row.host}, never read"
+        name = row.host_display
+        read = f"{name}, read {age(row.read_at, now) or '?'} ago" if row.read_at else f"{name}, never read"
         text += f" [{read}]"
     return text
 
@@ -702,20 +715,27 @@ def unlinked_sessions(host: HostState) -> list[dict[str, Any]]:
     return [s for s in host.sessions if str(s.get("workstream_id", "")) not in known]
 
 
-def open_sessions_in(folder: str, sessions: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    return [s for s in sessions if s.get("state") != "ended" and _inside(str(s.get("cwd", "")), folder)]
+def open_sessions_in(
+    folder: str, sessions: Sequence[Mapping[str, Any]], running: Mapping[str, str]
+) -> list[Mapping[str, Any]]:
+    return [
+        s for s in sessions
+        if s.get("state") != "ended" and running.get(str(s.get("id", ""))) not in STOPPED
+        and _inside(str(s.get("cwd", "")), folder)
+    ]
 
 
 def worktree_row(
     worktree: Mapping[str, Any],
     unlinked_sessions: Sequence[Mapping[str, Any]],
+    running: Mapping[str, str],
     readings: Mapping[str, Any] | None = None,
 ) -> Row:
     """A worktree no record covers, noting any open session working in its folder without a link."""
     path = str(worktree.get("path", ""))
     here = [
         session_name(s, (readings or {}).get(str(s.get("id", ""))))
-        for s in open_sessions_in(path, unlinked_sessions)
+        for s in open_sessions_in(path, unlinked_sessions, running)
     ]
     note = f"unlinked session{'s' if len(here) > 1 else ''} here: {', '.join(here)}" if here else ""
     return Row(
@@ -782,5 +802,5 @@ def build_rows(
         row = standalone_row(session, state, now, dir_exists, reading=reading, ctx=ctx)
         if row is not None:
             rows.append(row)
-    rows.extend(worktree_row(w, standalone, readings_map) for w in unlinked_worktrees)
+    rows.extend(worktree_row(w, standalone, running, readings_map) for w in unlinked_worktrees)
     return sorted(rows, key=lambda r: (r.group, r.since or "~", r.name))

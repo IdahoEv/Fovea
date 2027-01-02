@@ -19,7 +19,6 @@ from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query, store
-from fovea.ui import triage
 
 ENV = LifecycleEnv()
 BRANCH = "Is7-add-widget"
@@ -384,7 +383,7 @@ def test_another_hosts_workstream_gets_the_command_to_run_there(
         "otherhost-1",
         {
             "schema_version": 0,
-            "host_id": "otherhost-1",
+            "host_id": "otherhost-1", "machine": "tower",
             "workstreams": [
                 {
                     "id": record["id"],
@@ -403,7 +402,7 @@ def test_another_hosts_workstream_gets_the_command_to_run_there(
     assert cli.main(["drop", record["id"]]) == 3
 
     out = capsys.readouterr().out
-    assert f"fovea drop {record['id']}" in out and triage.host_label("otherhost-1") in out
+    assert f"fovea drop {record['id']}" in out and "belongs to host tower" in out
     assert world.calls == []
 
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TriagePanel, detailHtml, sectionsOf, tagChars, visibleRows } from "../../assets/js/triage-panel.js";
+import { TriagePanel, alertKey, detailHtml, sectionsOf, tagChars, visibleRows } from "../../assets/js/triage-panel.js";
 
 const entry = (id, extra = {}) => ({
   key: id, session_id: id, detail_id: id, name: id, host: "h1", project: "acme/a", stale: false, ...extra,
@@ -10,7 +10,7 @@ const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JS
 const failed = (stderr) => ({ code: 1, stdout: "", stderr });
 const payload = (...entries) => ({
   projects: ["acme/a", "acme/b"],
-  hosts: ["h1", "h2"],
+  hosts: [{ id: "h1", name: "laptop" }, { id: "h2", name: "tower" }],
   sections: [{ title: "", stale: false, entries }],
 });
 const titles = (sections) => sections.map((s) => [s.title, s.entries.map((e) => e.key)]);
@@ -209,12 +209,30 @@ test("a jump to a session with no pane asks for one to be opened", async () => {
   assert.equal((await panel.jump(entry("b", { project: "" }))).space, "Fovea");
 });
 
+test("a jump to a viewable session on another host names the machine to open it on", async () => {
+  const argv = ["claude", "attach", "j7"];
+  const panel = new TriagePanel(async () => ok({ terminal: "", argv, folder: "/w", machine: "tower" }));
+  const found = await panel.jump(entry("a", { project: "owner/repo" }));
+  assert.deepEqual(found, { argv, folder: "/w", machine: "tower", name: "a", space: "Fovea repo" });
+});
+
 test("a jump without a terminal leaves a notice", async () => {
   const panel = new TriagePanel(async () => ok({ terminal: "", reason: "stopped", warning: "", command: "resume" }));
   assert.deepEqual(await panel.jump(entry("a")), {});
   assert.deepEqual(panel.notice, { title: "a", lines: ["stopped", "resume"] });
-  assert.deepEqual(await panel.jump(entry("b", { session_id: "" })), {});
+  assert.deepEqual(await panel.jump(entry("b", { session_id: "", detail_id: "/w/repo" })), {});
   assert.deepEqual(panel.notice.lines, ["no session to jump to"]);
+});
+
+test("a jump on a workstream without a session asks fovea about the workstream", async () => {
+  const calls = [];
+  const panel = new TriagePanel(async (args) => {
+    calls.push(args);
+    return ok({ terminal: "", reason: "this workstream has no agent", command: "fovea takeover" });
+  });
+  await panel.jump(entry("a", { session_id: "", detail_id: "ws-1" }));
+  assert.deepEqual(calls, [["jump", "ws-1", "--host", "h1", "--json"]]);
+  assert.deepEqual(panel.notice.lines, ["this workstream has no agent", "fovea takeover"]);
 });
 
 test("closing the detail drops a show that is still running", async () => {
@@ -583,4 +601,36 @@ test("a refresh that never settles does not stop later ones", async () => {
   calls[0].resolve(failed("late"));
   assert.equal(await hung, false);
   assert.equal(panel.refreshError, "");
+});
+
+test("a host filter survives the host changing its name, and is labelled by the current one", async () => {
+  const named = (name) => ok({ ...payload(entry("a", { host_name: name })), hosts: [{ id: "h1", name }] });
+  const replies = [named("laptop"), named("box")];
+  const panel = new TriagePanel(async () => replies.shift());
+  await panel.read();
+  panel.cycle("host");
+  assert.equal(panel.hostName(), "laptop");
+  await panel.read();
+  assert.equal(panel.hostName(), "box");
+  assert.deepEqual(titles(panel.sections()), [["", ["a"]]]);
+});
+
+test("a filtered host with no rows left keeps its name in the label", async () => {
+  const replies = [
+    ok({ ...payload(entry("a")), hosts: [{ id: "h1", name: "laptop" }] }),
+    ok({ ...payload(), hosts: [] }),
+  ];
+  const panel = new TriagePanel(async () => replies.shift());
+  await panel.read();
+  panel.cycle("host");
+  await panel.read();
+  assert.equal(panel.hostName(), "laptop");
+  panel.cycle("host");
+  assert.equal(panel.hostName(), "");
+});
+
+test("session-less alerts of different workstreams on one host are told apart", () => {
+  const alert = (detail_id) => ({ host: "h1", session_id: "", detail_id });
+  assert.notEqual(alertKey(alert("ws-a")), alertKey(alert("ws-b")));
+  assert.equal(alertKey(null), "");
 });

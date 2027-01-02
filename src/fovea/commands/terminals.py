@@ -97,14 +97,22 @@ def local_join(
     core_id = herdr.local_core_id()
     if not core_id:
         return LocalJoin()
+    unread: set[str] = set()
     try:
-        terminals = herdr.terminals()
+        terminals = herdr.terminals(unread=unread)
     except herdr.HerdrError:
         return LocalJoin(core_id)
+    live = unread | {t.terminal for t in terminals}
+    lost = {
+        str(s.get("id", "")): address for s in open_sessions
+        if (address := _recorded_terminal(s, core_id)) and address not in live
+    }
     if tools:
         terminals = [t for t in terminals if t.tool in tools]
     # A background session needs its job ID even with no terminal of its tool open.
     agents = {t.tool for t in terminals} | {"claude"}
+    # Evidence tells whether a lost terminal was ever the session's own.
+    agents |= {str(s.get("tool", "")) for s in open_sessions if str(s.get("id", "")) in lost}
     open_sessions = [s for s in open_sessions if s.get("tool") in agents]
     locks = locks or AgentLocks(open_sessions)
     evidence: dict[str, join.Evidence] = {}
@@ -130,7 +138,26 @@ def local_join(
             break
         # Dropping a stopped claimant can surface another one, so join again.
         states.update({sid: check(by_id[sid]) for sid in unchecked})
-    return LocalJoin(core_id, tuple(wanted(_with_jobs(found, evidence))), tuple(terminals))
+    joins = _with_gone(_with_jobs(found, evidence), lost, evidence)
+    return LocalJoin(core_id, tuple(wanted(joins)), tuple(terminals))
+
+
+def _recorded_terminal(session: Mapping[str, Any], core_id: str) -> str:
+    at = session.get("herdr")
+    return str(at.get("terminal", "")) if isinstance(at, Mapping) and at.get("core_id") == core_id else ""
+
+
+def _with_gone(
+    found: Sequence[join.Join], lost: Mapping[str, str], evidence: Mapping[str, join.Evidence]
+) -> tuple[join.Join, ...]:
+    joined = {j.session_id: j for j in found}
+    for sid, address in lost.items():
+        facts = evidence.get(sid, join.Evidence())
+        current = joined.get(sid)
+        # A background or daemon session records whichever terminal started its server.
+        if not (facts.background or facts.shared) and (current is None or not current.terminal):
+            joined[sid] = replace(current or join.Join(sid), gone=address)
+    return tuple(joined.values())
 
 
 def _with_jobs(found: list[join.Join], evidence: Mapping[str, join.Evidence]) -> tuple[join.Join, ...]:

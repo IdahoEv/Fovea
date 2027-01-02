@@ -699,7 +699,7 @@ def _other_host(ident: str, args: argparse.Namespace) -> int | None:
             found = None
         if found is not None:
             print(
-                f"{ident} belongs to host {triage.host_label(host_id)}; nothing was changed here."
+                f"{ident} belongs to host {triage.remote_name(snapshot)}; nothing was changed here."
             )
             print(f"Run it there: fovea drop {ident}")
             return REFUSED

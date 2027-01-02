@@ -101,7 +101,7 @@ export default class Triage extends View {
   }
 
   toolbar(t) {
-    const { group, project, host } = this.panel.filter;
+    const { group, project } = this.panel.filter;
     const choice = (name, value) =>
       button(t, name, `${name}: ${value}`, (cx) => {
         this.panel.cycle(name);
@@ -115,7 +115,7 @@ export default class Triage extends View {
       .text_size(11)
       .child(choice("group", group || "none"))
       .child(choice("project", project || "all"))
-      .child(choice("host", host || "all"))
+      .child(choice("host", this.panel.hostName() || "all"))
       .child(
         button(t, "detail", `detail: ${this.showDetail ? "on" : "off"}`, (cx) => {
           this.showDetail = !this.showDetail;

@@ -27,7 +27,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     pane = subparsers.add_parser("panel", help="The Triage List as JSON for the herdr panel")
     pane.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR and host state")
     pane.add_argument("--project", default="")
-    pane.add_argument("--host", default="")
+    pane.add_argument("--host", default="", help="Only entries of this host: its name, or how its ID starts")
     pane.add_argument("--group-by", choices=triage.GROUP_KEYS, default="")
     pane.add_argument("--show-hidden", action="store_true", help="Also list hidden rows, marked hidden")
 
@@ -35,7 +35,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
     go = subparsers.add_parser("jump", help="The live terminal of a session, or how to resume it")
     go.add_argument("id", help="<tool>-<native_id> or ws-<id> (its lead), as in fovea list's id column")
-    go.add_argument("--host", default="", help="The host whose ID starts with this")
+    go.add_argument("--host", default="", help="The host: its name, or how its ID starts")
     go.add_argument("--json", action="store_true")
 
     foot = subparsers.add_parser("footer", help="The statusline of the agent in a herdr terminal")
@@ -72,7 +72,7 @@ def _local_target(ident: str) -> jump.Target | None:
     recorded = query.load_host()
     named = _session_of(recorded, ident)
     if named is None:
-        return None
+        return _unstaffed(recorded, ident)
     listed = shadows.resolve(recorded, tools=(str(named.get("tool", "")),))
     host = listed.host
     session = _session_of(host, listed.row_of(ident)) or named
@@ -87,6 +87,11 @@ def _local_target(ident: str) -> jump.Target | None:
     return jump.resolve(
         session, joins.get(str(session["id"])), resume=snapshot.resume_command, running=check(session), shared=shared
     )
+
+
+def _unstaffed(host: HostState, ident: str, *, machine: str = "", stale: str = "") -> jump.Target | None:
+    entry = next((w for w in host.workstreams if w.id == ident), None)
+    return jump.unstaffed(entry, machine=machine, stale=stale) if entry else None
 
 
 def _state_check(locks: AgentLocks) -> Callable[[Mapping[str, Any]], str]:
@@ -121,7 +126,7 @@ def _remote_target(ident: str, cached: dict[str, Any]) -> jump.Target | None:
     host, running = triage.host_state(found)
     session = _session_of(host, ident)
     if session is None:
-        return None
+        return _unstaffed(host, ident, machine=str(found.get("machine", "")), stale=stale)
     sid = str(session["id"])
     joins = {str(j.get("session_id", "")): j for j in found.get("joins", [])}
     return jump.resolve(
@@ -131,7 +136,7 @@ def _remote_target(ident: str, cached: dict[str, Any]) -> jump.Target | None:
 
 
 def _jump(args: argparse.Namespace) -> int:
-    if args.host and not JsonlSink(paths.telemetry_dir()).host_id().startswith(args.host):
+    if args.host and not snapshot.is_local_host(args.host):
         cached = snapshot.cached_host(args.host)
         if cached is None:
             return runtime.fail(f"no host {args.host} has reported")

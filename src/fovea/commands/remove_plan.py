@@ -197,7 +197,7 @@ def plan(row: Row, *, hidden: bool, local: bool, env: LifecycleEnv, caller: str)
         for label, command in _commands(row):
             choice = _choice_dict("command", label)
             choice["runnable"] = False
-            choice["summary"] = f"Nothing changes on this machine; run this on host {row.host}:"
+            choice["summary"] = f"Nothing changes on this machine; run this on host {row.host_display}:"
             choice["command"] = command
             choices.append(choice)
     default = next((choice for choice in choices if choice["runnable"]), choices[0] if choices else None)

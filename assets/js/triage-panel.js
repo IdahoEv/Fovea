@@ -13,7 +13,7 @@ const next = (values, current) => values[(values.indexOf(current) + 1) % values.
 
 function groupTitle(entry, group) {
   if (!group) return "";
-  const raw = String(entry[group] ?? "");
+  const raw = String(entry[group === "host" ? "host_name" : group] ?? "");
   const value = group === "agent" ? raw.replace(/\?$/, "") : raw;
   return value || `(no ${group})`;
 }
@@ -64,6 +64,9 @@ export function tagChars(sections) {
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 const escape = (value) => value.replace(/[&<>]/g, (c) => ESCAPES[c]);
 
+// A workstream's own alert names no session, so the workstream is what tells two apart.
+export const alertKey = (alert) => (alert ? `${alert.host}:${alert.session_id}:${alert.detail_id}` : "");
+
 // One document for the whole detail, so a selection can run across it.
 export function detailHtml(rows) {
   let html = "";
@@ -87,6 +90,7 @@ export class TriagePanel {
     this.notice = null;
     this.detail = null;
     this.filter = { group: "", project: "", host: "" };
+    this.hostLabel = "";
     this.reading = null;
     this.readDeadline = 0;
     this.abandonRead = null;
@@ -135,6 +139,7 @@ export class TriagePanel {
     if (asked !== this.reads) return;
     this.data = data ?? this.data;
     this.error = error;
+    this.rememberHost();
   }
 
   async toggleShowHidden() {
@@ -174,11 +179,23 @@ export class TriagePanel {
   }
 
   cycle(name) {
-    const values = name === "group" ? GROUPS : ["", ...(this.data?.[`${name}s`] ?? [])];
+    const choices = this.data?.[`${name}s`] ?? [];
+    // Hosts are chosen by ID, because a host's name can change between reads.
+    const values = name === "group" ? GROUPS : ["", ...(name === "host" ? choices.map((h) => h.id) : choices)];
     this.filter[name] = next(values, this.filter[name]);
+    this.rememberHost();
   }
 
-  // `{terminal}` to focus, `{argv, folder, name, space}` to open, `{}` with a notice to read, or null when a later
+  // A filtered host with no rows left drops out of the list but still needs its name.
+  rememberHost() {
+    this.hostLabel = this.data?.hosts.find((h) => h.id === this.filter.host)?.name ?? this.hostLabel;
+  }
+
+  hostName() {
+    return this.filter.host && this.hostLabel;
+  }
+
+  // `{terminal}` to focus, `{argv, folder, machine?, name, space}` to open, `{}` with a notice to read, or null when a later
   // click took over.
   async jump(entry) {
     // A remote check is slow; an earlier click must not take focus from a later one.
@@ -187,16 +204,17 @@ export class TriagePanel {
       this.notice = { title: entry.name, lines };
       return {};
     };
-    if (!entry.session_id) return note(["no session to jump to"]);
+    const id = entry.session_id || (entry.detail_id?.startsWith("ws-") ? entry.detail_id : "");
+    if (!id) return note(["no session to jump to"]);
     try {
-      const target = JSON.parse(await this.fovea(["jump", entry.session_id, "--host", entry.host, "--json"]));
+      const target = JSON.parse(await this.fovea(["jump", id, "--host", entry.host, "--json"]));
       if (asked !== this.jumps) return null;
-      const { terminal, argv, folder } = target;
+      const { terminal, argv, folder, machine } = target;
       if (!terminal && !argv?.length) return note([target.reason, target.warning, target.command].filter(Boolean));
       this.notice = null;
       if (terminal) return { terminal };
       const space = ["Fovea", entry.project?.split("/").pop()].filter(Boolean).join(" ");
-      return { argv, folder, name: entry.name, space };
+      return { argv, folder, ...(machine ? { machine } : {}), name: entry.name, space };
     } catch (e) {
       return asked === this.jumps ? note([String(e.message ?? e)]) : null;
     }

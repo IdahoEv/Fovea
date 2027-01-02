@@ -134,6 +134,10 @@ def cache_host_path(host_id: str, root: Path | None = None) -> Path:
     return (root or state_root()) / "cache" / "hosts" / f"{_component(host_id, 'host id')}.json"
 
 
+def host_name_path(root: Path | None = None) -> Path:
+    return (root or state_root()) / "cache" / "host-name.json"
+
+
 def drop_copy_path(workstream_id: str, root: Path | None = None) -> Path:
     return (root or state_root()) / "drops" / f"{_component(workstream_id, 'workstream id')}.json"
 
