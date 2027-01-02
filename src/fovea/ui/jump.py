@@ -26,13 +26,16 @@ class Target:
     folder: str = ""
     # Where `argv` runs when that is another host.
     machine: str = ""
+    # Non-empty when nothing shows the session but `fovea resume` can start it.
+    resumable: str = ""
 
     def to_dict(self) -> dict[str, str]:
         return asdict(self)
 
 
 def _ended(session: Mapping[str, Any], running: str) -> bool:
-    return session.get("state") == "ended" or running in STOPPED
+    # A live check outranks the record: a session resumed without Fovea's hooks still reads as ended.
+    return running != "running" and (session.get("state") == "ended" or running in STOPPED)
 
 
 def _no_terminal_reason(
@@ -105,7 +108,8 @@ def resolve(
     if job:
         command, warning = f"claude attach {shlex.quote(job)}", ""
     else:
-        command = resume(str(session.get("tool", "")), str(session.get("native_id", "")))
+        # Resuming a removed ID would create the session again.
+        command = "" if running == "removed" else resume(str(session.get("tool", "")), str(session.get("native_id", "")))
         warning = SECOND_COPY if command and (stale or not _ended(session, running)) else ""
         # Agents find a session to resume from the folder it ran in.
         if command and cwd:

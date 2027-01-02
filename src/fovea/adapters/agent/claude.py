@@ -406,5 +406,9 @@ def end_reason(raw: str) -> str:
     return "unknown"
 
 
+def resume_argv(native_id: str) -> tuple[str, ...]:
+    return ("claude", "--resume", native_id)
+
+
 def resume_command(native_id: str) -> str:
-    return f"claude --resume {native_id}"
+    return " ".join(resume_argv(native_id))

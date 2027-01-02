@@ -84,8 +84,9 @@ def _nearest_host(claude_pid: str, lineage: list[tuple[int, str]]) -> str:
     return ""
 
 
-def calling_tool(env: Mapping[str, str], lineage: Lineage = process_lineage) -> str:
-    present = [
+def marked_tools(env: Mapping[str, str]) -> list[str]:
+    """Every agent whose variables are set, with or without a session ID among them."""
+    return [
         tool
         for tool, found in (
             ("claude", bool(env.get("CLAUDECODE") or env.get("CLAUDE_CODE_SESSION_ID"))),
@@ -95,6 +96,10 @@ def calling_tool(env: Mapping[str, str], lineage: Lineage = process_lineage) -> 
         )
         if found
     ]
+
+
+def calling_tool(env: Mapping[str, str], lineage: Lineage = process_lineage) -> str:
+    present = marked_tools(env)
     if len(present) > 1:
         # One agent running inside another inherits its variables, in any direction.
         return _nearest_host(env.get("CLAUDE_PID", ""), lineage())

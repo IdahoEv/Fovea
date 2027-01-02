@@ -174,3 +174,14 @@ def exec_on(machine: str, argv: list[str], *, timeout: int, path: str = "") -> s
     return _call(
         ["exec", "--on", machine, "--timeout", str(timeout), *env, "--", *argv], timeout=timeout + GRACE_SECONDS
     )
+
+
+def run_on(machine: str, argv: list[str], *, timeout: float = 30) -> str:
+    """Start `argv` in a new terminal on that machine and return the address to attach to."""
+    flags = ["--on", machine, "--bg", "--rm", "--no-parent", "--json"]
+    data = _call_json(["run", *flags, "--", *argv], timeout=timeout)
+    address = str(data.get("address") or "") if isinstance(data, dict) else ""
+    if not address:
+        raise HerdrError("hc run returned no terminal address")
+    address = str(printable(address))
+    return address if "/" in address else f"{machine}/{address}"

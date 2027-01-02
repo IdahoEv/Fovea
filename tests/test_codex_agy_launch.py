@@ -196,23 +196,23 @@ def test_jump_codex_reasons_and_resume_join() -> None:
 
 def test_panel_local_target_reports_codex_shared_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
     from fovea.adapters.agent import codex as codex_agent
-    from fovea.commands import panel as panel_cmd
+    from fovea.commands import jump_targets
     from fovea.commands import terminals as terminal_join
     from fovea.record.query import HostState
 
     session = {"id": "codex-shared", "tool": "codex", "native_id": "shared-1", "state": "open", "cwd": "/repo"}
-    monkeypatch.setattr(panel_cmd.query, "load_host", lambda: HostState((session,), ()))
-    monkeypatch.setattr(panel_cmd.shadows, "resolve", lambda host, tools=(): type("L", (), {"host": host, "row_of": lambda _s, i: i})())
+    monkeypatch.setattr(jump_targets.query, "load_host", lambda: HostState((session,), ()))
+    monkeypatch.setattr(jump_targets.shadows, "resolve", lambda host, tools=(): type("L", (), {"host": host, "row_of": lambda _s, i: i})())
     monkeypatch.setattr(terminal_join, "local_join", lambda *_a, **_kw: terminal_join.LocalJoin())
-    monkeypatch.setattr(panel_cmd, "_state_check", lambda _locks: lambda _s: "running")
+    monkeypatch.setattr(jump_targets, "state_check", lambda _locks: lambda _s: "running")
     monkeypatch.setattr(
-        panel_cmd.AgentLocks,
+        jump_targets.AgentLocks,
         "codex",
         lambda _self: {"shared-1": codex_agent.Liveness(codex_agent.RUNNING, shared=True)},
     )
-    target = panel_cmd._local_target("codex-shared")
-    assert target is not None
-    assert "shared daemon mode" in target.reason
+    found = jump_targets.local("codex-shared")
+    assert found is not None
+    assert "shared daemon mode" in found.target.reason
 
 
 def test_start_from_a_codex_daemon_session_opens_a_herdr_tab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

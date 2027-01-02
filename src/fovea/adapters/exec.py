@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -23,11 +24,15 @@ CALLER_VARS = (
 )
 
 
-def env_at(directory: str, source: Mapping[str, str] | None = None) -> dict[str, str]:
+def env_at(
+    directory: str, source: Mapping[str, str] | None = None, *, keep_terminal: bool = False
+) -> dict[str, str]:
     """A launched agent's environment. A child started with only `cwd=` keeps the parent's `PWD`, and
-    OpenCode takes its session directory from `PWD`."""
+    OpenCode takes its session directory from `PWD`. `keep_terminal` is for an agent that takes over
+    this terminal, so its identity is still true."""
     base = os.environ if source is None else source
-    return {**{k: v for k, v in base.items() if k not in CALLER_VARS}, "PWD": directory}
+    dropped = {v for v in CALLER_VARS if not (keep_terminal and v.startswith("HC_"))}
+    return {**{k: v for k, v in base.items() if k not in dropped}, "PWD": directory}
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,18 @@ def run(
         check=False,
     )
     return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+
+def interactive(argv: list[str], *, cwd: str | None = None) -> int:
+    """Hand this terminal to `argv` until it exits."""
+    env = env_at(cwd or os.getcwd(), keep_terminal=True)
+    with subprocess.Popen(argv, cwd=cwd, env=env) as child:
+        # Ctrl-C belongs to the program on screen. Ignored only after the start, which a child inherits.
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            return child.wait()
+        finally:
+            signal.signal(signal.SIGINT, previous)
 
 
 def run_json(

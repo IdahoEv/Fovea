@@ -190,5 +190,9 @@ def schedule_shutdown(native_id: str) -> StopResult:
     return StopResult(stopped=False, detail="shared_server")
 
 
+def resume_argv(native_id: str) -> tuple[str, ...]:
+    return ("opencode", "--session", native_id)
+
+
 def resume_command(native_id: str) -> str:
-    return f"opencode --session {native_id}"
+    return " ".join(resume_argv(native_id))
