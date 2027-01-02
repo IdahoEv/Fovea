@@ -47,6 +47,7 @@ def test_it_groups_and_filters_exactly_as_the_command_does() -> None:
         row("a", project="acme/a", host="h2", agent="codex", kind="standalone"),
         row("b2", project="acme/b", agent="claude", kind="standalone"),
         row("old", project="acme/a", host="h1", stale=True, read_at=NOW),
+        row("set-aside", project="acme/b", host="h1", kind="workstream", parked=True),
     ]
     filters = [
         {"group": g, "project": p, "host": h}

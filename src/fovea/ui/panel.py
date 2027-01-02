@@ -133,7 +133,8 @@ def model(
         ],
         "sections": [
             {
-                "title": title, "stale": old, "parked": members is parked,
+                "title": title, "stale": old,
+                **({"parked": True} if members is parked else {}),
                 "entries": [
                     _entry(r, now, names or {}, details or {}, local_host, hidden_map, show_hidden)
                     for r in members
