@@ -199,10 +199,16 @@ The first column is the identifier to pass to `fovea show`; `fovea jump` takes o
 | `/start <ticket list>`, `/implement` | Launch one or more workstreams, in parallel |
 | `/walkthrough` | Explain a PR, ticket or document one step at a time |
 | `/handoff <agent>` | Pass the workstream to another agent with a written summary |
-| `/open-pr` | Open a pull request |
+| `/review-cycle`, `/review-round` | Run all declared review loops to their limit, or one full round |
+| `/local-review-cycle`, `/local-review-round` | Run local review to its limit, or one full round |
+| `/github-review-cycle`, `/github-review-round` | Run GitHub review to its limit, or one full round (requests if none waiting) |
+| `/github-review-comments` | Triage and repair unresolved PR comments once (requests nothing) |
+| `/open-pr` | Open or update a pull request (requests nothing) |
 | `/finalize` | Clean up a finished workstream |
 | `/land` | Merge and finalize in one step |
 | `/iterate` | Coming post-M1 |
+
+See [Review commands](docs/review-commands.md) and [Reviewer runners](docs/review-runners.md).
 
 ## Session Types
 
@@ -217,5 +223,5 @@ Fovea defines several types of interactive and non-interactive agent sessions, w
 
 ### Non-interactive Session Types
 
-- **Review manager** (command /local-review-cycle): a headless session automated code review cycles of a PR, using a farm of sub-agents.
+- **Review triage & repair** (commands `/review-cycle`, `/local-review-cycle`, `/github-review-cycle`, and their `*-round` / `/github-review-comments` variants): runs fresh read-only reviewers and `review-triage-agent` on the project's declared review loops.
 - **Project review** (command /project-review): a usually-headless session designed to provide overall review of a project, looking at high-level architecture, documentation, and ticket grooming. This tool watches for architectural problems, accumulation of technical debt, documentation drift, and other issues usually missed by the "tunnel vision" of PR-focused reviewers. See [Scheduling the project review](docs/project-review-scheduling.md).

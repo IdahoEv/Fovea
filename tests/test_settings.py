@@ -27,7 +27,7 @@ def test_five_layer_precedence_and_telemetry_pool(tmp_path: Path) -> None:
         "  pool: work\n"
         "reviews:\n"
         "  local:\n"
-        "    max_rounds: 3\n"
+        "    pick: 2\n"
         "pr:\n"
         "  risk:\n"
         "    high:\n"
@@ -40,7 +40,7 @@ def test_five_layer_precedence_and_telemetry_pool(tmp_path: Path) -> None:
     (wt / ".fovea" / "config.yaml").write_text(
         "reviews:\n"
         "  local:\n"
-        "    max_rounds: 4\n"
+        "    pick: 4\n"
         "    required: true\n"
         "pr:\n"
         "  risk:\n"
@@ -56,11 +56,11 @@ def test_five_layer_precedence_and_telemetry_pool(tmp_path: Path) -> None:
         "  pool: client-acme\n"
         "reviews:\n"
         "  local:\n"
-        "    max_rounds: 2\n",
+        "    pick: 3\n",
         encoding="utf-8",
     )
 
-    ws_settings = {"reviews": {"local": {"max_rounds": 1}}}
+    ws_settings = {"reviews": {"local": {"pick": 1}}}
 
     ctx = load_context(
         worktree=wt,
@@ -72,42 +72,51 @@ def test_five_layer_precedence_and_telemetry_pool(tmp_path: Path) -> None:
 
     assert validate_context(ctx) == ()
     assert resolve("telemetry.pool", ctx) == "client-acme"
-    assert resolve("reviews.local.max_rounds", ctx) == 1
+    assert resolve("reviews.local.pick", ctx) == 1
     assert resolve("reviews.local.required", ctx) is True
     # Lists replace rather than concatenating
     assert resolve("pr.risk.high", ctx) == ["repo/*"]
 
-    winner, overridden = explain_key("reviews.local.max_rounds", ctx)
+    winner, overridden = explain_key("reviews.local.pick", ctx)
     assert winner is not None
     assert winner.value == 1
     assert winner.layer == "W"
-    assert [o.layer for o in overridden] == ["P", "R", "U", "D"]
-    assert [o.value for o in overridden] == [2, 4, 3, 3]
+    assert [o.layer for o in overridden] == ["P", "R", "U"]
+    assert [o.value for o in overridden] == [3, 4, 2]
 
 
-def test_review_commit_confirmation_defaults(tmp_path: Path) -> None:
+def test_workflow_unattended_default_and_superseded_keys_warn(tmp_path: Path) -> None:
     wt = tmp_path / "wt"
     wt.mkdir()
     ctx = load_context(worktree=wt, xdg_config_home=tmp_path / "xdg")
 
-    assert resolve("reviews.github.confirm_commits", ctx) is True
-    assert resolve("reviews.local.confirm_commits", ctx) is False
-    assert resolve("reviews.github.unattended", ctx) is False
+    assert resolve("workflow.unattended", ctx) is False
+
+    user = tmp_path / "xdg" / "fovea" / "config.yaml"
+    user.parent.mkdir(parents=True)
+    user.write_text(
+        "reviews:\n  local:\n    max_rounds: 2\n    confirm_commits: true\n"
+        "  github:\n    unattended: true\nworkflow:\n  design_gate: visuals\n",
+        encoding="utf-8",
+    )
+    issues = validate_context(load_context(worktree=wt, xdg_config_home=tmp_path / "xdg"))
+    warned = {i.key for i in issues if i.severity == "warning"}
+    assert warned == {
+        "reviews.local.max_rounds",
+        "reviews.local.confirm_commits",
+        "reviews.github.unattended",
+        "workflow.design_gate",
+    }
 
 
 @pytest.mark.parametrize("layer", ["U", "R", "P", "W"])
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [("reviews.github.confirm_commits", False), ("reviews.local.confirm_commits", True)],
-)
-def test_confirm_commits_can_be_overridden_in_every_allowed_layer(
-    tmp_path: Path, layer: str, key: str, value: bool
+def test_workflow_unattended_can_be_overridden_in_every_allowed_layer(
+    tmp_path: Path, layer: str
 ) -> None:
     xdg = tmp_path / "xdg"
     wt = tmp_path / "wt"
     wt.mkdir()
-    section, name, leaf = key.split(".")
-    body = f"{section}:\n  {name}:\n    {leaf}: {str(value).lower()}\n"
+    body = "workflow:\n  unattended: true\n"
     workspace_settings: dict[str, object] | None = None
     if layer == "U":
         path = xdg / "fovea" / "config.yaml"
@@ -122,7 +131,7 @@ def test_confirm_commits_can_be_overridden_in_every_allowed_layer(
         path.parent.mkdir(parents=True)
         path.write_text(body, encoding="utf-8")
     else:
-        workspace_settings = {section: {name: {leaf: value}}}
+        workspace_settings = {"workflow": {"unattended": True}}
 
     ctx = load_context(
         worktree=wt,
@@ -133,20 +142,20 @@ def test_confirm_commits_can_be_overridden_in_every_allowed_layer(
     )
 
     assert validate_context(ctx) == ()
-    assert resolve(key, ctx) is value
-    winner, _ = explain_key(key, ctx)
+    assert resolve("workflow.unattended", ctx) is True
+    winner, _ = explain_key("workflow.unattended", ctx)
     assert winner is not None and winner.layer == layer
 
 
-def test_confirm_commits_must_be_boolean(tmp_path: Path) -> None:
+def test_workflow_unattended_must_be_boolean(tmp_path: Path) -> None:
     user = tmp_path / "xdg" / "fovea" / "config.yaml"
     user.parent.mkdir(parents=True)
-    user.write_text("reviews:\n  local:\n    confirm_commits: 'yes'\n", encoding="utf-8")
+    user.write_text("workflow:\n  unattended: 'yes'\n", encoding="utf-8")
     wt = tmp_path / "wt"
     wt.mkdir()
 
     ctx = load_context(worktree=wt, xdg_config_home=tmp_path / "xdg")
-    issues = [i for i in validate_context(ctx) if i.key == "reviews.local.confirm_commits"]
+    issues = [i for i in validate_context(ctx) if i.key == "workflow.unattended"]
 
     assert issues and issues[0].severity == "error"
     assert "expected boolean" in issues[0].message
@@ -246,7 +255,7 @@ def test_base_branch_rule_protects_required_reviews_and_conditions(tmp_path: Pat
         "    source: local\n"
         "    reviewer: security-audit\n"
         "    required: false\n"
-        "    max_rounds: 1\n"
+        "    pick: 1\n"
         "  fake_audit:\n"
         "    source: local\n"
         "    reviewer: security-audit\n"
@@ -264,7 +273,7 @@ def test_base_branch_rule_protects_required_reviews_and_conditions(tmp_path: Pat
         "    source: local\n"
         "    reviewer: security-audit\n"
         "    required: true\n"
-        "    max_rounds: 3\n"
+        "    pick: 3\n"
         "merge:\n"
         "  conditions:\n"
         "    checks:\n"
@@ -281,7 +290,7 @@ def test_base_branch_rule_protects_required_reviews_and_conditions(tmp_path: Pat
 
     # Whole entry comes from base branch, and command flag cannot turn off a required check
     assert resolve("reviews.audit.required", ctx) is True
-    assert resolve("reviews.audit.max_rounds", ctx) == 3
+    assert resolve("reviews.audit.pick", ctx) == 3
     assert resolve("merge.conditions.checks.required", ctx) is True
     assert resolve("reviews.fake_audit.required", ctx) is None
 
@@ -560,11 +569,11 @@ def test_cli_reports_malformed_workstream_unreadable_layer_and_missing_base_conf
     assert "cannot read file" in capsys.readouterr().err
 
 
-def test_validate_custom_review_with_only_max_rounds_reports_missing_source(tmp_path: Path) -> None:
+def test_validate_custom_review_with_only_pick_reports_missing_source(tmp_path: Path) -> None:
     wt = tmp_path / "wt"
     (wt / ".fovea").mkdir(parents=True)
     (wt / ".fovea" / "config.yaml").write_text(
-        "reviews:\n  custom:\n    max_rounds: 2\n",
+        "reviews:\n  custom:\n    pick: 2\n",
         encoding="utf-8",
     )
     ctx = load_context(worktree=wt)

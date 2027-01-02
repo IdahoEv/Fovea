@@ -45,7 +45,7 @@ Agent file with `name`, `use_when: periodic project review.` directly above `des
 
 ## Discovery
 
-Same locations and name rule as `/local-review-cycle` (`local-review-cycle-procedure` §2): Fovea's defaults (`${CLAUDE_PLUGIN_ROOT}/agents/`), the repo's `.fovea/agents/`, `~/.config/fovea/projects/<owner>/<repo>/agents/`, `~/.config/fovea/agents/`, then the repo's `.claude/agents/` and `docs/local/reviewers/`, scanned recursively. Names must be distinct: on a collision the earlier file is kept and the later one is skipped with a warning that names its path and asks the user to rename it. A custom lens never replaces one of Fovea's.
+Same locations and name rule as `/local-review-cycle` (`local-review-cycle-procedure` §1): Fovea's defaults (`${CLAUDE_PLUGIN_ROOT}/agents/`), the repo's `.fovea/agents/`, `~/.config/fovea/projects/<owner>/<repo>/agents/`, `~/.config/fovea/agents/`, then the repo's `.claude/agents/` and `docs/local/reviewers/`, scanned recursively. Names must be distinct: on a collision the earlier file is kept and the later one is skipped with a warning that names its path and asks the user to rename it. A custom lens never replaces one of Fovea's.
 
 Then:
 

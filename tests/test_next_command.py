@@ -157,14 +157,6 @@ def test_custom_parallel_and_loop_steps(next_: Next) -> None:
     assert "## step 2.ask: stop" in ask and "significant findings left" in ask
 
 
-def test_design_gate_is_attached_to_build(next_: Next) -> None:
-    user_config("workflow:\n  design_gate: new visuals\n")
-
-    [build] = [out for _, out in next_.walk() if ": build" in out]
-
-    assert "this project's criteria: new visuals" in build
-
-
 def test_chain_cycle_builds_each_ticket_against_the_previous_one(
     state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -187,7 +179,7 @@ def test_chain_cycle_builds_each_ticket_against_the_previous_one(
 
 
 def test_unattended_cycle(next_: Next) -> None:
-    user_config("reviews:\n  github:\n    unattended: true\n")
+    user_config("workflow:\n  unattended: true\n")
 
     seen = next_.walk()
 
@@ -308,7 +300,7 @@ def test_unattended_chain_reviews_each_ticket(
     state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_ws(worktree, tickets=2)
-    user_config("reviews:\n  github:\n    unattended: true\n")
+    user_config("workflow:\n  unattended: true\n")
 
     seen = Next(worktree, capsys).walk()
 
@@ -363,7 +355,7 @@ def reach_github_review(next_: Next) -> str:
     return out
 
 
-@pytest.mark.parametrize("config", ["", "reviews:\n  github:\n    unattended: true\n"])
+@pytest.mark.parametrize("config", ["", "workflow:\n  unattended: true\n"])
 def test_the_github_review_step_polls_and_handles_sign_off(next_: Next, config: str) -> None:
     if config:
         user_config(config)

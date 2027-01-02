@@ -48,7 +48,8 @@ def read_prompt(*parts: str) -> str:
 
 
 M1A_OPENCODE_COMMANDS = (
-    "governor", "pick", "groom", "start", "implement", "discuss", "talk", "iterate", "local-review-cycle",
-    "open-pr", "github-review-comments", "sync", "merge", "finalize", "land", "remind",
-    "walkthrough", "handoff",
+    "governor", "pick", "groom", "start", "implement", "discuss", "talk", "iterate",
+    "review-cycle", "review-round", "local-review-cycle", "local-review-round",
+    "github-review-cycle", "github-review-round", "open-pr", "github-review-comments",
+    "sync", "merge", "finalize", "land", "remind", "walkthrough", "handoff",
 )

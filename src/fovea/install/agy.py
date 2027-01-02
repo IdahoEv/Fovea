@@ -35,7 +35,7 @@ ROUTINE_FOVEA_COMMANDS: tuple[str, ...] = (
     "state-dir",
     "open-pr",
     "request-review",
-    "review-unattended",
+    "review-plan",
     "review-bots",
     "run-reviewer",
     "worktree",

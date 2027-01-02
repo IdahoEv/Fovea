@@ -62,7 +62,7 @@ def open_pr_title(worktree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytes
     monkeypatch.setattr(cmd_open_pr.git, "push", lambda *a, **k: None)
     monkeypatch.setattr(cmd_open_pr.forge, "find_pr", lambda *a, **k: None)
     monkeypatch.setattr(cmd_open_pr.forge, "create_pr", create_pr)
-    rc = cli.main(["open-pr", "--no-push", "--review", "none", "--dir", str(worktree)])
+    rc = cli.main(["open-pr", "--no-push", "--dir", str(worktree)])
     out = capsys.readouterr().out
     assert rc == 0, out
     assert len(captured) == 1

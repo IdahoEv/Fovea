@@ -30,7 +30,6 @@ AGENT_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
 def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("open-pr", help="Push this branch and open (or update) its PR")
     p.add_argument("--draft", action="store_true", help="Open as a draft")
-    p.add_argument("--review", default="", help="Enabled review-bot provider to request on a new PR, or none (default: settings)")
     p.add_argument("--issue", default="", help="Comma list of ticket ids this PR closes (default: all)")
     p.add_argument("--base", default="", help="Base branch (default: the repo's default branch)")
     p.add_argument("--no-push", action="store_true", help="Skip the push (the branch is already up to date)")
@@ -116,19 +115,6 @@ def handle(args: argparse.Namespace) -> int:
         github_reviews = review_bots.github_reviews(values)
     except review_bots.ProviderError as exc:
         return runtime.fail(str(exc))
-    override_provider = None
-    if args.review and args.review != "none":
-        try:
-            override_provider = review_bots.load_provider(args.review)
-        except review_bots.ProviderError as exc:
-            return runtime.fail(str(exc))
-        if override_provider is None:
-            return runtime.fail(f"unknown review-bot provider {args.review!r}")
-        if not any(config.provider is not None and config.provider.name == override_provider.name
-                   for config in github_reviews):
-            return runtime.fail(f"review-bot provider {args.review!r} is not enabled in reviews settings")
-        if override_provider.request_method == "none":
-            return runtime.fail(f"review-bot provider {args.review!r} has no request action")
 
     try:
         if not args.no_push:
@@ -165,33 +151,7 @@ def handle(args: argparse.Namespace) -> int:
                     head=head, head_source="push", env=env)
     if github_reviews:
         reviews_lc.plan(worktree, [("github", config.reviewer) for config in github_reviews], env=env)
-    requested: list[str] = []
-    requestable: list[review_bots.BotProvider] = []
-    if args.review == "none":
-        requestable = []
-    elif override_provider is not None:
-        requestable = [override_provider]
-    else:
-        for config in github_reviews:
-            provider = config.provider
-            if (
-                config.request
-                and config.trigger == "request"
-                and provider is not None
-                and provider.request_method != "none"
-                and all(existing.name != provider.name for existing in requestable)
-            ):
-                requestable.append(provider)
-    if created:
-        for provider in requestable:
-            try:
-                if review_bots.request_provider(repo, pr.number, provider, cwd=str(worktree)):
-                    requested.append(provider.name)
-            except forge.ForgeError as exc:
-                print(f"warning: {exc}")
     print(f"pr={pr.url}")
     print(f"number={pr.number}")
     print(f"action={'created' if created else 'updated'}")
-    if requested:
-        print(f"review_requested={','.join(requested)}")
     return 0

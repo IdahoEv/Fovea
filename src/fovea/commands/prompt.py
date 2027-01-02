@@ -22,7 +22,20 @@ from fovea.record.schema import RecordError
 from fovea.settings.resolve import resolve_all
 
 DELIVERY_COMMANDS = frozenset(
-    {"local-review-cycle", "open-pr", "github-review-comments", "sync", "merge", "finalize", "land"}
+    {
+        "review-cycle",
+        "review-round",
+        "local-review-cycle",
+        "local-review-round",
+        "github-review-cycle",
+        "github-review-round",
+        "open-pr",
+        "github-review-comments",
+        "sync",
+        "merge",
+        "finalize",
+        "land",
+    }
 )
 EXIT_MISSING_FEATURE = 2
 

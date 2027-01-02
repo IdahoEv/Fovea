@@ -1,47 +1,34 @@
 ---
 name: local-review-cycle
-description: Run the bounded pre-PR review-and-fix cycle on the current branch
-argument-hint: "[base] [--confirm-commits] [--rounds N]"
+description: Run the declared cycle's local review loop to its round limit
+argument-hint: "[base] [quickly|slowly] [unattended] [--rounds N] [--narrow]"
 ---
 
 # Local Review Cycle
 
-```text
-/local-review-cycle                  # commit each round, review on the PR
-/local-review-cycle --confirm-commits
-/local-review-cycle origin/main
-/local-review-cycle <sha> --rounds 1   # chain link: one design/correctness pass over <sha>..HEAD
-```
-
-**Step 1 — load Fovea context.** Run `fovea prompt local-review-cycle` (add `--session <id>` when a `session_id:` line is already in this conversation). If it exits non-zero, stop and report its message. Follow the session rules, provider modules, and settings it prints; settings it prints override numbers written below.
-
-This session is the launcher. It never reads the diff under review or triages findings — a fresh `local-review-cycle-manager` agent runs the whole cycle, so implementation history stays out of the orchestration. The manager commits each round locally and never pushes. Set `Confirm commits: yes` when `--confirm-commits` is passed or the printed `reviews.local.confirm_commits` setting is `true`; otherwise `no`. `yes` holds each round for the skill's approval question.
-
-## 1. Preconditions
-
-The implementing session must have committed everything first. Verify with `git status --porcelain` — if the tree is dirty, tell the user to commit or resolve stray changes first and stop. Resolve BASE (the argument, else `origin/<default branch>`); if it doesn't resolve, stop and say so. Record the repo (`gh repo view`), branch, and absolute working directory.
-
-## 2. Launch the manager
-
-Launch `local-review-cycle-manager`. The kickoff carries only these lines:
+Runs the local review loop from the project's declared cycle to its round limit (committing locally, never pushing). Manual rounds count against `max_rounds`, but the limit never blocks one you ask for. Moves the cycle position only when this command matches the current step.
 
 ```text
-Run local-review-cycle-procedure on the current branch.
-Repo: <owner>/<repo>
-Branch: <branch>
-BASE: <ref>
-Session: <session_id fovea prompt printed>
-Working directory: <absolute cwd>
-Ticket: <ticket ref and one-line acceptance criteria | "none — <one-line change summary>">
-Confirm commits: <yes | no>
-Rounds: <N from --rounds when given, else the reviews.local.max_rounds setting fovea prompt printed>
-Design context: <1–3 lines: the implementer's reasoning behind the diff's shape | omit the line entirely>
+/local-review-cycle                       # local review loop to its declared limit
+/local-review-cycle quickly               # Quick mode repair (all findings at once)
+/local-review-cycle slowly                # Slow mode repair (interactive one-by-one)
+/local-review-cycle unattended            # ignore configured stop steps for this run
+/local-review-cycle origin/main --rounds 2
+/local-review-cycle <sha> --narrow        # narrowed design-and-correctness pass
 ```
 
-Add nothing else: no opinions about the diff, no suggested lenses, no prior verdicts. This session may already hold opinions about the change, and the manager's value is not inheriting them. The agent reads CLAUDE.md, so standing user preferences reach it anyway.
+**Step 1 — load Fovea context.** Run `fovea prompt local-review-cycle` (add `--session <id>` when a `session_id:` line is already in this conversation). If it exits non-zero, stop and report its message. Follow the session rules and settings it prints.
 
-If the agent runs in the background, wait for its completion notice. Don't act on partial output.
+**Step 2 — plan on the declared cycle.** Run:
 
-## 3. Report
+```bash
+fovea review-plan local-review-cycle --session <id> [--base <ref>] [--rounds <N>] [--mode quick|slow] [--unattended] [--narrow]
+```
 
-Print the manager's report **unaltered, at top level** (session rules: tables) — then say the next step is `/open-pr`. The PR body's Review line comes from the manager's `review-report.json`, not from this text. Do not re-review or second-guess the manager's triage.
+Map `quickly`/`--quick` to `--mode quick`, `slowly`/`--slow` to `--mode slow`, `unattended`/`--unattended` to `--unattended`, and a positional ref to `--base <ref>`.
+
+**Step 3 — follow the plan.** Execute the printed steps in order:
+- Never read the diff yourself during review; fresh read-only reviewers collect findings and `fovea:review-triage-agent` triages (and repairs in default mode).
+- If `position:` matches the current step, advance each completed step with its `fovea next --done` command until the local loop exits.
+- If `position:` is unchanged, run the printed steps without calling `fovea next --done`.
+- Print reports unaltered at top level (session rules: tables). Never push or merge.

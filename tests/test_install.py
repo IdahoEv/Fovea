@@ -23,12 +23,16 @@ from fovea.install import assets, shims
 ROOT = assets.clone_root()
 
 CODEX_COMMANDS = {
-    "governor", "pick", "groom", "remind", "walkthrough", "handoff", "start", "implement", "discuss", "talk", "iterate", "local-review-cycle",
-    "open-pr", "github-review-comments", "merge", "sync", "finalize", "land",
+    "governor", "pick", "groom", "remind", "walkthrough", "handoff", "start", "implement", "discuss", "talk", "iterate",
+    "review-cycle", "review-round", "local-review-cycle", "local-review-round",
+    "github-review-cycle", "github-review-round", "open-pr", "github-review-comments",
+    "merge", "sync", "finalize", "land",
 }
 AGY_COMMANDS = {
-    "governor", "pick", "groom", "remind", "walkthrough", "handoff", "start", "implement", "discuss", "talk", "iterate", "local-review-cycle",
-    "open-pr", "github-review-comments", "merge", "sync", "finalize", "land",
+    "governor", "pick", "groom", "remind", "walkthrough", "handoff", "start", "implement", "discuss", "talk", "iterate",
+    "review-cycle", "review-round", "local-review-cycle", "local-review-round",
+    "github-review-cycle", "github-review-round", "open-pr", "github-review-comments",
+    "merge", "sync", "finalize", "land",
 }
 
 
@@ -92,7 +96,7 @@ def test_install_writes_wrappers_skills_shim_and_config(dirs: dict[str, Path], c
     assert rc == 0, out
     wrappers = sorted(p.stem for p in (dirs["oc"] / "commands").glob("*.md"))
     assert wrappers == sorted(assets.M1A_OPENCODE_COMMANDS)
-    assert len(wrappers) == 18
+    assert len(wrappers) == 23
     start = (dirs["oc"] / "commands" / "start.md").read_text(encoding="utf-8")
     assert f"{ROOT}/skills/start/SKILL.md" in start and f"{ROOT}/assets/prompts/backends/opencode.md" in start
     assert "Arguments: $ARGUMENTS" in start

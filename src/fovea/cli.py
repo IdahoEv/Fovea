@@ -45,7 +45,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "state-dir": ("state_dir", "handle"),
     "open-pr": ("open_pr", "handle"),
     "request-review": ("request_review", "handle"),
-    "review-unattended": ("review_unattended", "handle"),
+    "review-plan": ("review_plan", "handle"),
     "review-bots": ("review_bots", "handle"),
     "review-state": ("review_state", "handle"),
     "run-reviewer": ("review_run", "handle"),
