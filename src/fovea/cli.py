@@ -33,6 +33,8 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "prompt": ("prompt", "handle"),
     "drop": ("drop", "handle"),
     "remove": ("remove", "handle"),
+    "park": ("park", "handle"),
+    "unpark": ("park", "handle"),
     "finish": ("finish", "handle"),
     "install": ("install", "handle_install"),
     "uninstall": ("install", "handle_uninstall"),

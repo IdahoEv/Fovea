@@ -13,6 +13,7 @@ from fovea import cli
 from fovea.adapters.worktree import git as git_adapter
 from fovea.contracts import AgentSessionFacts, StopResult, TicketFact
 from fovea.lifecycle import attention
+from fovea.lifecycle import park as park_lc
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle import workstream as workstream_lc
 from fovea.lifecycle.context import LifecycleEnv
@@ -430,3 +431,12 @@ def test_releasing_sessions_by_hand_does_not_announce_a_finalized_workstream(
 
     out = capsys.readouterr().out
     assert f"unlinked: {helper}" in out and "finalized" not in out
+
+
+def test_a_parked_workstream_finishes(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    park_lc.park(ws, env=ENV)
+    stub_landing(monkeypatch)
+
+    assert finish(ws) == 0
+
+    assert not ws.exists() and query.read_workstream(ws) is None

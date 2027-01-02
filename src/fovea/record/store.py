@@ -24,6 +24,10 @@ def write_cache_host(host_id: str, data: dict[str, Any], root: Path | None = Non
     return path
 
 
+def write_cache_issue(owner: str, repo: str, number: int, data: dict[str, Any], root: Path | None = None) -> None:
+    atomic_write_json(paths.cache_issue_path(owner, repo, number, root), data, root=root)
+
+
 def write_host_name(data: dict[str, Any], root: Path | None = None) -> None:
     atomic_write_json(paths.host_name_path(root), data, root=root)
 

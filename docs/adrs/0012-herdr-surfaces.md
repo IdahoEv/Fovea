@@ -11,11 +11,15 @@ Fovea ships three herdr-app mods that only draw what `fovea` returns. A non-Clau
 
 | Surface | Command behind it | Behavior |
 |---|---|---|
-| `fovea` mod (palette: "Fovea Triage") | `fovea panel`, `fovea refresh`, `fovea show`, `fovea jump`, `fovea remove` | Same rows, urgency, freshness and helpers as `fovea list`. Changes local state only through `fovea remove`. |
+| `fovea` mod (palette: "Fovea Triage") | `fovea panel`, `fovea refresh`, `fovea show`, `fovea jump`, `fovea remove` | Same rows, urgency, freshness and helpers as `fovea list`. Changes local state only through `fovea remove`, `fovea park` and `fovea unpark`. |
 | `fovea-footer` mod | `fovea footer --terminal` | Renders the `claude_statusline` template. Blank for stale remote data, unless `ui.herdr.footer` is `true`, and for Claude, agy and Codex unless `ui.herdr.<agent>-statusline` is `herdr-footer` or `both` (Codex: `both` only). Codex and OpenCode values are read at render time. |
 | `fovea-header` mod | `fovea header`, `fovea refresh`, `fovea jump` | The first `[!]` row or helper in the list's order, hidden rows excluded, stale ones dimmed; jumps to the session that raised the alert. Blank when nothing needs attention. |
 | Jump | `fovea jump <id>` | Re-verifies the join on the owning host. Without one verified terminal it prints a reason and the resume or attach command; the panel instead opens a tab for a Claude background job or OpenCode session, on this computer or, when another host's report is fresh and unambiguous, in that machine's space. |
 | Row actions | `fovea remove <id> --plan` | Returns the row's choices and warnings as JSON; `fovea remove <id> --action <action>` runs one. |
+
+## Parking
+
+A parked workstream's row sits in a closed `Parked (N)` section, with no alerts. `p` in list mode and the wide view's row button run `fovea park` or `fovea unpark`; the panel takes no reason or blocker. Another host's row prints the command to run there.
 
 ## Row actions
 

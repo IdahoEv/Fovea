@@ -17,6 +17,7 @@ from fovea.record.query import (
 from fovea.settings.layers import SettingsContext
 from fovea.ui import join
 from fovea.ui import tags as tag_rules
+from fovea.ui.parked import park_note
 from fovea.ui.screens import ListTable, ScreenTemplateError, render_list_table, render_title
 from fovea.ui.snapshot import SCHEMA_VERSION
 from fovea.ui.templates import TemplateSyntaxError
@@ -233,6 +234,8 @@ def status_text(row: Row, now: str, *, brief: bool = False) -> str:
 
 
 def outcome_text(row: Row, now: str) -> str:
+    if row.parked:
+        return "· " + park_note(row.park_reason, row.park_until)
     if row.alerts:
         return "· " + "; ".join(alert_text(a, now) for a in row.alerts)
     if row.ready_to_merge:
@@ -480,6 +483,7 @@ def render_list(
     settings_for: Callable[[str], SettingsContext | None] | None = None,
     local_host: str = "",
     header: bool = False,
+    show_parked: bool = False,
 ) -> str:
     """With `color`, merged entries awaiting cleanup print gray. Unsubstantiated entries follow under "Stale".
 
@@ -490,7 +494,8 @@ def render_list(
         raise ValueError("render_list needs local_host when given settings_for")
     if not rows:
         return "No open workstreams, worktrees or sessions."
-    current = [r for r in rows if not r.stale]
+    current = [r for r in rows if not r.stale and not r.parked]
+    parked = [r for r in rows if r.parked and not r.stale]
     stale = [r for r in rows if r.stale]
     out = _section(
         current, now, show_helpers, group_by, width, color, settings, default_settings, template_errors,
@@ -505,4 +510,14 @@ def render_list(
                 settings, default_settings, template_errors, settings_for, local_host, header,
             )
         )
+    if parked:
+        out.append(_group_header("Parked", len(parked), width))
+        if show_parked:
+            out.extend(
+                f"  {line}"
+                for line in _lines(
+                    parked, now, show_helpers, max(0, width - 2) if width else 0, color,
+                    settings, default_settings, template_errors, settings_for, local_host, header,
+                )
+            )
     return "\n".join(out)

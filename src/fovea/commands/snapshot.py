@@ -20,6 +20,7 @@ from fovea.adapters.telemetry.jsonl import JsonlSink
 from fovea.adapters.worktree import git
 from fovea.commands import (
     auto_sweep,
+    blockers,
     collect,
     discovery,
     host_name,
@@ -199,6 +200,7 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
     lst.add_argument("--json", action="store_true")
     lst.add_argument("--header", action="store_true", help="Print a column header row above the list")
     lst.add_argument("--all", action="store_true", help="Expand every helper")
+    lst.add_argument("--parked", action="store_true", help="Expand the parked workstreams")
     lst.add_argument("--no-refresh", action="store_true", help="Use cached GitHub PR and host state")
     lst.add_argument("--project", default="", help="Only entries of this owner/repo")
     lst.add_argument("--host", default="", help="Only entries of this host: its name, or how its ID starts")
@@ -519,7 +521,8 @@ def build_listing(*, refresh: bool, sweep: bool = False) -> Listing:
         except Exception as exc:  # a failed trigger must never break the view
             print(f"warning: session sweep not triggered: {exc}", file=sys.stderr)
     prs = pr_cache.targets(data.host)
-    if refresh and pr_cache.refresh(prs, now=data.now).settled:
+    released = refresh and blockers.check(data.host, now=data.now)
+    if (refresh and pr_cache.refresh(prs, now=data.now).settled) or released:
         data = gather(resolver=data.resolver, locks=data.locks, listing=True, check=data.check)
     host_id = JsonlSink(paths.telemetry_dir()).host_id()
     hosts = collect.configured_hosts(load_context())
@@ -566,6 +569,7 @@ def _list(args: argparse.Namespace) -> int:
         rows, data.now, show_helpers=args.all, group_by=args.group_by, width=width, color=color,
         settings=data.settings, default_settings=default_settings, template_errors=errors,
         settings_for=data.resolver.display, local_host=host_id, header=args.header,
+        show_parked=args.parked,
     )
     for error in errors:
         print(f"warning: {error}; that section uses the default row", file=sys.stderr)

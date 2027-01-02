@@ -1,8 +1,8 @@
 // Keyboard control of a Triage List, for any UI: the cursor, what each key does, and when the list
 // holds the keyboard. The UI supplies `host` with rows(), focused(), takeKeyboard(), focusPane(pane),
-// reveal(child), jump(entry, context), show(entry, context) and openRemove(entry, context).
+// reveal(child), jump(entry, context), show(entry, context), openRemove(entry, context) and park(entry, context).
 
-const LIST_KEYS = { up: "up", k: "up", down: "down", j: "down", enter: "open", right: "more", left: "less", escape: "leave", x: "remove", i: "detail" };
+const LIST_KEYS = { up: "up", k: "up", down: "down", j: "down", enter: "open", right: "more", left: "less", escape: "leave", x: "remove", i: "detail", p: "park" };
 
 export const listAction = (keystroke) => LIST_KEYS[keystroke] ?? null;
 
@@ -91,7 +91,10 @@ export class ListMode {
     if (action === "leave") return this.leave();
     const entry = this.host.rows().find((r) => r.entry.key === this.cursor)?.entry;
     if (!entry) return;
-    if (action === "open") this.host.jump(entry, context);
+    if (entry.section) return this.toggleSection(entry.key, action);
+    if (action === "park") {
+      if (entry.park_id) this.host.park(entry, context);
+    } else if (action === "open") this.host.jump(entry, context);
     else if (action === "remove") {
       if (entry.remove_id) this.host.openRemove(entry, context);
     } else if (action === "detail") {
@@ -109,6 +112,11 @@ export class ListMode {
       if (open) set.add(key);
       else set.delete(key);
     }
+  }
+
+  toggleSection(key, action) {
+    const open = action === "more" || (action === "open" && !this.opened.expanded.has(key));
+    if (action === "more" || action === "less" || action === "open") this.unfold(key, open);
   }
 
   leave() {

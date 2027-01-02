@@ -37,7 +37,7 @@ def row(session: str, *, kind: str = "standalone", agent: str = "claude", **extr
 
 
 def test_the_module_behaves() -> None:
-    node("--test", *(str(ROOT / "tests" / "js" / name) for name in ("triage-panel.test.js", "list-mode.test.js")))
+    node("--test", *(str(ROOT / "tests" / "js" / name) for name in ("triage-panel.test.js", "list-mode.test.js", "park.test.js")))
 
 
 def test_it_groups_and_filters_exactly_as_the_command_does() -> None:
@@ -47,6 +47,7 @@ def test_it_groups_and_filters_exactly_as_the_command_does() -> None:
         row("a", project="acme/a", host="h2", agent="codex", kind="standalone"),
         row("b2", project="acme/b", agent="claude", kind="standalone"),
         row("old", project="acme/a", host="h1", stale=True, read_at=NOW),
+        row("set-aside", project="acme/b", host="h1", kind="workstream", parked=True),
     ]
     filters = [
         {"group": g, "project": p, "host": h}

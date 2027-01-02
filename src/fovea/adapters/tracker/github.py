@@ -22,7 +22,10 @@ def fetch(repo: str, number: str, *, run: Runner = ex.run, cwd: str | None = Non
     args = ["gh", "issue", "view", number, "--json", "number,title,body,state,labels,url"]
     if repo:
         args += ["--repo", repo]
-    res = run(args, cwd=cwd, timeout=60)
+    try:
+        res = run(args, cwd=cwd, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise TrackerError(f"gh issue view {number} failed: {exc}") from exc
     if res.returncode != 0:
         raise TrackerError(f"gh issue view {number} failed: {res.stderr.strip() or res.stdout.strip()}")
     data = json.loads(res.stdout)

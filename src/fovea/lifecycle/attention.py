@@ -12,7 +12,7 @@ from fovea.record.schema import RecordError
 from fovea.record.write import Record
 
 SESSION_CAUSES = ("permission", "question", "plan-approval", "design-gate")
-WORKSTREAM_CAUSES = ("auth", "reviewer-failed", "review-stalled", "no-pr", "finish-failed")
+WORKSTREAM_CAUSES = ("auth", "reviewer-failed", "review-stalled", "no-pr", "finish-failed", "blocker-closed")
 # Follow from the current state, so only a change in that state ends them.
 DERIVED_CAUSES = ("ready-to-merge", "quota")
 

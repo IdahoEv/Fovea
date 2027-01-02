@@ -8,7 +8,7 @@ import { front } from "./front.js";
 import { ListMode } from "./list-mode.js";
 import { removeBody, removeHeader } from "./remove-dialog.js";
 import { entryRows, tagsWidth, TEXT_SIZE } from "./row.js";
-import { detailHtml, TriagePanel, visibleRows } from "./triage-panel.js";
+import { detailHtml, PARKED_KEY, TriagePanel, visibleRows } from "./triage-panel.js";
 import { button } from "./widgets.js";
 
 const READ_MS = 10000;
@@ -33,6 +33,7 @@ export default class Triage extends View {
       jump: (entry, cx) => this.jump(entry, cx),
       show: (entry, cx) => this.show(entry, cx),
       openRemove: (entry, cx) => this.openRemove(entry, cx),
+      park: (entry, cx) => this.park(entry, cx),
     });
     if (checking()) return;
     cx.spawn(async (cx) => {
@@ -93,6 +94,33 @@ export default class Triage extends View {
     });
   }
 
+  park(entry, cx) {
+    cx.spawn(async (cx) => {
+      await this.panel.togglePark(entry);
+      cx.notify();
+    });
+  }
+
+  parkedTitle(t, count) {
+    const open = this.opened.expanded.has(PARKED_KEY);
+    return div()
+      .id("parked-title")
+      .px(8)
+      .pt(8)
+      .rounded(5)
+      .border(1)
+      .border_color(this.listing && this.list.cursor === PARKED_KEY ? t.accent : t.dim + "00")
+      .cursor_pointer()
+      .text_size(11)
+      .text_color(t.dim)
+      .on_click((_e, cx) => {
+        if (open) this.opened.expanded.delete(PARKED_KEY);
+        else this.opened.expanded.add(PARKED_KEY);
+        cx.notify();
+      })
+      .child(`${open ? "▾" : "▸"} Parked (${count})`);
+  }
+
   unhide(entry, cx) {
     cx.spawn(async (cx) => {
       await this.panel.unhide(entry);
@@ -139,12 +167,15 @@ export default class Triage extends View {
     const sections = this.panel.sections();
     this.tagsWidth = tagsWidth(sections);
     if (!sections.length) return muted("Nothing open.");
-    return sections.flatMap((section, i) => [
-      ...(section.title
-        ? [div().px(8).pt(8).text_size(11).text_color(t.dim).child(`${section.title} (${section.entries.length})`)]
-        : []),
-      ...section.entries.flatMap((e) => entryRows(this, t, e, 0, `s${i}`)),
-    ]);
+    const rows = (section, i) => section.entries.flatMap((e) => entryRows(this, t, e, 0, `s${i}`));
+    return sections.flatMap((section, i) => {
+      if (section.parked) {
+        const open = this.opened.expanded.has(PARKED_KEY);
+        return [this.parkedTitle(t, section.entries.length), ...(open ? rows(section, i) : [])];
+      }
+      const title = div().px(8).pt(8).text_size(11).text_color(t.dim).child(`${section.title} (${section.entries.length})`);
+      return [...(section.title ? [title] : []), ...rows(section, i)];
+    });
   }
 
   render() {
@@ -229,7 +260,7 @@ export default class Triage extends View {
       )
       .children(
         this.listing
-          ? [div().px(8).py(3).border_t_1().border_color(t.border).truncate().text_size(11).text_color(t.muted).child("X: close  I: show info")]
+          ? [div().px(8).py(3).border_t_1().border_color(t.border).truncate().text_size(11).text_color(t.muted).child("X: close  I: show info  P: park")]
           : [],
       );
   }

@@ -87,6 +87,8 @@ def _entry(
         "stale": row.stale,
         "hidden": ui_hidden.is_hidden(row, hidden),
         "terminal": row.terminal,
+        "parked": row.parked,
+        "park_id": row.workstream_id if row.kind == "workstream" and not row.stale else "",
         "helpers": helpers,
     }
 
@@ -112,13 +114,16 @@ def model(
         and (show_hidden or not ui_hidden.is_hidden(r, hidden_map))
     ]
     groups: dict[str, list[Row]] = {}
-    for row in (r for r in shown if not r.stale):
+    for row in (r for r in shown if not r.stale and not r.parked):
         name = group_title(row, group_by) if group_by in GROUP_KEYS else ""
         groups.setdefault(name, []).append(row)
     stale = [r for r in shown if r.stale]
+    parked = [r for r in shown if r.parked and not r.stale]
     sections = [(name, False, members) for name, members in groups.items()]
     if stale:
         sections.append(("Stale", True, stale))
+    if parked:
+        sections.append(("Parked", False, parked))
     return {
         "read_at": now,
         "projects": sorted({r.project for r in rows if r.project}),
@@ -129,6 +134,7 @@ def model(
         "sections": [
             {
                 "title": title, "stale": old,
+                **({"parked": True} if members is parked else {}),
                 "entries": [
                     _entry(r, now, names or {}, details or {}, local_host, hidden_map, show_hidden)
                     for r in members

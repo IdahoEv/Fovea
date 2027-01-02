@@ -13,7 +13,7 @@ from typing import Any
 
 from fovea.adapters.forge import github as forge
 from fovea.adapters.telemetry.jsonl import JsonlSink
-from fovea.commands import collect, runtime
+from fovea.commands import blockers, collect, runtime
 from fovea.contracts import PrStatus
 from fovea.lifecycle import pr as pr_lc
 from fovea.record import paths, query, store
@@ -242,7 +242,9 @@ def register_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 def handle(args: argparse.Namespace) -> int:
     now = utc_now()
-    found = targets(query.load_host())
+    host = query.load_host()
+    blockers.check(host, now=now)
+    found = targets(host)
     report = refresh(found, now=now, force=not args.due)
     cache = entries(found)
     hosts = collect.collect(
