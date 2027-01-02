@@ -232,3 +232,47 @@ def test_promote_refuses_existing_branch_worktree(
     second_rec = query.read_session(second, state_root)
     assert first_rec is not None and first_rec["role"] == "lead"
     assert second_rec is not None and "workstream_id" not in second_rec
+
+
+@pytest.mark.parametrize(
+    ("extra", "slug"),
+    [
+        ([], "diagnose unswitchable fovea pane rows"),
+        (["--slug", "my own name"], "my own name"),
+    ],
+)
+def test_promote_names_the_workstream_from_the_topic(
+    extra: list[str], slug: str, state_root: Path, repo: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _seed_talk_session(state_root, repo)
+    session_lc.set_goal(
+        "claude-talk-1", "diagnose the unswitchable fovea pane rows", source="user",
+        env=LifecycleEnv(state_root=state_root),
+    )
+    _record_events(state_root, monkeypatch)
+
+    rc = cli.main(["promote", *extra, "--session", "claude-talk-1", "--dir", str(repo)])
+    out = capsys.readouterr().out
+
+    assert rc == 0, out
+    ws = query.read_workstream(Path(_field(out, "worktree")), root=state_root)
+    assert ws is not None and ws.record["slug"] == slug
+
+
+def test_promote_with_a_ticket_prefers_the_topic_to_the_ticket_slug(
+    state_root: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _seed_talk_session(state_root, repo)
+    session_lc.set_goal("claude-talk-1", "pane row names", source="user", env=LifecycleEnv(state_root=state_root))
+    _record_events(state_root, monkeypatch)
+    ticket = _ticket("12", "Something else entirely", "Fovea Workstream Slug: ticket line")
+    monkeypatch.setattr(github, "fetch", lambda *_a, **_kw: ticket)
+    monkeypatch.setattr(github, "mark_in_progress", lambda *_a, **_kw: None)
+
+    rc = cli.main(["promote", "12", "--session", "claude-talk-1", "--dir", str(repo)])
+    out = capsys.readouterr().out
+
+    assert rc == 0, out
+    ws = query.read_workstream(Path(_field(out, "worktree")), root=state_root)
+    assert ws is not None and ws.record["slug"] == "pane row names"

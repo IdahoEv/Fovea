@@ -1,10 +1,11 @@
 """Join session records to live herdr terminals on the host that owns both (B9).
 
 Core-local terminal IDs and PIDs mean nothing elsewhere, so a join is decided only where the records are.
-A working directory alone never joins."""
+A working directory alone never joins. A thread ID in a Codex title overrides every other claim."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -16,6 +17,9 @@ ACTIVITY = {"working": "working", "blocked": "waiting", "done": "idle", "idle": 
 STOPPED = ("not_running", "removed")
 # Recorded times have one-second resolution.
 SLACK = timedelta(seconds=1)
+# Codex's `thread-id` title item: a whole ID, or one cut to 29 characters and an ellipsis.
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]"
+TITLE_THREAD = re.compile(rf"(?<![0-9a-f-])(?:{_UUID}{{12}}(?![0-9a-f-])|{_UUID}{{3,11}}(?=\.\.\.|…))")
 
 
 @dataclass(frozen=True)
@@ -64,8 +68,19 @@ def _started_before(terminal: TerminalFacts, moment: Any) -> bool:
     return started is not None and seen is not None and started <= seen + SLACK
 
 
+def _titled(terminal: TerminalFacts) -> str:
+    """The thread a Codex terminal says it shows now, as a prefix of its ID; "" when it doesn't say."""
+    found = TITLE_THREAD.search(terminal.title) if terminal.tool == "codex" else None
+    return found.group() if found else ""
+
+
+def _shows_another(session: Mapping[str, Any], terminal: TerminalFacts) -> bool:
+    shown = _titled(terminal)
+    return bool(shown) and not str(session.get("native_id", "")).startswith(shown)
+
+
 def _runs(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
-    if terminal.tool != session.get("tool") or evidence.background:
+    if terminal.tool != session.get("tool") or evidence.background or _shows_another(session, terminal):
         return False
     return not evidence.pids or terminal.pid in evidence.pids
 
@@ -113,8 +128,10 @@ def _has_codex_resume(argv: Sequence[str], native: str) -> bool:
 
 def _process(others: Mapping[str, str]) -> Step:
     def step(session: Mapping[str, Any], evidence: Evidence, terminal: TerminalFacts) -> bool:
-        if terminal.tool != session.get("tool"):
+        if terminal.tool != session.get("tool") or _shows_another(session, terminal):
             return False
+        if _titled(terminal):
+            return True
         if evidence.job_id and tuple(terminal.argv[1:]) == ("attach", evidence.job_id):
             return True
         if terminal.pid in evidence.viewers:

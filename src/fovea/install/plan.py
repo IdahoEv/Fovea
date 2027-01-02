@@ -12,20 +12,37 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import yaml
 
-from fovea.install import agy, assets, codex, codex_statusline, herdr, hookfile, sandbox, shims
+from fovea.install import (
+    agy,
+    assets,
+    codex,
+    codex_statusline,
+    codex_title,
+    codex_toml,
+    herdr,
+    hookfile,
+    sandbox,
+    shims,
+)
 from fovea.install import opencode as oc
 
 MANIFEST_VERSION = 0
 ABSENT = {"__fovea_absent__": True}
+# Each edits part of Codex's `config.toml`: its editor, and what the edit gives the user.
+TOML_EDITS: dict[str, tuple[ModuleType, str]] = {
+    "toml-statusline": (codex_statusline, "Fovea's statusline"),
+    "toml-title": (codex_title, "the thread ID in the terminal title"),
+}
 
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # "file" | "symlink" | "config" | "hook" | "toml-roots" | "json-roots" | "toml-statusline"
+    kind: str  # "file" | "symlink" | "config" | "hook" | "toml-roots" | "json-roots" | "toml-statusline" | "toml-title"
     path: str
     content: str = ""
     target: str = ""
@@ -44,8 +61,8 @@ class Outcome:
     allowlist_pending: list[str] = field(default_factory=list)
     allowlist_unusable: list[str] = field(default_factory=list)
     hooks_pending: list[str] = field(default_factory=list)
-    statusline_pending: list[str] = field(default_factory=list)
-    statusline_unusable: list[str] = field(default_factory=list)
+    toml_pending: list[str] = field(default_factory=list)
+    toml_unusable: list[str] = field(default_factory=list)
     hooks_changed: bool = False
 
 
@@ -140,6 +157,9 @@ def plan(
                 key=codex_statusline.KEY, value=codex_statusline.SELECTION,
             )
         )
+        actions.append(
+            Action("toml-title", str(codex.config_path(codex_dir)), key=codex_title.KEY, value=codex_title.ITEM)
+        )
         roots = [str(Path(state_root).expanduser().resolve()), *repo_git_dirs]
         actions.append(
             Action(
@@ -228,7 +248,7 @@ def clashes(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     owned = _owned(manifest)
     found: list[str] = []
     seen: set[str] = set()
-    merged = ("config", "hook", "toml-roots", "json-roots", "toml-statusline")
+    merged = ("config", "hook", "toml-roots", "json-roots", *TOML_EDITS)
     planned = [a.path for a in actions if a.kind not in merged]
     config_paths = {a.path for a in actions if a.kind in merged}
     for action in actions:
@@ -562,30 +582,30 @@ def _apply_allowlist(
             entry["created_section"] = created_section
 
 
-def _statusline_edit(action: Action, entry: dict[str, Any] | None) -> tuple[str, codex_statusline.Edit]:
+def _toml_edit(action: Action, entry: dict[str, Any] | None) -> tuple[str, codex_toml.Edit]:
     path = Path(action.path)
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    edit = codex_statusline.add(text, (entry or {}).get("added", []))
+    edit = TOML_EDITS[action.kind][0].add(text, (entry or {}).get("added", []))
     link = path if path.is_symlink() else _symlink_ancestor(path)
     if edit.added and link is not None:
         raise sandbox.UnusableAllowlistFile(f"{link} is a symlink")
     return text, edit
 
 
-def statusline_pending(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
+def toml_pending(actions: list[Action], manifest: dict[str, Any]) -> list[str]:
     owned = _owned(manifest)
     pending: list[str] = []
     for action in actions:
         try:
-            _text, edit = _statusline_edit(action, owned.get(_allowlist_entry_key(action)))
+            _text, edit = _toml_edit(action, owned.get(_allowlist_entry_key(action)))
         except (OSError, ValueError, sandbox.UnusableAllowlistFile):
             continue  # apply reports why; there is nothing to approve
         if edit.added:
-            pending.append(f"{action.path} [{action.key}] = Fovea's statusline")
+            pending.append(f"{action.path} [{action.key}] = {TOML_EDITS[action.kind][1]}")
     return pending
 
 
-def _apply_statusline(
+def _apply_toml_edits(
     actions: list[Action], entries: list[dict[str, Any]], owned: dict[str, dict[str, Any]], outcome: Outcome, approve: bool
 ) -> None:
     for action in actions:
@@ -593,16 +613,16 @@ def _apply_statusline(
         entry = owned.get(_allowlist_entry_key(action))
         existed = path.is_file()
         try:
-            text, edit = _statusline_edit(action, entry)
+            text, edit = _toml_edit(action, entry)
             if edit.added and approve:
                 _write_atomic(path, edit.text, path.stat().st_mode & 0o777 if existed else 0o644)
         except (OSError, ValueError, sandbox.UnusableAllowlistFile) as exc:
-            outcome.statusline_unusable.append(f"{action.path} [{action.key}]: {exc}")
+            outcome.toml_unusable.append(f"{action.path} [{action.key}]: {exc}")
             continue
         if not edit.added:
             continue
         if not approve:
-            outcome.statusline_pending.append(f"{action.path} [{action.key}] = Fovea's statusline")
+            outcome.toml_pending.append(f"{action.path} [{action.key}] = {TOML_EDITS[action.kind][1]}")
             continue
         if entry is None:
             entry = {"kind": action.kind, "path": action.path, "key": action.key, "added": [],
@@ -615,11 +635,11 @@ def _apply_statusline(
             outcome.written.append(f"{action.path} [{action.key}]")
 
 
-def _remove_statusline(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
+def _remove_toml_edit(entry: dict[str, Any], path: Path, outcome: Outcome) -> bool:
     """False when the entry must stay in the manifest for a later retry."""
     try:
         text = path.read_text(encoding="utf-8")
-        edit = codex_statusline.remove(text, entry["added"], bool(entry.get("created_tui")))
+        edit = TOML_EDITS[entry["kind"]][0].remove(text, entry["added"], bool(entry.get("created_tui")))
     except (OSError, ValueError, sandbox.UnusableAllowlistFile) as exc:
         outcome.skipped.append(f"{path} [{entry['key']}]: {exc}; edit by hand")
         return False
@@ -722,8 +742,8 @@ def apply(actions: list[Action], manifest_path: Path, *, approve_config: bool) -
     _apply_allowlist(
         [a for a in actions if a.kind in ("toml-roots", "json-roots")], entries, owned, outcome, approve_config
     )
-    _apply_statusline(
-        [a for a in actions if a.kind == "toml-statusline"], entries, owned, outcome, approve_config
+    _apply_toml_edits(
+        [a for a in actions if a.kind in TOML_EDITS], entries, owned, outcome, approve_config
     )
     if config_actions:
         config_path = Path(config_actions[0].path)
@@ -799,11 +819,11 @@ def uninstall(manifest_path: Path) -> Outcome:
                 keep.append(entry)
             elif path.is_file() and not _remove_allowlist(entry, path, outcome):
                 keep.append(entry)
-        elif entry["kind"] == "toml-statusline":
+        elif entry["kind"] in TOML_EDITS:
             if path.is_dir():
                 outcome.skipped.append(f"{path} [{entry['key']}] is a directory; left in place")
                 keep.append(entry)
-            elif path.is_file() and not _remove_statusline(entry, path, outcome):
+            elif path.is_file() and not _remove_toml_edit(entry, path, outcome):
                 keep.append(entry)
         elif entry["kind"] == "hook":
             if path.is_dir():

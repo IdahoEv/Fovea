@@ -80,12 +80,20 @@ def machines(*, timeout: float = LOCAL_TIMEOUT) -> dict[str, HerdrMachine]:
     }
 
 
+def require_core_id(*, timeout: float = LOCAL_TIMEOUT) -> str:
+    """This host's permanent core ID; raises with why `hc` can't say."""
+    data = _call_json(["server", "status"], timeout=timeout)
+    try:
+        return str(data["core"]["id"])
+    except (KeyError, TypeError) as exc:
+        raise HerdrError("hc server status reported no core ID") from exc
+
+
 def local_core_id(*, timeout: float = LOCAL_TIMEOUT) -> str:
     """This host's permanent core ID, or "" when `hc` can't say."""
     try:
-        data = _call_json(["server", "status"], timeout=timeout)
-        return str(data["core"]["id"])
-    except (HerdrError, KeyError, TypeError):
+        return require_core_id(timeout=timeout)
+    except HerdrError:
         return ""
 
 

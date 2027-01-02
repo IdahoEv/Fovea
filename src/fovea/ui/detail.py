@@ -11,13 +11,13 @@ from fovea.contracts import TreeState
 from fovea.record.query import WorkstreamEntry
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
+from fovea.ui.row_names import session_name
 from fovea.ui.view import (
     GLYPHS,
     UNKNOWN,
     ResumeCommand,
     Row,
     age,
-    session_name,
     session_quota_alert,
     session_status,
     sync_glyphs,
@@ -53,7 +53,7 @@ def session_detail(
     return {
         "id": session.get("id"),
         "kind": session_kind(session),
-        "name": session_name(session),
+        "name": session_name(session, reading),
         "tags": tag_rules.session_tags(
             dict(session), attention=(alert is not None or bool(tag_rules.open_attention(dict(session))))
         ),
@@ -86,7 +86,7 @@ def session_detail(
         "pr_number": 0,
         "pr_url": "",
         "ticket_url": "",
-        "has_reading": reading is not None,
+        "has_reading": bool(usage),
         "model": usage.get("model", ""),
         "effort": usage.get("effort", ""),
         "context_percent": usage.get("context_percent"),

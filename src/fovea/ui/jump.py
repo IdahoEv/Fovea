@@ -47,7 +47,7 @@ def _no_terminal_reason(
         return "its terminal is gone"
     if session.get("tool") == "codex":
         if shared:
-            return "no verified herdr terminal (Codex runs in shared daemon mode; restart with --no-daemon to link a terminal)"
+            return "no verified herdr terminal (Codex runs in shared daemon mode; run `fovea install`, or add thread-id to tui.terminal_title by hand, then restart Codex to link a terminal)"
         if not isinstance(session.get("herdr"), Mapping):
             return "no herdr terminal recorded for this Codex session (started outside herdr, for example in an editor)"
     if running == "running" and not isinstance(session.get("herdr"), Mapping):

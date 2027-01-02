@@ -14,8 +14,8 @@ from fovea.commands.settings_resolver import SettingsResolver
 from fovea.record import paths, query
 from fovea.record.query import HostState, WorkstreamEntry
 from fovea.settings.layers import SettingsContext
+from fovea.ui import row_names
 from fovea.ui import tags as tag_rules
-from fovea.ui import view
 
 WORKSTREAM_ID_RE = re.compile(r"^ws-[0-9a-f]{12}$")
 TICKET_RE = re.compile(r"^(?:(?P<prefix>Is|sc-?|#)|(?P<provider>[a-z-]+)#)?(?P<id>[0-9]+)$")
@@ -36,7 +36,7 @@ def _ticket_matches(entry: WorkstreamEntry, ident: str) -> bool:
 def _key_matches(entry: WorkstreamEntry, ident: str, settings: SettingsContext | None) -> bool:
     if entry.status != "ok" or entry.record is None:
         return False
-    key = view.workstream_key(entry.record, settings)
+    key = row_names.workstream_key(entry.record, settings)
     return bool(key) and key == ident
 
 

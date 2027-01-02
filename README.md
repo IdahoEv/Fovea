@@ -114,7 +114,7 @@ To show the most urgent `[!]` item across hosts, add this block to the `work` co
 
 The header is off until a layout has the block, and blank while nothing needs attention. It shows the item's ticket and summary (its name when it has none), cause and waiting time, in the order `fovea list` uses; an alert from a stale host is dimmed and says when the host was read. Click it to jump, or to see the command to run when no terminal can safely be focused.
 
-Codex gets a footer only when started with `codex --no-daemon`: a daemon session can't be matched to its pane.
+A Codex session in shared daemon mode is matched to its pane by the `thread-id` item in its terminal title. `fovea install` adds it to `tui.terminal_title` in `$CODEX_HOME/config.toml`, after asking (or with `--yes`), keeping your other items; restart Codex afterwards.
 A `claude agents` view gets one when its title names exactly one background session.
 
 To show statuslines under panes, clone your herdr-app layout and give its terminal panes this header:

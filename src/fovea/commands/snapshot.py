@@ -181,6 +181,7 @@ def gather(
     check = check or runtime.running_check(caller_session_id, locks, live)
     running = {str(s.get("id")): session_state(check, s) for s in checked}
     settings = targets.settings_by_workstream(host, resolver)
+    host = replace(host, readings=usage_readings.with_names(checked, host.readings))
     return Gathered(host, running, settings, utc_now(), resolver, locks, check)
 
 
@@ -598,13 +599,13 @@ def _snapshot(args: argparse.Namespace) -> int:
         host_id=host_id,
         read_at=data.now,
         running=data.running,
-        readings={
-            **query.list_readings(),
+        readings=usage_readings.with_names(data.host.sessions, {
+            **data.host.readings,
             **usage_readings.pulled_for(
                 # A lost terminal is no sign of use, so it earns none of the shared time budget.
                 data.host.sessions, {j["session_id"] for j in local.to_dicts() if j.keys() - {"session_id", "gone"}},
             ),
-        },
+        }),
         unlinked_worktrees=discovery.unlinked_worktrees(data.host, default_branch=data.resolver.default_branch),
         projects=_projects(data.host),
         herdr_core_id=local.core_id or terminal_join.core_id(),

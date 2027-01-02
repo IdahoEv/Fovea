@@ -12,6 +12,7 @@ from fovea.contracts import NamingContext, QuotaWindow, StatusInput, TicketFact,
 from fovea.settings.layers import SettingsContext
 from fovea.ui import tags as tag_rules
 from fovea.ui.names import surface_name
+from fovea.ui.row_names import untagged
 from fovea.ui.templates import STYLE_RESET, TemplateValue, closed_line, render_line, visible_width
 
 SCREEN = "claude_statusline"
@@ -35,7 +36,6 @@ PROJECT_COLORS = {
 
 _LINK_END = "\x1b]8;;\a"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-_NAME_TAGS = re.compile(r"^(\[[^\]]*\]\s*)+")
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ def _goal(facts: StatusFacts, settings: SettingsContext) -> str:
         slug = str(facts.workstream.get("slug", ""))
         return surface_name("base", NamingContext(tickets=tickets, slug=slug), settings)
     session = facts.session or {}
-    named = _NAME_TAGS.sub("", facts.status.session_name)
+    named = untagged(facts.status.session_name)
     return str(session.get("goal") or session.get("summary") or named)
 
 
