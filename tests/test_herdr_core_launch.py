@@ -165,6 +165,32 @@ def test_an_open_window_opens_a_tab_as_before(tmp_path: Path, herdr_fake: FakeHe
     Path(json.loads(command[command.index("--argv") + 1])[0]).unlink()
 
 
+@pytest.mark.parametrize("visible", [True, False])
+def test_an_open_window_runs_the_opencode_tui_in_a_tab_and_waits_for_the_session(
+    tmp_path: Path, herdr_fake: FakeHerdr, monkeypatch: pytest.MonkeyPatch, visible: bool
+) -> None:
+    herdr_fake.window = True
+    monkeypatch.setattr(launch, "_session_visible", lambda *_a: visible)
+    worktree = conftest.make_repo(tmp_path / "repo")
+    scripts: list[str] = []
+
+    def keep_script(argv: list[str], **kwargs: object) -> object:
+        # An unconfirmed launch deletes the script, so read it as the tab is opened.
+        if argv[:2] == ["herdr-app", "do"]:
+            script = Path(json.loads(argv[argv.index("--argv") + 1])[0])
+            scripts.append(script.read_text(encoding="utf-8"))
+            script.unlink()
+        return herdr_fake(argv, **kwargs)
+
+    monkeypatch.setattr(herdr_core, "_run", keep_script)
+
+    outcome = _launch(worktree, "opencode")
+
+    assert outcome.result.launched is visible
+    (script,) = scripts
+    assert "opencode --session" in script
+
+
 def test_no_herdr_and_no_terminal_gives_no_target(
     tmp_path: Path, herdr_fake: FakeHerdr, monkeypatch: pytest.MonkeyPatch
 ) -> None:
