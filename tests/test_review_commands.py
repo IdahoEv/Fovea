@@ -1,4 +1,4 @@
-"""`fovea request-review` and `fovea review-unattended`, with fake `gh` and no dotfiles helpers on PATH."""
+"""`fovea request-review` (including `--if-idle`), with fake `gh` and no dotfiles helpers on PATH."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import pytest
 
 from fakes import install_fakes
 from fovea import cli
-from fovea.record import paths
 
 PR = {"number": 7, "state": "OPEN", "url": "https://github.example/acme/widget/pull/7", "title": "t",
       "headRefOid": "", "mergedAt": None, "head": "Is7-add-widget", "base": "main", "body": "", "draft": False}
@@ -96,55 +95,123 @@ def test_claude_level_reports_a_failed_workflow_lookup_instead_of_a_missing_work
     assert "Bad credentials" in err and "no claude.yml workflow" not in err
 
 
-def test_unattended_is_off_until_the_setting_opts_in(
-    state_root: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_if_idle_skips_when_a_review_is_already_waiting_and_requests_when_idle(
+    gh: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert run(capsys, "review-unattended", "active", "--dir", str(worktree))[0] == 1
+    from fovea.commands import request_review
 
-    user_config(tmp_path, "reviews:\n  github:\n    unattended: true\n")
-    assert run(capsys, "review-unattended", "active", "--dir", str(worktree))[0] == 0
+    monkeypatch.setattr(request_review.github_pr, "reviews", lambda *a, **k: [])
+    monkeypatch.setattr(request_review.github_pr, "head_committed_at", lambda *a, **k: "2026-01-01T00:00:00Z")
+    monkeypatch.setattr(
+        request_review.github_pr,
+        "review_request_events",
+        lambda *a, **k: [
+            {
+                "__typename": "ReviewRequestedEvent",
+                "createdAt": "2026-01-01T01:00:00Z",
+                "requestedReviewer": {"login": "Copilot"},
+            }
+        ],
+    )
 
-    user_config(tmp_path, "reviews:\n  github:\n    unattended: true\n    request: false\n")
-    assert run(capsys, "review-unattended", "active", "--dir", str(worktree))[0] == 1
+    code, out, err = run(capsys, "request-review", "--if-idle", "--dir", str(worktree))
+    assert code == 0, err
+    assert "review_waiting=copilot" in out
+    assert "review_requested=" not in out
+    assert json.loads(gh.read_text())["reviewers"] == {}
+
+    monkeypatch.setattr(request_review.github_pr, "review_request_events", lambda *a, **k: [])
+    code, out, err = run(capsys, "request-review", "--if-idle", "--dir", str(worktree))
+    assert code == 0, err
+    assert "review_requested=copilot" in out
+    assert "review_waiting=" not in out
+    assert json.loads(gh.read_text())["reviewers"] == {"7": ["@copilot"]}
 
 
-def test_next_round_counts_to_the_cap_then_refuses_until_reset(
-    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str]
+def test_review_request_events_paginates_backwards(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from fovea.adapters.forge import github_pr
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], *, cwd: str | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if any(arg.startswith("before=") for arg in cmd):
+            payload = {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "timelineItems": {
+                                "pageInfo": {"hasPreviousPage": False, "startCursor": None},
+                                "nodes": [
+                                    {
+                                        "__typename": "ReviewRequestedEvent",
+                                        "createdAt": "2026-01-01T00:00:00Z",
+                                        "requestedReviewer": {"login": "Copilot"},
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                }
+            }
+        else:
+            payload = {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "timelineItems": {
+                                "pageInfo": {"hasPreviousPage": True, "startCursor": "CUR1"},
+                                "nodes": [
+                                    {
+                                        "__typename": "ReviewRequestedEvent",
+                                        "createdAt": "2026-01-02T00:00:00Z",
+                                        "requestedReviewer": {"login": "other-bot"},
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                }
+            }
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=json.dumps(payload), stderr="")
+
+    events = github_pr.review_request_events("acme", "widget", "7", run=fake_run)
+    assert len(calls) == 2
+    assert any("before=CUR1" in arg for arg in calls[1])
+    assert [e["createdAt"] for e in events] == ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"]
+
+
+def test_if_idle_skips_push_pr_comment_provider_with_unanswered_request_comment(
+    gh: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def next_round(*extra: str) -> tuple[int, str]:
-        code, out, _ = run(capsys, "review-unattended", "next-round", "--dir", str(worktree), *extra)
-        return code, out.strip()
+    from fovea.commands import request_review
 
-    assert next_round("--max", "2") == (0, "round=1")
-    assert next_round("--max", "2") == (0, "round=2 last=1")
-    assert next_round("--max", "2") == (1, "cap=reached")
-    assert (paths.worktree_state_dir(worktree, state_root) / "review-unattended-round").is_file()
+    user_config(tmp_path, "reviews:\n  github:\n    reviewer: coderabbit\n    trigger: request\n")
+    monkeypatch.setattr(request_review.github_pr, "reviews", lambda *a, **k: [])
+    monkeypatch.setattr(request_review.github_pr, "review_request_events", lambda *a, **k: [])
+    monkeypatch.setattr(request_review.github_pr, "head_committed_at", lambda *a, **k: "2026-01-01T00:00:00Z")
+    monkeypatch.setattr(
+        request_review.github_pr,
+        "issue_comments",
+        lambda *a, **k: [{"body": "@coderabbitai review", "created_at": "2026-01-01T01:00:00Z"}],
+        raising=False,
+    )
 
-    assert run(capsys, "review-unattended", "reset", "--dir", str(worktree))[0] == 0
-    assert next_round("--max", "2") == (0, "round=1")
+    code, out, err = run(capsys, "request-review", "--if-idle", "--dir", str(worktree))
+    assert code == 0, err
+    assert "review_waiting=coderabbit" in out
+    assert "review_requested=" not in out
+    assert json.loads(gh.read_text()).get("pr_comments", []) == []
 
-
-def test_next_round_cap_defaults_to_the_max_rounds_setting(
-    state_root: Path, worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    user_config(tmp_path, "reviews:\n  github:\n    max_rounds: 1\n")
-
-    first = run(capsys, "review-unattended", "next-round", "--dir", str(worktree))
-    second = run(capsys, "review-unattended", "next-round", "--dir", str(worktree))
-
-    assert first[:2] == (0, "round=1 last=1\n")
-    assert second[:2] == (1, "cap=reached\n")
-
-
-def test_reset_reports_failure_when_the_counter_cannot_be_removed(
-    state_root: Path, worktree: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def deny(self: Path, missing_ok: bool = False) -> None:
-        raise PermissionError("read-only")
-
-    monkeypatch.setattr(Path, "unlink", deny)
-
-    code, _, err = run(capsys, "review-unattended", "reset", "--dir", str(worktree))
-
-    assert code == 2
-    assert "cannot reset round counter" in err
+    # Once a review arrives after the request comment, --if-idle may request again.
+    monkeypatch.setattr(
+        request_review.github_pr,
+        "reviews",
+        lambda *a, **k: [{"user": {"login": "coderabbitai[bot]"}, "submitted_at": "2026-01-01T02:00:00Z", "body": "ok"}],
+    )
+    code, out, err = run(capsys, "request-review", "--if-idle", "--dir", str(worktree))
+    assert code == 0, err
+    assert "review_requested=coderabbit" in out
+    assert json.loads(gh.read_text())["pr_comments"] == [{"pr": "7", "body": "@coderabbitai review"}]

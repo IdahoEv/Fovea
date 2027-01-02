@@ -14,18 +14,13 @@ together = review_step_text.together
 
 def _build(step: engine.Step, ctx: StepContext) -> str:
     if len(ctx.ticket_ids) > 1 and step.ticket:
-        text = fill(
+        return fill(
             "build-ticket",
             ticket=ctx.ticket_ids[step.ticket - 1],
             position=step.ticket,
             count=len(ctx.ticket_ids),
         )
-    else:
-        text = fill("build", ref=ctx.ref)
-    criteria = str(ctx.values.get("workflow.design_gate") or "")
-    if criteria:
-        text += "\n\n" + fill("design-gate", criteria=criteria, session=ctx.session)
-    return text
+    return fill("build", ref=ctx.ref)
 
 
 def _stop(step: engine.Step, ctx: StepContext) -> str:

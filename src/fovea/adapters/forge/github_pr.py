@@ -118,10 +118,19 @@ def reviews(owner: str, name: str, number: str, *, run: Runner = ex.run, cwd: st
     return [item for page in _parse(out, "gh api pulls/reviews") for item in page]
 
 
+def issue_comments(
+    owner: str, name: str, number: str, *, run: Runner = ex.run, cwd: str | None = None
+) -> list[dict[str, Any]]:
+    url = f"repos/{owner}/{name}/issues/{number}/comments"
+    out = _gh(["api", url, "--paginate", "--slurp"], run=run, cwd=cwd)
+    return [item for page in _parse(out, "gh api issues/comments") for item in page]
+
+
 REVIEW_REQUESTS_QUERY = """
-query($o: String!, $r: String!, $n: Int!) {
+query($o: String!, $r: String!, $n: Int!, $before: String) {
   repository(owner: $o, name: $r) { pullRequest(number: $n) {
-    timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT]) {
+    timelineItems(last: 30, before: $before, itemTypes: [REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT]) {
+      pageInfo { hasPreviousPage startCursor }
       nodes { __typename
         ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on Bot { login } } }
         ... on ReviewRequestRemovedEvent { createdAt requestedReviewer { ... on Bot { login } } } } } } } }
@@ -131,10 +140,23 @@ query($o: String!, $r: String!, $n: Int!) {
 def review_request_events(
     owner: str, name: str, number: str, *, run: Runner = ex.run, cwd: str | None = None
 ) -> list[dict[str, Any]]:
-    """Recent review requests and removals; requests to bots appear only in the timeline."""
-    args = ["api", "graphql", "-f", f"query={REVIEW_REQUESTS_QUERY}", "-f", f"o={owner}", "-f", f"r={name}"]
-    data = _parse(_gh([*args, "-F", f"n={number}"], run=run, cwd=cwd), "gh api graphql")
-    return list(data["data"]["repository"]["pullRequest"]["timelineItems"]["nodes"])
+    """Review requests and removals in chronological order; requests to bots appear only in the timeline."""
+    pages: list[list[dict[str, Any]]] = []
+    before: str | None = None
+    while True:
+        args = ["api", "graphql", "-f", f"query={REVIEW_REQUESTS_QUERY}", "-f", f"o={owner}", "-f", f"r={name}"]
+        args.extend(["-F", f"n={number}"])
+        if before:
+            args.extend(["-f", f"before={before}"])
+        data = _parse(_gh(args, run=run, cwd=cwd), "gh api graphql")
+        conn = data["data"]["repository"]["pullRequest"]["timelineItems"]
+        pages.append(list(conn["nodes"]))
+        info = conn.get("pageInfo") or {}
+        cursor = info.get("startCursor")
+        if not info.get("hasPreviousPage") or not cursor:
+            break
+        before = str(cursor)
+    return [event for page in reversed(pages) for event in page]
 
 
 def head_committed_at(number: str, *, run: Runner = ex.run, cwd: str | None = None) -> str:

@@ -32,9 +32,7 @@ RENAMED_KEYS: dict[str, str] = {
     "sync_method": "git.sync_method",
     "merge_method": "git.merge_method",
     "prune_force_delete": "git.prune_force_delete",
-    "design_gate": "workflow.design_gate",
     "color": "project.color",
-    "review_max_rounds": "reviews.local.max_rounds",
     "base": "naming.base",
     "row.form": "naming.session.form",
     "row.template": "naming.session.template",
@@ -61,7 +59,14 @@ REMOVED_KEYS: frozenset[str] = frozenset(
         "naming.desc.source",
         "naming.desc.form",
         "label_noise",
+        "design_gate",
+        "review_max_rounds",
+        "workflow.design_gate",
     }
+)
+
+_REMOVED_KEY_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^reviews\.[A-Za-z0-9_-]+\.(?:max_rounds|confirm_commits|unattended)$"),
 )
 
 DEFERRED_KEY_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -98,10 +103,7 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.trigger$"), _layers("URPW"), "enum", VALID_REVIEW_TRIGGERS),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.enabled$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.required$"), _layers("URPW"), "bool"),
-    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.max_rounds$"), _layers("URPW"), "int_ge_1"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.request$"), _layers("URPW"), "bool"),
-    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.confirm_commits$"), _layers("URPW"), "bool"),
-    KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.unattended$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.runners$"), _layers("UP"), "str_list"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.pick$"), _layers("URPW"), "int_ge_1"),
     KeySpec(re.compile(r"^reviews\.([A-Za-z0-9_-]+)\.split$"), _layers("URPW"), "enum", VALID_REVIEW_SPLITS),
@@ -113,7 +115,7 @@ KEY_SPECS: tuple[KeySpec, ...] = (
     KeySpec(re.compile(r"^warnings\.dismissed_checks$"), _layers("P"), "dismissed_checks"),
     KeySpec(re.compile(r"^merge\.conditions\.(checks|approval|clean)\.required$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^workflow\.user_merges$"), _layers("URPW"), "bool"),
-    KeySpec(re.compile(r"^workflow\.design_gate$"), _layers("URPW"), "str"),
+    KeySpec(re.compile(r"^workflow\.unattended$"), _layers("URPW"), "bool"),
     KeySpec(re.compile(r"^workflow\.attempt_limit$"), _layers("URPW"), "int_ge_1"),
     KeySpec(re.compile(r"^sessions\.sweep_interval$"), _layers("URPW"), "int_ge_1"),
     KeySpec(re.compile(r"^commits\.pause_outside_ticket$"), _layers("URPW"), "bool"),
@@ -196,7 +198,11 @@ def match_key_spec(key: str) -> KeySpec | None:
 
 
 def is_removed_key(key: str) -> bool:
-    return key in REMOVED_KEYS or key.startswith("aliases.")
+    return (
+        key in REMOVED_KEYS
+        or key.startswith("aliases.")
+        or any(pat.match(key) for pat in _REMOVED_KEY_PATTERNS)
+    )
 
 
 def is_deferred_key(key: str) -> bool:

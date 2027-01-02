@@ -55,38 +55,24 @@ def test_prints_identity_rules_providers_defaults_and_settings(
     assert lines[1] == f"role: lead (workstream {ws['id']})"
     assert lines[2].startswith("fovea: ") and ("(clean)" in lines[2] or "(dirty)" in lines[2])
     assert "# Fovea session rules" in out
-    assert "# Tracker: GitHub issues" in out and "# Review bot: GitHub Copilot" in out
+    assert "# Tracker: GitHub issues" in out and "# Review bot:" not in out
     assert "## AI disclosure" in out
-    assert "- `reviews.github.max_rounds`: 3" in out and "- `pr.risk.high`:" in out
-    assert "reviews.local.max_rounds" not in out
+    assert "- `pr.risk.high`:" in out and "reviews.local." not in out
     assert "Backend adapter" not in out
     rec = query.read_session(sid)
     assert rec is not None and attention.open_entries(rec) == [] and rec["activity"]["value"] == "working"
 
 
-def test_review_commands_print_confirm_commits_setting(
-    ws: dict[str, Any], worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_review_commands_print_cycle_and_review_settings(
+    ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    sid = session("claude", "c-confirm", worktree)
+    sid = session("claude", "c-review", worktree)
     rc, out, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
     assert rc == 0, err
-    assert "- `reviews.local.confirm_commits`: false" in out
-    rc, out, err = prompt(capsys, "github-review-comments", "--session", sid, "--dir", str(worktree))
+    assert "- `cycles.default`:" in out and "- `reviews.local.split`: lens" in out
+    rc, out, err = prompt(capsys, "github-review-cycle", "--session", sid, "--dir", str(worktree))
     assert rc == 0, err
-    assert "- `reviews.github.confirm_commits`: true" in out
-
-    config = tmp_path / "xdg-config" / "fovea" / "config.yaml"
-    config.parent.mkdir(parents=True)
-    config.write_text(
-        "reviews:\n  local:\n    confirm_commits: true\n  github:\n    confirm_commits: false\n",
-        encoding="utf-8",
-    )
-    rc, out, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
-    assert rc == 0, err
-    assert "- `reviews.local.confirm_commits`: true" in out
-    rc, out, err = prompt(capsys, "github-review-comments", "--session", sid, "--dir", str(worktree))
-    assert rc == 0, err
-    assert "- `reviews.github.confirm_commits`: false" in out
+    assert "- `cycles.default`:" in out and "# Review bot: GitHub Copilot" in out
 
 
 def test_kickoff_consumes_pending_launch_on_opencode(
@@ -204,7 +190,7 @@ def test_missing_required_feature_stops_and_optional_prints_fallback(
         {"experimental": {"subagent_depth": 2}, "agents": {"workflow-manager": {"mode": "all"}}}), encoding="utf-8")
     rc, out, err = prompt(capsys, "local-review-cycle", "--session", sid, "--dir", str(worktree))
     assert rc == 0, err
-    rc, out, err = prompt(capsys, "open-pr", "--session", sid, "--dir", str(worktree))
+    rc, out, err = prompt(capsys, "github-review-cycle", "--session", sid, "--dir", str(worktree))
     assert rc == 0
     assert "notice: `background-wait` is unavailable on opencode; fallback:" in out
 
@@ -305,7 +291,18 @@ def test_agent_outside_both_lists_is_refused_naming_supported_agents(
 
 
 @pytest.mark.parametrize("tool", ["codex", "agy"])
-@pytest.mark.parametrize("command", ["local-review-cycle", "github-review-comments"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "review-cycle",
+        "review-round",
+        "local-review-cycle",
+        "local-review-round",
+        "github-review-cycle",
+        "github-review-round",
+        "github-review-comments",
+    ],
+)
 def test_review_commands_run_on_codex_and_agy_once_subagents_are_verified(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str, command: str
 ) -> None:
@@ -317,7 +314,7 @@ def test_review_commands_run_on_codex_and_agy_once_subagents_are_verified(
 
 
 @pytest.mark.parametrize("tool", ["codex", "agy"])
-@pytest.mark.parametrize("command", ["open-pr", "github-review-comments"])
+@pytest.mark.parametrize("command", ["github-review-cycle", "github-review-round", "review-cycle"])
 def test_background_wait_fallback_is_printed_only_where_unverified(
     ws: dict[str, Any], worktree: Path, capsys: pytest.CaptureFixture[str], tool: str, command: str
 ) -> None:

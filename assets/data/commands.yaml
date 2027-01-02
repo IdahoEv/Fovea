@@ -125,6 +125,26 @@ iterate:
   defaults: [naming, style]
   settings: [launch.launcher, naming, iterate, reviews]
 
+review-cycle:
+  source: skills/review-cycle/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: [subagent, nested-subagent]
+  optional: [parallel-subagents, ask-user, background-wait, phase-display]
+  providers: [bot]
+  defaults: [style, ai-disclosure]
+  settings: [reviews, review.independent, tests, workflow.attempt_limit, safety.keep_tests, cycles]
+
+review-round:
+  source: skills/review-round/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: [subagent, nested-subagent]
+  optional: [parallel-subagents, ask-user, background-wait, phase-display]
+  providers: [bot]
+  defaults: [style, ai-disclosure]
+  settings: [reviews, review.independent, tests, workflow.attempt_limit, safety.keep_tests, cycles]
+
 local-review-cycle:
   source: skills/local-review-cycle/SKILL.md
   agents: [claude, opencode]
@@ -133,27 +153,57 @@ local-review-cycle:
   optional: [parallel-subagents, ask-user, phase-display]
   providers: []
   defaults: [style, ai-disclosure]
-  settings: [reviews.local, review.independent, tests, workflow.attempt_limit, safety.keep_tests]
+  settings: [reviews.local, review.independent, tests, workflow.attempt_limit, safety.keep_tests, cycles]
 
-open-pr:
-  source: skills/open-pr/SKILL.md
+local-review-round:
+  source: skills/local-review-round/SKILL.md
   agents: [claude, opencode]
   agents_m1b: [codex, agy]
-  required: []
-  optional: [background-wait, session-launch, phase-display]
-  providers: [tracker, bot]
-  defaults: [ai-disclosure]
-  settings: [reviews.github, pr.risk, forge.provider, attribution]
+  required: [subagent, nested-subagent]
+  optional: [parallel-subagents, ask-user, phase-display]
+  providers: []
+  defaults: [style, ai-disclosure]
+  settings: [reviews.local, review.independent, tests, workflow.attempt_limit, safety.keep_tests, cycles]
 
-github-review-comments:
-  source: skills/github-review-comments/SKILL.md
+github-review-cycle:
+  source: skills/github-review-cycle/SKILL.md
   agents: [claude, opencode]
   agents_m1b: [codex, agy]
   required: [subagent]
   optional: [ask-user, background-wait, phase-display]
   providers: [bot]
   defaults: [style, ai-disclosure]
-  settings: [reviews.github, safety.keep_tests]
+  settings: [reviews.github, safety.keep_tests, cycles]
+
+github-review-round:
+  source: skills/github-review-round/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: [subagent]
+  optional: [ask-user, background-wait, phase-display]
+  providers: [bot]
+  defaults: [style, ai-disclosure]
+  settings: [reviews.github, safety.keep_tests, cycles]
+
+open-pr:
+  source: skills/open-pr/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: []
+  optional: [session-launch, phase-display]
+  providers: [tracker]
+  defaults: [ai-disclosure]
+  settings: [pr.risk, forge.provider, attribution]
+
+github-review-comments:
+  source: skills/github-review-comments/SKILL.md
+  agents: [claude, opencode]
+  agents_m1b: [codex, agy]
+  required: [subagent]
+  optional: [ask-user, phase-display]
+  providers: [bot]
+  defaults: [style, ai-disclosure]
+  settings: [reviews.github, safety.keep_tests, cycles]
 
 merge:
   source: skills/merge/SKILL.md

@@ -52,6 +52,23 @@ def _requested_at(provider: Provider, timeline: Sequence[Mapping[str, Any]]) -> 
     return str(events[-1].get("createdAt") or "")
 
 
+def is_in_flight(
+    provider: Provider,
+    reviews: Sequence[Mapping[str, Any]],
+    timeline: Sequence[Mapping[str, Any]],
+    head_at: str,
+) -> bool:
+    """Whether `provider` already has a review pending for the current PR state."""
+    authored = [r for r in reviews if _by(provider.author_pattern, (r.get("user") or {}).get("login"))]
+    real = [r for r in authored if not _unavailable(provider, r)]
+    if provider.in_flight == "request":
+        # An unavailable notice answers a request without counting as a round.
+        return _requested_at(provider, timeline) > _latest(authored)
+    if provider.in_flight == "push":
+        return bool(real) and head_at > _latest(real)
+    return False
+
+
 def _bot_part(
     provider: Provider,
     reviews: Sequence[Mapping[str, Any]],
@@ -60,12 +77,7 @@ def _bot_part(
 ) -> str:
     authored = [r for r in reviews if _by(provider.author_pattern, (r.get("user") or {}).get("login"))]
     real = [r for r in authored if not _unavailable(provider, r)]
-    in_flight = False
-    if provider.in_flight == "request":
-        # An unavailable notice answers a request without counting as a round.
-        in_flight = _requested_at(provider, timeline) > _latest(authored)
-    elif provider.in_flight == "push":
-        in_flight = bool(real) and head_at > _latest(real)
+    in_flight = is_in_flight(provider, reviews, timeline, head_at)
     if not real and not in_flight:
         return ""
     return f"{len(real)} {provider.label}{'*' if in_flight else ''}"

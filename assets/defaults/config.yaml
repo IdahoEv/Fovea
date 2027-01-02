@@ -4,19 +4,14 @@ reviews:
     source: local
     enabled: true
     required: false
-    max_rounds: 3
     request: true
-    confirm_commits: false
     split: lens
     require: []
   github:
     source: github
     enabled: true
     required: false
-    max_rounds: 3
     request: true
-    confirm_commits: true
-    unattended: false
     reviewer: copilot
     trigger: request
 
@@ -35,6 +30,7 @@ merge:
 workflow:
   user_merges: true
   attempt_limit: 3
+  unattended: false
 
 commits:
   pause_outside_ticket: true
