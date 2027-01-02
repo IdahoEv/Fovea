@@ -1,4 +1,4 @@
-"""Launch Claude Code as a background session (`claude --bg`).
+"""Launch Claude Code as a background session (`claude --bg`), or interactively in a display.
 
 No session ID is requested: `claude --bg` can hand the kickoff to a pre-warmed session that keeps its
 own ID, so the session links itself from the pending launch when its SessionStart hook runs.
@@ -10,16 +10,17 @@ from collections.abc import Callable
 from pathlib import Path
 
 from fovea.adapters import exec as ex
-from fovea.contracts import LaunchResult, LaunchSpec
+from fovea.contracts import DisplayResult, LaunchResult, LaunchSpec
 
 NAME = "bg"
 TOOL = "claude"
 
 Runner = Callable[..., ex.CommandResult]
+DisplayOpener = Callable[[LaunchSpec, list[str]], DisplayResult]
 
 
-def argv(spec: LaunchSpec, kickoff: str) -> list[str]:
-    args = ["claude", "--bg"]
+def argv(spec: LaunchSpec, kickoff: str, *, background: bool = True) -> list[str]:
+    args = ["claude", "--bg"] if background else ["claude"]
     if spec.label:
         args += ["--name", spec.label]
     if spec.permission_mode and spec.permission_mode != "default":
@@ -40,3 +41,18 @@ def launch(spec: LaunchSpec, run: Runner = ex.run) -> LaunchResult:
         )
         return LaunchResult(tool=TOOL, launched=False, launcher_name=NAME, message=hint)
     return LaunchResult(tool=TOOL, launched=True, launcher_name=NAME, message=res.stdout.strip())
+
+
+def launch_interactive(spec: LaunchSpec, open_display: DisplayOpener) -> LaunchResult:
+    kickoff = Path(spec.kickoff_path).read_text(encoding="utf-8")
+    shown = open_display(spec, argv(spec, kickoff, background=False))
+    return LaunchResult(
+        tool=TOOL,
+        launched=shown.launched,
+        launcher_name=spec.tool,
+        pid=shown.pid,
+        message=shown.message,
+        artifacts=shown.artifacts,
+        terminal=shown.terminal,
+        created_space=shown.created_space,
+    )

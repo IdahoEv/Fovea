@@ -22,7 +22,7 @@ Run `fovea start <group> --session <id>` from the repository (any checkout of it
 - writes `<worktree>/.workstream.json` (`stage: plan`) and the open-workstream index entry;
 - marks each ticket in progress;
 - renders the kickoff (step 1 of which runs `fovea prompt kickoff`) into the worktree state dir (`<state-root>/worktrees/<hash>/`);
-- writes the pending-launch file, then launches the session as the workstream's lead with the launcher for your agent (`launch.launcher`; `bg` on Claude Code on macOS, `opencode` on OpenCode, `codex` on Codex, `agy` on agy, `none` elsewhere).
+- writes the pending-launch file, then launches the session as the workstream's lead with the launcher for your agent (`launch.launcher`; `bg` on Claude Code on macOS, `opencode` on OpenCode, `codex` on Codex, `agy` on agy, `none` elsewhere). In a herdr terminal, Claude Code's default is instead an interactive session in a herdr tab or terminal (`launcher=claude`).
 
 Useful flags: `--slug "<2-5 words>"` to override the head ticket's slug line or when its title distills badly; `--launcher none` to prepare without launching; `--relaunch` only when the existing lead is gone. The memory guard can block a launch (exit 3): report its output and stop. Never pass `--force` yourself; only the user may override it.
 

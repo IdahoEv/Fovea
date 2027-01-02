@@ -65,11 +65,11 @@ def _launcher(agent: str, explicit: str, cwd: str, calling_tool: str) -> str:
         return explicit
     ctx = runtime.settings_for(cwd, calling_tool=calling_tool)
     setting, _ = explain_key("launch.launcher", ctx)
-    if setting is not None:
+    if setting is not None and setting.layer != "D":
         launcher = str(setting.value)
-        if launch.tool_for_launcher(launcher) == agent or (launcher == "none" and setting.layer != "D"):
+        if launch.tool_for_launcher(launcher) == agent or launcher == "none":
             return launcher
-    return "bg" if agent == "claude" else agent
+    return launch.claude_default("bg") if agent == "claude" else agent
 
 
 def _write_kickoff(

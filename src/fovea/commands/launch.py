@@ -28,9 +28,12 @@ from fovea.contracts import (
 from fovea.lifecycle import session as session_lc
 from fovea.lifecycle.context import LifecycleEnv
 from fovea.record import paths, query
+from fovea.settings.layers import SettingsContext
+from fovea.settings.resolve import explain_key
 
 LAUNCHER_TOOLS = {
     "bg": "claude",
+    display_target.CLAUDE_INTERACTIVE: "claude",
     "opencode": "opencode",
     "opencode-terminal": "opencode",
     "opencode-headless": "opencode",
@@ -41,7 +44,7 @@ LAUNCHER_TOOLS = {
     "agy-herdr": "agy",
     "agy-terminal": "agy",
 }
-LAUNCHER_CHOICES = ("", *LAUNCHER_TOOLS, "none")
+LAUNCHER_CHOICES = ("", *(n for n in LAUNCHER_TOOLS if n != display_target.CLAUDE_INTERACTIVE), "none")
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,22 @@ def _herdr_answers(errors: list[str]) -> bool:
         errors.append(str(exc))
         return False
     return True
+
+
+def claude_default(launcher: str) -> str:
+    return display_target.claude_default(
+        launcher, herdr_running=lambda: _herdr_answers([]), window_open=herdr_core.window_open
+    )
+
+
+def configured_launcher(ctx: SettingsContext, calling_tool: str) -> str:
+    """`launch.launcher` for this caller, with Claude Code's built-in default made herdr-aware."""
+    ctx = replace(ctx, calling_tool=calling_tool)
+    setting, _ = explain_key("launch.launcher", ctx)
+    launcher = str(setting.value) if setting else "none"
+    if setting and setting.layer == "D" and calling_tool.strip().lower() == "claude":
+        return claude_default(launcher)
+    return launcher
 
 
 def _with_space(spec: LaunchSpec) -> LaunchSpec:
@@ -200,7 +219,9 @@ def launch_session(
     if spec.display == DISPLAY_CORE:
         spec = _with_space(spec)
     attach_note = ""
-    if tool == "claude":
+    if launcher == display_target.CLAUDE_INTERACTIVE:
+        result = claude_launcher.launch_interactive(spec, display_target.open)
+    elif tool == "claude":
         result = claude_launcher.launch(spec)
     elif tool == codex_launcher.TOOL:
         result = codex_launcher.launch(spec, display_target.open)

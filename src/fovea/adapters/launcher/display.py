@@ -27,6 +27,24 @@ from fovea.contracts import (
 Runner = Callable[..., ex.CommandResult]
 Spawner = Callable[..., Any]
 
+# What Claude Code's built-in default becomes in a herdr terminal; never a `--launcher` choice.
+CLAUDE_INTERACTIVE = "claude-interactive"
+
+
+def claude_default(
+    launcher: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    herdr_running: Callable[[], bool],
+    window_open: Callable[[], bool],
+) -> str:
+    """The launcher for Claude Code when none was chosen: interactive from a herdr terminal,
+    else `launcher` unchanged."""
+    source = os.environ if env is None else env
+    if source.get("HC_TERMINAL_ID", "").strip() and (window_open() or herdr_running()):
+        return CLAUDE_INTERACTIVE
+    return launcher
+
 
 def target_for(
     launcher: str,
@@ -42,7 +60,9 @@ def target_for(
         return DISPLAY_HEADLESS
     if launcher in ("opencode-terminal", "codex-terminal", "agy-terminal"):
         return DISPLAY_TERMINAL
-    # Claude has its own launcher, so no herdr probe delays it.
+    if launcher == CLAUDE_INTERACTIVE:
+        return DISPLAY_HERDR if window_open() else DISPLAY_CORE
+    # `claude --bg` opens no display, so no herdr probe delays it.
     window = launcher in ("codex", "agy", "opencode", "codex-herdr", "agy-herdr") and window_open()
     if launcher in ("codex-herdr", "agy-herdr"):
         return DISPLAY_CORE if not window and herdr_running() else DISPLAY_HERDR

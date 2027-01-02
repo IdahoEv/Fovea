@@ -32,6 +32,10 @@ A session gets a `workstream_id` and `role` only from an explicit Fovea launch o
 
 Both herdr and Terminal.app targets run a self-deleting `/bin/sh` script that unsets `CALLER_VARS`, exports `TAB_ENV_KEYS` (including `CODEX_HOME`), changes into the worktree, and `exec`s the agent. Outside herdr, nothing requires `hc` or `herdr-app`. On a failed launch, the script is deleted and `discard_pending_launch` cleans up `fovea-pending-launch.json`. Codex launches with `--no-daemon` so hooks and tools stay inside the spawned terminal with a per-thread PID.
 
+### Claude Code display targets
+
+`claude` → built-in default (no `--launcher`, no `launch.launcher`) is `bg` on macOS and `none` elsewhere. In a herdr terminal (`HC_TERMINAL_ID` set) with a window open or `hc server status` answering, that default becomes an interactive `claude`, with the same `--name` and `--permission-mode` as `claude --bg`: a `herdr-app do tab.new` tab when the window is open, else a [core terminal](#herdr-core-terminals). An explicit or configured launcher is used as given, and outside herdr the default is unchanged. The session links from the pending launch through its `SessionStart` hook, as a `bg` session does.
+
 ### herdr-core terminals
 
 A "window" is a local app that answers `herdr-app ls`. Without one, `adapters/launcher/herdr_core.py` runs the same launch script with `hc run --bg --no-parent --no-notify`, so the session outlives the launcher, and prints `hc attach <address>`. The name is the session label in `hc`'s alphabet plus part of the launch ID; `fovea.workstream` labels the workstream.
